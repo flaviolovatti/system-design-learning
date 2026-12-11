@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Object Storage</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17–18, 21, 23, 30, 39–40, 58).
+   Bucket ao vivo no topo (metadados, chunks nos nós de dados, uploads, GC, LIST); depois desenho → atomicidade → multipart → versões → lixo → dedup → LIST → prefixo quente → objetos pequenos → produção → entrevista. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="text"], select {
+  font: 500 0.88rem var(--font-mono); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); min-width: 0; max-width: 100%;
+}
+select { font-family: var(--font-body); background: var(--surface); }
+input[type="text"] { width: 13em; }
+label.chk { font-size: 0.85rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.panes { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 860px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+.pane { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pane h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pane h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.pane.meta { border-color: var(--accent); }
+.mrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; font-family: var(--font-mono); font-size: 0.74rem; padding: 4px 6px; border-radius: 6px; background: var(--bg); }
+.mrow .k { overflow-wrap: anywhere; }
+.vers { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.ver { padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); white-space: nowrap; }
+.ver.cur { border-color: var(--accent); font-weight: 600; }
+.ver.marker { color: var(--bad); }
+.ver.corrupt { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+.chunks { display: flex; flex-wrap: wrap; gap: 4px; }
+.ck { font-family: var(--font-mono); font-size: 0.66rem; min-width: 2.6em; text-align: center; padding: 3px 4px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); }
+.ck.A { background: var(--accent-soft); border-color: var(--accent); }
+.ck.B { background: var(--warn-soft); border-color: var(--warn); }
+.ck.X { background: var(--ok-soft); border-color: var(--ok); }
+.ck.orphan { border-style: dashed; border-color: var(--bad); color: var(--bad); background: var(--bad-soft); }
+.ck.inflight { box-shadow: 0 0 0 2px var(--accent); }
+.ck.swept { opacity: 0.25; text-decoration: line-through; }
+.up { font-family: var(--font-mono); font-size: 0.74rem; display: flex; justify-content: space-between; gap: 8px; }
+.empty { font-size: 0.8rem; color: var(--muted); }
+.listout { font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 2px; }
+.listout .pfx { color: var(--accent); font-weight: 600; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+tr.grp td { background: var(--bg); font-weight: 600; font-size: 0.8rem; color: var(--muted); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.caption { font-size: 0.85rem; color: var(--muted); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding</a>
+    <a href="58-object-storage.html" aria-current="page">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 58 · armazenamento</span>
+  <h1>Object Storage</h1>
+  <p class="lede">Um object store (S3, GCS, Azure Blob) guarda bytes por nome: <code>PUT fotos/praia.jpg</code>, <code>GET fotos/praia.jpg</code>. Não há pastas, não há edição no meio de um arquivo, e cada objeto é substituído inteiro. Por trás, duas peças separadas: um <strong>serviço de metadados</strong>, que diz quais pedaços formam cada objeto, e os <strong>nós de dados</strong>, que guardam esses pedaços (chunks) imutáveis, replicados ou com erasure coding. Separar as duas coisas é o que permite escrita atômica, uploads de terabytes em partes, versões e deduplicação. E cria problemas próprios: lixo de chunks órfãos, LIST caro e prefixos quentes.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um bucket ao vivo</h2>
+  <p>Cada upload grava um chunk por segundo (tempo simulado) e só no fim grava o metadado. Envie objetos, leia no meio do upload, derrube um upload, rode a coleta de lixo e liste por prefixo.</p>
+  <div class="sim">
+    <div>
+      <span class="group-label">Upload</span>
+      <div class="row">
+        <input type="text" id="key" value="fotos/praia.jpg" aria-label="Chave" autocomplete="off" spellcheck="false">
+        <select id="content" aria-label="Conteúdo">
+          <option value="A">foto A (5 chunks)</option>
+          <option value="A3">foto A com o chunk 3 editado</option>
+          <option value="B">vídeo B (8 chunks)</option>
+          <option value="R">conteúdo aleatório (4 chunks)</option>
+        </select>
+        <button type="button" class="solid" id="put">PUT</button>
+        <button type="button" id="putCrash">PUT que cai no meio</button>
+        <button type="button" class="solid" id="get">GET</button>
+        <button type="button" id="del">DELETE</button>
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" id="ver" aria-pressed="false">Versionamento desligado</button>
+      <button type="button" id="dedup" aria-pressed="false">Dedup por conteúdo desligada</button>
+      <select id="grace" aria-label="Carência do GC"><option value="0">GC sem carência</option><option value="12" selected>GC com carência de 12 s</option></select>
+      <button type="button" id="gc">Rodar GC (mark-and-sweep)</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Faça um PUT e, enquanto ele envia, um GET da mesma chave.</div>
+    <div class="panes">
+      <div class="pane meta"><h3>Serviço de metadados <span>chave → versões → chunks</span></h3><div id="meta"></div>
+        <h3 style="margin-top:6px">Uploads em andamento <span>chunks gravados / total</span></h3><div id="ups"></div></div>
+      <div class="pane"><h3>Nós de dados <span>tracejado = órfão · contorno azul = upload em andamento</span></h3><div class="chunks" id="chunks"></div>
+        <h3 style="margin-top:6px">LIST <span>prefixo + delimitador "/"</span></h3>
+        <div class="row"><input type="text" id="pfx" value="" placeholder="prefixo, ex.: fotos/" aria-label="Prefixo" autocomplete="off" spellcheck="false" style="width:10em"><label class="chk"><input type="checkbox" id="delim" checked> delimitador "/"</label><button type="button" id="list">LIST</button></div>
+        <div class="listout" id="listout"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">objetos visíveis</span><span class="n" id="sObj">0</span></div>
+      <div class="stat"><span class="l">chunks em disco</span><span class="n" id="sCk">0</span></div>
+      <div class="stat"><span class="l">órfãos (lixo)</span><span class="n" id="sOr">0</span></div>
+      <div class="stat"><span class="l">objetos corrompidos</span><span class="n" id="sBad">0</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) PUT da foto A e um GET logo depois: 404 até o metadado ser gravado, nunca meia foto. (2) "PUT que cai no meio" e veja os chunks tracejados: ninguém os referencia. Rode o GC. (3) Com "GC sem carência", faça um PUT e rode o GC enquanto ele envia: o objeto nasce corrompido. (4) Ligue a dedup, envie a foto A em duas chaves e depois a versão editada: só o chunk 3 é novo. (5) Envie <code>fotos/2026/a.jpg</code>, <code>fotos/2026/b.jpg</code> e <code>fotos/capa.jpg</code> e liste <code>fotos/</code> com o delimitador.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">O desenho</span>
+  <h2 id="arch-h">Metadados de um lado, chunks imutáveis do outro</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="O cliente faz PUT na camada de API. Primeiro, a API grava os chunks nos nós de dados, cada chunk replicado três vezes ou com erasure coding. Depois, grava no serviço de metadados a entrada chave, versão e lista de chunks: esse é o ponto de commit. O GET lê o metadado e depois os chunks. O serviço de metadados é particionado por faixa ou hash da chave.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-soft" x="20" y="120" width="110" height="56" rx="8"/><text class="t-title" x="75" y="144" text-anchor="middle">cliente</text><text class="t-small" x="75" y="162" text-anchor="middle">PUT / GET</text>
+<line class="edge" x1="130" y1="148" x2="198" y2="148" marker-end="url(#a1)"/>
+<rect class="sbox" x="200" y="112" width="140" height="72" rx="10"/><text class="t-title" x="270" y="140" text-anchor="middle">API</text><text class="t-small" x="270" y="158" text-anchor="middle">sem estado,</text><text class="t-small" x="270" y="173" text-anchor="middle">muitas instâncias</text>
+<path class="edge-acc" d="M340 130 C 400 110, 440 70, 498 66" marker-end="url(#a2)"/><text class="t-mono" x="372" y="92" style="fill:var(--accent)">1 · chunks</text>
+<rect class="sbox" x="500" y="24" width="400" height="92" rx="10"/><text class="t-title" x="520" y="46">nós de dados</text><text class="t-small" x="660" y="46">chunks imutáveis, 3× ou RS(10,4)</text>
+<rect class="sbox-soft" x="520" y="60" width="54" height="40" rx="6"/><text class="t-mono" x="547" y="85" text-anchor="middle">c1</text>
+<rect class="sbox-soft" x="584" y="60" width="54" height="40" rx="6"/><text class="t-mono" x="611" y="85" text-anchor="middle">c2</text>
+<rect class="sbox-soft" x="648" y="60" width="54" height="40" rx="6"/><text class="t-mono" x="675" y="85" text-anchor="middle">c3</text>
+<rect class="sbox-soft" x="712" y="60" width="54" height="40" rx="6"/><text class="t-mono" x="739" y="85" text-anchor="middle">c4</text>
+<rect class="sbox-warn" x="776" y="60" width="54" height="40" rx="6"/><text class="t-mono" x="803" y="85" text-anchor="middle">c9</text><text class="t-warn" x="838" y="85">órfão</text>
+<path class="edge-acc" d="M340 166 C 400 190, 440 228, 498 232" marker-end="url(#a2)"/><text class="t-mono" x="372" y="214" style="fill:var(--accent)">2 · commit</text>
+<rect class="sbox-acc" x="500" y="184" width="400" height="100" rx="10"/><text class="t-title" x="520" y="206">serviço de metadados</text><text class="t-small" x="680" y="206">particionado por faixa ou hash (ex. 29)</text>
+<text class="t-mono" x="520" y="232">fotos/praia.jpg  v1  [c1, c2, c3, c4]  etag 843d…</text>
+<text class="t-mono" x="520" y="252">fotos/capa.jpg   v7  [c5]</text>
+<text class="t-small" x="520" y="274">o objeto existe a partir desta linha; antes dela, os chunks são invisíveis</text>
+<text class="t-small" x="20" y="290">GET: lê a linha do metadado e depois os chunks, de qualquer réplica.</text>
+</svg>
+    </div>
+    <figcaption>O PUT grava primeiro os chunks e só depois o metadado. A gravação do metadado é o ponto de commit: antes dela o objeto não existe, e um leitor vê a versão anterior inteira (ou 404). Como os chunks nunca mudam, cada um pode ser replicado ou codificado com <a href="40-erasure-coding.html">erasure coding</a> sem coordenação, e as réplicas são conferidas como no <a href="24-merkle-anti-entropy.html">exemplo 24</a>. O preço: um chunk gravado por um PUT que caiu antes do commit fica sem dono (c9).</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="at-h">
+  <span class="eyebrow">Saída real do ObjectStorageDemo · Cenário 1</span>
+  <h2 id="at-h">O leitor nunca vê o objeto pela metade</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">ObjectStore.java · put</span>
+<pre><span class="k">for</span> (<span class="k">int</span> off = 0; off &lt; data.length; off += chunkSize)
+    ids.add(chunks.put(data, off, len, ...));   <span class="c">// 1. chunks</span>
+
+Version v = <span class="k">new</span> Version(<span class="k">"v"</span> + (++versionSeq), ids, ...);
+<span class="c">// 2. ponto de commit: o objeto passa a existir</span>
+<span class="hl">Version replaced = meta.commit(full, v, versioned);</span>
+<span class="c">// sem versionamento, os chunks de "replaced" viram lixo</span></pre>
+      <span class="file-tag">Cenário 1 · PUT de 3,3 MB em chunks de 1 MB</span>
+<pre>PUT fotos/2026/praia.jpg → 4 chunks: [c1, c2, c3, c4]
+metadado: versão v1 · 3.500.000 bytes · etag 843d8a51f883…
+GET devolve os mesmos bytes: sim</pre>
+    </div>
+    <div class="codecol">
+      <p class="caption">Sobrescrita de 1 MB em 16 chunks, com um GET entre cada passo (18 leituras):</p>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Quem guarda</th><th>Versão antiga</th><th>Nova</th><th>Misturada</th></tr></thead>
+          <tbody>
+            <tr class="us"><td>Object store (commit do metadado)</td><td>17</td><td>1</td><td><span class="pill ok">0</span></td></tr>
+            <tr><td>Arquivo sobrescrito no lugar</td><td>1</td><td>2</td><td><span class="pill bad">15</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Num arquivo sobrescrito no lugar, quem lê no meio pega o começo novo e o fim antigo. No object store, os chunks novos ficam invisíveis até o metadado mudar, numa única operação.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="mp-h">
+  <span class="eyebrow">Saída real do ObjectStorageDemo · Cenário 2</span>
+  <h2 id="mp-h">Objetos grandes: upload multipart</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 210" role="img" aria-label="Upload multipart: CreateMultipartUpload devolve um uploadId. As partes 1 a 8 são enviadas em paralelo; a parte 3 falha e é reenviada sozinha. CompleteMultipartUpload junta as partes num objeto, atomicamente.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="80" width="150" height="50" rx="8"/><text class="t-title" x="95" y="102" text-anchor="middle">Create</text><text class="t-small" x="95" y="119" text-anchor="middle">→ uploadId</text>
+<line class="edge" x1="170" y1="105" x2="218" y2="105" marker-end="url(#m1)"/>
+<g>
+<rect class="sbox" x="220" y="20" width="96" height="26" rx="5"/><text class="t-mono" x="268" y="37" text-anchor="middle">parte 1</text>
+<rect class="sbox" x="220" y="52" width="96" height="26" rx="5"/><text class="t-mono" x="268" y="69" text-anchor="middle">parte 2</text>
+<rect class="sbox-warn" x="220" y="84" width="96" height="26" rx="5"/><text class="t-mono" x="268" y="101" text-anchor="middle">parte 3 ✕</text>
+<rect class="sbox" x="220" y="116" width="96" height="26" rx="5"/><text class="t-mono" x="268" y="133" text-anchor="middle">parte 4</text>
+<rect class="sbox" x="220" y="148" width="96" height="26" rx="5"/><text class="t-mono" x="268" y="165" text-anchor="middle">… 8</text>
+</g>
+<path class="edge-warn" d="M316 97 C 360 97, 360 97, 398 97" marker-end="url(#m2)"/>
+<rect class="sbox" x="400" y="84" width="130" height="26" rx="5"/><text class="t-mono" x="465" y="101" text-anchor="middle">parte 3 de novo</text>
+<text class="t-warn" x="330" y="80">só ela é reenviada</text>
+<text class="t-small" x="220" y="196">8 conexões em paralelo enchem o enlace</text>
+<line class="edge" x1="560" y1="105" x2="638" y2="105" marker-end="url(#m1)"/>
+<rect class="sbox-acc" x="640" y="72" width="260" height="66" rx="10"/><text class="t-title" x="770" y="96" text-anchor="middle">Complete</text><text class="t-small" x="770" y="114" text-anchor="middle">junta as partes, atomicamente</text><text class="t-mono" x="770" y="130" text-anchor="middle">ETag 736f…-8</text>
+</svg>
+    </div>
+    <figcaption>Cada parte é uma requisição independente e pode ser reenviada ou enviada em paralelo. O objeto só existe depois do Complete, que grava o metadado com a lista de todas as partes. Até lá, as partes são metadados do upload em andamento, e um upload abandonado deixa partes que precisam ser expiradas.</figcaption>
+  </figure>
+  <p class="caption">Objeto de 5 GB, 2.000 execuções (modelo: 50 MB/s por conexão, enlace de 400 MB/s, 0,05 s por requisição, falhas de rede sem memória):</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Estratégia</th><th>Enviado ÷ objeto</th><th>p99</th><th>Tempo</th><th>p99</th><th>Requisições</th></tr></thead>
+      <tbody>
+        <tr class="grp"><td colspan="6">Uma falha de rede a cada 20 GB, em média</td></tr>
+        <tr><td>PUT numa peça só</td><td>1,14×</td><td>2,54×</td><td>114 s</td><td>255 s</td><td>1,3</td></tr>
+        <tr><td>Multipart, partes de 8 MB</td><td>1,00×</td><td>1,00×</td><td>17 s</td><td>17 s</td><td>627,3</td></tr>
+        <tr class="us"><td>Multipart, partes de 100 MB</td><td>1,00×</td><td>1,02×</td><td>14 s</td><td>14 s</td><td>52,2</td></tr>
+        <tr><td>Multipart, partes de 1 GB</td><td>1,03×</td><td>1,23×</td><td>23 s</td><td>40 s</td><td>7,3</td></tr>
+        <tr class="grp"><td colspan="6">Uma falha a cada 2 GB (rede ruim, Wi-Fi, celular)</td></tr>
+        <tr><td>PUT numa peça só</td><td><span class="pill bad">4,56×</span></td><td><span class="pill bad">18,82×</span></td><td>457 s</td><td>1.885 s</td><td>12,4</td></tr>
+        <tr><td>Multipart, partes de 8 MB</td><td>1,00×</td><td>1,01×</td><td>17 s</td><td>17 s</td><td>629,5</td></tr>
+        <tr class="us"><td>Multipart, partes de 100 MB</td><td>1,02×</td><td>1,08×</td><td>15 s</td><td>16 s</td><td>54,5</td></tr>
+        <tr><td>Multipart, partes de 1 GB</td><td>1,30×</td><td>2,02×</td><td>40 s</td><td>84 s</td><td>10,3</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Reenviar só o que caiu</h3><p>Com rede ruim, o PUT único reenvia em média 4,6 vezes o objeto, e no pior 1% das vezes, 18,8: cada falha joga fora tudo o que já tinha ido. Partes de 100 MB perdem no máximo uma parte por falha.</p></div>
+    <div class="note"><h3>Partes nem pequenas nem enormes</h3><p>Partes de 8 MB não reenviam nada, mas são 627 requisições e pagam 0,05 s cada (17 s contra 14 s). Partes de 1 GB voltam a parecer um PUT único. O meio-termo de dezenas a centenas de MB costuma ser o ponto bom.</p></div>
+    <div class="note"><h3>Multipart de verdade, na demo</h3><p>8 partes de 512 KB; a parte 3 chegou truncada e foi reenviada. Antes do Complete, GET dá 404; depois, os bytes batem. O ETag é <code>736f4aedd6de459ee5c77fc6b22221d9-8</code>: md5 dos md5s das partes, com "-8", o formato do S3. A tentativa truncada deixou 2 chunks de lixo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="vs-h">
+  <span class="eyebrow">Saída real do ObjectStorageDemo · Cenário 3</span>
+  <h2 id="vs-h">Versões: DELETE só esconde</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">bucket versionado, objeto de 1 MB</span>
+<pre>PUT v1, PUT v2, PUT v3, DELETE
+GET acme.pdf              → 404
+GET acme.pdf?versionId=v2 → 200 (versão 2 inteira)
+LIST contratos/           → []
+versões guardadas: 4 (3 objetos + 1 delete marker)
+<span class="hl">espaço em disco: 3,0 MB para um objeto "apagado"</span>
+
+lifecycle "manter 1 versão antiga": expirou 2 versões
+GC apagou 8 chunks → 1,0 MB em disco</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Delete marker</h3><p>Num bucket versionado, DELETE grava uma versão nova que diz "apagado". GET e LIST passam a ignorar o objeto, mas as versões antigas continuam lá, e um delete acidental (ou um ransomware) pode ser desfeito.</p></div>
+      <div class="note"><h3>Quem paga</h3><p>O espaço continua ocupado até uma regra de lifecycle expirar as versões antigas e a coleta de lixo apagar os chunks que ficaram sem dono. Versionamento sem lifecycle faz a conta crescer em silêncio.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="gc-h">
+  <span class="eyebrow">Saída real do ObjectStorageDemo · Cenário 4</span>
+  <h2 id="gc-h">Lixo: contagem de referências × mark-and-sweep</h2>
+  <p class="caption">20 mil uploads de 4 a 16 chunks de 64 KB, 4 começando por tick, sobrescrevendo 2 mil chaves; 2% caem antes do commit e 1% cai entre o commit e o decremento das referências da versão antiga:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Coleta</th><th>Órfãos no fim</th><th>Lixo médio em disco</th><th>Objetos corrompidos</th></tr></thead>
+      <tbody>
+        <tr><td>Contagem de referências</td><td><span class="pill bad">3.484 (218 MB)</span></td><td>124 MB</td><td>0</td></tr>
+        <tr><td>Mark-and-sweep sem carência</td><td>0</td><td>0 KB</td><td><span class="pill bad">1.011</span></td></tr>
+        <tr><td>Mark-and-sweep, carência de 5 ticks</td><td>0</td><td>9,9 MB</td><td><span class="pill bad">520</span></td></tr>
+        <tr class="us"><td>Mark-and-sweep, carência de 100 ticks</td><td><span class="pill ok">0</span></td><td>38 MB</td><td><span class="pill ok">0</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">GarbageCollector.java · markAndSweep</span>
+<pre>Set&lt;String&gt; live = meta.referencedChunks();       <span class="c">// MARK</span>
+<span class="c">// + partes de uploads multipart abertos</span>
+<span class="k">for</span> (String id : chunks.ids()) {                  <span class="c">// SWEEP</span>
+    <span class="k">if</span> (live.contains(id)) <span class="k">continue</span>;
+    <span class="hl"><span class="k">if</span> (now - chunks.writtenAt(id) &lt; grace) <span class="k">continue</span>;  <span class="c">// carência</span></span>
+    chunks.delete(id);
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O que a contagem de referências não vê</h3><p>Um processo que cai antes do commit deixa chunks que nunca chegaram a ter referência. Nenhum decremento vai apagá-los: 218 MB de lixo para sempre. Cair entre o commit e o decremento também vaza a versão antiga.</p></div>
+      <div class="note"><h3>Por que a carência</h3><p>Um PUT em andamento já gravou chunks e ainda não gravou o metadado: olhando só os metadados, eles parecem órfãos. Sem carência, o GC os apaga e o objeto nasce apontando para chunks que não existem (1.011 corrompidos). O maior upload aqui durou 17 ticks; com carência de 5, ainda sobram 520; com 100, nenhum.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="dd-h">
+  <span class="eyebrow">Saída real do ObjectStorageDemo · Cenário 5</span>
+  <h2 id="dd-h">Endereçamento por conteúdo e deduplicação</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">ChunkStore.java · put</span>
+<pre><span class="k">if</span> (contentAddressed) {
+    id = sha256(data, off, len);
+    <span class="hl"><span class="k">if</span> (chunks.containsKey(id)) <span class="k">return</span> id;   <span class="c">// já existe: não grava</span></span>
+} <span class="k">else</span> {
+    id = <span class="k">"c"</span> + (++seq);
+}</pre>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>40 usuários, backups</th><th>Lógico</th><th>Em disco</th><th>Chunks</th></tr></thead>
+          <tbody>
+            <tr><td>Id sequencial</td><td>859 MB</td><td>859 MB (100%)</td><td>13.746</td></tr>
+            <tr class="us"><td>Por conteúdo (SHA-256)</td><td>859 MB</td><td>147 MB (17,1%)</td><td>2.346</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Onde deduplica</h3><p>Cada usuário guarda 10 arquivos de um conjunto comum de 30 (instaladores, bibliotecas) e 5 documentos com 4 versões que só crescem no fim. Os arquivos comuns e o começo de cada versão viram os mesmos chunks.</p></div>
+      <div class="note"><h3>Onde não deduplica</h3><p>Num arquivo de 1 MB, trocar 10 bytes no meio grava 64 KB novos (um chunk). Inserir 10 bytes no meio grava 576 KB: tudo depois do ponto desloca e os chunks de tamanho fixo mudam. O <a href="59-file-sync.html">exemplo 59 (sincronização de arquivos)</a> resolve com chunks definidos pelo conteúdo.</p></div>
+      <div class="note"><h3>Vazamento entre clientes</h3><p>Outro cliente enviou um arquivo que já existia: 0 bytes gravados. Um upload "instantâneo" revela que alguém já tem aquele arquivo exato. Por isso a dedup costuma ser por cliente, ou com chunks cifrados com uma chave por cliente.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ls-h">
+  <span class="eyebrow">Saída real do ObjectStorageDemo · Cenários 6 e 7</span>
+  <h2 id="ls-h">LIST, "pastas" e prefixos quentes</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 6 · 200 mil chaves logs/AAAA/MM/DD/HH/...</span>
+<pre>LIST logs/2026/12/ "/"      → 10 pastas (uma por dia)
+LIST logs/2026/12/10/ "/"   → 24 pastas (uma por hora)
+<span class="hl">                              só 24 chaves examinadas</span>
+LIST …/10/13/ de 100 em 100 → 8 páginas, 800 chaves
+LIST logs/ de 1.000 em 1.000 → 192 páginas</pre>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Partições consultadas por página (de 16)</th><th>logs/2026/12/10/13/</th><th>logs/</th></tr></thead>
+          <tbody>
+            <tr><td>Metadados por hash</td><td><span class="pill bad">16</span></td><td>16</td></tr>
+            <tr class="us"><td>Metadados por faixa</td><td><span class="pill ok">1</span></td><td>16</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Não existem pastas: só chaves com barras no nome. O delimitador agrupa tudo o que tem outra "/" depois do prefixo e pula a "pasta" inteira de uma vez.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 7 · 100 mil escritas novas, 8 partições</span>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Partição e chave</th><th>Maior partição</th><th>Partições</th></tr></thead>
+          <tbody>
+            <tr><td>Faixa, chave crescente</td><td><span class="pill bad">100,0%</span></td><td>8</td></tr>
+            <tr><td>Faixa com split automático, chave crescente</td><td><span class="pill bad">100,0%</span></td><td>108</td></tr>
+            <tr class="us"><td>Faixa com split, prefixo de hash na chave</td><td><span class="pill ok">1,9%</span></td><td>108</td></tr>
+            <tr><td>Hash, chave crescente</td><td>12,7%</td><td>8</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Maior partição: em cada janela de mil escritas, a fatia que caiu na partição mais carregada (média das 10 últimas janelas; o ideal com 8 é 12,5%). Com chave crescente, toda escrita nova cai no fim da faixa. Dividir a partição quente não adianta: a metade de cima continua recebendo tudo, agora com outro nome. Um prefixo de hash espalha as escritas, ao custo de não listar mais por ordem de tempo com um prefixo só (a mesma troca do <a href="29-sharding.html">exemplo 29</a>).</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sm-h">
+  <span class="eyebrow">Saída real do ObjectStorageDemo · Cenário 8</span>
+  <h2 id="sm-h">Objetos pequenos custam mais que os dados</h2>
+  <p class="caption">40 GB de dados (modelo: 500 B de metadado por objeto, guardado 3 vezes; blocos de 4 KB no disco):</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Tamanho dos objetos</th><th>Objetos</th><th>Metadados</th><th>Replicação 3×</th><th>RS(10,4) por objeto</th><th>RS(10,4) empacotado</th></tr></thead>
+      <tbody>
+        <tr><td>4 KB</td><td>10.000.000</td><td><span class="pill warn">15,0 GB</span></td><td>122,9 GB (3,1×)</td><td><span class="pill bad">573,4 GB (14,3×)</span></td><td>56,0 GB (1,4×)</td></tr>
+        <tr><td>400 KB</td><td>100.000</td><td>0,2 GB</td><td>120,4 GB (3,0×)</td><td>57,3 GB (1,4×)</td><td>56,0 GB (1,4×)</td></tr>
+        <tr><td>40 MB</td><td>1.000</td><td>0,0 GB</td><td>120,0 GB (3,0×)</td><td>56,0 GB (1,4×)</td><td>56,0 GB (1,4×)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Num objeto de 4 KB, o RS(10,4) faz 14 fragmentos de 400 B, e cada um ocupa um bloco de 4 KB: 14×, pior que replicar. E os metadados de 10 milhões de objetos pequenos já são 37% do tamanho dos dados. A saída é empacotar objetos pequenos em volumes grandes e aplicar o erasure coding no volume, guardando no metadado só o volume e a posição. É a ideia publicada do Haystack e do f4, do Facebook.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Amazon S3</h3><p>Consistência forte de leitura depois da escrita, inclusive para LIST, desde dezembro de 2020. PUT único de até 5 GB; acima disso, multipart, com até 10.000 partes. A AWS publica que cada prefixo aguenta pelo menos 3.500 escritas e 5.500 leituras por segundo, e que o S3 divide prefixos quentes sozinho, o que não ajuda chaves que só crescem.</p></div>
+    <div class="note"><h3>Google Cloud Storage e Azure Blob</h3><p>GCS também é fortemente consistente e permite compor até 32 objetos num só. No Azure, um block blob é montado a partir de blocos enviados separadamente e confirmados por uma lista (Put Block e Put Block List), a mesma ideia do multipart.</p></div>
+    <div class="note"><h3>Ceph RGW e MinIO</h3><p>O RGW expõe a API do S3 sobre o RADOS, com o índice do bucket separado dos dados. O MinIO usa erasure coding por padrão e grava os metadados junto de cada objeto, sem um banco central.</p></div>
+    <div class="note"><h3>O que costuma morar aqui</h3><p>Imagens e vídeos atrás de uma <a href="45-cdn-edge-cache.html">CDN</a>, backups, o data lake de arquivos Parquet do <a href="44-columnar-storage.html">exemplo 44</a> e os segmentos frios de bancos e filas (tiered storage).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Como você desenharia um object store como o S3?</summary>
+      <p>Uma camada de API sem estado, um serviço de metadados (chave → versões → lista de chunks, particionado) e nós de dados com chunks imutáveis, replicados ou com erasure coding. O PUT grava os chunks e depois o metadado, que é o ponto de commit. Por cima: multipart para objetos grandes, versionamento, coleta de lixo e lifecycle.</p></details>
+    <details><summary>Como garantir que ninguém leia um objeto pela metade?</summary>
+      <p>Nunca editar no lugar. Os chunks novos são gravados em ids novos, invisíveis, e o objeto só muda quando a entrada de metadado é trocada numa única operação. Quem lê pega a versão antiga inteira ou a nova inteira.</p></details>
+    <details><summary>Como enviar um arquivo de 100 GB?</summary>
+      <p>Upload multipart: iniciar, enviar partes em paralelo, reenviar só as que falharem e completar com a lista das partes. Permite retomar depois de uma queda do cliente e usar várias conexões. Partes muito pequenas pagam o custo por requisição; muito grandes voltam a perder muito em cada falha.</p></details>
+    <details><summary>O que acontece com os chunks antigos quando um objeto é sobrescrito ou apagado?</summary>
+      <p>Viram lixo e precisam de coleta. A contagem de referências apaga na hora, mas vaza o que ficou de processos que caíram antes do commit. O mark-and-sweep varre os metadados e acha tudo, desde que respeite uma carência maior que o upload mais longo, para não apagar chunks de quem ainda está enviando.</p></details>
+    <details><summary>Vale deduplicar?</summary>
+      <p>Com endereçamento por conteúdo (o id é o hash), chunks iguais são guardados uma vez: ótimo para backups e versões. Chunks de tamanho fixo não sobrevivem a inserções no meio (para isso, chunks definidos pelo conteúdo). Entre clientes diferentes, a dedup revela quem já tem um arquivo; costuma ser por cliente.</p></details>
+    <details><summary>Por que um LIST pode ser lento?</summary>
+      <p>Porque não há pastas: é uma varredura ordenada de chaves por prefixo. Com metadados particionados por hash, cada página consulta todas as partições e junta os resultados; por faixa, um prefixo estreito mora em uma só. Paginar com token de continuação e usar delimitador para pular "pastas" inteiras ajuda.</p></details>
+    <details><summary>O que é um prefixo quente e como evitar?</summary>
+      <p>Chaves que crescem (horário, id sequencial) fazem toda escrita nova cair no fim da mesma faixa, e dividir a partição não adianta. Espalhar com um prefixo de hash resolve as escritas, ao custo de não listar por ordem de tempo com um prefixo só. Alternativa: vários prefixos de tempo em paralelo (por exemplo, por servidor).</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/objectstorage/ObjectStorageDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=58</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- mesmo protocolo do ObjectStore.java: chunks primeiro, metadado por último ----------
+  const CONTENT = { A: ["A1", "A2", "A3", "A4", "A5"], A3: ["A1", "A2", "X3", "A4", "A5"], B: ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"] };
+  let t, chunks, meta, ups, cseq, vseq, rseq, versioned, dedup, swept, timer;
+
+  function reset() {
+    t = 0; chunks = new Map(); meta = new Map(); ups = []; cseq = 0; vseq = 0; rseq = 0; versioned = false; dedup = false; swept = new Set();
+    $("ver").setAttribute("aria-pressed", "false"); $("ver").textContent = "Versionamento desligado";
+    $("dedup").setAttribute("aria-pressed", "false"); $("dedup").textContent = "Dedup por conteúdo desligada";
+    $("listout").innerHTML = "";
+    say("idle", "Faça um PUT e, enquanto ele envia, um GET da mesma chave.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const contentsOf = (c) => c === "R" ? [0, 1, 2, 3].map(() => "R" + (++rseq)) : CONTENT[c].slice();
+  const latest = (k) => { const vs = meta.get(k); return vs && vs.length ? vs[vs.length - 1] : null; };
+  function referenced() { const s = new Set(); meta.forEach(vs => vs.forEach(v => v.chunks.forEach(id => s.add(id)))); return s; }
+  const inflightIds = () => { const s = new Set(); ups.forEach(u => u.ids.forEach(id => s.add(id))); return s; };
+
+  function startPut(crash) {
+    const key = $("key").value.trim(); if (!key) return;
+    const contents = contentsOf($("content").value);
+    const crashAt = crash ? 1 + Math.floor(contents.length / 2) : -1;
+    ups.push({ key, contents, ids: [], crashAt });
+    say(crash ? "warn" : "idle", `PUT <b>${esc(key)}</b> começou: ${contents.length} chunks, um por segundo, e o metadado só no fim.` + (crash ? ` Este processo vai <b>cair depois de ${crashAt} chunks</b>.` : ""));
+    render();
+  }
+  function tick() {
+    t++;
+    for (const u of [...ups]) {
+      if (u.ids.length === u.crashAt) {
+        ups.splice(ups.indexOf(u), 1);
+        say("bad", `O processo que enviava <b>${esc(u.key)}</b> caiu depois de ${u.ids.length} chunks. Eles continuam nos nós de dados, mas nenhum metadado aponta para eles: são <b>órfãos</b>.`);
+        continue;
+      }
+      if (u.ids.length < u.contents.length) {
+        const c = u.contents[u.ids.length];
+        let id;
+        if (dedup) { id = "h:" + c; if (!chunks.has(id)) chunks.set(id, { id, label: c, at: t }); }
+        else { id = "c" + (++cseq); chunks.set(id, { id, label: c, at: t }); }
+        u.ids.push(id);
+      } else {
+        const corrupt = u.ids.some(id => !chunks.has(id));
+        const v = { vid: "v" + (++vseq), chunks: u.ids.slice(), marker: false, corrupt };
+        const vs = meta.get(u.key) || [];
+        if (!versioned && vs.length) vs.pop();
+        vs.push(v); meta.set(u.key, vs);
+        ups.splice(ups.indexOf(u), 1);
+        say(corrupt ? "bad" : "ok", corrupt ? `Commit de <b>${esc(u.key)}</b> (${v.vid}), mas o GC apagou chunks dele durante o envio: o objeto <b>nasceu corrompido</b>.` : `Commit: o metadado de <b>${esc(u.key)}</b> agora aponta para ${v.chunks.length} chunks (${v.vid}). O objeto passou a existir.`);
+      }
+    }
+    render();
+  }
+  function get() {
+    const key = $("key").value.trim(), v = latest(key), up = ups.find(u => u.key === key);
+    const extra = up ? ` (há um PUT em andamento com ${up.ids.length} de ${up.contents.length} chunks gravados, invisíveis)` : "";
+    if (!v) return say("idle", `GET <b>${esc(key)}</b> → <b>404</b>${extra}.`);
+    if (v.marker) return say("idle", `GET <b>${esc(key)}</b> → <b>404</b>: a versão atual é um delete marker.${versioned ? " As anteriores continuam guardadas." : ""}`);
+    if (v.corrupt || v.chunks.some(id => !chunks.has(id))) return say("bad", `GET <b>${esc(key)}</b> → <b>500</b>: o metadado aponta para chunks que não existem mais.`);
+    say("ok", `GET <b>${esc(key)}</b> → <b>200</b>, versão ${v.vid} inteira: ${v.chunks.map(id => chunks.get(id).label).join(" ")}${extra}.`);
+  }
+  function del() {
+    const key = $("key").value.trim(), vs = meta.get(key);
+    if (!vs) return say("idle", `DELETE <b>${esc(key)}</b>: não existe.`);
+    if (versioned) { vs.push({ vid: "v" + (++vseq), chunks: [], marker: true }); say("warn", `DELETE gravou um <b>delete marker</b>. GET dá 404, mas as versões antigas e os chunks continuam.`); }
+    else { meta.delete(key); say("warn", `DELETE removeu a entrada de <b>${esc(key)}</b>. Os chunks dela viraram lixo até o GC passar.`); }
+    render();
+  }
+  function gc() {
+    const grace = +$("grace").value, live = referenced();
+    let n = 0, kept = 0, hitInflight = 0;
+    const infl = inflightIds();
+    for (const [id, c] of [...chunks]) {
+      if (live.has(id)) continue;
+      if (t - c.at < grace) { kept++; continue; }
+      if (infl.has(id)) hitInflight++;
+      chunks.delete(id); swept.add(id); n++;
+    }
+    say(hitInflight ? "bad" : n ? "ok" : "idle", `GC: marcou ${live.size} chunks vivos e apagou <b>${n}</b>` + (kept ? `, poupando ${kept} mais novos que a carência` : "") + "." +
+      (hitInflight ? ` <b>${hitInflight} eram de um PUT ainda em andamento</b>: quando ele fizer o commit, o objeto vai apontar para chunks que não existem.` : ""));
+    render();
+    setTimeout(() => { swept.clear(); render(); }, 900);
+  }
+  function list() {
+    const prefix = $("pfx").value, delim = $("delim").checked, keys = [...meta.keys()].filter(k => k.startsWith(prefix)).sort();
+    const out = [], pfx = new Set();
+    for (const k of keys) {
+      const rest = k.slice(prefix.length), i = delim ? rest.indexOf("/") : -1;
+      if (i >= 0) { const p = prefix + rest.slice(0, i + 1); if (!pfx.has(p)) { pfx.add(p); out.push(`<span class="pfx">${esc(p)}</span>`); } }
+      else { const v = latest(k); if (!v.marker) out.push(esc(k)); }
+    }
+    $("listout").innerHTML = out.length ? out.map(x => `<span>${x}</span>`).join("") : `<span class="empty">nenhuma chave com o prefixo "${esc(prefix)}"</span>`;
+    say("idle", `LIST "${esc(prefix)}"${delim ? " com delimitador" : ""}: ${pfx.size} "pasta${pfx.size === 1 ? "" : "s"}" (em azul) e ${out.length - pfx.size} chave${out.length - pfx.size === 1 ? "" : "s"}. As pastas não existem: são o pedaço até a próxima "/".`);
+  }
+
+  function render() {
+    const live = referenced(), infl = inflightIds();
+    const rows = [...meta.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([k, vs]) => {
+      const chips = vs.map((v, i) => `<span class="ver ${i === vs.length - 1 ? "cur" : ""} ${v.marker ? "marker" : ""} ${v.corrupt ? "corrupt" : ""}">${v.vid}${v.marker ? " ✝" : " · " + v.chunks.length}</span>`).join("");
+      return `<div class="mrow"><span class="k">${esc(k)}</span><span class="vers">${chips}</span></div>`;
+    });
+    $("meta").innerHTML = rows.length ? rows.join("") : `<span class="empty">vazio: nenhum objeto existe ainda</span>`;
+    $("ups").innerHTML = ups.length ? ups.map(u => `<div class="up"><span>${esc(u.key)}</span><span>${u.ids.length}/${u.contents.length}${u.crashAt >= 0 ? " · vai cair" : ""}</span></div>`).join("") : `<span class="empty">nenhum</span>`;
+    const all = [...chunks.values()].map(c => ({ ...c, gone: false })).concat([...swept].map(id => ({ id, label: "✕", gone: true })));
+    $("chunks").innerHTML = all.length ? all.map(c => {
+      const grp = c.label[0] === "X" ? "X" : c.label[0] === "A" ? "A" : c.label[0] === "B" ? "B" : "";
+      const cls = ["ck", grp, c.gone ? "swept" : "", !c.gone && !live.has(c.id) && !infl.has(c.id) ? "orphan" : "", infl.has(c.id) ? "inflight" : ""].join(" ");
+      return `<span class="${cls}" title="${esc(c.id)}">${esc(c.label)}</span>`;
+    }).join("") : `<span class="empty">nenhum chunk</span>`;
+    let visible = 0, bad = 0;
+    meta.forEach((vs) => { const v = vs[vs.length - 1]; if (!v.marker) { visible++; if (v.corrupt || v.chunks.some(id => !chunks.has(id))) bad++; } });
+    $("sObj").textContent = visible;
+    $("sCk").textContent = chunks.size;
+    $("sOr").textContent = [...chunks.keys()].filter(id => !live.has(id) && !infl.has(id)).length;
+    $("sBad").textContent = bad;
+  }
+
+  $("put").addEventListener("click", () => startPut(false));
+  $("putCrash").addEventListener("click", () => startPut(true));
+  $("get").addEventListener("click", get);
+  $("del").addEventListener("click", del);
+  $("gc").addEventListener("click", gc);
+  $("list").addEventListener("click", list);
+  $("pfx").addEventListener("keydown", (e) => { if (e.key === "Enter") list(); });
+  $("ver").addEventListener("click", (e) => { versioned = !versioned; e.currentTarget.setAttribute("aria-pressed", String(versioned)); e.currentTarget.textContent = versioned ? "Versionamento ligado" : "Versionamento desligado"; say("idle", versioned ? "Versionamento ligado: sobrescrever e apagar passam a guardar as versões antigas." : "Versionamento desligado: sobrescrever substitui, e a versão antiga vira lixo."); });
+  $("dedup").addEventListener("click", (e) => { dedup = !dedup; e.currentTarget.setAttribute("aria-pressed", String(dedup)); e.currentTarget.textContent = dedup ? "Dedup por conteúdo ligada" : "Dedup por conteúdo desligada"; say("idle", dedup ? "Dedup ligada: o id do chunk passa a ser o hash do conteúdo, e um chunk igual a um que já existe não é gravado de novo." : "Dedup desligada: cada chunk gravado recebe um id novo."); });
+  $("reset").addEventListener("click", reset);
+
+  reset();
+  timer = setInterval(tick, 1000);
+  // avança o tempo simulado sem esperar (útil para testar a página pelo console)
+  window.objSim = {
+    advance(s) { for (let i = 0; i < s; i++) tick(); },
+    state() { const live = referenced(); let bad = 0; meta.forEach(vs => { const v = vs[vs.length - 1]; if (!v.marker && (v.corrupt || v.chunks.some(id => !chunks.has(id)))) bad++; }); return { t, objects: meta.size, chunks: chunks.size, orphans: [...chunks.keys()].filter(id => !live.has(id)).length, corrupt: bad, uploads: ups.length, msg: $("msg").textContent }; }
+  };
+})();
+</script>

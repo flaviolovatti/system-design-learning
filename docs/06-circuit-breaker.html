@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Circuit Breaker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento violeta para o tema de resiliência.
+   Simulador (dependência + pool de threads + disjuntor) no topo; depois cascata → máquina de estados → detalhes → combinações → produção → entrevista. */
+:root {
+  --bg: #F3F2F8;
+  --surface: #FFFFFF;
+  --fg: #1B1830;
+  --muted: #5E5A78;
+  --line: #DAD6E8;
+  --accent: #7A3FB5;
+  --accent-soft: #EEE4F8;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --code-bg: #ECEAF3;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45;
+    --accent: #C29BF2; --accent-soft: #2B1F42; --ok: #3EC085; --ok-soft: #12301F;
+    --warn: #E8B04A; --warn-soft: #3A2C10; --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #141221;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45;
+  --accent: #C29BF2; --accent-soft: #2B1F42; --ok: #3EC085; --ok-soft: #12301F;
+  --warn: #E8B04A; --warn-soft: #3A2C10; --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #141221;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: flex-end; }
+.group-label { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; display: block; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button.dep-ok[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
+button.dep-slow[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button.dep-err[aria-pressed="true"] { background: var(--bad); border-color: var(--bad); }
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; }
+.control { flex: 1 1 200px; min-width: 0; }
+.control label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+.board { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 820px) { .board { grid-template-columns: minmax(0, 1fr); } }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.card h3 span { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); font-weight: 400; }
+#fsm { width: 100%; height: auto; display: block; color: var(--fg); }
+#fsm .st { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
+#fsm .st.on-closed { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 3; }
+#fsm .st.on-open { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 3; }
+#fsm .st.on-half { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 3; }
+.win { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; }
+.win i { height: 16px; border-radius: 3px; background: var(--bg); border: 1px solid var(--line); }
+.win i.ok { background: var(--ok); border-color: var(--ok); }
+.win i.fail { background: var(--bad); border-color: var(--bad); }
+.kv { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; font-variant-numeric: tabular-nums; }
+.kv b { color: var(--fg); font-weight: 600; }
+.pool { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; }
+.pool i { height: 22px; border-radius: 4px; border: 1.5px solid var(--line); }
+.pool i.busy { background: var(--warn); border-color: var(--warn); }
+.countdown { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.countdown i { display: block; height: 100%; background: var(--bad); width: 0; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 560px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stat { display: flex; flex-direction: column; gap: 0; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 0.75rem; color: var(--muted); }
+.stat strong { font-family: var(--font-mono); font-size: 1.35rem; font-weight: 600; }
+.stat.ok strong { color: var(--ok); } .stat.fb strong { color: var(--accent); } .stat.err strong { color: var(--bad); } .stat.rej strong { color: var(--bad); }
+canvas { width: 100%; height: 92px; display: block; background: var(--bg); border-radius: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.78rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.log { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.76rem; display: flex; flex-direction: column; gap: 3px; min-height: 5.5em; color: var(--muted); }
+.log b { color: var(--fg); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-state { font-family: var(--font-display); font-weight: 700; font-size: 17px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .box-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .slot-busy { fill: var(--bad); opacity: 0.85; }
+svg .slot-pay { fill: var(--warn); }
+svg .slot-free { fill: none; stroke: var(--line); stroke-width: 1.5; }
+svg .slot-cat { fill: var(--ok); }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.6; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 2; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 2; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 2; }
+svg .edge-faint { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 4 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fill: var(--bad); } svg .mk-warn { fill: var(--warn); } svg .mk-faint { fill: var(--muted); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.outage td { background: var(--bad-soft); }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num th.sep, table.num td.sep { border-left: 2px solid var(--line); }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.st-closed { color: var(--ok); font-weight: 600; } .st-open { color: var(--bad); font-weight: 600; } .st-half { color: var(--warn); font-weight: 600; }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="05-load-balancer.html">05 · Load balancer</a>
+    <a href="06-circuit-breaker.html" aria-current="page">06 · Circuit breaker</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 06 · resiliência</span>
+  <h1>Circuit Breaker</h1>
+  <p class="lede">Quando uma dependência começa a falhar, continuar chamando-a é o pior que você pode fazer: suas threads ficam presas esperando timeouts e a falha dela vira a sua. O circuit breaker funciona como um disjuntor elétrico. Ele mede as falhas, "abre" para falhar rápido com uma resposta alternativa, e de tempos em tempos testa se a dependência voltou.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Simulador</h2>
+  <p>Um serviço com <strong>10 threads</strong> chama uma dependência. Mude o estado da dependência e ligue ou desligue o disjuntor. Com a dependência lenta e o disjuntor desligado, cada chamada segura uma thread por 2 s até o timeout, e o pool enche.</p>
+
+  <div class="sim">
+    <div class="toolbar">
+      <div>
+        <span class="group-label">Dependência</span>
+        <div class="seg" role="group" aria-label="Estado da dependência">
+          <button type="button" class="dep-ok" data-dep="ok" aria-pressed="true">Saudável</button>
+          <button type="button" class="dep-slow" data-dep="slow" aria-pressed="false">Travada (timeout 2 s)</button>
+          <button type="button" class="dep-err" data-dep="err" aria-pressed="false">Erro rápido (500)</button>
+        </div>
+      </div>
+      <div>
+        <span class="group-label">Circuit breaker</span>
+        <div class="seg"><button type="button" id="cbToggle" aria-pressed="true">Ligado</button></div>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="control">
+        <label for="rate">Tráfego <output id="rateOut">8 req/s</output></label>
+        <input type="range" id="rate" min="2" max="20" step="1" value="8">
+      </div>
+      <div class="control">
+        <label for="thr">Abre com taxa de falha ≥ <output id="thrOut">50%</output></label>
+        <input type="range" id="thr" min="20" max="90" step="10" value="50">
+      </div>
+      <div class="control">
+        <label for="open">Tempo em OPEN <output id="openOut">5 s</output></label>
+        <input type="range" id="open" min="1" max="15" step="1" value="5">
+      </div>
+    </div>
+
+    <div class="board">
+      <div class="card">
+        <h3>Disjuntor <span id="stateTxt">CLOSED</span></h3>
+        <svg id="fsm" viewBox="0 0 420 190" role="img" aria-label="Estado atual do circuit breaker">
+          <defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="mk-faint" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+          <path class="edge-faint" d="M130 40 H288" marker-end="url(#fa)"/>
+          <path class="edge-faint" d="M350 62 Q350 140 272 148" marker-end="url(#fa)"/>
+          <path class="edge-faint" d="M262 128 Q300 100 318 64" marker-end="url(#fa)"/>
+          <path class="edge-faint" d="M148 148 Q70 140 70 64" marker-end="url(#fa)"/>
+          <rect id="sClosed" class="st" x="10" y="18" width="120" height="44" rx="10"/>
+          <text class="t-state" x="70" y="46" text-anchor="middle">CLOSED</text>
+          <rect id="sOpen" class="st" x="290" y="18" width="120" height="44" rx="10"/>
+          <text class="t-state" x="350" y="46" text-anchor="middle">OPEN</text>
+          <rect id="sHalf" class="st" x="150" y="126" width="120" height="44" rx="10"/>
+          <text class="t-state" x="210" y="154" text-anchor="middle">HALF_OPEN</text>
+          <text class="t-small" x="210" y="32" text-anchor="middle">muitas falhas</text>
+          <text class="t-small" x="372" y="118">esfriou</text>
+          <text class="t-small" x="252" y="100">teste falhou</text>
+          <text class="t-small" x="30" y="118">testes OK</text>
+        </svg>
+        <div>
+          <div class="kv" style="margin-bottom:6px"><span>janela (últimas 20 chamadas)</span><span>falhas <b id="rateTxt">0%</b></span></div>
+          <div class="win" id="win"></div>
+        </div>
+        <div id="openBox" hidden>
+          <div class="kv" style="margin-bottom:6px"><span>em OPEN, próximo teste em <b id="cdTxt">5,0 s</b></span></div>
+          <div class="countdown"><i id="cd"></i></div>
+        </div>
+        <div class="kv" id="halfBox" hidden><span>chamadas de teste: <b id="halfTxt">0/3</b></span></div>
+      </div>
+
+      <div class="card">
+        <h3>Serviço chamador <span id="poolTxt">0/10 threads ocupadas</span></h3>
+        <div class="pool" id="pool"></div>
+        <div class="stats">
+          <div class="stat ok"><span>sucesso</span><strong id="sOk">0</strong></div>
+          <div class="stat fb"><span>fallback</span><strong id="sFb">0</strong></div>
+          <div class="stat err"><span>erro</span><strong id="sErr">0</strong></div>
+          <div class="stat rej"><span>503 pool cheio</span><strong id="sRej">0</strong></div>
+        </div>
+        <div class="kv"><span>últimos 10 s</span><span>chamadas à dependência: <b id="sCalls">0</b></span></div>
+        <ul class="log" id="log" aria-live="polite"><li>As transições do disjuntor aparecem aqui.</li></ul>
+      </div>
+    </div>
+
+    <div>
+      <canvas id="tl" aria-label="Linha do tempo dos últimos 30 segundos"></canvas>
+      <div class="legend" style="margin-top:8px">
+        <span><i class="sw" style="background:var(--ok)"></i>sucesso</span>
+        <span><i class="sw" style="background:var(--accent)"></i>fallback</span>
+        <span><i class="sw" style="background:var(--bad)"></i>erro ou 503</span>
+        <span>faixa de baixo = estado do disjuntor (verde CLOSED, vermelho OPEN, âmbar HALF_OPEN) · últimos 30 s</span>
+      </div>
+    </div>
+    <div class="seg"><button type="button" class="solid" id="reset">Reiniciar</button></div>
+  </div>
+  <p class="hint">Roteiro sugerido: (1) com o disjuntor <em>desligado</em>, clique em "Travada" e veja as 10 threads ocuparem e os 503 aparecerem; (2) ligue o disjuntor: ele abre, o pool esvazia e tudo vira fallback; (3) volte para "Saudável" e espere o próximo HALF_OPEN fechar o circuito. O "Erro rápido" mostra o outro lado: sem timeout, o pool não enche, mas o disjuntor ainda poupa a dependência de chamadas inúteis.</p>
+</section>
+
+<section aria-labelledby="casc-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="casc-h">Falha em cascata</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 330" role="img" aria-label="Sem circuit breaker, as 20 threads do Checkout ficam presas esperando o Payments travado, a fila enche e o endpoint /catalog, que não depende do Payments, também para de responder. Com circuit breaker aberto, o /pay responde na hora com fallback, quase todas as threads ficam livres e o /catalog funciona normalmente.">
+        <defs>
+          <marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-faint" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+        <text class="t-accent" x="20" y="24">SEM CIRCUIT BREAKER</text>
+        <text class="t-accent" x="490" y="24">COM CIRCUIT BREAKER (OPEN)</text>
+        <line class="divider" x1="460" y1="10" x2="460" y2="320"/>
+        <rect class="box" x="90" y="44" width="220" height="236" rx="10"/>
+        <text class="t-title" x="200" y="66" text-anchor="middle">Checkout · 20 threads</text>
+        <rect class="slot-pay" x="103" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="143" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="183" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="223" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="263" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="103" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="143" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="183" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="223" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="263" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="103" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="143" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="183" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="223" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="263" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="103" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="143" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="183" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="223" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="263" y="164" width="34" height="22" rx="4"/>
+        <text class="t-small" x="103" y="208">fila (até 50)</text>
+        <rect class="slot-free" x="103" y="214" width="194" height="14" rx="4"/>
+        <rect class="slot-busy" x="103" y="214" width="194" height="14" rx="4"/>
+        <text class="t-bad" x="297" y="208" text-anchor="end">cheia</text>
+        <text class="t-bad" x="200" y="250" text-anchor="middle">/pay → erro depois de 2 s</text>
+        <text class="t-bad" x="200" y="268" text-anchor="middle">/catalog preso na fila ou 503</text>
+        <text class="t-mono" x="20" y="118">/pay</text><text class="t-small" x="20" y="134">20/s</text>
+        <line class="edge" x1="58" y1="124" x2="88" y2="124" marker-end="url(#c2)"/>
+        <text class="t-mono" x="20" y="180">/catalog</text><text class="t-small" x="20" y="196">40/s</text>
+        <line class="edge" x1="58" y1="186" x2="88" y2="186" marker-end="url(#c2)"/>
+        <rect class="box-bad" x="360" y="118" width="90" height="58" rx="8"/>
+        <text class="t-title" x="405" y="142" text-anchor="middle">Payments</text>
+        <text class="t-bad" x="405" y="160" text-anchor="middle">travado</text>
+        <line class="edge-bad" x1="310" y1="147" x2="358" y2="147" marker-end="url(#c1)"/>
+        <text class="t-bad" x="334" y="108" text-anchor="middle">40</text>
+        <text class="t-small" x="334" y="122" text-anchor="middle">presas</text>
+        <text class="t-bad" x="200" y="304" text-anchor="middle">/catalog em até 1 s: 13,6%</text>
+        <rect class="box" x="560" y="44" width="220" height="236" rx="10"/>
+        <text class="t-title" x="670" y="66" text-anchor="middle">Checkout · 20 threads</text>
+        <rect class="slot-pay" x="573" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-pay" x="613" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-cat" x="653" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="693" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="733" y="80" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="573" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="613" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="653" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="693" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="733" y="108" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="573" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="613" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="653" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="693" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="733" y="136" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="573" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="613" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="653" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="693" y="164" width="34" height="22" rx="4"/>
+        <rect class="slot-free" x="733" y="164" width="34" height="22" rx="4"/>
+        <text class="t-small" x="573" y="208">fila (até 50)</text>
+        <rect class="slot-free" x="573" y="214" width="194" height="14" rx="4"/>
+        <text class="t-ok" x="767" y="208" text-anchor="end">vazia</text>
+        <text class="t-mono" x="670" y="250" text-anchor="middle" style="fill:var(--accent)">/pay → fallback em ~5 ms</text>
+        <text class="t-ok" x="670" y="268" text-anchor="middle">/catalog atendido em ~10 ms</text>
+        <text class="t-mono" x="490" y="118">/pay</text><text class="t-small" x="490" y="134">20/s</text>
+        <line class="edge" x1="528" y1="124" x2="558" y2="124" marker-end="url(#c2)"/>
+        <text class="t-mono" x="490" y="180">/catalog</text><text class="t-small" x="490" y="196">40/s</text>
+        <line class="edge" x1="528" y1="186" x2="558" y2="186" marker-end="url(#c2)"/>
+        <rect class="box-bad" x="830" y="118" width="90" height="58" rx="8"/>
+        <text class="t-title" x="875" y="142" text-anchor="middle">Payments</text>
+        <text class="t-bad" x="875" y="160" text-anchor="middle">travado</text>
+        <line class="edge-faint" x1="780" y1="147" x2="828" y2="147" marker-end="url(#c2)"/>
+        <text class="t-bad" x="804" y="122" text-anchor="middle">OPEN</text>
+        <text class="t-small" x="804" y="192" text-anchor="middle">só testes</text>
+        <text class="t-small" x="804" y="206" text-anchor="middle">a cada 5 s</text>
+        <text class="t-ok" x="670" y="304" text-anchor="middle">/catalog em até 1 s: 99,7%</text>
+        <rect class="slot-pay" x="560" y="314" width="14" height="10" rx="2"/><text class="t-small" x="580" y="323">thread esperando o Payments</text><rect class="slot-cat" x="760" y="314" width="14" height="10" rx="2"/><text class="t-small" x="780" y="323">atendendo /catalog</text>
+      </svg>
+    </div>
+    <figcaption>O <code>/catalog</code> não chama o Payments, mas divide o mesmo pool de threads com o <code>/pay</code>. A 20 req/s, com cada <code>/pay</code> segurando uma thread por 2 s, seriam necessárias 40 threads, o dobro do pool. Com o disjuntor aberto, o <code>/pay</code> responde em ~5 ms com um fallback ("pagamento será confirmado em instantes"), e as threads voltam a ficar livres.</figcaption>
+  </figure>
+
+  <p>Saída real do Cenário 2 do <code>CircuitBreakerDemo</code>, em janelas de 5 s. O Payments fica travado entre 10 s e 40 s (linhas em vermelho). O <code>/catalog</code> só conta como OK se responder em até 1 s, porque depois disso o usuário desiste.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead>
+        <tr><th></th><th colspan="3">sem circuit breaker</th><th colspan="4" class="sep">com circuit breaker</th></tr>
+        <tr><th>janela</th><th>/catalog ok</th><th>/pay erro</th><th>503</th><th class="sep">/catalog ok</th><th>/pay fallback</th><th>Payments</th><th>disjuntor</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>0–5 s</td><td>100%</td><td>0</td><td>0</td><td class="sep">100%</td><td>0</td><td>81</td><td><span class="st-closed">CLOSED</span></td></tr>
+        <tr><td>5–10 s</td><td>100%</td><td>0</td><td>0</td><td class="sep">100%</td><td>0</td><td>94</td><td><span class="st-closed">CLOSED</span></td></tr>
+        <tr class="outage"><td>10–15 s</td><td><span class="pill bad">51%</span></td><td>36</td><td>77</td><td class="sep"><span class="pill ok">98%</span></td><td>103</td><td>27</td><td><span class="st-open">OPEN</span></td></tr>
+        <tr class="outage"><td>15–20 s</td><td><span class="pill bad">25%</span></td><td>44</td><td>92</td><td class="sep"><span class="pill ok">100%</span></td><td>107</td><td>3</td><td><span class="st-open">OPEN</span></td></tr>
+        <tr class="outage"><td>20–25 s</td><td><span class="pill bad">0%</span></td><td>55</td><td>150</td><td class="sep"><span class="pill ok">100%</span></td><td>116</td><td>3</td><td><span class="st-half">HALF_OPEN</span></td></tr>
+        <tr class="outage"><td>25–30 s</td><td><span class="pill bad">6%</span></td><td>45</td><td>155</td><td class="sep"><span class="pill ok">100%</span></td><td>98</td><td>0</td><td><span class="st-open">OPEN</span></td></tr>
+        <tr class="outage"><td>30–35 s</td><td><span class="pill bad">0%</span></td><td>54</td><td>173</td><td class="sep"><span class="pill ok">100%</span></td><td>109</td><td>3</td><td><span class="st-open">OPEN</span></td></tr>
+        <tr class="outage"><td>35–40 s</td><td><span class="pill bad">4%</span></td><td>46</td><td>147</td><td class="sep"><span class="pill ok">100%</span></td><td>112</td><td>3</td><td><span class="st-half">HALF_OPEN</span></td></tr>
+        <tr><td>40–45 s</td><td>77%</td><td>20</td><td>31</td><td class="sep">100%</td><td>110</td><td>0</td><td><span class="st-open">OPEN</span></td></tr>
+        <tr><td>45–50 s</td><td>100%</td><td>0</td><td>0</td><td class="sep">100%</td><td>16</td><td>85</td><td><span class="st-closed">CLOSED</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>/catalog durante a falha</h3><p>Sem breaker, <strong>13,6%</strong> atendido em até 1 s. Com breaker, <strong>99,7%</strong>. Uma dependência que só o <code>/pay</code> usa não derruba mais o serviço inteiro.</p></div>
+    <div class="note"><h3>Chamadas ao Payments durante a falha</h3><p>Sem breaker, <strong>300</strong>, todas penduradas. Com breaker, <strong>39</strong>: as que entraram antes de abrir mais 3 chamadas de teste a cada 5 s. Menos carga também ajuda o Payments a se recuperar.</p></div>
+    <div class="note"><h3>O timeout define a velocidade</h3><p>O disjuntor só abriu em t=12,4 s, porque cada falha leva 2 s (o timeout) para aparecer. Ele também só fechou em t=46 s, 6 s depois do Payments voltar: o custo do tempo de espera em OPEN.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="fsm-h">
+  <span class="eyebrow">O mecanismo</span>
+  <h2 id="fsm-h">A máquina de estados</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 300" role="img" aria-label="CLOSED vai para OPEN quando a taxa de falha na janela atinge o limite. OPEN vai para HALF_OPEN quando passa o tempo de espera e chega uma nova chamada. HALF_OPEN volta para OPEN se uma chamada de teste falha, e vai para CLOSED quando todas as chamadas de teste dão certo.">
+        <defs>
+          <marker id="s1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="s2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="s3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+        <rect class="box-ok" x="60" y="40" width="220" height="84" rx="12"/>
+        <text class="t-state" x="170" y="72" text-anchor="middle">CLOSED</text>
+        <text class="t-small" x="170" y="92" text-anchor="middle">tudo passa; resultados vão</text>
+        <text class="t-small" x="170" y="108" text-anchor="middle">para a janela deslizante</text>
+
+        <rect class="box-bad" x="640" y="40" width="220" height="84" rx="12"/>
+        <text class="t-state" x="750" y="72" text-anchor="middle">OPEN</text>
+        <text class="t-small" x="750" y="92" text-anchor="middle">nada passa: fallback na hora</text>
+        <text class="t-small" x="750" y="108" text-anchor="middle">a dependência descansa</text>
+
+        <rect class="box-warn" x="350" y="196" width="220" height="84" rx="12"/>
+        <text class="t-state" x="460" y="228" text-anchor="middle">HALF_OPEN</text>
+        <text class="t-small" x="460" y="248" text-anchor="middle">só N chamadas de teste passam;</text>
+        <text class="t-small" x="460" y="264" text-anchor="middle">o resto recebe fallback</text>
+
+        <path class="edge-bad" d="M280 70 H636" marker-end="url(#s1)"/>
+        <text class="t-bad" x="458" y="58" text-anchor="middle">falhas ≥ 50% na janela (mín. 10 chamadas)</text>
+
+        <path class="edge-warn" d="M790 124 Q790 238 574 238" marker-end="url(#s2)"/>
+        <text class="t-warn" x="800" y="190">passou o tempo em OPEN</text>
+        <text class="t-small" x="800" y="206">e chegou uma chamada</text>
+
+        <path class="edge-bad" d="M560 196 Q640 170 690 128" marker-end="url(#s1)"/>
+        <text class="t-bad" x="604" y="160" text-anchor="end">1 teste falhou</text>
+
+        <path class="edge-ok" d="M350 238 Q130 238 130 128" marker-end="url(#s3)"/>
+        <text class="t-ok" x="140" y="200">N testes OK</text>
+        <text class="t-small" x="140" y="216">(janela zerada)</text>
+      </svg>
+    </div>
+    <figcaption>As transições são preguiçosas: não existe timer abrindo ou fechando o disjuntor. A passagem de OPEN para HALF_OPEN acontece dentro de <code>tryAcquire()</code>, na primeira chamada depois do tempo de espera, a mesma técnica do refill do token bucket.</figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>t</th><th>Chamada</th><th>Resultado</th><th>Estado depois</th></tr></thead>
+      <tbody>
+        <tr><td>0–300 ms</td><td>4 × sucesso em ~40 ms</td><td>OK</td><td><span class="st-closed">CLOSED</span></td></tr>
+        <tr><td>400 ms</td><td>erro/timeout em 2.000 ms</td><td>falha</td><td><span class="st-closed">CLOSED</span> (1/5)</td></tr>
+        <tr><td>500 ms</td><td>sucesso em 1.500 ms</td><td><span class="pill warn">falha (lenta)</span></td><td><span class="st-closed">CLOSED</span> (2/6)</td></tr>
+        <tr><td>600 ms</td><td>erro/timeout</td><td>falha</td><td><span class="st-closed">CLOSED</span> (3/7)</td></tr>
+        <tr><td>700 ms</td><td>erro/timeout</td><td>falha</td><td><span class="st-open">OPEN</span> (4/8 = 50%)</td></tr>
+        <tr><td>1.000 – 5.600 ms</td><td>3 chamadas</td><td>não permitidas: fallback na hora</td><td><span class="st-open">OPEN</span></td></tr>
+        <tr><td>5.800 ms</td><td>teste: erro/timeout</td><td>falha</td><td><span class="st-half">HALF_OPEN</span> → <span class="st-open">OPEN</span></td></tr>
+        <tr><td>7.000 ms</td><td>1 chamada</td><td>não permitida</td><td><span class="st-open">OPEN</span></td></tr>
+        <tr><td>10.900 ms</td><td>teste: sucesso em 60 ms</td><td>OK</td><td><span class="st-half">HALF_OPEN</span> (1/2)</td></tr>
+        <tr><td>11.000 ms</td><td>teste: sucesso em 55 ms</td><td>OK</td><td><span class="st-closed">CLOSED</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Cenário 1 do <code>CircuitBreakerDemo</code>: janela de 10, mínimo de 5 chamadas, abre com 50%, lenta a partir de 1.000 ms, 5 s em OPEN, 2 chamadas de teste.</p>
+
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">CircuitBreaker.java · tryAcquire()</span>
+<pre><span class="k">public synchronized</span> Permit tryAcquire() {
+    <span class="k">long</span> now = nowMillis.getAsLong();
+    <span class="k">if</span> (state == State.OPEN) {
+        <span class="k">if</span> (now - openedAt &lt; cfg.openMillis()) {
+            notPermitted++;
+            <span class="hl"><span class="k">return null</span>;            <span class="c">// falha rápida</span></span>
+        }
+        transition(State.HALF_OPEN, now, ...);  <span class="c">// preguiçoso</span>
+    }
+    <span class="k">if</span> (state == State.HALF_OPEN) {
+        <span class="k">if</span> (halfOpenInFlight + halfOpenSuccesses
+                &gt;= cfg.halfOpenPermits()) {
+            notPermitted++;
+            <span class="k">return null</span>;            <span class="c">// vagas de teste esgotadas</span>
+        }
+        halfOpenInFlight++;
+    }
+    <span class="k">return new</span> Permit(generation);
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">CircuitBreaker.java · report()</span>
+<pre><span class="k">if</span> (p.generation != generation) <span class="k">return</span>;   <span class="c">// resultado atrasado</span>
+
+<span class="hl"><span class="k">boolean</span> failure = !success || durationMillis &gt;= cfg.slowCallMillis();</span>
+
+<span class="k">switch</span> (state) {
+    <span class="k">case</span> CLOSED -&gt; {
+        record(failure);                    <span class="c">// anel de N posições</span>
+        <span class="k">if</span> (windowCount &gt;= cfg.minimumCalls()
+            &amp;&amp; failureRate() &gt;= cfg.failureRateThreshold())
+            transition(State.OPEN, now, ...);
+    }
+    <span class="k">case</span> HALF_OPEN -&gt; {
+        halfOpenInFlight--;
+        <span class="k">if</span> (failure) transition(State.OPEN, now, ...);
+        <span class="k">else if</span> (++halfOpenSuccesses &gt;= cfg.halfOpenPermits())
+            transition(State.CLOSED, now, ...);
+    }
+}</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="det-h">
+  <span class="eyebrow">Detalhes que importam</span>
+  <h2 id="det-h">O que diferencia uma implementação correta</h2>
+  <div class="notes">
+    <div class="note"><h3>Chamada lenta é falha</h3><p>Uma dependência que responde em 30 s é tão ruim quanto uma que não responde, e segura suas threads. Por isso chamadas acima de <code>slowCallMillis</code> contam como falha, mesmo com status 200.</p></div>
+    <div class="note"><h3>Mínimo de chamadas</h3><p>Sem <code>minimumCalls</code>, a primeira chamada do dia, se falhar, daria 100% de falha e abriria o disjuntor. A taxa só é avaliada quando a janela tem amostras suficientes.</p></div>
+    <div class="note"><h3>Vagas de teste limitadas</h3><p>No Cenário 4, 50 threads chegam juntas no momento do HALF_OPEN: só <strong>3</strong> passam e 47 recebem fallback. Sem o limite, as 50 iriam juntas para uma dependência que talvez ainda esteja doente.</p></div>
+    <div class="note"><h3>Resultado atrasado</h3><p>Uma chamada que começou em CLOSED e termina depois que o disjuntor abriu pertence a outra "geração" e é ignorada (Cenário 3). Sem isso, um sucesso antigo poderia distorcer o estado atual.</p></div>
+    <div class="note"><h3>Nem todo erro é falha</h3><p>Um <code>400</code> ou "cartão recusado" é erro do pedido, não da dependência. Contar isso como falha abriria o disjuntor por causa de usuários digitando errado. Só timeouts, erros de conexão e 5xx devem contar.</p></div>
+    <div class="note"><h3>Um disjuntor por dependência</h3><p>Payments, Estoque e Frete têm disjuntores separados. Um disjuntor global abriria para tudo por causa de uma dependência só.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="comb-h">
+  <span class="eyebrow">Combinações</span>
+  <h2 id="comb-h">Circuit breaker não trabalha sozinho</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Padrão</th><th>O que faz</th><th>Relação com o circuit breaker</th></tr></thead>
+      <tbody>
+        <tr><td>Timeout</td><td>Limita quanto tempo uma chamada pode segurar uma thread</td><td>Pré-requisito. Sem timeout, uma chamada pendurada nunca vira falha e o disjuntor nunca abre. O valor do timeout define a velocidade de detecção.</td></tr>
+        <tr><td>Retry</td><td>Tenta de novo falhas transitórias</td><td>Fica <em>dentro</em> do disjuntor e com backoff e jitter. Com o disjuntor aberto, o retry não deve insistir: <code>CallNotPermittedException</code> não se repete.</td></tr>
+        <tr class="us"><td>Bulkhead</td><td>Separa recursos por dependência (um pool de threads ou um semáforo para cada uma)</td><td>Ataca a cascata por outro lado: mesmo antes do disjuntor abrir, o Payments só consegue ocupar as threads dele, e o <code>/catalog</code> fica intacto. Os dois juntos são o padrão.</td></tr>
+        <tr><td>Fallback</td><td>O que responder quando não dá para chamar</td><td>Valor em cache, resposta parcial, "processaremos depois" (enfileira), ou um erro claro e rápido. A pior opção é chamar outra dependência que também pode falhar.</td></tr>
+        <tr><td>Health check do LB</td><td>Tira um <em>backend</em> da rotação (<a href="05-load-balancer.html">exemplo 05</a>)</td><td>Escopo diferente: o health check protege contra uma instância ruim entre várias; o disjuntor protege contra uma <em>dependência</em> ruim como um todo.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Circuit breaker em produção</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Resilience4j · application.yml (Spring Boot)</span>
+<pre><span class="k">resilience4j.circuitbreaker</span>:
+  <span class="k">instances</span>:
+    <span class="k">payments</span>:
+      <span class="k">slidingWindowType</span>: COUNT_BASED
+      <span class="k">slidingWindowSize</span>: 20
+      <span class="k">minimumNumberOfCalls</span>: 10
+      <span class="k">failureRateThreshold</span>: 50
+      <span class="k">slowCallDurationThreshold</span>: 1s
+      <span class="k">slowCallRateThreshold</span>: 50
+      <span class="hl"><span class="k">waitDurationInOpenState</span>: 5s</span>
+      <span class="k">permittedNumberOfCallsInHalfOpenState</span>: 3
+      <span class="k">ignoreExceptions</span>:
+        - com.loja.PagamentoRecusadoException  <span class="c"># erro de negócio</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Resilience4j · uso</span>
+<pre>CircuitBreaker cb = registry.circuitBreaker(<span class="k">"payments"</span>);
+
+<span class="k">try</span> {
+    <span class="k">return</span> cb.executeSupplier(() -&gt; payments.charge(order));
+} <span class="k">catch</span> (CallNotPermittedException e) {
+    <span class="c">// disjuntor aberto: não chamou o Payments</span>
+    <span class="hl"><span class="k">return</span> Receipt.pending(order);   <span class="c">// fallback</span></span>
+}</pre>
+      <p class="hint">O Resilience4j conta lentidão e erro em duas taxas separadas (<code>slowCallRateThreshold</code> e <code>failureRateThreshold</code>); o exemplo em Java junta as duas numa só. O Hystrix, da Netflix, que popularizou o padrão, está em modo de manutenção desde 2018.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Que problema o circuit breaker resolve?</summary>
+      <p>Falha em cascata: uma dependência lenta prende as threads de quem a chama, e esse serviço para de responder até em funcionalidades que não usam a dependência. O disjuntor detecta a falha, passa a responder na hora com um fallback, libera os recursos e dá folga para a dependência se recuperar.</p></details>
+    <details><summary>Explique os três estados.</summary>
+      <p>CLOSED: tudo passa, e as falhas são medidas numa janela deslizante. OPEN: nada passa e o chamador recebe fallback imediatamente, durante um tempo de espera. HALF_OPEN: depois da espera, algumas chamadas de teste passam. Se todas dão certo, volta para CLOSED; se uma falha, volta para OPEN.</p></details>
+    <details><summary>Como escolher os parâmetros?</summary>
+      <p>Timeout pela latência normal da dependência (por exemplo, um pouco acima do p99). Janela e mínimo de chamadas grandes o bastante para não abrir por ruído. Taxa de falha entre 30% e 60%. Tempo em OPEN curto o bastante para recuperar rápido e longo o bastante para não martelar a dependência (de segundos a dezenas de segundos). Depois, ajuste com métricas de transição.</p></details>
+    <details><summary>Janela por contagem ou por tempo?</summary>
+      <p>Por contagem (últimas N chamadas) é simples e se adapta ao volume, mas com pouco tráfego a janela representa muito tempo. Por tempo (últimos N segundos) reflete o "agora", mas com pouco tráfego pode ter amostras de menos, e é por isso que existe o mínimo de chamadas. Resilience4j oferece as duas.</p></details>
+    <details><summary>O que fazer como fallback?</summary>
+      <p>Depende do caso: devolver dado em cache (catálogo), resposta degradada (recomendações genéricas em vez de personalizadas), aceitar e processar depois (enfileirar o pagamento), ou um erro claro e rápido. O fallback não deve chamar outra dependência frágil, senão o problema só muda de lugar.</p></details>
+    <details><summary>Circuit breaker e retry: em que ordem?</summary>
+      <p>O retry fica dentro do disjuntor: cada tentativa conta como uma chamada para ele. Assim, uma dependência que falha muito abre o disjuntor e os retries param. O contrário (retry fora, insistindo enquanto o disjuntor está aberto) só gera carga e latência à toa.</p></details>
+    <details><summary>O "circuit breaker" do Envoy é a mesma coisa?</summary>
+      <p>Não exatamente. No Envoy, <code>circuit_breakers</code> são limites de concorrência (máximo de conexões, requisições pendentes e retries): é mais um bulkhead. O comportamento de "parar de mandar para quem está falhando" lá é o <code>outlier_detection</code>, que aparece no exemplo 05.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/circuitbreaker/CircuitBreakerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=06</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const POOL = 10, WIN = 20, MIN_CALLS = 10, SLOW_MS = 1000, TIMEOUT = 2000, HALF_PERMITS = 3;
+  const S = { dep: "ok", cbOn: true, rate: 8, thr: 0.5, openMs: 5000 };
+  let t0, cb, busy, events, outcomes, calls, timeline, logLines, arrivalAcc, nextArrival;
+  const now = () => performance.now() - t0;
+  const fmt1 = (v) => v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+  function newBreaker() {
+    return { state: "CLOSED", gen: 0, win: [], openedAt: 0, inFlight: 0, succ: 0 };
+  }
+  function transition(to, why) {
+    const t = now();
+    logLines.unshift(`t=${fmt1(t / 1000)}s  <b>${cb.state} → ${to}</b>  ${why}`);
+    logLines.length = Math.min(logLines.length, 5);
+    cb.state = to; cb.gen++;
+    if (to === "CLOSED") cb.win = [];
+    if (to === "OPEN") cb.openedAt = t;
+    if (to === "HALF_OPEN") { cb.inFlight = 0; cb.succ = 0; }
+    renderLog();
+  }
+  // Mesma lógica de CircuitBreaker.java
+  function tryAcquire() {
+    const t = now();
+    if (cb.state === "OPEN") {
+      if (t - cb.openedAt < S.openMs) return null;
+      transition("HALF_OPEN", `passaram ${S.openMs / 1000} s em OPEN`);
+    }
+    if (cb.state === "HALF_OPEN") {
+      if (cb.inFlight + cb.succ >= HALF_PERMITS) return null;
+      cb.inFlight++;
+    }
+    return { gen: cb.gen };
+  }
+  function report(p, success, dur) {
+    if (p.gen !== cb.gen) return;
+    const failure = !success || dur >= SLOW_MS;
+    if (cb.state === "CLOSED") {
+      cb.win.push(failure); if (cb.win.length > WIN) cb.win.shift();
+      const rate = cb.win.filter(Boolean).length / cb.win.length;
+      if (cb.win.length >= MIN_CALLS && rate >= S.thr) transition("OPEN", `${Math.round(rate * 100)}% de falha em ${cb.win.length} chamadas`);
+    } else if (cb.state === "HALF_OPEN") {
+      cb.inFlight--;
+      if (failure) transition("OPEN", "chamada de teste falhou");
+      else if (++cb.succ >= HALF_PERMITS) transition("CLOSED", `${HALF_PERMITS} chamadas de teste OK`);
+    }
+  }
+
+  function reset() {
+    t0 = performance.now();
+    cb = newBreaker(); busy = 0; events = []; outcomes = []; calls = []; timeline = []; logLines = [];
+    nextArrival = expo(1000 / S.rate);
+    renderLog();
+  }
+  const expo = (mean) => -mean * Math.log(1 - Math.random());
+
+  function record(kind) { outcomes.push({ t: now(), kind }); }
+
+  function arrive() {
+    if (busy >= POOL) { record("rej"); return; }
+    busy++;
+    let permit = null;
+    if (S.cbOn) {
+      permit = tryAcquire();
+      if (!permit) { events.push({ t: now() + 5, fn: () => { busy--; record("fb"); } }); return; }
+    }
+    calls.push(now());
+    const dep = S.dep;
+    let dur, ok;
+    if (dep === "ok") { dur = Math.min(TIMEOUT, expo(80)); ok = true; }
+    else if (dep === "slow") { dur = TIMEOUT; ok = false; }
+    else { dur = 30 + Math.random() * 20; ok = false; }
+    events.push({ t: now() + dur, fn: () => {
+      busy--;
+      if (permit) report(permit, ok, dur);
+      record(ok ? "ok" : (S.cbOn ? "fb" : "err"));
+    } });
+  }
+
+  // UI estática
+  $("win").innerHTML = Array.from({ length: WIN }, () => "<i></i>").join("");
+  $("pool").innerHTML = Array.from({ length: POOL }, () => "<i></i>").join("");
+  function renderLog() {
+    $("log").innerHTML = logLines.length ? logLines.map(l => `<li>${l}</li>`).join("") : "<li>As transições do disjuntor aparecem aqui.</li>";
+  }
+
+  function render() {
+    const t = now();
+    const st = S.cbOn ? cb.state : "—";
+    $("stateTxt").textContent = S.cbOn ? cb.state : "desligado";
+    $("sClosed").setAttribute("class", "st" + (st === "CLOSED" ? " on-closed" : ""));
+    $("sOpen").setAttribute("class", "st" + (st === "OPEN" ? " on-open" : ""));
+    $("sHalf").setAttribute("class", "st" + (st === "HALF_OPEN" ? " on-half" : ""));
+    const cells = $("win").children;
+    for (let i = 0; i < WIN; i++) {
+      const v = cb.win[cb.win.length - WIN + i];
+      cells[i].className = v === undefined ? "" : (v ? "fail" : "ok");
+    }
+    const fails = cb.win.filter(Boolean).length;
+    $("rateTxt").textContent = cb.win.length ? `${Math.round(fails / cb.win.length * 100)}% (${fails}/${cb.win.length})` : "0%";
+    $("openBox").hidden = !(S.cbOn && cb.state === "OPEN");
+    if (S.cbOn && cb.state === "OPEN") {
+      const left = Math.max(0, S.openMs - (t - cb.openedAt));
+      $("cdTxt").textContent = fmt1(left / 1000) + " s";
+      $("cd").style.width = (left / S.openMs * 100) + "%";
+    }
+    $("halfBox").hidden = !(S.cbOn && cb.state === "HALF_OPEN");
+    $("halfTxt").textContent = `${cb.inFlight + cb.succ}/${HALF_PERMITS} (${cb.succ} OK)`;
+
+    const pc = $("pool").children;
+    for (let i = 0; i < POOL; i++) pc[i].className = i < busy ? "busy" : "";
+    $("poolTxt").textContent = `${busy}/${POOL} threads ocupadas`;
+
+    const cut = t - 10000;
+    const recent = outcomes.filter(o => o.t >= cut);
+    const count = (k) => recent.filter(o => o.kind === k).length;
+    $("sOk").textContent = count("ok"); $("sFb").textContent = count("fb");
+    $("sErr").textContent = count("err"); $("sRej").textContent = count("rej");
+    $("sCalls").textContent = calls.filter(c => c >= cut).length;
+  }
+
+  const cv = $("tl"), ctx = cv.getContext("2d");
+  function draw() {
+    const t = now(), span = 30000;
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    const cs = getComputedStyle(document.documentElement), col = (n) => cs.getPropertyValue(n).trim();
+    const x = (v) => w - 4 - ((t - v) / span) * (w - 8);
+    // faixa de estado
+    const stCol = { CLOSED: col("--ok"), OPEN: col("--bad"), HALF_OPEN: col("--warn"), OFF: col("--line") };
+    for (let i = 0; i < timeline.length; i++) {
+      const a = timeline[i], b = timeline[i + 1];
+      const x0 = Math.max(0, x(a.t)), x1 = b ? x(b.t) : w;
+      if (x1 < 0) continue;
+      ctx.fillStyle = stCol[a.s]; ctx.fillRect(x0, h - 12, x1 - x0, 8);
+    }
+    // resultados
+    const lane = { ok: 14, fb: 32, err: 50, rej: 50 };
+    const kc = { ok: col("--ok"), fb: col("--accent"), err: col("--bad"), rej: col("--bad") };
+    for (const o of outcomes) {
+      if (t - o.t > span) continue;
+      ctx.fillStyle = kc[o.kind];
+      ctx.fillRect(x(o.t) - 1.5, lane[o.kind] - 6, 3, 12);
+    }
+    ctx.fillStyle = col("--muted"); ctx.font = "10px " + col("--font-mono");
+    ctx.fillText("sucesso", 6, 18); ctx.fillText("fallback", 6, 36); ctx.fillText("erro/503", 6, 54);
+  }
+
+  let last = performance.now(), lastUi = 0;
+  function frame(pt) {
+    const gap = pt - last; last = pt;
+    if (gap > 250) t0 += gap;          // aba ficou oculta: pausa a simulação em vez de despejar tudo de uma vez
+    const t = now();
+    while (nextArrival <= t) { arrive(); nextArrival += expo(1000 / S.rate); }
+    events.sort((a, b) => a.t - b.t);
+    while (events.length && events[0].t <= t) events.shift().fn();
+    const s = S.cbOn ? cb.state : "OFF";
+    if (!timeline.length || timeline[timeline.length - 1].s !== s) timeline.push({ t, s });
+    while (timeline.length > 1 && timeline[1].t < t - 30000) timeline.shift();
+    while (outcomes.length && outcomes[0].t < t - 30000) outcomes.shift();
+    while (calls.length && calls[0] < t - 30000) calls.shift();
+    if (pt - lastUi > 100) { render(); draw(); lastUi = pt; }
+    requestAnimationFrame(frame);
+  }
+
+  document.querySelectorAll("[data-dep]").forEach(b => b.addEventListener("click", () => {
+    S.dep = b.dataset.dep;
+    document.querySelectorAll("[data-dep]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+  $("cbToggle").addEventListener("click", (e) => {
+    S.cbOn = !S.cbOn;
+    e.currentTarget.setAttribute("aria-pressed", String(S.cbOn));
+    e.currentTarget.textContent = S.cbOn ? "Ligado" : "Desligado";
+    cb = newBreaker(); logLines = []; renderLog();
+  });
+  $("rate").addEventListener("input", e => { S.rate = +e.target.value; $("rateOut").textContent = S.rate + " req/s"; nextArrival = now() + expo(1000 / S.rate); });
+  $("thr").addEventListener("input", e => { S.thr = +e.target.value / 100; $("thrOut").textContent = e.target.value + "%"; });
+  $("open").addEventListener("input", e => { S.openMs = +e.target.value * 1000; $("openOut").textContent = e.target.value + " s"; });
+  $("reset").addEventListener("click", reset);
+
+  reset(); render();
+  requestAnimationFrame(frame);
+})();
+</script>

@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Serviço de Coordenação</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do grupo particionamento e replicação (acento verde-azulado, tokens da página 19).
+   Eleição ao vivo no topo (árvore + candidatos + recurso protegido); depois primitivas → arquitetura → manada × corrente → pausa e fencing → watches de configuração → timeout de sessão → leituras de seguidor → o que não fazer → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg); max-width: 100%;
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; max-width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stage { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr); gap: 14px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.panel { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.panel h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.panel h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.tree { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 3px; }
+.tree li { padding: 3px 6px; border-radius: 5px; background: var(--bg); display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.tree li.first { box-shadow: inset 3px 0 0 var(--accent); }
+.tree li .s { color: var(--muted); }
+.cands { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.cand { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; text-align: left; font: inherit; background: var(--surface); color: var(--fg); }
+.cand .nm { font-family: var(--font-mono); font-weight: 600; font-size: 0.82rem; display: flex; justify-content: space-between; gap: 6px; }
+.cand .st { font-size: 0.72rem; color: var(--muted); font-family: var(--font-mono); }
+.cand .ping { height: 5px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+.cand .ping i { display: block; height: 100%; background: var(--accent); }
+.cand.leader { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
+.cand.believer { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); }
+.cand.paused { background: var(--warn-soft); }
+.cand.dead { background: var(--bad-soft); opacity: 0.75; }
+.cand.dead .ping i, .cand.paused .ping i { background: var(--warn); }
+.tag { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--bg); color: var(--muted); }
+.tag.ok { background: var(--ok-soft); color: var(--ok); }
+.tag.bad { background: var(--bad-soft); color: var(--bad); }
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.wlog { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; max-height: 10em; overflow-y: auto; }
+.wlog li.bad { color: var(--bad); }
+.wlog li.ok { color: var(--ok); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.6; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-bad { fill: var(--bad); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+pre .bd { background: var(--bad-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html" aria-current="page">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 48 · particionamento e replicação</span>
+  <h1>Serviço de coordenação</h1>
+  <p class="lede">Eleger um líder, guardar a configuração que todos leem, saber quais workers estão vivos, travar um recurso: cada sistema distribuído precisa disso, e implementar com consenso do zero é difícil. Um <strong>serviço de coordenação</strong> (ZooKeeper, etcd, Consul) resolve uma vez: uma árvore pequena de dados replicada com consenso, com escrita condicional, nós que somem quando o dono para de dar sinal e notificações de mudança. Eleição, lock e membership viram <em>receitas</em> de poucas linhas por cima. As armadilhas ficam nas bordas: quem observa o quê, e um processo que dorme e acorda achando que ainda manda.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma eleição ao vivo</h2>
+  <p>Seis candidatos disputam a liderança com nós efêmeros sequenciais em <code>/election</code>. O menor número é o líder, e só ele escreve no recurso protegido, a cada segundo, levando o seu token (o czxid do nó). Clique num candidato para fazer com ele o que estiver selecionado.</p>
+  <div class="sim">
+    <div class="row">
+      <span class="group-label" style="margin:0">clique num candidato para:</span>
+      <button type="button" data-mode="crash" aria-pressed="true">derrubar</button>
+      <button type="button" data-mode="pause" aria-pressed="false">pausar 6 s (GC)</button>
+      <button type="button" data-mode="revive" aria-pressed="false">religar</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="pauseLeader">Pausar o líder 6 s</button>
+      <button type="button" id="crashLeader">Derrubar o líder</button>
+      <button type="button" id="add">Novo candidato</button>
+      <button type="button" id="herd" aria-pressed="false">Receita: todos observam a lista</button>
+      <button type="button" id="fence" aria-pressed="true">Recurso com fencing</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="params">
+      <div><label for="to">timeout da sessão <b id="toOut">3 s</b></label><input type="range" id="to" min="1" max="10" step="1" value="3"></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Pause o líder por 6 s com a sessão de 3 s e veja o que acontece no recurso.</div>
+    <div class="stage">
+      <div class="panel"><h3>/election <span id="treeInfo"></span></h3><ul class="tree" id="tree"></ul></div>
+      <div class="panel"><h3>Candidatos <span>barra = tempo desde o último ping ÷ timeout</span></h3><div class="cands" id="cands"></div></div>
+    </div>
+    <div class="panel"><h3>Recurso protegido <span id="resInfo"></span></h3><ul class="wlog" id="wlog"></ul></div>
+    <div class="stats">
+      <div class="stat"><span class="l">tempo</span><span class="n" id="sT">0 s</span></div>
+      <div class="stat"><span class="l">notificações de watch</span><span class="n" id="sN">0</span></div>
+      <div class="stat"><span class="l">trocas de líder</span><span class="n" id="sL">0</span></div>
+      <div class="stat"><span class="l">escritas velhas aceitas pelo recurso</span><span class="n" id="sS">0</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) pause o líder 6 s: a sessão expira, o próximo assume, e quando o antigo acorda ele escreve com o token velho; com fencing, o recurso recusa; sem fencing, aceita. (2) Troque para "todos observam a lista" e derrube o líder: conte as notificações. (3) Aumente o timeout para 8 s e pause de novo: a sessão sobrevive à pausa, mas a liderança fica 6 s sem ninguém escrevendo.</p>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Saída real do CoordinationDemo · Cenário 1</span>
+  <h2 id="pr-h">As primitivas</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">a árvore depois de 5 escritas</span>
+<pre>app                    czxid=1 v0
+  config               czxid=2 v0  "pool=10"
+  workers              czxid=3 v0
+    w-0000000000       czxid=4 v0  efêmero, sessão 0x1001
+    w-0000000001       czxid=5 v0  efêmero, sessão 0x1000
+
+A e B leem /app/config na versão 0
+A grava pool=20 esperando a versão 0 → OK, versão 1
+<span class="hl">B grava pool=5 esperando a versão 0 → BAD_VERSION: está em 1</span>
+
+um watch, duas mudanças → 1 notificação
+worker-1 para de dar ping (sessão de 3 s)
+t=4,0 s: sessão expirada; w-0000000000 sumiu,
+         w-0000000001 continua</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>zxid: uma ordem para tudo</h3><p>Toda escrita recebe o próximo número de transação. Todos os servidores aplicam as escritas nessa mesma ordem, e um cliente nunca vê o estado "voltar".</p></div>
+      <div class="note"><h3>Versão e escrita condicional</h3><p>Cada nó tem uma versão que sobe a cada mudança. "Grave se ainda estiver na versão 0" é a concorrência otimista do <a href="16-cqrs-event-sourcing.html">exemplo 16</a>, sem lock.</p></div>
+      <div class="note"><h3>Efêmero e sequencial</h3><p>O nó efêmero pertence a uma sessão e some quando ela expira: é a presença do processo. O sequencial ganha um número crescente no nome, escolhido pelo servidor: é a fila de quem chegou primeiro.</p></div>
+      <div class="note"><h3>Watch de uma vez</h3><p>Um watch avisa "mudou" uma única vez e some. Quem quer continuar acompanhando relê e registra de novo; mudanças no meio desse intervalo se juntam numa notificação.</p></div>
+    </div>
+  </div>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="Clientes conectados a três servidores. Escritas são encaminhadas ao líder, que as numera com zxid e as replica aos seguidores pelo log; a escrita só é confirmada depois de uma maioria. Leituras são respondidas pelo servidor ao qual o cliente está conectado, que pode estar atrás do líder. Sessões mandam pings ao seu servidor.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">CLIENTES</text><text class="t-accent" x="330" y="22">ENSEMBLE (3 OU 5 SERVIDORES, CONSENSO)</text>
+<rect class="sbox-soft" x="20" y="44" width="150" height="40" rx="8"/><text class="t-mono" x="95" y="68" text-anchor="middle">srv-1 (sessão)</text>
+<rect class="sbox-soft" x="20" y="104" width="150" height="40" rx="8"/><text class="t-mono" x="95" y="128" text-anchor="middle">srv-2 (sessão)</text>
+<rect class="sbox-soft" x="20" y="164" width="150" height="40" rx="8"/><text class="t-mono" x="95" y="188" text-anchor="middle">admin</text>
+<rect class="sbox-acc" x="330" y="40" width="200" height="72" rx="10"/><text class="t-title" x="430" y="64" text-anchor="middle">líder</text><text class="t-small" x="430" y="82" text-anchor="middle">ordena as escritas (zxid)</text><text class="t-small" x="430" y="98" text-anchor="middle">confirma com a maioria</text>
+<rect class="sbox" x="620" y="40" width="160" height="56" rx="10"/><text class="t-title" x="700" y="64" text-anchor="middle">seguidor 1</text><text class="t-small" x="700" y="82" text-anchor="middle">aplica o log</text>
+<rect class="sbox" x="620" y="150" width="160" height="56" rx="10"/><text class="t-title" x="700" y="174" text-anchor="middle">seguidor 2</text><text class="t-small" x="700" y="192" text-anchor="middle">pode estar atrás</text>
+<line class="edge-acc" x1="530" y1="68" x2="618" y2="68" marker-end="url(#a2)"/><text class="t-mono" x="574" y="60" text-anchor="middle" style="fill:var(--accent)">log</text>
+<path class="edge-acc" d="M530 96 C 580 110, 590 170, 618 176" marker-end="url(#a2)"/>
+<path class="edge" d="M170 58 C 300 18, 560 18, 618 58" marker-end="url(#a1)"/><text class="t-small" x="220" y="34">ping, leitura</text>
+<path class="edge" d="M170 124 C 380 150, 500 180, 616 184" marker-end="url(#a1)"/><text class="t-small" x="400" y="142">ping, leitura (pode ser velha)</text>
+<path class="edge" d="M170 184 C 250 184, 290 120, 328 100" marker-end="url(#a1)"/><text class="t-small" x="190" y="214">escrita: sempre pelo líder</text>
+<text class="t-small" x="330" y="240">a árvore inteira fica na memória de cada servidor; dados pequenos, poucas escritas por segundo</text>
+</svg>
+    </div>
+    <figcaption>Os servidores formam um grupo replicado por consenso (Zab no ZooKeeper, Raft no etcd, o algoritmo do <a href="11-raft-consensus.html">exemplo 11</a>). Escritas passam pelo líder, que as ordena; leituras são respondidas pelo servidor ao qual o cliente está ligado. Na demo, a replicação é simplificada: um líder que aplica na hora e seguidores que aplicam o mesmo log com atraso.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="el-h">
+  <span class="eyebrow">Saída real do CoordinationDemo · Cenário 2</span>
+  <h2 id="el-h">Eleição de líder: quem observa o quê</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 220" role="img" aria-label="À esquerda, efeito manada: os candidatos n_1 a n_4 observam todos a lista de filhos de /election; a morte do líder n_0 acorda todos. À direita, corrente: n_1 observa n_0, n_2 observa n_1, e assim por diante; a morte de n_0 acorda só n_1.">
+<defs>
+<marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="b2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">EFEITO MANADA · TODOS OBSERVAM A LISTA</text><text class="t-accent" x="480" y="22">CORRENTE · CADA UM OBSERVA O ANTERIOR</text>
+<line class="divider" x1="460" y1="10" x2="460" y2="210"/>
+<rect class="sbox-bad" x="40" y="44" width="70" height="34" rx="6"/><text class="t-mono" x="75" y="66" text-anchor="middle">n_0 ✕</text>
+<rect class="sbox-soft" x="150" y="40" width="120" height="42" rx="8"/><text class="t-mono" x="210" y="66" text-anchor="middle">/election (lista)</text>
+<rect class="sbox" x="40" y="140" width="70" height="34" rx="6"/><text class="t-mono" x="75" y="162" text-anchor="middle">n_1</text>
+<rect class="sbox" x="130" y="140" width="70" height="34" rx="6"/><text class="t-mono" x="165" y="162" text-anchor="middle">n_2</text>
+<rect class="sbox" x="220" y="140" width="70" height="34" rx="6"/><text class="t-mono" x="255" y="162" text-anchor="middle">n_3</text>
+<rect class="sbox" x="310" y="140" width="70" height="34" rx="6"/><text class="t-mono" x="345" y="162" text-anchor="middle">n_4</text>
+<line class="edge-bad" x1="200" y1="84" x2="80" y2="138" marker-end="url(#b1)"/><line class="edge-bad" x1="205" y1="84" x2="165" y2="138" marker-end="url(#b1)"/>
+<line class="edge-bad" x1="215" y1="84" x2="255" y2="138" marker-end="url(#b1)"/><line class="edge-bad" x1="225" y1="84" x2="340" y2="138" marker-end="url(#b1)"/>
+<text class="t-bad" x="40" y="200">a morte de n_0 acorda todos; todos releem a lista</text>
+<rect class="sbox-bad" x="490" y="100" width="70" height="34" rx="6"/><text class="t-mono" x="525" y="122" text-anchor="middle">n_0 ✕</text>
+<rect class="sbox-acc" x="590" y="100" width="70" height="34" rx="6"/><text class="t-mono" x="625" y="122" text-anchor="middle">n_1</text>
+<rect class="sbox" x="690" y="100" width="70" height="34" rx="6"/><text class="t-mono" x="725" y="122" text-anchor="middle">n_2</text>
+<rect class="sbox" x="790" y="100" width="70" height="34" rx="6"/><text class="t-mono" x="825" y="122" text-anchor="middle">n_3</text>
+<path class="edge-acc" d="M625 98 C 610 70, 545 70, 528 96" marker-end="url(#b2)"/>
+<path class="edge" d="M725 98 C 710 70, 645 70, 628 96" marker-end="url(#a1)"/>
+<path class="edge" d="M825 98 C 810 70, 745 70, 728 96" marker-end="url(#a1)"/>
+<text class="t-small" x="600" y="60">observa o anterior</text>
+<text class="t-ok" x="490" y="200">a morte de n_0 acorda só n_1, que vira líder</text>
+</svg>
+    </div>
+    <figcaption>A mesma receita (nó efêmero sequencial; o menor manda), com duas formas de esperar. Na corrente, cada candidato observa só o nó imediatamente anterior. Se um candidato do meio morre, só o seguinte acorda e passa a observar o anterior do anterior.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>50 candidatos, sessão de 3 s</th><th>Notificações ao entrar</th><th>Notificações por falha do líder</th><th>Leituras por falha</th><th>Troca de líder</th><th>Falha no meio da fila</th></tr></thead>
+      <tbody>
+        <tr><td>Todos observam a lista</td><td><span class="pill bad">1.177</span></td><td><span class="pill bad">45,4</span></td><td>44,5</td><td>2,60 s</td><td>40</td></tr>
+        <tr class="us"><td>Cada um observa o anterior</td><td><span class="pill ok">0</span></td><td><span class="pill ok">1,0</span></td><td>1,0</td><td>2,60 s</td><td>1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Recipes.java · Candidate.check()</span>
+<pre><span class="c">// HERD: observa a lista; CHAIN: não</span>
+var kids = zk.children(dir, herd ? e -&gt; check() : <span class="k">null</span>);
+<span class="k">int</span> idx = kids.indexOf(mine);
+<span class="k">if</span> (idx == 0) {                         <span class="c">// o menor manda</span>
+    leader = <span class="k">true</span>;
+    <span class="hl">token = zk.peek(myNode).czxid;  <span class="c">// só cresce</span></span>
+    <span class="k">return</span>;
+}
+<span class="k">if</span> (style == CHAIN) {
+    String prev = dir + <span class="k">"/"</span> + kids.get(idx - 1);
+    <span class="c">// observa só o anterior; se já sumiu, confere de novo</span>
+    <span class="k">if</span> (!zk.exists(prev, e -&gt; check())) check();
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O custo da manada</h3><p>Com 50 candidatos, cada morte do líder gera ~45 notificações e ~45 releituras da lista no mesmo instante; só entrar na fila já gerou 1.177. Com milhares de clientes, é um pico de carga justamente quando o sistema está se recuperando.</p></div>
+      <div class="note"><h3>O tempo de troca não muda</h3><p>Nas duas receitas, o novo líder assume 2,6 s depois do crash, em média: quem decide é o timeout da sessão (3 s), não a receita. A corrente só tira o trabalho desnecessário.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="gc-h">
+  <span class="eyebrow">Saída real do CoordinationDemo · Cenário 3</span>
+  <h2 id="gc-h">O líder que dormiu: sessão expirada e fencing</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 240" role="img" aria-label="Linha do tempo. A tem o lock e escreve em t = 0,5 e 1 s. De 1 a 6 s, A fica pausado por GC. Em 2,7 s o servidor expira a sessão de A e apaga o nó; B ganha o lock com token 4 e escreve de 3 s em diante. Em 6 s, A acorda e escreve com o token 3: sem fencing, o recurso aceita; com fencing, recusa. Em 6,01 s, A descobre que a sessão morreu.">
+<defs><marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<line class="edge" x1="80" y1="210" x2="890" y2="210" marker-end="url(#c1)"/>
+<text class="t-small" x="80" y="230">0 s</text><text class="t-small" x="200" y="230">1 s</text><text class="t-small" x="404" y="230">2,7 s</text><text class="t-small" x="440" y="230">3 s</text><text class="t-small" x="800" y="230">6 s</text>
+<text class="t-title" x="20" y="60">A</text><text class="t-title" x="20" y="120">B</text><text class="t-title" x="20" y="180">recurso</text>
+<rect class="sbox-acc" x="80" y="44" width="120" height="26" rx="5"/><text class="t-mono" x="140" y="62" text-anchor="middle">lock (token 3)</text>
+<rect class="sbox-warn" x="200" y="44" width="600" height="26" rx="5"/><text class="t-warn" x="500" y="62" text-anchor="middle">pausa de GC: congelado, sem pings, acha que ainda tem o lock</text>
+<rect class="sbox-bad" x="800" y="44" width="40" height="26" rx="5"/><text class="t-small" x="846" y="62">acorda</text>
+<line class="edge-warn" x1="404" y1="36" x2="404" y2="200"/><text class="t-warn" x="410" y="34">servidor expira a sessão de A</text>
+<rect class="sbox-soft" x="80" y="104" width="330" height="26" rx="5"/><text class="t-small" x="245" y="122" text-anchor="middle">espera (observa o nó de A)</text>
+<rect class="sbox-acc" x="410" y="104" width="470" height="26" rx="5"/><text class="t-mono" x="645" y="122" text-anchor="middle">lock (token 4): escreve a cada 0,5 s</text>
+<text class="t-mono" x="80" y="176">A-500 · A-1000</text><text class="t-mono" x="440" y="176">B-3000 · B-3500 … B-5500</text>
+<text class="t-bad" x="650" y="196">t=6 s: A escreve com token 3</text>
+</svg>
+    </div>
+    <figcaption>Do ponto de vista de A, nada aconteceu: ele dormiu e acordou com o lock. A sessão expirou no servidor em 2,7 s, e B já é dono desde então. A só descobre ao falar com o servidor, 10 ms depois de acordar, mas a escrita da vez já saiu.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">o recurso, sem e com fencing (sessão de 2 s, pausa de 1 a 6 s)</span>
+<pre>t= 1000  A (token 3) → gravou "A-1000"
+t= 3000  B (token 4) → gravou "B-3000"
+ …
+t= 5500  B (token 4) → gravou "B-5500"
+<span class="bd">t= 6000  A (token 3) → gravou "A-6000"     (sem fencing)</span>
+<span class="hl">t= 6000  A (token 3) → RECUSADA, vi o 4    (com fencing)</span>
+t= 6000  B (token 4) → gravou "B-6000"
+
+sem fencing: 1 escrita velha de A aceita
+             (sobrescreveu B-5500)
+com fencing: 0
+A descobre que perdeu a sessão em t=6.010 ms</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Não dá para garantir só com o serviço</h3><p>Nenhum lock distribuído impede um processo pausado de agir depois de perder o lock: ele não sabe que perdeu. A proteção tem que estar no recurso, que recusa quem chega com um token menor que o maior já visto: o fencing do <a href="12-distributed-lock.html">exemplo 12</a>.</p></div>
+      <div class="note"><h3>O token vem de graça</h3><p>O czxid do nó do lock (o número da transação que o criou) só cresce: cada dono novo tem um token maior. No etcd, o equivalente é a revisão da chave ou o id do lease.</p></div>
+      <div class="note"><h3>Cliente esperto, não basta</h3><p>Desistir da liderança ao perceber que a sessão está perto de expirar (o cliente conta o tempo desde o último ping respondido) reduz a janela, mas uma pausa no meio da escrita ainda escapa.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cf-h">
+  <span class="eyebrow">Saída real do CoordinationDemo · Cenário 4</span>
+  <h2 id="cf-h">Configuração dinâmica: "mudou, venha ler"</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>200 servidores observam /config/app; 10 mudanças, 3 rajadas</th><th>Medido</th></tr></thead>
+        <tbody>
+          <tr><td>Notificações entregues</td><td>857 (de 2.000 possíveis)</td></tr>
+          <tr><td>Versões diferentes que cada servidor viu</td><td>de 4 a 6, das 10</td></tr>
+          <tr class="us"><td>Servidores na versão final</td><td>200 de 200</td></tr>
+          <tr><td>Tempo até ver a versão final</td><td>p50 13 ms · p99 21 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Watch é um aviso, não um evento</h3><p>Ele diz que o nó mudou, não para quê. O servidor relê (e registra o watch de novo) de 1 a 20 ms depois; mudanças que caem nesse intervalo se juntam numa leitura só. Ninguém recebe as 10, mas todos terminam na última.</p></div>
+      <div class="note"><h3>Para histórico, outra ferramenta</h3><p>Se cada mudança importa (auditoria, eventos), use um log (<a href="22-partitioned-log.html">exemplo 22</a>). O etcd entrega cada revisão num watch a partir de uma revisão dada; o ZooKeeper, não.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ms-h">
+  <span class="eyebrow">Saída real do CoordinationDemo · Cenário 5</span>
+  <h2 id="ms-h">Membership: o timeout da sessão é o botão</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>20 workers, 30 min, 6 crashes e pausas de GC</th><th>Detecção do crash</th><th>Sessões perdidas só por pausa</th></tr></thead>
+        <tbody>
+          <tr><td>Timeout de 2 s</td><td style="white-space:nowrap">1,56–1,83 s</td><td><span class="pill bad">19</span></td></tr>
+          <tr class="us"><td>Timeout de 6 s</td><td style="white-space:nowrap">4,51–5,93 s</td><td><span class="pill warn">7</span></td></tr>
+          <tr><td>Timeout de 20 s</td><td style="white-space:nowrap">13,56–19,81 s</td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Presença por nó efêmero</h3><p>Cada worker cria <code>/workers/w-N</code> efêmero; o coordenador observa a lista de filhos. Um crash vira "nó sumiu" entre 2/3 do timeout e o timeout (o cliente manda ping a cada timeout/3).</p></div>
+      <div class="note"><h3>O mesmo dilema do gossip</h3><p>Pausas de GC de 3 a 10 s (5% delas) derrubam sessões de 2 e de 6 s: o worker estava vivo, perde o nó e precisa se registrar de novo. É a mesma troca entre rapidez e acusar inocentes do <a href="19-gossip.html">exemplo 19</a>, com um timeout fixo.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Saída real do CoordinationDemo · Cenário 6</span>
+  <h2 id="st-h">Leituras de seguidor e sync()</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>A grava pelo seguidor 1 e avisa B por fora; B lê no seguidor 2 (1.000 vezes)</th><th>Leituras velhas</th></tr></thead>
+        <tbody>
+          <tr><td>A relê no próprio seguidor depois do OK</td><td><span class="pill ok">0</span></td></tr>
+          <tr><td>B lê no seguidor 2 logo depois do aviso</td><td><span class="pill bad">466 (46,6%)</span></td></tr>
+          <tr class="us"><td>B faz sync() antes de ler</td><td><span class="pill ok">0</span> · espera média 19,1 ms, p99 310 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Garantias por sessão</h3><p>Uma sessão vê as próprias escritas e nunca volta no tempo. Duas sessões em seguidores diferentes podem ver momentos diferentes: os seguidores aplicam o log com atraso (aqui, 15 ms em média, com 5% de picos de 300 ms).</p></div>
+      <div class="note"><h3>Quando o aviso vem por fora</h3><p>Se A avisa B por uma fila ou HTTP, B pode ler antes de o seu seguidor alcançar a escrita. <code>sync()</code> faz o seguidor alcançar o líder antes de responder. No etcd, as leituras são linearizáveis por padrão; leituras "serializable" são as baratas e possivelmente velhas.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="no-h">
+  <span class="eyebrow">Saída real do CoordinationDemo · Cenário 7</span>
+  <h2 id="no-h">O que ele não é</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">usar como fila: 1.000 itens em /queue, 50 consumidores observando os filhos</span>
+<pre>itens processados: 1.000
+<span class="hl">notificações: 100.000</span>
+nomes lidos em listagens: 50.000
+remoções que perderam a corrida: 49.000
+escritas no serviço: 2.001</pre>
+      <p class="hint">Cada criação e cada remoção acordam os 50; para cada item, 49 tentam remover e perdem. Para fila, use uma fila (<a href="13-dead-letter-queue.html">exemplo 13</a>) ou um log (<a href="22-partitioned-log.html">exemplo 22</a>).</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Não é banco de dados</h3><p>A árvore inteira fica na memória de cada servidor e toda escrita passa pelo líder e pela maioria. Dados pequenos (metadados, configuração) e poucas escritas por segundo. O ZooKeeper limita um nó a cerca de 1 MB por padrão (<code>jute.maxbuffer</code>, valor conhecido, não medido aqui).</p></div>
+      <div class="note"><h3>Não é o caminho de cada requisição</h3><p>Use para decidir quem é o líder, não para cada operação do líder. Se toda requisição consulta o serviço, ele vira o gargalo e o ponto de falha que você queria evitar.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>ZooKeeper</h3><p>Base de coordenação do Hadoop, do HBase e do Kafka antigo (o controlador e os metadados do cluster; o Kafka moderno trocou por KRaft, um log Raft próprio). Znodes, sessões, watches de uma vez e o protocolo Zab.</p></div>
+    <div class="note"><h3>etcd</h3><p>O banco do Kubernetes: todo objeto do cluster mora lá. Chave-valor com revisões, leases no lugar das sessões, watches a partir de uma revisão e transações condicionais. Raft por baixo.</p></div>
+    <div class="note"><h3>Consul</h3><p>Coordenação mais service discovery e health checks (<a href="46-service-discovery.html">exemplo 46</a>), com sessões e locks sobre um KV replicado por Raft e gossip para membership.</p></div>
+    <div class="note"><h3>Chubby</h3><p>O serviço de locks do Google que inspirou o ZooKeeper. O paper (2006) descreve exatamente o problema do cenário 3 e o uso de sequenciadores (tokens) para resolvê-lo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Para que serve um serviço como o ZooKeeper ou o etcd?</summary>
+      <p>Para coordenação: eleição de líder, locks, configuração compartilhada, membership e descoberta. Ele resolve o consenso uma vez (os servidores replicam um log com Zab ou Raft) e oferece primitivas simples: dados pequenos com versão, nós efêmeros ligados a sessões, nós sequenciais e watches.</p></details>
+    <details><summary>Como fazer eleição de líder com ZooKeeper?</summary>
+      <p>Cada candidato cria um nó efêmero sequencial em /election. O de menor número é o líder. Os outros observam só o nó imediatamente anterior; quando ele some, o seguinte confere se agora é o menor. Observar a lista inteira causa efeito manada: cada mudança acorda todos.</p></details>
+    <details><summary>O que acontece se o líder tiver uma pausa longa de GC?</summary>
+      <p>A sessão expira no servidor, o nó efêmero some e outro candidato assume. O antigo, ao acordar, ainda acha que é líder até falar com o servidor. Por isso o recurso protegido precisa de fencing: aceitar só escritas com token maior ou igual ao maior já visto (o czxid do nó, ou a revisão no etcd).</p></details>
+    <details><summary>Como escolher o timeout da sessão?</summary>
+      <p>Curto detecta crashes rápido e derruba processos que só pausaram (GC, rede lenta); longo é tolerante e demora para detectar. Meça as pausas reais e escolha acima delas; é a mesma troca de qualquer detector de falhas.</p></details>
+    <details><summary>Leituras no ZooKeeper são sempre atuais?</summary>
+      <p>Não: o servidor ao qual o cliente está ligado pode estar atrás do líder. Cada sessão vê as próprias escritas em ordem, mas outra sessão pode ver um estado anterior. Se a informação chega por fora do serviço, faça sync() antes de ler.</p></details>
+    <details><summary>Por que não usar ZooKeeper como fila ou banco?</summary>
+      <p>Tudo fica em memória em cada servidor, toda escrita passa pela maioria e os watches de uma fila acordam todos os consumidores a cada item. Ele foi feito para poucos dados que mudam pouco e são lidos por muitos.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/coordination/CoordinationDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=48</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- mesmo modelo do CoordinationService.java / Recipes.java ----------
+  const NOTIFY_MS = 50, CHECK_MS = 100, WRITE_EVERY = 1000;
+  let t, zxid, seqCounter, nodes, watches, cands, sessionsTimeout, herd, fencing, notifications, leaderChanges, staleWrites, storage, highest, wlog, nextId, queue, qseq, mode, last;
+
+  const at = (time, fn) => queue.push({ time, seq: qseq++, fn });
+  const after = (d, fn) => at(t + d, fn);
+  function fire(path) {                                  // watches de uma vez
+    const ws = watches.get(path); if (!ws) return;
+    watches.delete(path);
+    ws.forEach(fn => { notifications++; after(NOTIFY_MS, fn); });
+  }
+  const childrenOf = () => [...nodes.keys()].sort();
+  function watch(path, fn) { if (!watches.has(path)) watches.set(path, []); watches.get(path).push(fn); }
+
+  function makeCand() {
+    const c = { name: "srv-" + (nextId++), up: true, pausedUntil: -1, lastHeard: t, expired: false, node: null, leader: false, believes: false, token: 0, watching: null };
+    c.session = c; cands.push(c);
+    c.node = "n_" + String(seqCounter++).padStart(4, "0");
+    nodes.set(c.node, { owner: c, czxid: ++zxid });
+    fire("/election");
+    check(c);
+    schedulePing(c);
+    schedWrite(c);
+    return c;
+  }
+  function schedulePing(c) {
+    after(Math.max(100, sessionsTimeout / 3), () => {
+      if (c.expired) return;
+      if (c.up && t >= c.pausedUntil) c.lastHeard = t;
+      schedulePing(c);
+    });
+  }
+  function check(c) {
+    if (c.expired || c.leader || !c.up) return;
+    if (t < c.pausedUntil) { at(c.pausedUntil, () => check(c)); return; }   // congelado: processa ao acordar
+    const kids = childrenOf();
+    if (herd) watch("/election", () => check(c));
+    const idx = kids.indexOf(c.node);
+    if (idx < 0) return;
+    if (idx === 0) {
+      c.leader = true; c.believes = true; c.token = nodes.get(c.node).czxid; c.watching = null; leaderChanges++;
+      say("ok", `<b>${c.name}</b> é o menor (${c.node}) e vira líder, com token ${c.token}.`);
+      return;
+    }
+    if (!herd) {
+      const prev = kids[idx - 1]; c.watching = prev;
+      if (nodes.has(prev)) watch("/election/" + prev, () => check(c)); else check(c);
+    } else c.watching = "(lista)";
+  }
+  function expire(c) {
+    if (c.expired) return;
+    c.expired = true; c.leader = false;
+    if (nodes.has(c.node)) { nodes.delete(c.node); zxid++; fire("/election/" + c.node); fire("/election"); }
+    if (c.up && t < c.pausedUntil) say("warn", `A sessão de <b>${c.name}</b> expirou no servidor: o processo está pausado e não sabe. O nó ${c.node} sumiu.`);
+    // o cliente só descobre ao falar com o servidor: se estiver pausado, só ao acordar
+    const learn = Math.max(t, c.pausedUntil) + 10;
+    at(learn, () => { if (c.believes) { c.believes = false; addLog(`${c.name} descobre que perdeu a sessão e para de escrever`, ""); } });
+  }
+  function doWrite(c) {
+    if (c.lastWrite === t) return;                       // uma escrita por instante
+    c.lastWrite = t;
+    const stale = !c.leader;
+    if (fencing && c.token < highest) {
+      addLog(`${c.name} (token ${c.token}) → RECUSADA: já vi o token ${highest}`, "bad");
+      if (stale) say("ok", `<b>${c.name}</b> acordou e terminou a escrita com o token ${c.token}; o recurso já viu ${highest} e recusou.`);
+      return;
+    }
+    highest = Math.max(highest, c.token); storage = c.name;
+    addLog(`${c.name} (token ${c.token}) → gravou${stale ? "  ← não é mais o líder!" : ""}`, stale ? "bad" : "ok");
+    if (stale) { staleWrites++; say("bad", `<b>${c.name}</b> acordou achando que ainda é líder e gravou com o token velho ${c.token}: o recurso aceitou (sem fencing).`); }
+  }
+  function schedWrite(c) {
+    after(WRITE_EVERY, () => {
+      if (!c.up) return;
+      if (t >= c.pausedUntil && c.believes) doWrite(c);
+      if (!c.expired || c.believes) schedWrite(c);
+    });
+  }
+  function addLog(s, cls) { wlog.push({ t, s, cls }); if (wlog.length > 60) wlog.shift(); }
+
+  function reset() {
+    t = 0; zxid = 0; seqCounter = 0; nodes = new Map(); watches = new Map(); cands = []; notifications = 0; leaderChanges = 0; staleWrites = 0;
+    storage = "—"; highest = 0; wlog = []; nextId = 1; queue = []; qseq = 0;
+    sessionsTimeout = +$("to").value * 1000;
+    for (let i = 0; i < 6; i++) { makeCand(); }
+    say("idle", "Pause o líder por 6 s com a sessão de 3 s e veja o que acontece no recurso.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function step(ms) {
+    const end = t + ms;
+    while (t < end) {
+      t += 50;
+      queue.sort((a, b) => a.time - b.time || a.seq - b.seq);
+      while (queue.length && queue[0].time <= t) queue.shift().fn();
+      if (t % CHECK_MS === 0) cands.forEach(c => { if (!c.expired && t - c.lastHeard > sessionsTimeout) expire(c); });
+    }
+  }
+
+  function render() {
+    const kids = childrenOf();
+    $("tree").innerHTML = kids.length ? kids.map((k, i) => { const z = nodes.get(k); return `<li class="${i === 0 ? "first" : ""}"><span>${k}</span><span class="s">czxid=${z.czxid} · efêmero de ${z.owner.name}</span></li>`; }).join("") : `<li class="s">vazio: ninguém é líder</li>`;
+    $("treeInfo").textContent = `${kids.length} nós · zxid ${zxid}`;
+    $("cands").innerHTML = cands.map(c => {
+      const paused = c.up && t < c.pausedUntil, age = c.expired ? 1 : Math.min(1, (t - c.lastHeard) / sessionsTimeout);
+      const cls = ["cand", c.leader ? "leader" : "", c.believes && !c.leader ? "believer" : "", paused ? "paused" : "", !c.up ? "dead" : ""].join(" ");
+      const state = !c.up ? `<span class="tag bad">fora</span>` : c.expired ? `<span class="tag bad">sessão expirada</span>` : paused ? `<span class="tag warn">pausado</span>` : `<span class="tag">vivo</span>`;
+      const role = c.leader ? `<span class="tag ok">líder</span>` : c.believes ? `<span class="tag bad">acha que é líder</span>` : "";
+      const w = c.leader ? `escreve com token ${c.token}` : c.expired ? "nó apagado" : c.watching ? `observa ${c.watching}` : "—";
+      return `<button type="button" class="${cls}" data-name="${c.name}"><span class="nm"><span>${c.name}</span>${role}</span><span class="st">${c.node} · ${w}</span><span>${state}</span><span class="ping"><i style="width:${Math.round(age * 100)}%"></i></span></button>`;
+    }).join("");
+    $("wlog").innerHTML = wlog.slice(-12).map(e => `<li class="${e.cls}">t=${(e.t / 1000).toFixed(1).replace(".", ",")} s  ${esc(e.s)}</li>`).join("") || "<li>nenhuma escrita ainda</li>";
+    $("wlog").scrollTop = 1e6;
+    $("resInfo").textContent = fencing ? `com fencing · maior token visto: ${highest}` : "sem fencing: aceita qualquer escrita";
+    $("sT").textContent = Math.floor(t / 1000) + " s";
+    $("sN").textContent = notifications.toLocaleString("pt-BR");
+    $("sL").textContent = Math.max(0, leaderChanges - 1);
+    $("sS").textContent = staleWrites;
+  }
+
+  function act(c, what) {
+    if (!c) return;
+    if (what === "crash") { if (!c.up) return; c.up = false; say("bad", `<b>${c.name}</b> caiu. Ninguém avisa: o servidor vai notar quando a sessão passar de ${sessionsTimeout / 1000} s sem ping.`); }
+    else if (what === "pause") {
+      if (!c.up || c.expired) return;
+      c.pausedUntil = t + 6000;
+      // a pausa pega o processo no meio de uma escrita: ao acordar, ele a termina antes de falar com o servidor
+      if (c.believes) at(c.pausedUntil, () => { if (c.up && c.believes) doWrite(c); });
+      say("warn", `<b>${c.name}</b> congelou por 6 s no meio de uma escrita (pausa de GC): sem pings, sem processar notificações.`);
+    }
+    else if (what === "revive") {
+      if (c.up && !c.expired) return;
+      c.up = false; c.believes = false;
+      const n = makeCand(); n.name = c.name + "'"; say("ok", `${c.name} voltou como um processo novo (${n.name}), com sessão nova e nó novo no fim da fila.`);
+    }
+    render();
+  }
+  const leaderNow = () => cands.find(c => c.leader);
+  $("cands").addEventListener("click", (e) => { const b = e.target.closest(".cand"); if (b) act(cands.find(c => c.name === b.dataset.name), mode); });
+  document.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => { mode = b.dataset.mode; document.querySelectorAll("[data-mode]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); }));
+  $("pauseLeader").addEventListener("click", () => act(leaderNow(), "pause"));
+  $("crashLeader").addEventListener("click", () => act(leaderNow(), "crash"));
+  $("add").addEventListener("click", () => { const c = makeCand(); say("idle", `${c.name} entra na fila com ${c.node}${herd ? "; todos os que observam a lista foram notificados" : ", observando o anterior"}.`); render(); });
+  $("herd").addEventListener("click", (e) => { herd = !herd; e.currentTarget.setAttribute("aria-pressed", String(herd)); e.currentTarget.textContent = herd ? "Receita: todos observam a lista" : "Receita: cada um observa o anterior"; reset(); });
+  $("fence").addEventListener("click", (e) => { fencing = !fencing; e.currentTarget.setAttribute("aria-pressed", String(fencing)); e.currentTarget.textContent = fencing ? "Recurso com fencing" : "Recurso sem fencing"; render(); });
+  $("to").addEventListener("input", () => { $("toOut").textContent = $("to").value + " s"; sessionsTimeout = +$("to").value * 1000; });
+  $("reset").addEventListener("click", reset);
+
+  herd = false; fencing = true; mode = "crash";
+  $("herd").textContent = "Receita: cada um observa o anterior";
+  reset();
+  setInterval(() => { const now = performance.now(); if (last != null) step(Math.min(250, Math.round((now - last) / 50) * 50)); last = now; render(); }, 100);
+  window.coordSim = {
+    advance(ms) { step(ms); render(); },
+    state: () => ({ t, leader: (leaderNow() || {}).name, believers: cands.filter(c => c.believes).map(c => c.name), notifications, staleWrites, highest, nodes: childrenOf().length })
+  };
+})();
+</script>

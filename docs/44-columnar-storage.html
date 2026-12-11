@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Armazenamento Colunar</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento slate do tema processamento de dados (exemplos 37, 38, 43, 44).
+   Tabela ao vivo (grade de 16 colunas × 123 blocos) no topo; depois linha × coluna → codificações → ordem → zone maps → funil de bytes → execução → escrita e Parquet → OLTP × OLAP → produção → entrevista.
+   Gráfico do funil: série única em --s1 (azul validado na página 17, mesmas superfícies). */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #4B5D73;
+  --accent-soft: #E3E8EF;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #9DB0C6; --accent-soft: #1E2732; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #9DB0C6; --accent-soft: #1E2732; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 20px; }
+.controls label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 4px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); width: 100%; max-width: 100%; min-width: 0; }
+.toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gridwrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--bg); position: relative; }
+.gridwrap svg { display: block; min-width: 720px; width: 100%; height: auto; }
+.gridwrap text { font-family: var(--font-mono); font-size: 10px; fill: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.meter { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+.meter i { display: block; height: 100%; background: var(--accent); border-radius: 5px; transition: width .2s; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.78rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; z-index: 2;
+}
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+svg .cell { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+svg .cell-on { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.grid-l { stroke: var(--line); stroke-width: 1; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="43-mapreduce.html">43 · MapReduce</a>
+    <a href="44-columnar-storage.html" aria-current="page">44 · Armazenamento colunar</a>
+    <a href="65-lakehouse-table-format.html">65 · Lakehouse e formato de tabela</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 44 · processamento de dados</span>
+  <h1>Armazenamento colunar e compressão</h1>
+  <p class="lede">Um banco de pedidos guarda cada venda inteira, lado a lado no disco: é ótimo para buscar e atualizar um pedido. Mas a pergunta do analista é outra: "quanto vendemos por região nesta semana?". Ela usa 3 das 16 colunas, de um milhão de linhas. Guardando <strong>por coluna</strong>, a consulta lê só o que usa; cada coluna tem um tipo só e valores parecidos lado a lado, então comprime de 3 a 40 vezes; e o mínimo e o máximo de cada bloco deixam pular blocos inteiros. Na demo, a mesma consulta vai de 102 MB lidos para 66 KB.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">A tabela, bloco por bloco</h2>
+  <p>A tabela de vendas da demo: 1 milhão de linhas, 16 colunas, 123 blocos de 8.192 linhas. Cada quadradinho é uma coluna de um bloco; os destacados são os que a consulta precisa ler. Os tamanhos vêm da saída do Java (cada coluna com a sua melhor codificação, bloco a bloco).</p>
+  <div class="sim">
+    <div class="controls">
+      <div><label for="q">Consulta</label><select id="q">
+        <option value="mar">faturamento por região, 10 a 16 de março</option>
+        <option value="sul">faturamento por categoria na região Sul</option>
+        <option value="bf">vendas por canal na Black Friday (28/11)</option>
+      </select></div>
+      <div><label for="order">Ordem das linhas</label><select id="order">
+        <option value="chegada">ordem de chegada (tempo)</option>
+        <option value="regiao">ordenada por região, categoria, data</option>
+      </select></div>
+      <div><label>Recursos</label><div class="toggles">
+        <button type="button" id="tCol" aria-pressed="false">por coluna</button>
+        <button type="button" id="tComp" aria-pressed="false">compressão</button>
+        <button type="button" id="tZone" aria-pressed="false">zone maps</button>
+      </div></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite"></div>
+    <div class="legend" aria-hidden="true"><span><i style="background:var(--accent)"></i>lido</span><span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>coluna usada, bloco pulado pelo zone map</span><span><i style="background:var(--surface);border:1px solid var(--line)"></i>não lido</span></div>
+    <div class="gridwrap" id="gridwrap"><svg id="grid" viewBox="0 0 860 300" role="img" aria-label="Grade com as 16 colunas da tabela nas linhas e os 123 blocos nas colunas; os quadrados lidos pela consulta ficam destacados."></svg><div class="tip" id="gtip"></div></div>
+    <div class="stats">
+      <div class="stat"><span class="l">bytes lidos</span><span class="n" id="sB">—</span></div>
+      <div class="stat"><span class="l">da tabela inteira (102 MB)</span><span class="n" id="sP">—</span></div>
+      <div class="stat"><span class="l">blocos lidos</span><span class="n" id="sK">—</span></div>
+      <div class="stat"><span class="l">vendas que casam</span><span class="n" id="sM">—</span></div>
+    </div>
+    <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+  </div>
+  <p class="hint">Tente: (1) comece por linha e ligue, um por vez, "por coluna", "compressão" e "zone maps", vendo os bytes caírem. (2) Com tudo ligado, troque a consulta para a região Sul: em ordem de chegada o zone map não ajuda nada; ordene por região e ele volta a pular blocos, mas agora a consulta de março perde. (3) Por linha com zone maps: dá para pular blocos (é o BRIN do Postgres), mas cada bloco lido traz as 16 colunas.</p>
+</section>
+
+<section aria-labelledby="lay-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="lay-h">As mesmas vendas, em duas disposições</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 270" role="img" aria-label="À esquerda, armazenamento por linha: cada venda inteira, com order_id, data, região, produto, total e status, ocupa um trecho contíguo; para ler data, região e total, o disco entrega as linhas inteiras. À direita, por coluna: cada coluna é um arquivo contínuo; a consulta lê só os arquivos de data, região e total.">
+<text class="t-accent" x="20" y="22">POR LINHA · O QUE UM BANCO OLTP GUARDA</text>
+<text class="t-accent" x="480" y="22">POR COLUNA · O QUE UM DATA WAREHOUSE GUARDA</text>
+<line class="divider" x1="460" y1="10" x2="460" y2="260"/>
+<g id="rowlay"></g>
+<g id="collay"></g>
+<text class="t-small" x="20" y="250">lê data, região e total → o disco entrega as linhas inteiras (16 colunas)</text>
+<text class="t-small" x="480" y="250">lê só os 3 arquivos destacados; os outros 13 nem são abertos</text>
+</svg>
+    </div>
+    <figcaption>Por linha, os campos de uma venda ficam juntos: buscar, inserir ou atualizar um pedido é tocar um lugar só. Por coluna, os valores de um mesmo campo ficam juntos: uma soma sobre um milhão de linhas lê só os campos que usa, e cada arquivo tem um tipo só, com valores parecidos lado a lado.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Faturamento por região, 10 a 16 de março</th><th>Bytes lidos</th><th>Tempo (na memória)</th></tr></thead>
+        <tbody>
+          <tr><td>Por linha (lê as 16 colunas)</td><td>102,0 MB</td><td>1,9 ms</td></tr>
+          <tr class="us"><td>Por coluna (data, região, total)</td><td>22,9 MB</td><td>0,4 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Mesma resposta, 22% dos bytes</h3><p>As duas dão 18.181 vendas e os mesmos totais (Sudeste R$ 1.503.853,26, Sul R$ 599.752,92…). A consulta usa 24 dos 107 bytes de cada linha.</p></div>
+      <div class="note"><h3>O tempo aqui é de memória</h3><p>Tudo já estava na RAM, medido nesta máquina (varia a cada execução). Lendo do disco ou da rede, como num data warehouse, o tempo segue os bytes lidos, e a diferença é a da coluna do meio.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="enc-h">
+  <span class="eyebrow">Saída real do ColumnarDemo · Cenário 2</span>
+  <h2 id="enc-h">Codificações: cada coluna encolhe do seu jeito</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="Quatro codificações. Dicionário: os textos Sudeste, Sul, Sudeste, Nordeste viram códigos 3, 4, 3, 1 de 3 bits, mais um dicionário com 5 nomes. RLE: a coluna ordenada Sul, Sul, Sul, Sul, Norte, Norte vira os pares (Sul, 4) e (Norte, 2). Delta: order_id 10.000.001, 10.000.003, 10.000.004 vira o primeiro valor e as diferenças 2 e 1. FOR com bit-packing: totais entre 1.990 e 2.150 viram o mínimo 1.990 e diferenças de 8 bits.">
+<text class="t-accent" x="20" y="22">DICIONÁRIO</text><text class="t-accent" x="250" y="22">RLE (CORRIDAS)</text><text class="t-accent" x="480" y="22">DELTA</text><text class="t-accent" x="700" y="22">FOR + BIT-PACKING</text>
+<line class="divider" x1="235" y1="10" x2="235" y2="240"/><line class="divider" x1="465" y1="10" x2="465" y2="240"/><line class="divider" x1="685" y1="10" x2="685" y2="240"/>
+<text class="t-mono" x="20" y="50">Sudeste</text><text class="t-mono" x="20" y="68">Sul</text><text class="t-mono" x="20" y="86">Sudeste</text><text class="t-mono" x="20" y="104">Nordeste</text>
+<text class="t-mono" x="110" y="50">→ 3</text><text class="t-mono" x="110" y="68">→ 4</text><text class="t-mono" x="110" y="86">→ 3</text><text class="t-mono" x="110" y="104">→ 1</text>
+<text class="t-small" x="20" y="134">3 bits por linha</text><text class="t-small" x="20" y="150">+ 5 nomes uma vez</text>
+<text class="t-ok" x="20" y="186">região: 11,4 MB → 367 KB</text><text class="t-small" x="20" y="204">baixa cardinalidade</text>
+<text class="t-mono" x="250" y="50">Sul Sul Sul Sul</text><text class="t-mono" x="250" y="68">Norte Norte</text>
+<text class="t-mono" x="250" y="96">→ (Sul, 4)</text><text class="t-mono" x="250" y="114">→ (Norte, 2)</text>
+<text class="t-small" x="250" y="150">um par por corrida</text>
+<text class="t-ok" x="250" y="186">data em ordem: 3,8 MB → 1,8 KB</text><text class="t-small" x="250" y="204">só vale com valores agrupados</text>
+<text class="t-mono" x="480" y="50">10.000.001</text><text class="t-mono" x="480" y="68">10.000.003</text><text class="t-mono" x="480" y="86">10.000.004</text>
+<text class="t-mono" x="580" y="50">→ 10.000.001</text><text class="t-mono" x="580" y="68">→ +2</text><text class="t-mono" x="580" y="86">→ +1</text>
+<text class="t-small" x="480" y="134">diferenças pequenas</text><text class="t-small" x="480" y="150">cabem em 1 byte (varint)</text>
+<text class="t-ok" x="480" y="186">order_id: 7,6 MB → 977 KB</text><text class="t-small" x="480" y="204">valores que crescem</text>
+<text class="t-mono" x="700" y="50">2.150 1.990</text><text class="t-mono" x="700" y="68">2.040 2.005</text>
+<text class="t-mono" x="700" y="96">mín = 1.990</text><text class="t-mono" x="700" y="114">160 0 50 15</text>
+<text class="t-small" x="700" y="150">8 bits cada, por bloco</text>
+<text class="t-ok" x="700" y="186">total: 7,6 MB → 2,3 MB</text><text class="t-small" x="700" y="204">intervalo estreito</text>
+</svg>
+    </div>
+    <figcaption>Codificações leves, como as do Parquet e do ClickHouse: nada de compressão genérica, só aproveitar a forma dos valores. Todas são decodificáveis rapidamente, e várias consultas podem até operar nos valores codificados (agrupar pelos códigos do dicionário, sem montar os textos).</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Coluna</th><th>Sem compressão</th><th>DICT</th><th>RLE</th><th>DELTA</th><th>FOR</th><th>Melhor</th><th>Fator</th></tr></thead>
+      <tbody>
+        <tr><td>order_id</td><td>7,6 MB</td><td>—</td><td>4,8 MB</td><td>976,6 KB</td><td>1,7 MB</td><td>DELTA</td><td>8,0×</td></tr>
+        <tr class="us"><td>data</td><td>3,8 MB</td><td>265,5 KB</td><td>1,8 KB</td><td>976,6 KB</td><td>264,1 KB</td><td>RLE</td><td>2.191,8×</td></tr>
+        <tr><td>hora</td><td>3,8 MB</td><td>—</td><td>3,7 MB</td><td>1,1 MB</td><td>2,0 MB</td><td>DELTA</td><td>3,5×</td></tr>
+        <tr><td>loja</td><td>3,8 MB</td><td>1,1 MB</td><td>2,3 MB</td><td>1,5 MB</td><td>1,1 MB</td><td>FOR</td><td>3,6×</td></tr>
+        <tr><td>regiao</td><td>11,4 MB</td><td>367,3 KB</td><td>1,3 MB</td><td>976,6 KB</td><td>367,3 KB</td><td>DICT</td><td>31,9×</td></tr>
+        <tr><td>produto</td><td>3,8 MB</td><td>1,9 MB</td><td>2,5 MB</td><td>1,8 MB</td><td>1,8 MB</td><td>FOR</td><td>2,1×</td></tr>
+        <tr><td>categoria</td><td>15,3 MB</td><td>611,6 KB</td><td>1,8 MB</td><td>976,6 KB</td><td>611,6 KB</td><td>DICT</td><td>25,5×</td></tr>
+        <tr><td>cliente</td><td>7,6 MB</td><td>—</td><td>5,7 MB</td><td>3,1 MB</td><td>2,5 MB</td><td>FOR</td><td>3,0×</td></tr>
+        <tr><td>quantidade</td><td>1,9 MB</td><td>489,4 KB</td><td>933,4 KB</td><td>976,6 KB</td><td>489,4 KB</td><td>FOR</td><td>4,0×</td></tr>
+        <tr><td>preco</td><td>3,8 MB</td><td>1,7 MB</td><td>3,2 MB</td><td>2,3 MB</td><td>1,9 MB</td><td>DICT</td><td>2,2×</td></tr>
+        <tr><td>desconto</td><td>976,6 KB</td><td>367,3 KB</td><td>953,6 KB</td><td>976,6 KB</td><td>611,4 KB</td><td>DICT</td><td>2,7×</td></tr>
+        <tr><td>total</td><td>7,6 MB</td><td>2,3 MB</td><td>3,3 MB</td><td>2,4 MB</td><td>2,3 MB</td><td>FOR</td><td>3,4×</td></tr>
+        <tr><td>pagamento</td><td>9,5 MB</td><td>245,3 KB</td><td>1,2 MB</td><td>976,6 KB</td><td>245,3 KB</td><td>DICT</td><td>39,8×</td></tr>
+        <tr><td>canal</td><td>7,6 MB</td><td>245,2 KB</td><td>1,2 MB</td><td>976,6 KB</td><td>245,2 KB</td><td>DICT</td><td>31,9×</td></tr>
+        <tr><td>status</td><td>9,5 MB</td><td>245,3 KB</td><td>292,3 KB</td><td>976,6 KB</td><td>245,3 KB</td><td>DICT</td><td>39,8×</td></tr>
+        <tr><td>frete</td><td>3,8 MB</td><td>611,5 KB</td><td>2,2 MB</td><td>1,8 MB</td><td>1,4 MB</td><td>DICT</td><td>6,4×</td></tr>
+        <tr class="us"><td>tabela</td><td>102,0 MB</td><td colspan="4"></td><td>cada coluna a sua</td><td>14,5 MB · 7,0×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Decodifica de volta</h3><p>A demo codifica para bytes de verdade e decodifica: as 16 colunas, em todas as codificações, voltam iguais. "—" é o dicionário que não compensa (mais de 65 mil valores distintos).</p></div>
+    <div class="note"><h3>Desconto: 5 bits ou 3?</h3><p>Os valores são 0, 5, 10, 15 e 20. O FOR precisa de 5 bits (de 0 a 20); o dicionário vê só 5 valores e usa 3. A codificação certa depende da forma dos dados, não só do intervalo.</p></div>
+    <div class="note"><h3>Nem tudo encolhe</h3><p>Cliente e produto ficam em 2 a 3 vezes: valores espalhados, sem repetição nem ordem. A compressão vem da estrutura dos dados; onde não há estrutura, não há milagre.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="ord-h">
+  <span class="eyebrow">Saída real do ColumnarDemo · Cenários 3 e 4</span>
+  <h2 id="ord-h">A ordem das linhas decide o que comprime e o que dá para pular</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Coluna</th><th>Ordem de chegada</th><th>Por (região, categoria, data)</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>regiao</td><td>367,3 KB</td><td><span class="pill ok">0,1 KB</span></td></tr>
+          <tr class="us"><td>categoria</td><td>611,6 KB</td><td><span class="pill ok">0,5 KB</span></td></tr>
+          <tr><td>data</td><td>1,8 KB</td><td><span class="pill bad">143,1 KB</span></td></tr>
+          <tr><td>order_id</td><td>976,6 KB</td><td><span class="pill bad">1,5 MB</span></td></tr>
+          <tr><td>hora</td><td>1,1 MB</td><td><span class="pill bad">2,0 MB</span></td></tr>
+          <tr><td>tabela inteira</td><td>14,5 MB</td><td>15,1 MB (4% maior)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Zone map (123 blocos)</th><th>Ordem de chegada</th><th>Por região</th></tr></thead>
+        <tbody>
+          <tr><td>data entre 10 e 16/03</td><td><span class="pill ok">3</span></td><td><span class="pill bad">86</span></td></tr>
+          <tr><td>região = Sul</td><td><span class="pill bad">123</span></td><td><span class="pill ok">26</span></td></tr>
+          <tr><td>data = 28/11</td><td><span class="pill ok">2</span></td><td><span class="pill bad">78</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">ColumnarDemo.java · o zone map de um bloco</span>
+<pre><span class="c">// guardado ao gravar o bloco: mínimo e máximo de cada coluna</span>
+<span class="k">for</span> (<span class="k">int</span> i = inicio; i &lt; fim; i++) {
+    min = Math.min(min, col[i]);
+    max = Math.max(max, col[i]);
+}
+<span class="c">// na consulta: o bloco só é lido se o intervalo pode ter casos</span>
+<span class="hl"><span class="k">if</span> (max &gt;= de &amp;&amp; min &lt;= ate) lidos++;</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Agrupado ou espalhado</h3><p>Em ordem de chegada, cada bloco cobre poucos dias: a semana de março está em 3 blocos. A região está espalhada em todos, e o zone map da região não pula nenhum. Ordenando por região, a situação se inverte.</p></div>
+      <div class="note"><h3>Escolher a chave de ordenação</h3><p>É uma das decisões mais importantes de uma tabela analítica: o <code>ORDER BY</code> do MergeTree no ClickHouse, a sort key do Redshift, o clustering do BigQuery e do Snowflake. Escolhe-se pelas consultas mais frequentes, sabendo que outras vão perder.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="fun-h">
+  <span class="eyebrow">Saída real do ColumnarDemo · Cenário 5</span>
+  <h2 id="fun-h">De 102 MB para 66 KB</h2>
+  <figure>
+    <div class="chart" id="fchart">
+      <svg id="fsvg" viewBox="0 0 720 230" tabindex="0" role="img" aria-label="Bytes lidos pela consulta de março, em escala logarítmica: 102 MB por linha, 22,9 MB só com as 3 colunas, 2,6 MB com compressão e 66,2 KB com o filtro empurrado para os zone maps."></svg>
+      <div class="tip" id="ftip"></div>
+    </div>
+    <figcaption>Escala logarítmica: cada passo divide os bytes lidos. Projeção (ler só as colunas usadas) tira 78%; a compressão, mais 89% do que sobrou; o filtro empurrado até o armazenamento (predicate pushdown), que usa os zone maps para ler só 3 dos 123 blocos, mais 97%. No total, 1.578 vezes menos. Use as setas do teclado para percorrer as barras.</figcaption>
+  </figure>
+  <details><summary>Ver os dados do gráfico em tabela</summary>
+    <div class="table-wrap"><table class="num"><thead><tr><th>Passo</th><th>Bytes lidos</th><th>Da tabela</th></tr></thead><tbody>
+      <tr><td>Por linha: a tabela inteira</td><td>102,0 MB</td><td>100,0%</td></tr>
+      <tr><td>Projeção: 3 colunas</td><td>22,9 MB</td><td>22,4%</td></tr>
+      <tr><td>+ compressão (por bloco)</td><td>2,6 MB</td><td>2,58%</td></tr>
+      <tr class="us"><td>+ filtro empurrado (3 de 123 blocos)</td><td>66,2 KB</td><td>0,063%</td></tr>
+    </tbody></table></div>
+  </details>
+</section>
+
+<section aria-labelledby="vec-h">
+  <span class="eyebrow">Saída real do ColumnarDemo · Cenário 6</span>
+  <h2 id="vec-h">Execução vetorizada, e um resultado honesto</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Scans.java · tupla a tupla (modelo Volcano)</span>
+<pre><span class="c">// cada linha atravessa a árvore de expressões inteira</span>
+<span class="k">for</span> (<span class="k">int</span> r = 0; r &lt; rows; r++)
+    <span class="k">if</span> (filter.eval(r) != 0)              <span class="c">// And(Ge, Le)</span>
+        sum[(<span class="k">int</span>) group.eval(r)] += value.eval(r);</pre>
+      <span class="file-tag">Scans.java · vetorizado (lotes de 1.024)</span>
+<pre><span class="k">for</span> (<span class="k">int</span> r = start; r &lt; end; r++) {    <span class="c">// filtro sem desvio</span>
+    sel[k] = r;
+    k += (date[r] &gt;= from &amp; date[r] &lt;= to) ? 1 : 0;
+}
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; k; i++)            <span class="c">// só os selecionados</span>
+    sum[(<span class="k">int</span>) region[sel[i]]] += total[sel[i]];</pre>
+    </div>
+    <div class="codecol">
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Ano inteiro, mesmos 3 arrays</th><th>Tempo</th><th>Linhas/s</th></tr></thead>
+          <tbody>
+            <tr><td>Tupla a tupla</td><td>1,3 ms</td><td>751 milhões</td></tr>
+            <tr><td>Vetorizado</td><td>1,7 ms</td><td>577 milhões</td></tr>
+            <tr><td>Laço escrito à mão</td><td>1,2 ms</td><td>806 milhões</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Medido nesta máquina; varia a cada execução. As três dão a mesma resposta.</p>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+        <div class="note"><h3>Por que aqui não ganhou</h3><p>A JIT do Java percebe que cada nó da árvore tem um tipo só, elimina as chamadas virtuais, e o tupla a tupla vira o laço escrito à mão. O vetorizado, com o passo extra do vetor de seleção, sai até um pouco mais lento.</p></div>
+        <div class="note"><h3>Por que ganha num motor de verdade</h3><p>Com dezenas de tipos, nulos, decodificação e operadores trocados a cada consulta, nenhuma JIT achata tudo, e a interpretação por linha domina. Processar 1.024 valores por chamada divide esse custo por 1.024 e deixa laços simples para o SIMD. É o modelo do DuckDB, do ClickHouse e do Velox; o MonetDB/X100 popularizou a ideia.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="wr-h">
+  <span class="eyebrow">Saída real do ColumnarDemo · Cenário 7</span>
+  <h2 id="wr-h">O preço: escrever é caro</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>100 mil vendas chegando uma por vez</th><th>Pedaços tocados</th><th>Bytes gravados</th></tr></thead>
+      <tbody>
+        <tr><td>Por linha: anexa na página atual</td><td>100.000 × 1</td><td>10,2 MB</td></tr>
+        <tr><td>Por coluna, ingênuo: recodifica o bloco aberto (estimado)</td><td>100.000 × 16</td><td><span class="pill bad">5.859,2 MB</span></td></tr>
+        <tr class="us"><td>Por coluna + delta store (buffer, 8.192 por bloco)</td><td>13 × 16</td><td>10,2 MB + 1,6 MB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 220" role="img" aria-label="Arquivo Parquet: row groups em sequência; cada row group tem um column chunk por coluna, cada chunk tem páginas codificadas; no fim do arquivo, o rodapé guarda o schema e, para cada row group e coluna, a posição e as estatísticas de mínimo e máximo. O leitor lê o rodapé primeiro e depois só os chunks necessários.">
+<defs><marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">UM ARQUIVO PARQUET</text>
+<rect class="sbox" x="20" y="40" width="250" height="130" rx="8"/><text class="t-title" x="32" y="60">row group 1 (~128 MB)</text>
+<rect class="sbox-acc" x="32" y="72" width="70" height="40" rx="5"/><text class="t-mono" x="67" y="96" text-anchor="middle">data</text>
+<rect class="sbox-soft" x="108" y="72" width="70" height="40" rx="5"/><text class="t-mono" x="143" y="96" text-anchor="middle">cliente</text>
+<rect class="sbox-acc" x="184" y="72" width="74" height="40" rx="5"/><text class="t-mono" x="221" y="96" text-anchor="middle">total</text>
+<text class="t-small" x="32" y="134">um column chunk por coluna,</text><text class="t-small" x="32" y="150">cada um em páginas codificadas</text>
+<rect class="sbox" x="290" y="40" width="250" height="130" rx="8"/><text class="t-title" x="302" y="60">row group 2</text>
+<rect class="sbox-acc" x="302" y="72" width="70" height="40" rx="5"/><text class="t-mono" x="337" y="96" text-anchor="middle">data</text>
+<rect class="sbox-soft" x="378" y="72" width="70" height="40" rx="5"/><text class="t-mono" x="413" y="96" text-anchor="middle">cliente</text>
+<rect class="sbox-acc" x="454" y="72" width="74" height="40" rx="5"/><text class="t-mono" x="491" y="96" text-anchor="middle">total</text>
+<text class="t-small" x="302" y="134">…</text>
+<rect class="sbox-acc" x="600" y="40" width="300" height="130" rx="8"/><text class="t-title" x="612" y="60">rodapé (lido primeiro)</text>
+<text class="t-small" x="612" y="84">schema das colunas</text><text class="t-small" x="612" y="102">por row group e coluna:</text><text class="t-small" x="612" y="120">posição, tamanho, codificação,</text><text class="t-small" x="612" y="138">mínimo e máximo (o zone map)</text>
+<path class="edge" d="M600 150 C 560 200, 300 200, 270 172" marker-end="url(#pa)"/>
+<text class="t-small" x="20" y="208">o leitor lê o rodapé, decide quais row groups e quais chunks precisa e busca só esses bytes (num S3, com requisições por faixa de bytes)</text>
+</svg>
+    </div>
+    <figcaption>O Parquet (e o ORC) juntam tudo desta página num arquivo: row groups (os blocos), um chunk por coluna em cada um, codificações por página e, no rodapé, as estatísticas que fazem o papel de zone map. Os arquivos são imutáveis: para atualizar, escreve-se um arquivo novo.</figcaption>
+  </figure>
+  <div class="notes">
+    <div class="note"><h3>Por que o ingênuo explode</h3><p>Uma venda nova toca 16 colunas, e o bloco aberto de cada uma está comprimido: inserir uma linha é recodificar o bloco inteiro de cada coluna. A estimativa usa os 15,2 bytes por linha comprimida medidos × o tamanho do bloco aberto a cada inserção.</p></div>
+    <div class="note"><h3>Delta store</h3><p>As escritas vão para um buffer por linha (na memória e num log); a cada 8.192 linhas, um bloco é codificado uma vez. As consultas leem os blocos e o buffer. É a mesma ideia da memtable da <a href="18-lsm-tree.html">LSM tree</a>: o MergeTree do ClickHouse, o tuple mover do Vertica, o delta store do SQL Server.</p></div>
+    <div class="note"><h3>Atualizar uma venda</h3><p>Por linha, regrava 1 página de 8 KB. Por coluna, recodifica o bloco da coluna (2,0 KB no caso do status) ou marca a linha como apagada e reinsere no delta store, deixando a junção para a compactação.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="vs-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="vs-h">OLTP por linha, OLAP por coluna</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Por linha (OLTP)</th><th>Por coluna (OLAP)</th></tr></thead>
+      <tbody>
+        <tr><td>Consulta típica</td><td>"o pedido 4.812": uma linha, todas as colunas</td><td>"faturamento por região": milhões de linhas, poucas colunas</td></tr>
+        <tr><td>Escrita</td><td>inserir e atualizar uma linha é barato (<a href="30-btree.html">B+tree</a>)</td><td>cara linha a linha; boa em lotes</td></tr>
+        <tr><td>Compressão</td><td>pouca: tipos misturados lado a lado</td><td>3 a 40× por coluna, mais na chave de ordenação</td></tr>
+        <tr><td>Pular dados</td><td>índices por chave; BRIN por bloco</td><td>projeção + zone maps por bloco e coluna</td></tr>
+        <tr><td>Exemplos</td><td>Postgres, MySQL, Oracle, SQL Server (tabelas normais)</td><td>ClickHouse, Snowflake, BigQuery, Redshift, DuckDB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>É comum ter os dois: o banco de pedidos por linha, e uma cópia contínua para o warehouse colunar, alimentada pelo <a href="38-change-data-capture.html">CDC</a> ou por lotes (como os jobs do <a href="43-mapreduce.html">exemplo 43</a>). Alguns bancos fazem as duas coisas na mesma tabela (HTAP), como o SQL Server com columnstore e o TiDB com TiFlash.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Parquet e ORC</h3><p>Formatos de arquivo colunares abertos, usados em data lakes (S3 + Spark, Trino, Athena). Row groups, codificação por página (dicionário, RLE, delta) e estatísticas no rodapé.</p></div>
+    <div class="note"><h3>ClickHouse</h3><p>Colunar com MergeTree: partes imutáveis ordenadas pela chave do <code>ORDER BY</code>, índice esparso por granulo de 8.192 linhas, merges em segundo plano, como a compactação da LSM.</p></div>
+    <div class="note"><h3>BigQuery e Dremel</h3><p>O Dremel (paper do Google, 2010) mostrou como guardar dados aninhados por coluna e consultar petabytes com uma árvore de servidores. O BigQuery é o serviço construído sobre ele.</p></div>
+    <div class="note"><h3>Snowflake, Redshift e DuckDB</h3><p>Snowflake guarda micro-partições colunares imutáveis com metadados de mínimo e máximo; o Redshift usa sort keys e zone maps; o DuckDB é um banco colunar embutido, com execução vetorizada, que lê Parquet diretamente.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Por que armazenamento colunar é mais rápido para análises?</summary>
+      <p>Porque a consulta lê só as colunas que usa (projeção), cada coluna comprime muito melhor (um tipo só, valores parecidos lado a lado), estatísticas por bloco permitem pular blocos inteiros e a execução processa lotes de valores do mesmo tipo. Na demo, a mesma consulta lê 1.578 vezes menos bytes.</p></details>
+    <details><summary>Quais codificações você usaria em cada coluna?</summary>
+      <p>Dicionário para texto de baixa cardinalidade (região, status), RLE para colunas ordenadas com corridas longas, delta para valores que crescem (ids, timestamps em ordem), frame of reference com bit-packing para números num intervalo estreito. O motor escolhe por coluna, e às vezes por bloco.</p></details>
+    <details><summary>Como a ordem das linhas afeta a tabela?</summary>
+      <p>Ordenar pela chave certa cria corridas longas (RLE quase de graça) e agrupa valores nos blocos, o que faz os zone maps pularem quase tudo. Mas só ajuda as colunas da chave e as consultas que filtram por elas; as outras podem piorar. Escolhe-se pelas consultas mais comuns.</p></details>
+    <details><summary>Por que não usar colunar para tudo?</summary>
+      <p>Porque escrever ou atualizar uma linha toca todas as colunas e exige recodificar blocos comprimidos. Bancos colunares escrevem em lotes, com um delta store por linha que é compactado depois, e não têm a mesma eficiência para buscar uma linha inteira por chave. Para OLTP, linhas continuam melhores.</p></details>
+    <details><summary>O que é predicate pushdown?</summary>
+      <p>Empurrar o filtro da consulta até a camada de armazenamento, para que ela use metadados (mínimo e máximo por row group, bloom filters por coluna) e nem leia os blocos que não podem ter resultados. Em data lakes no S3, isso evita baixar a maior parte dos arquivos.</p></details>
+    <details><summary>Projete o armazenamento de um data warehouse para eventos de cliques</summary>
+      <p>Arquivos colunares imutáveis (Parquet) particionados por dia, ordenados por (cliente, tempo) dentro da partição, com row groups de ~128 MB e estatísticas. Ingestão em lotes a cada poucos minutos ou com um buffer; compactação de arquivos pequenos em segundo plano; consultas com projeção e pushdown. Contagens de distintos com sketches (<a href="23-hyperloglog-count-min.html">exemplo 23</a>).</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/columnar/ColumnarDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=44</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const DATA = {"chegada":{"size":[[8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,8195,579],[15,25,20,20,20,20,25,15,25,20,20,20,20,20,19,25,20,20,20,25,15,25,20,20,20,20,25,15,25,20,20,20,20,24,15,24,20,20,20,25,15,25,20,20,20,20,25,15,25,20,20,20,20,24,19,20,20,20,20,25,15,24,20,20,20,20,25,15,25,20,20,20,25,20,20,20,20,24,15,25,19,20,20,20,20,20,25,19,20,20,24,15,25,20,20,20,20,25,15,25,20,20,20,10,10,10,10,10,10,10,10,5,25,20,20,20,20,20,19,25,20,20,5],[9146,9539,9331,9294,9609,9114,9778,9026,9810,9050,9678,9229,9459,9456,9213,9667,9104,9833,9040,9734,9134,9583,9345,9366,9566,9141,9798,9061,9766,9050,9719,9216,9436,9400,9232,9652,9105,9777,9038,9782,9125,9606,9318,9407,9546,9154,9780,9081,9772,9051,9701,9168,9480,9359,9236,9660,9096,9808,9019,9793,9113,9662,9252,9408,9488,9174,9694,9035,9812,9061,9741,9168,9553,9375,9284,9630,9100,9767,9064,9798,9084,9684,9271,9461,9480,9187,9715,9065,9755,9089,9774,9133,9601,9338,9314,9589,9147,9791,9042,9785,9103,9664,9204,8348,8209,8210,8217,8212,8204,8206,8199,8199,9701,9091,9643,9205,9485,9450,9174,9660,9078,9786,652],[9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,657],[3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,3122,266],[15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,1089],[5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,5300,540],[21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,1521],[4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,297],[22967,22879,22875,23071,22915,22795,22827,22967,22831,22799,22939,23091,22643,22943,23007,22991,22991,22983,22779,22939,22675,22811,22767,22971,22999,22671,22823,22835,22895,22923,22595,22803,22871,22855,22919,23075,22995,23143,22707,23007,23015,22731,22983,23051,22943,22715,22843,22959,22943,23035,22659,22887,22959,22915,23111,22823,22887,22607,22859,23227,22963,22927,23055,22799,22723,22775,22799,22803,22911,22831,22863,23023,22915,22827,22807,23003,22995,22771,23055,22767,22679,22991,22875,22723,22819,23083,22719,22987,22967,22727,22999,22955,22743,22971,22835,22935,22939,22619,23023,22907,22983,22979,22595,23035,22755,22871,22823,22779,22915,22759,22947,22843,22855,22763,23083,22791,23123,22779,22787,22955,22839,22935,2119],[3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,231],[19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,1305],[2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,182],[2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,168],[2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,183],[5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,458]],"kind":["DELTA","RLE","DELTA","FOR","DICT","FOR","DICT","FOR","FOR","DICT","DICT","FOR","DICT","DICT","DICT","DICT"],"date":[[20089,20091],[20091,20095],[20095,20098],[20098,20101],[20101,20104],[20104,20107],[20107,20111],[20111,20113],[20113,20117],[20117,20120],[20120,20123],[20123,20126],[20126,20129],[20129,20132],[20132,20135],[20135,20139],[20139,20142],[20142,20145],[20145,20148],[20148,20152],[20152,20154],[20154,20158],[20158,20161],[20161,20164],[20164,20167],[20167,20170],[20170,20174],[20174,20176],[20176,20180],[20180,20183],[20183,20186],[20186,20189],[20189,20192],[20192,20196],[20196,20198],[20198,20202],[20202,20205],[20205,20208],[20208,20211],[20211,20215],[20215,20217],[20217,20221],[20221,20224],[20224,20227],[20227,20230],[20230,20233],[20233,20237],[20237,20239],[20239,20243],[20243,20246],[20246,20249],[20249,20252],[20252,20255],[20255,20259],[20259,20262],[20262,20265],[20265,20268],[20268,20271],[20271,20274],[20274,20278],[20278,20280],[20280,20284],[20284,20287],[20287,20290],[20290,20293],[20293,20296],[20296,20300],[20300,20302],[20302,20306],[20306,20309],[20309,20312],[20312,20315],[20315,20319],[20319,20322],[20322,20325],[20325,20328],[20328,20331],[20331,20335],[20335,20337],[20337,20341],[20341,20344],[20344,20347],[20347,20350],[20350,20353],[20353,20356],[20356,20359],[20359,20363],[20363,20366],[20366,20369],[20369,20372],[20372,20376],[20376,20378],[20378,20382],[20382,20385],[20385,20388],[20388,20391],[20391,20394],[20394,20398],[20398,20400],[20400,20404],[20404,20407],[20407,20410],[20410,20413],[20413,20414],[20414,20415],[20415,20416],[20416,20417],[20417,20418],[20418,20419],[20419,20420],[20420,20421],[20421,20421],[20421,20425],[20425,20428],[20428,20431],[20431,20434],[20434,20437],[20437,20440],[20440,20443],[20443,20447],[20447,20450],[20450,20453],[20453,20453]],"region":[[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4],[0,4]]},"regiao":{"size":[[15632,15456,14596,15662,15148,15750,15633,15625,14930,14507,14609,14811,13566,12585,12649,14694,14598,14181,13246,14552,14861,14959,14984,14856,14680,15140,14115,15331,15581,15071,15496,15669,15818,15719,12927,12619,12061,11604,11613,11675,11635,11692,11645,12328,12478,12251,11780,11641,11443,9192,9165,9129,9187,9144,9150,9161,9280,11985,12018,11901,11773,11777,11791,12661,12697,11119,9852,9867,9830,9858,9805,11199,13068,12774,12433,12463,12371,12292,12426,12560,12622,12604,12608,12604,12636,12502,11631,11624,11605,12729,13157,12888,12826,11883,11010,11017,11014,12710,14399,14076,14056,14637,14094,12312,11852,11804,13449,14178,14363,13944,12664,12670,14844,14522,14570,14566,14670,14387,14135,14876,14170,13633,975],[3900,3600,1720,3968,2816,4656,4080,4260,1932,1432,1560,1796,1052,644,632,1608,1624,1488,840,1757,1912,1972,1968,1860,1740,2200,1240,3736,4068,2576,3828,4676,5304,4916,776,648,472,468,464,392,460,472,392,604,612,500,480,472,380,240,239,237,242,235,235,193,198,524,532,436,480,484,408,656,672,392,289,286,290,290,216,477,756,628,612,548,596,588,524,648,592,636,652,572,644,556,464,460,406,678,783,672,704,456,381,385,354,914,1356,1132,1136,1508,1240,580,500,453,1043,1192,1296,1256,652,588,1796,1492,1488,1576,1588,1356,1216,1884,1276,886,76],[20088,19658,17738,20087,18834,20588,20115,20144,18097,17407,17587,17922,16893,16296,16240,17671,17645,17507,16562,17842,18077,18200,18145,18005,17789,18456,17104,19599,20059,18634,19783,20267,20860,20491,16440,16291,16047,16087,16128,15822,16094,16087,15881,16238,16255,16048,16080,16086,15839,15463,15465,15454,15480,15460,15429,14916,14861,16139,16160,15908,16059,16091,15853,16334,16317,15836,15673,15685,15665,15706,15040,15906,16438,16257,16275,16136,16224,16208,16110,16292,16183,16280,16330,16178,16317,16113,16107,16069,15879,16287,16449,16303,16350,16037,15940,15980,15866,16546,17288,16962,16975,17504,17118,16233,16124,15996,16794,17056,17205,17146,16325,16160,17976,17540,17538,17632,17655,17289,17120,18024,17213,16610,1177],[9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,9225,657],[44,44,44,44,44,44,44,44,47,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,47,44,44,44,44,44,44,47,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,47,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44,44],[15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,15369,1089],[180,183,177,183,177,185,180,183,180,177,177,177,177,174,177,177,177,177,174,180,177,177,180,177,177,180,174,183,183,177,182,183,186,183,177,174,177,174,174,177,174,174,174,177,174,177,174,174,177,174,174,174,174,174,174,174,177,174,174,177,174,174,174,177,174,177,174,174,174,174,174,177,174,177,174,174,177,174,177,174,174,177,174,177,174,177,174,174,174,177,174,177,174,177,174,174,174,177,177,177,174,179,174,177,174,174,177,177,177,177,174,176,177,177,177,177,177,177,177,177,177,174,174],[21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,21513,1521],[4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,4105,297],[17215,17191,13395,17587,14239,18115,17363,17439,16267,15523,15663,16191,14183,12459,13087,15435,15751,15835,12659,16107,16155,16343,16539,16095,16351,16763,13095,17491,17383,14007,16711,17851,18743,17995,14035,13463,16191,13387,13451,15711,13395,13363,13363,15499,13351,15979,13431,13507,14011,12399,12555,12539,12451,12395,12379,12487,12951,13491,13499,13999,13223,13303,13259,15927,13863,15923,12611,12751,12751,12615,12707,15523,13607,16519,13643,13683,15507,13407,15855,13623,13551,15739,13475,16327,13563,13943,13447,13535,13491,16275,13655,16451,13591,15883,13187,13107,13251,15711,16191,15823,13419,13743,13495,13723,12399,12391,14219,15927,16019,15923,12783,12719,16331,16075,15935,16519,16279,16191,15855,16699,15955,13127,1231],[3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,3087,231],[19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,18441,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,19465,1305],[2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,2086,182],[2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,2072,168],[2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,2087,183],[5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,5218,458]],"kind":["DELTA","RLE","DELTA","FOR","RLE","FOR","RLE","FOR","FOR","DICT","DICT","FOR","DICT","DICT","DICT","DICT"],"date":[[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20163,20323],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20195,20404],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20098,20407],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20239,20400],[20089,20453],[20150,20266],[20266,20381],[20089,20453],[20111,20225],[20225,20342],[20342,20437],[20089,20453],[20222,20374],[20089,20453],[20131,20250],[20250,20367],[20089,20453],[20093,20141],[20141,20189],[20189,20236],[20236,20285],[20285,20332],[20332,20379],[20379,20418],[20089,20453],[20093,20223],[20223,20355],[20089,20453],[20096,20215],[20215,20335],[20335,20434],[20089,20453],[20232,20399],[20089,20453],[20124,20187],[20187,20249],[20249,20312],[20312,20374],[20374,20420],[20089,20453],[20169,20357],[20089,20453],[20146,20298],[20298,20432],[20089,20453],[20216,20362],[20089,20453],[20125,20286],[20286,20431],[20089,20453],[20224,20386],[20089,20453],[20161,20321],[20089,20453],[20092,20207],[20207,20321],[20321,20420],[20089,20453],[20223,20417],[20089,20453],[20218,20393],[20089,20453],[20139,20233],[20233,20328],[20328,20415],[20089,20453],[20089,20453],[20089,20453],[20166,20449],[20089,20453],[20095,20404],[20089,20453],[20183,20307],[20307,20418],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20150,20312],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20089,20453],[20215,20435],[20435,20453]],"region":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0],[0,0],[0,0],[0,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,1],[1,2],[2,2],[2,2],[2,2],[2,2],[2,2],[2,2],[2,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,3],[3,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4],[4,4]]},"matches":{"mar":18181,"sul":200878,"bf":9724},"rows":1000000};
+  const COLS = ["order_id", "data", "hora", "loja", "regiao", "produto", "categoria", "cliente", "quantidade", "preco", "desconto", "total", "pagamento", "canal", "status", "frete"];
+  const WIDTH = [8, 4, 4, 4, 12, 4, 16, 8, 2, 4, 1, 8, 10, 8, 10, 4];
+  const ROWW = WIDTH.reduce((a, b) => a + b, 0), N = DATA.rows, BLOCK = 8192, NB = Math.ceil(N / BLOCK);
+  const D0 = 20089;
+  const Q = {
+    mar: { cols: [1, 4, 11], col: "date", lo: D0 + 68, hi: D0 + 74, label: "data entre 10 e 16 de março" },
+    sul: { cols: [4, 6, 11], col: "region", lo: 4, hi: 4, label: "região = Sul" },
+    bf: { cols: [1, 13, 11], col: "date", lo: D0 + 331, hi: D0 + 331, label: "data = 28/11" },
+  };
+  const state = { q: "mar", order: "chegada", col: false, comp: false, zone: false };
+  const blockRows = (b) => Math.min(BLOCK, N - b * BLOCK);
+  const fmtB = (x) => x >= 1048576 ? (x / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + " MB" : (x / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + " KB";
+
+  // ---------- desenho do diagrama de layout ----------
+  (function layout() {
+    const vals = [["10000003", "20157", "Sudeste", "4812", "2150", "entregue"], ["10000005", "20157", "Sul", "17", "1990", "entregue"], ["10000006", "20158", "Nordeste", "903", "2040", "cancelado"], ["10000009", "20158", "Sudeste", "4812", "2005", "entregue"]];
+    const names = ["order_id", "data", "regiao", "produto", "total", "status"], used = [1, 2, 4];
+    let r = "";
+    vals.forEach((row, i) => {
+      const y = 40 + i * 46;
+      r += `<text class="t-small" x="20" y="${y + 18}">venda ${i + 1}</text>`;
+      row.forEach((v, j) => { const x = 80 + j * 62; r += `<rect class="${used.includes(j) ? "cell-on" : "cell"}" x="${x}" y="${y}" width="60" height="28" rx="3"/><text class="t-mono" x="${x + 30}" y="${y + 18}" text-anchor="middle" style="font-size:9.5px">${v}</text>`; });
+    });
+    $("rowlay").innerHTML = r;
+    let c = "";
+    names.forEach((n, j) => {
+      const y = 36 + j * 34;
+      c += `<text class="t-mono" x="480" y="${y + 17}" style="font-size:10px">${n}</text>`;
+      vals.forEach((row, i) => { const x = 550 + i * 86; c += `<rect class="${used.includes(j) ? "cell-on" : "cell"}" x="${x}" y="${y}" width="84" height="24" rx="3"/><text class="t-mono" x="${x + 42}" y="${y + 16}" text-anchor="middle" style="font-size:9.5px">${row[j]}</text>`; });
+    });
+    $("collay").innerHTML = c;
+  })();
+
+  // ---------- simulador ----------
+  function compute() {
+    const q = Q[state.q], o = DATA[state.order];
+    const zm = o[q.col];
+    const hit = [], cells = [];
+    let bytes = 0, blocks = 0;
+    for (let b = 0; b < NB; b++) {
+      const h = !state.zone || (zm[b][1] >= q.lo && zm[b][0] <= q.hi);
+      hit.push(h); if (h) blocks++;
+    }
+    for (let c = 0; c < 16; c++) {
+      const usedCol = !state.col || q.cols.includes(c);
+      for (let b = 0; b < NB; b++) {
+        const read = usedCol && hit[b];
+        let size = 0;
+        if (read) size = state.col && state.comp ? o.size[c][b] : blockRows(b) * WIDTH[c];
+        bytes += size;
+        cells.push({ c, b, st: read ? "read" : usedCol && q.cols.includes(c) ? "skip" : state.col ? "none" : (hit[b] ? "read" : "skip") });
+      }
+    }
+    return { bytes, blocks, cells };
+  }
+  function render() {
+    const r = compute(), q = Q[state.q], o = DATA[state.order];
+    const CW = 6, CH = 15, L = 92, T = 16;
+    let s = "";
+    for (let c = 0; c < 16; c++) s += `<text x="${L - 6}" y="${T + c * CH + 11}" text-anchor="end" style="${q.cols.includes(c) ? "fill:var(--fg);font-weight:600" : ""}">${COLS[c]}</text>`;
+    for (const cell of r.cells) {
+      const fill = cell.st === "read" ? "var(--accent)" : cell.st === "skip" && q.cols.includes(cell.c) ? "var(--accent-soft)" : "var(--surface)";
+      const stroke = cell.st === "read" ? "none" : cell.st === "skip" && q.cols.includes(cell.c) ? "var(--accent)" : "var(--line)";
+      s += `<rect x="${L + cell.b * CW}" y="${T + cell.c * CH}" width="${CW - 1}" height="${CH - 2}" fill="${fill}" stroke="${stroke}" stroke-width="0.5" data-c="${cell.c}" data-b="${cell.b}"/>`;
+    }
+    for (const b of [0, 30, 60, 90, 122]) s += `<text x="${L + b * CW}" y="${T + 16 * CH + 12}">${b + 1}</text>`;
+    s += `<text x="${L + NB * CW / 2}" y="${T + 16 * CH + 28}" text-anchor="middle">bloco (8.192 linhas cada)</text>`;
+    $("grid").setAttribute("viewBox", `0 0 ${L + NB * CW + 26} ${T + 16 * CH + 36}`);
+    $("grid").innerHTML = s;
+    const total = N * ROWW;
+    $("sB").textContent = fmtB(r.bytes);
+    $("sP").textContent = (100 * r.bytes / total).toLocaleString("pt-BR", { maximumFractionDigits: r.bytes / total < 0.01 ? 3 : 1 }) + "%";
+    $("sK").textContent = `${r.blocks} de ${NB}`;
+    $("sM").textContent = DATA.matches[state.q].toLocaleString("pt-BR");
+    $("meter").style.width = Math.max(0.5, 100 * r.bytes / total) + "%";
+    const parts = [state.col ? "por coluna" : "por linha", state.comp ? (state.col ? "comprimido" : "compressão por coluna não se aplica a linhas") : "sem compressão", state.zone ? `zone map em ${q.label}` : "sem zone map"];
+    let cls = "idle", extra = "";
+    if (state.comp && !state.col) { cls = "warn"; extra = " As codificações desta página são por coluna: numa linha os tipos se misturam."; }
+    else if (state.zone && r.blocks === NB) { cls = "warn"; extra = ` O zone map não pulou nenhum bloco: com as linhas ${state.order === "chegada" ? "em ordem de chegada" : "ordenadas por região"}, os valores de ${q.col === "date" ? "data" : "região"} estão espalhados em todos.`; }
+    else if (r.bytes < total / 100) { cls = "ok"; extra = ` ${Math.round(total / r.bytes).toLocaleString("pt-BR")} vezes menos que ler a tabela inteira.`; }
+    $("msg").className = "msg " + cls;
+    $("msg").innerHTML = `<b>${parts.join(" · ")}</b>: lê ${fmtB(r.bytes)}.${extra}`;
+  }
+  const tip = $("gtip");
+  $("grid").addEventListener("pointermove", (e) => {
+    const t = e.target.closest("rect[data-c]"); if (!t) { tip.style.opacity = 0; return; }
+    const c = +t.dataset.c, b = +t.dataset.b, o = DATA[state.order];
+    tip.innerHTML = `<b>${COLS[c]}</b> · bloco ${b + 1}<br>${blockRows(b).toLocaleString("pt-BR")} linhas · ${fmtB(blockRows(b) * WIDTH[c])} sem compressão · ${fmtB(o.size[c][b])} ${o.kind[c]}`;
+    const host = $("gridwrap").getBoundingClientRect(), rb = t.getBoundingClientRect();
+    let left = rb.left - host.left + $("gridwrap").scrollLeft + 10; if (left + 260 > host.width + $("gridwrap").scrollLeft) left -= 280;
+    tip.style.left = left + "px"; tip.style.top = (rb.top - host.top - 44) + "px"; tip.style.opacity = 1;
+  });
+  $("grid").addEventListener("pointerleave", () => tip.style.opacity = 0);
+  const toggle = (id, key) => $(id).addEventListener("click", () => { state[key] = !state[key]; $(id).setAttribute("aria-pressed", String(state[key])); render(); });
+  toggle("tCol", "col"); toggle("tComp", "comp"); toggle("tZone", "zone");
+  $("q").addEventListener("change", () => { state.q = $("q").value; render(); });
+  $("order").addEventListener("change", () => { state.order = $("order").value; render(); });
+  render();
+  window.columnarSim = { set(o) { Object.assign(state, o); ["col", "comp", "zone"].forEach(k => $({ col: "tCol", comp: "tComp", zone: "tZone" }[k]).setAttribute("aria-pressed", String(state[k]))); $("q").value = state.q; $("order").value = state.order; render(); return compute(); } };
+
+  // ---------- gráfico do funil (escala log) ----------
+  const F = [["Por linha: tabela inteira", 102.0 * 1048576, "102,0 MB"], ["Projeção: 3 colunas", 22.9 * 1048576, "22,9 MB"], ["+ compressão", 2.6 * 1048576, "2,6 MB"], ["+ filtro empurrado (3 de 123 blocos)", 66.2 * 1024, "66,2 KB"]];
+  const fs = $("fsvg"), ft = $("ftip"), W = 720, Lm = 290, R = 70, T = 12, BH = 26, GAP = 22;
+  const lx = (v) => Lm + (Math.log10(v) - 4) / (Math.log10(2e8) - 4) * (W - Lm - R);
+  let g = "";
+  for (const v of [1e4, 1e5, 1e6, 1e7, 1e8]) g += `<line class="grid-l" x1="${lx(v)}" x2="${lx(v)}" y1="${T}" y2="${T + 4 * (BH + GAP) - GAP}"/><text class="axis-t" x="${lx(v)}" y="${T + 4 * (BH + GAP) + 6}" text-anchor="middle">${v >= 1e6 ? v / 1e6 + " MB" : v / 1e3 + " KB"}</text>`;
+  F.forEach((d, i) => {
+    const y = T + i * (BH + GAP), x1 = lx(d[1]);
+    g += `<text class="axis-t" x="${Lm - 10}" y="${y + BH / 2 + 4}" text-anchor="end" style="fill:var(--fg)">${d[0]}</text>`;
+    g += `<path d="M${Lm} ${y} H${x1 - 4} Q${x1} ${y} ${x1} ${y + 4} V${y + BH - 4} Q${x1} ${y + BH} ${x1 - 4} ${y + BH} H${Lm} Z" fill="var(--s1)" data-i="${i}"/>`;
+    g += `<text class="axis-t" x="${x1 + 8}" y="${y + BH / 2 + 4}" style="fill:var(--fg)">${d[2]}</text>`;
+  });
+  g += `<text class="axis-t" x="${(Lm + W - R) / 2}" y="${T + 4 * (BH + GAP) + 22}" text-anchor="middle">bytes lidos (escala logarítmica)</text>`;
+  fs.setAttribute("viewBox", `0 0 ${W} ${T + 4 * (BH + GAP) + 28}`);
+  fs.innerHTML = g;
+  let cur = -1;
+  function fshow(i) {
+    cur = i; const d = F[i];
+    fs.querySelectorAll("path[data-i]").forEach(p => p.style.opacity = +p.dataset.i === i ? 1 : 0.55);
+    ft.innerHTML = `<b>${d[0]}</b><br>${d[2]} · ${(100 * d[1] / F[0][1]).toLocaleString("pt-BR", { maximumFractionDigits: 3 })}% da tabela`;
+    const box = fs.getBoundingClientRect(), host = $("fchart").getBoundingClientRect(), sc = box.width / W;
+    ft.style.left = Math.min(host.width - 230, box.left - host.left + lx(d[1]) * sc + 12) + "px";
+    ft.style.top = (box.top - host.top + (T + i * (BH + GAP)) * sc - 34) + "px"; ft.style.opacity = 1;
+  }
+  function fhide() { fs.querySelectorAll("path[data-i]").forEach(p => p.style.opacity = 1); ft.style.opacity = 0; }
+  fs.addEventListener("pointermove", (e) => { const p = e.target.closest("path[data-i]"); if (p) fshow(+p.dataset.i); });
+  fs.addEventListener("pointerleave", fhide);
+  fs.addEventListener("focus", () => fshow(cur < 0 ? 0 : cur));
+  fs.addEventListener("blur", fhide);
+  fs.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); fshow(Math.min(3, cur + 1)); }
+    if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); fshow(Math.max(0, cur - 1)); }
+    if (e.key === "Escape") fhide();
+  });
+})();
+</script>

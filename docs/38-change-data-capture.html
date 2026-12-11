@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Change Data Capture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento slate do grupo processamento de dados (exemplos 37–38).
+   Banco + três cópias ao vivo no topo; depois o problema → dupla escrita → polling → CDC → snapshot → partições e idempotência → slot → outbox → comparação → schema → produção → entrevista. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #4B5D73;
+  --accent-soft: #E3E8EF;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #9DB0C6; --accent-soft: #1E2732; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #9DB0C6; --accent-soft: #1E2732; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select, input[type="number"] { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="number"] { width: 6.5em; font-family: var(--font-mono); }
+.panes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) { .panes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+.pane { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pane.src { border-color: var(--accent); background: var(--accent-soft); }
+.pane h3 { font-size: 0.92rem; }
+.pane .sub { font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted); }
+.tbl { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 3px; }
+.tbl li { padding: 2px 6px; border-radius: 5px; background: var(--bg); display: flex; justify-content: space-between; gap: 6px; }
+.pane.src .tbl li { background: var(--surface); }
+.tbl li.stale { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+.tbl li.ghost { background: var(--bad-soft); color: var(--bad); text-decoration: line-through; }
+.tbl li.missing { background: var(--bad-soft); color: var(--bad); font-style: italic; }
+.tbl li.pending { opacity: 0.55; font-style: italic; }
+.badge { font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600; padding: 0 7px; border-radius: 999px; align-self: flex-start; }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.bad { background: var(--bad-soft); color: var(--bad); }
+.wal { list-style: none; margin: 0; padding: 8px 10px; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; max-height: 12em; overflow-y: auto; background: var(--bg); border-radius: 10px; }
+.wal li.unread { color: var(--warn); }
+.wal li .k { color: var(--muted); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.15rem; font-weight: 600; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .axis { stroke: var(--line); stroke-width: 1.2; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-bad { fill: var(--bad); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td:not(:first-child) { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="37-stream-windows-watermarks.html">37 · Stream processing</a>
+    <a href="38-change-data-capture.html" aria-current="page">38 · Change data capture</a>
+    <a href="43-mapreduce.html">43 · MapReduce</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 38 · processamento de dados</span>
+  <h1>Change Data Capture</h1>
+  <p class="lede">O banco é a fonte da verdade, mas o índice de busca, o cache e o data warehouse precisam de uma cópia dos mesmos dados, sempre em dia. Gravar nos dois lugares a partir da aplicação parece simples e falha em silêncio. Consultar o banco de tempos em tempos perde deletes e transações longas. O <strong>change data capture (CDC)</strong> segue outro caminho: lê o log de transações que o próprio banco já escreve para se recuperar de crashes e o transforma num fluxo de eventos, com cada mudança commitada, na ordem certa, com a linha antes e depois.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um banco e três cópias, ao vivo</h2>
+  <p>Mude preços, apague e insira produtos. Cada cópia é sincronizada de um jeito: pela própria aplicação (dupla escrita, que chega ao índice com 0,2 a 1,2 s de atraso), por polling em <code>updated_at</code> a cada 2 s, e por CDC lendo o log. Linhas em amarelo estão com o valor errado; em vermelho, sobrando ou faltando.</p>
+  <div class="sim">
+    <div class="row">
+      <select id="prod" aria-label="Produto"></select>
+      <input type="number" id="price" value="99" min="1" aria-label="Novo preço">
+      <button type="button" class="solid" id="upd">Mudar preço</button>
+      <button type="button" class="solid" id="del">Apagar</button>
+      <button type="button" class="solid" id="ins">Inserir produto</button>
+    </div>
+    <div class="row">
+      <button type="button" id="long">Transação longa (commit em 3 s)</button>
+      <button type="button" id="rb">Transação com rollback</button>
+      <button type="button" id="fail" aria-pressed="false">Falhar a próxima escrita no índice</button>
+      <button type="button" id="stop" aria-pressed="false">Parar o consumidor de CDC</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Apague um produto e espere o polling: ele nunca vai saber.</div>
+    <div class="panes" id="panes"></div>
+    <div>
+      <span class="group-label">Log de transações (WAL): o que o CDC lê</span>
+      <ul class="wal" id="wal" aria-label="Log de transações"></ul>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">tempo</span><span class="n" id="sT">0,0 s</span></div>
+      <div class="stat"><span class="l">consultas do polling</span><span class="n" id="sQ">0</span></div>
+      <div class="stat"><span class="l">WAL retido pelo slot</span><span class="n" id="sW">0 entradas</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) apague um produto: o CDC remove na cópia, o polling nunca. (2) Comece uma transação longa e espere: ela commita com um <code>updated_at</code> de 3 s atrás, que o polling já deixou para trás. (3) Mude o preço do mesmo produto duas vezes seguidas: a dupla escrita pode chegar invertida. (4) Arme uma falha e mude um preço. (5) Faça um rollback: nada aparece no log. (6) Pare o consumidor de CDC, faça mudanças e veja o WAL retido crescer; retome e veja a cópia alcançar.</p>
+</section>
+
+<section aria-labelledby="prob-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="prob-h">Uma fonte da verdade, várias cópias</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 260" role="img" aria-label="Três jeitos de sincronizar. Dupla escrita: a aplicação grava no banco e no índice, duas escritas independentes. Polling: um job consulta o banco por updated_at a cada segundo. CDC: um conector lê o log de transações do banco e publica eventos num log particionado, de onde o índice, o cache e o warehouse consomem.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">DUPLA ESCRITA</text><text class="t-accent" x="330" y="22">POLLING</text><text class="t-accent" x="620" y="22">CDC</text>
+<rect class="sbox-soft" x="20" y="40" width="110" height="40" rx="8"/><text class="t-title" x="75" y="65" text-anchor="middle">aplicação</text>
+<rect class="sbox" x="20" y="130" width="110" height="40" rx="8"/><text class="t-title" x="75" y="155" text-anchor="middle">banco</text>
+<rect class="sbox" x="170" y="130" width="110" height="40" rx="8"/><text class="t-title" x="225" y="155" text-anchor="middle">índice</text>
+<line class="edge" x1="75" y1="80" x2="75" y2="128" marker-end="url(#a1)"/><text class="t-mono" x="82" y="108">1</text>
+<path class="edge-bad" d="M130 62 C 200 62, 225 90, 225 128" marker-end="url(#a3)"/><text class="t-mono" x="196" y="84">2</text>
+<text class="t-bad" x="20" y="200">duas escritas, nenhuma garantia:</text><text class="t-small" x="20" y="216">a 2ª pode falhar ou chegar</text><text class="t-small" x="20" y="232">fora de ordem</text>
+<rect class="sbox" x="330" y="130" width="110" height="40" rx="8"/><text class="t-title" x="385" y="155" text-anchor="middle">banco</text>
+<rect class="sbox-soft" x="330" y="40" width="200" height="40" rx="8"/><text class="t-mono" x="430" y="65" text-anchor="middle">SELECT … updated_at &gt; ?</text>
+<rect class="sbox" x="480" y="130" width="100" height="40" rx="8"/><text class="t-title" x="530" y="155" text-anchor="middle">índice</text>
+<line class="edge" x1="385" y1="80" x2="385" y2="128" marker-end="url(#a1)"/><text class="t-small" x="392" y="108">a cada 1 s</text>
+<line class="edge" x1="500" y1="80" x2="520" y2="128" marker-end="url(#a1)"/>
+<text class="t-warn" x="330" y="200">só vê linhas que existem agora</text><text class="t-small" x="330" y="216">perde deletes e transações longas;</text><text class="t-small" x="330" y="232">consulta o banco o tempo todo</text>
+<rect class="sbox" x="620" y="40" width="100" height="40" rx="8"/><text class="t-title" x="670" y="65" text-anchor="middle">banco</text>
+<rect class="sbox-acc" x="620" y="100" width="100" height="30" rx="6"/><text class="t-mono" x="670" y="120" text-anchor="middle">WAL</text>
+<line class="edge-acc" x1="670" y1="80" x2="670" y2="98" marker-end="url(#a2)"/>
+<rect class="sbox-acc" x="760" y="100" width="140" height="30" rx="6"/><text class="t-mono" x="830" y="120" text-anchor="middle">conector → log</text>
+<line class="edge-acc" x1="720" y1="115" x2="758" y2="115" marker-end="url(#a2)"/>
+<rect class="sbox" x="740" y="160" width="70" height="30" rx="6"/><text class="t-mono" x="775" y="180" text-anchor="middle">índice</text>
+<rect class="sbox" x="820" y="160" width="80" height="30" rx="6"/><text class="t-mono" x="860" y="180" text-anchor="middle">cache</text>
+<rect class="sbox" x="760" y="200" width="120" height="30" rx="6"/><text class="t-mono" x="820" y="220" text-anchor="middle">warehouse</text>
+<line class="edge-acc" x1="810" y1="130" x2="785" y2="158" marker-end="url(#a2)"/><line class="edge-acc" x1="850" y1="130" x2="860" y2="158" marker-end="url(#a2)"/>
+<text class="t-ok" x="620" y="160">todo commit,</text><text class="t-ok" x="620" y="176">na ordem,</text><text class="t-ok" x="620" y="192">com deletes</text>
+</svg>
+    </div>
+    <figcaption>O banco já escreve tudo num log antes de mudar os dados (o WAL, para se recuperar de crash e alimentar réplicas, como no <a href="27-leader-follower-replication.html">exemplo 27</a>). O CDC lê esse mesmo log: a aplicação não precisa saber que existem cópias, e cada consumidor lê no seu ritmo.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="dw-h">
+  <span class="eyebrow">Saída real do CdcDemo · Cenário 1</span>
+  <h2 id="dw-h">Dupla escrita: falha em silêncio</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>20 mil transações, 1.000 produtos</th><th>Escritas falhas</th><th>Chegaram fora de ordem</th><th>Divergentes no fim</th></tr></thead>
+        <tbody>
+          <tr><td>1% das escritas no índice falham</td><td>199</td><td>0</td><td><span class="pill bad">26</span></td></tr>
+          <tr><td>Sem falhas, atraso de 1 a 50 ms</td><td>0</td><td><span class="pill warn">25</span></td><td>0</td></tr>
+          <tr><td>Falhas de 1% e atraso</td><td>192</td><td>25</td><td><span class="pill bad">29</span></td></tr>
+          <tr><td>Idem, retentando 1 s depois</td><td>192</td><td><span class="pill warn">42</span></td><td>0</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Não é atômica</h3><p>Se a escrita no índice falha (timeout, deploy no meio, processo morto), a cópia fica para trás e nada avisa. A divergência é menor que as 199 falhas porque a próxima escrita daquela linha conserta; sobram as linhas que não mudaram mais.</p></div>
+      <div class="note"><h3>Não é ordenada</h3><p>Duas atualizações seguidas do mesmo produto podem chegar invertidas, e uma escrita velha passa por cima de uma nova. Aqui, todas foram consertadas antes do fim, mas cada uma deixou o índice errado por um tempo.</p></div>
+      <div class="note"><h3>Retentar troca um problema por outro</h3><p>Com a retentativa, nenhuma linha terminou divergente, mas as chegadas fora de ordem passaram de 25 para 42: a retentativa chega 1 s depois e atropela o que veio no meio.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="po-h">
+  <span class="eyebrow">Saída real do CdcDemo · Cenário 2</span>
+  <h2 id="po-h">Polling por <code>updated_at</code>: o que não aparece no SELECT</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Mesma carga, consulta a cada 1 s</th><th>Consultas</th><th>Linhas lidas</th><th>Deletes perdidos</th><th>Valores antigos</th><th>Inserções faltando</th><th>Atraso médio</th><th>p99</th></tr></thead>
+      <tbody>
+        <tr><td><code>updated_at &gt; último</code></td><td>610</td><td>17.158</td><td><span class="pill bad">124</span></td><td><span class="pill bad">121</span></td><td><span class="pill bad">20</span></td><td>495 ms</td><td>988 ms</td></tr>
+        <tr><td><code>updated_at &gt;= último − 5 s</code></td><td>610</td><td><span class="pill warn">100.581</span></td><td><span class="pill bad">124</span></td><td>0</td><td>0</td><td>497 ms</td><td>989 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 170" role="img" aria-label="Linha do tempo. A transação longa começa em t = 10 s, grava updated_at = 10 s e só commita em t = 13 s. O poller consulta em t = 11 s e t = 12 s e avança o último visto para 11,5 s por causa de uma transação curta. Em t = 13 s, a linha da transação longa tem updated_at = 10 s, menor que o último visto, e nunca é lida.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<line class="axis" x1="40" y1="120" x2="880" y2="120"/>
+<text class="t-mono" x="100" y="140" text-anchor="middle">10 s</text><text class="t-mono" x="300" y="140" text-anchor="middle">11 s</text><text class="t-mono" x="500" y="140" text-anchor="middle">12 s</text><text class="t-mono" x="700" y="140" text-anchor="middle">13 s</text><text class="t-mono" x="860" y="140" text-anchor="middle">14 s</text>
+<rect class="sbox-warn" x="100" y="40" width="600" height="26" rx="5"/><text class="t-mono" x="112" y="58">transação longa: updated_at = now() = 10,0 s</text>
+<text class="t-warn" x="706" y="58">COMMIT</text>
+<rect class="sbox-soft" x="370" y="74" width="60" height="20" rx="4"/><text class="t-mono" x="400" y="88" text-anchor="middle">11,5 s</text><text class="t-small" x="400" y="110" text-anchor="middle">transação curta</text>
+<line class="edge" x1="300" y1="32" x2="300" y2="38"/><line class="edge" x1="300" y1="68" x2="300" y2="118"/><line class="edge" x1="500" y1="32" x2="500" y2="38"/><line class="edge" x1="500" y1="68" x2="500" y2="118"/><line class="edge" x1="700" y1="68" x2="700" y2="118"/>
+<text class="t-small" x="306" y="28">poll: último = 10,0 s</text><text class="t-small" x="506" y="28">poll: lê 11,5 s → último = 11,5 s</text>
+<text class="t-bad" x="560" y="160">poll em 14 s: 10,0 &gt; 11,5? não. A mudança nunca chega.</text>
+</svg>
+    </div>
+    <figcaption>No Postgres, <code>now()</code> é o instante do começo da transação. Uma transação longa commita com um <code>updated_at</code> que o poller já deixou para trás. A janela de segurança recupera essas linhas se for maior que a transação mais longa (aqui, 5 s contra 3 s), ao custo de ler 5,9 vezes mais linhas. Os deletes continuam invisíveis: não há linha para o SELECT encontrar.</figcaption>
+  </figure>
+  <div class="notes">
+    <div class="note"><h3>Soft delete</h3><p>Trocar DELETE por <code>UPDATE … SET deleted = true</code> deixa o polling ver remoções, mas obriga toda consulta da aplicação a filtrar, e a tabela só cresce.</p></div>
+    <div class="note"><h3>Carga e atraso</h3><p>610 consultas em 10 minutos, encontrando algo ou não. O atraso médio é metade do intervalo (495 ms). Diminuir o intervalo diminui o atraso e aumenta a carga no banco.</p></div>
+    <div class="note"><h3>Só o estado final</h3><p>Se um produto mudou de preço três vezes entre duas consultas, o polling vê só o último. Para auditoria ou para um warehouse que quer o histórico, as mudanças do meio somem.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cdc-h">
+  <span class="eyebrow">Saída real do CdcDemo · Cenário 3</span>
+  <h2 id="cdc-h">CDC: seguir o log de transações</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">CdcDemo.java · leitor do log (a cada 100 ms)</span>
+<pre><span class="k">for</span> (Change c : db.readAfter(lastLsn, 100_000)) {
+    apply(index, c);    <span class="c">// grava after ou remove</span>
+    <span class="hl">lastLsn = c.lsn();  <span class="c">// o "offset" do CDC</span></span>
+}</pre>
+      <span class="file-tag">um evento de mudança</span>
+<pre>{ lsn: 1362, op: UPDATE,
+  before: { id: 1114, price: 705 },
+  after:  { id: 1114, price: 382 },
+  commit: 12067 ms }</pre>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Mesma carga</th><th>Resultado</th></tr></thead>
+        <tbody>
+          <tr><td>Eventos lidos do log</td><td>19.883</td></tr>
+          <tr><td>Deletes capturados</td><td>901</td></tr>
+          <tr class="us"><td>Linhas divergentes no fim</td><td><span class="pill ok">0</span></td></tr>
+          <tr><td>Atraso médio do commit até a cópia</td><td>49 ms</td></tr>
+          <tr><td>Atraso p99</td><td>99 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>O log tem exatamente o que faltava: cada mudança commitada, inclusive deletes, na ordem de commit, com a linha antes e depois. A transação de 3 s aparece quando commita, no lugar certo do log. Transações desfeitas não deixam nada no log lógico. E a aplicação não muda: quem escreve no banco nem sabe que existe uma cópia.</p>
+</section>
+
+<section aria-labelledby="sn-h">
+  <span class="eyebrow">Saída real do CdcDemo · Cenário 4</span>
+  <h2 id="sn-h">Snapshot inicial + streaming, sem buraco</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>100 mil linhas, cópia de 30 s, 200 escritas/s</th><th>Divergentes</th><th>Voltaram no tempo</th></tr></thead>
+        <tbody>
+          <tr><td>Copiar e depois ler o log a partir de agora</td><td><span class="pill bad">2.923</span></td><td>0</td></tr>
+          <tr><td>Anotar o LSN, copiar sem foto e ler dali</td><td>0</td><td><span class="pill warn">3.029</span></td></tr>
+          <tr class="us"><td>Foto consistente no LSN + ler o log desde ele</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O buraco</h3><p>Uma cópia nova precisa começar com tudo o que já existe. Se o streaming começa no fim da cópia, o que mudou durante os 30 s de cópia nunca chega: 2.923 linhas erradas para sempre.</p></div>
+      <div class="note"><h3>Anotar o LSN antes</h3><p>Lendo o log desde a posição anotada antes de copiar, tudo converge. Sem uma foto consistente, porém, uma linha copiada depois de mudar recebe de novo o evento antigo e mostra por um tempo um valor mais velho do que já mostrou.</p></div>
+      <div class="note"><h3>Como o Debezium faz</h3><p>Cria o slot (que fixa o LSN), copia numa transação REPEATABLE READ com a foto daquele LSN (<a href="21-mvcc-isolation.html">MVCC, exemplo 21</a>) e começa o streaming dali. Para tabelas enormes, o snapshot incremental copia por blocos enquanto o streaming já corre (o algoritmo DBLog, da Netflix).</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pa-h">
+  <span class="eyebrow">Saída real do CdcDemo · Cenário 5</span>
+  <h2 id="pa-h">Publicar os eventos e consumir sem duplicar</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>19.883 eventos, 8 partições</th><th>Aplicados fora de ordem</th><th>Divergentes</th></tr></thead>
+        <tbody>
+          <tr><td>Partição em rodízio</td><td><span class="pill bad">4.222</span></td><td><span class="pill bad">249</span></td></tr>
+          <tr class="us"><td>Partição = hash(id do produto)</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Consumidor que cai (commit do offset a cada 500)</th><th>Reentregues</th><th>Linhas no histórico</th></tr></thead>
+        <tbody>
+          <tr><td>Aplica tudo o que chega</td><td>4.161</td><td><span class="pill bad">22.930</span></td></tr>
+          <tr class="us"><td>Ignora LSN ≤ último aplicado da chave</td><td>4.161</td><td><span class="pill ok">18.982</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>O conector publica cada evento num log particionado (<a href="22-partitioned-log.html">exemplo 22</a>). A chave da partição é a chave primária da linha: assim, todas as mudanças de um produto ficam na mesma partição, em ordem. A entrega é pelo menos uma vez: quem cai reprocessa desde o último offset commitado. O LSN é um id natural, único e crescente; guardar o último aplicado por chave torna o consumidor idempotente, a mesma ideia do <a href="14-exactly-once.html">exemplo 14</a>. O histórico esperado tinha 18.982 linhas; sem o filtro, ganhou 3.948 duplicadas.</p>
+</section>
+
+<section aria-labelledby="sl-h">
+  <span class="eyebrow">Saída real do CdcDemo · Cenário 6</span>
+  <h2 id="sl-h">O consumidor para, e o banco segura o log</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Consumidor parado há</th><th>WAL retido</th></tr></thead>
+        <tbody>
+          <tr><td>1 hora</td><td>1,4 GB</td></tr>
+          <tr><td>6 horas</td><td>8,3 GB</td></tr>
+          <tr><td>24 horas</td><td>33,0 GB</td></tr>
+          <tr><td>3 dias</td><td><span class="pill bad">99,0 GB</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O modelo</h3><p>2.000 mudanças por segundo e 191 bytes de WAL por mudança (o tamanho modelado nesta demo; no Postgres real costuma ser maior). Com 200 GB livres, o disco do banco enche em 145 h, e o banco para de aceitar escritas.</p></div>
+      <div class="note"><h3>Por que o banco guarda</h3><p>No Postgres, o conector usa um slot de replicação: uma promessa de guardar o WAL até o consumidor confirmar que leu. É o que garante não perder eventos, e é o que derruba o banco se o consumidor for esquecido.</p></div>
+      <div class="note"><h3>O limite</h3><p>Com <code>max_slot_wal_keep_size = 50GB</code>, o slot é invalidado em 36 h: o banco segue vivo, e o consumidor precisa de um snapshot novo. Monitore o atraso do slot como se fosse do banco.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ob-h">
+  <span class="eyebrow">Saída real do CdcDemo · Cenário 7</span>
+  <h2 id="ob-h">Outbox via CDC: o evento junto com a escrita</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1.000 pedidos, falha em 3% deles</th><th>Perdidos</th><th>Fantasmas</th></tr></thead>
+        <tbody>
+          <tr><td>Commit e depois publicar no broker</td><td><span class="pill bad">31</span></td><td>0</td></tr>
+          <tr><td>Publicar e depois commitar</td><td>0</td><td><span class="pill bad">27</span></td></tr>
+          <tr class="us"><td>Linha na tabela outbox, na mesma transação, lida pelo CDC</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">a transação do pedido</span>
+<pre><span class="k">BEGIN</span>;
+<span class="k">INSERT INTO</span> pedidos (id, total) <span class="k">VALUES</span> (42, 120);
+<span class="hl"><span class="k">INSERT INTO</span> outbox (tipo, payload) <span class="k">VALUES</span> ('PedidoCriado', …);</span>
+<span class="k">COMMIT</span>;
+<span class="c">-- o CDC lê o INSERT na outbox do log e publica</span></pre>
+      <p class="hint">966 pedidos commitados, 966 eventos no log. É o transactional outbox do <a href="14-exactly-once.html">exemplo 14</a>, sem o job de polling na tabela: o Debezium tem um roteador de outbox que transforma essas linhas em eventos de domínio.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="cmp-h">Dupla escrita × polling × CDC</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Dupla escrita</th><th>Polling (updated_at)</th><th>CDC (log)</th></tr></thead>
+      <tbody>
+        <tr><td>Deletes</td><td>sim, se a escrita não falhar</td><td><span class="pill bad">não</span></td><td><span class="pill ok">sim</span></td></tr>
+        <tr><td>Ordem</td><td>a de chegada</td><td>a do updated_at</td><td><span class="pill ok">a de commit</span></td></tr>
+        <tr><td>Transações longas</td><td>ok</td><td><span class="pill bad">perde (ou janela)</span></td><td><span class="pill ok">ok</span></td></tr>
+        <tr><td>Mudanças intermediárias</td><td>todas</td><td>só o estado final</td><td>todas, com antes e depois</td></tr>
+        <tr><td>Carga no banco</td><td>nenhuma extra</td><td>consultas o tempo todo</td><td>ler o log (barato), mas retém WAL</td></tr>
+        <tr><td>Mudança na aplicação</td><td>em todo lugar que escreve</td><td>coluna updated_at em tudo</td><td><span class="pill ok">nenhuma</span></td></tr>
+        <tr><td>Custo</td><td>inconsistência silenciosa</td><td>atraso e lacunas</td><td>mais uma peça para operar (conector, slot, log)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Mudança de schema</h3><p>Os eventos carregam o formato da tabela. Adicionar uma coluna opcional é seguro; renomear ou mudar o tipo quebra consumidores antigos. O usual é um registry de schemas (Avro ou Protobuf) com regras de compatibilidade, como no versionamento de eventos do <a href="16-cqrs-event-sourcing.html">exemplo 16</a>.</p></div>
+    <div class="note"><h3>Eventos de tabela não são eventos de domínio</h3><p>"A linha de pedidos mudou o status de 2 para 3" expõe o modelo interno do banco. Para outros times, prefira publicar eventos de negócio pela outbox e deixar o CDC bruto para cópias internas (busca, cache, warehouse).</p></div>
+    <div class="note"><h3>Mesmo log, outro uso</h3><p>Réplicas (<a href="27-leader-follower-replication.html">exemplo 27</a>) e CDC leem o mesmo WAL. A LSM tree (<a href="18-lsm-tree.html">18</a>) e a B+tree (<a href="30-btree.html">30</a>) também gravam no log antes de mudar os dados: é ele que garante a recuperação depois de um crash.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Debezium</h3><p>Conectores de CDC para Postgres, MySQL, MongoDB, SQL Server e Oracle, rodando no Kafka Connect: snapshot inicial, streaming, um tópico por tabela particionado pela chave primária, roteador de outbox.</p></div>
+    <div class="note"><h3>Postgres</h3><p>Logical decoding com o plugin <code>pgoutput</code> e publicações; o slot de replicação guarda o WAL até a confirmação. Por padrão, o evento traz só a chave primária da linha antiga; com <code>REPLICA IDENTITY FULL</code>, traz a linha inteira antes da mudança.</p></div>
+    <div class="note"><h3>MySQL</h3><p>O binlog em formato ROW (com <code>binlog_row_image = FULL</code> para ter a linha inteira antes e depois). Maxwell e o Debezium leem o binlog como se fossem uma réplica.</p></div>
+    <div class="note"><h3>Bancos gerenciados</h3><p>DynamoDB Streams e o change stream do MongoDB entregam as mudanças de cada item, em ordem por chave, por um tempo de retenção limitado (24 h no DynamoDB Streams).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é change data capture?</summary>
+      <p>Capturar as mudanças commitadas num banco (inserções, atualizações e remoções, com a linha antes e depois) e publicá-las como um fluxo de eventos, em geral lendo o log de transações (WAL ou binlog). Outros sistemas consomem esse fluxo para manter cópias: índice de busca, cache, warehouse, outros serviços.</p></details>
+    <details><summary>Por que não gravar no banco e no índice pela aplicação?</summary>
+      <p>Porque as duas escritas não são atômicas nem ordenadas. Se a segunda falha, a cópia diverge sem ninguém saber; se duas escritas seguidas chegam invertidas, um valor velho fica por cima de um novo. Retentar ajuda com falhas, mas piora a ordem.</p></details>
+    <details><summary>E consultar o banco por updated_at de tempos em tempos?</summary>
+      <p>Funciona para casos simples, mas perde deletes (não há linha para achar), perde transações longas (o updated_at é anterior ao commit), mostra só o estado final entre duas consultas e coloca carga constante no banco. Soft delete e janela de segurança atenuam, com custos.</p></details>
+    <details><summary>Como começar uma cópia nova sem perder nada?</summary>
+      <p>Fixar uma posição no log (criar o slot e anotar o LSN), copiar a tabela numa foto consistente daquela posição e então ler o log a partir dela. Começar o streaming depois da cópia abre um buraco; sem a foto consistente, a cópia converge mas pode voltar no tempo por um momento.</p></details>
+    <details><summary>Como garantir ordem e evitar duplicatas nos consumidores?</summary>
+      <p>Publicar cada evento numa partição escolhida pela chave primária, para que as mudanças de uma linha fiquem em ordem. A entrega é pelo menos uma vez; o consumidor guarda o último LSN aplicado por chave e ignora o que for menor ou igual.</p></details>
+    <details><summary>Qual é o risco operacional do CDC no Postgres?</summary>
+      <p>O slot de replicação retém o WAL até o consumidor confirmar. Se o consumidor para e ninguém percebe, o WAL cresce até encher o disco e o banco para de aceitar escritas. Monitorar o atraso do slot e limitar com <code>max_slot_wal_keep_size</code> são obrigatórios.</p></details>
+    <details><summary>Como publicar um evento de domínio junto com a escrita?</summary>
+      <p>Com o transactional outbox: na mesma transação do pedido, inserir uma linha numa tabela outbox. O CDC lê essa inserção do log e publica o evento. Ou os dois acontecem, ou nenhum, sem dupla escrita e sem job de polling.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/cdc/CdcDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=38</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const secs = (ms) => (ms / 1000).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " s";
+
+  // ---------- estado ----------
+  let t, db, wal, lsn, nextId, pendingTx, dual, dualQueue, poll, pollLast, pollQueries, cdc, cdcLsn, cdcStopped, failNext, timer;
+  const NAMES = ["caneca", "camiseta", "boné", "mochila", "garrafa", "caderno", "meia", "chaveiro", "adesivo", "toalha"];
+
+  function reset() {
+    t = 0; lsn = 0; wal = []; db = new Map(); nextId = 5; pendingTx = []; dualQueue = []; failNext = false; cdcStopped = false; pollQueries = 0;
+    [[1, 30], [2, 60], [3, 45], [4, 120]].forEach(([id, price]) => db.set(id, { id, name: NAMES[id - 1], price, updatedAt: 0 }));
+    dual = clone(db); poll = clone(db); cdc = clone(db); pollLast = 0; cdcLsn = 0;
+    $("fail").setAttribute("aria-pressed", "false"); $("stop").setAttribute("aria-pressed", "false"); $("stop").textContent = "Parar o consumidor de CDC";
+    say("idle", "Apague um produto e espere o polling: ele nunca vai saber.");
+    render();
+  }
+  const clone = (m) => new Map([...m].map(([k, v]) => [k, { ...v }]));
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  // uma transação: muda o banco no commit, gera entradas no WAL, e a aplicação faz a dupla escrita depois do commit
+  function commitTx(ops, startTime, rollback) {
+    if (rollback) return 0;
+    let n = 0;
+    for (const op of ops) {
+      const before = db.get(op.id) ? { ...db.get(op.id) } : null;
+      let after = null, kind;
+      if (op.kind === "del") { if (!before) continue; db.delete(op.id); kind = "DELETE"; }
+      else { after = { id: op.id, name: op.name || (before && before.name) || "produto-" + op.id, price: op.price, updatedAt: startTime }; db.set(op.id, after); kind = before ? "UPDATE" : "INSERT"; }
+      wal.push({ lsn: ++lsn, op: kind, before, after, commit: t });
+      n++;
+      if (failNext) { failNext = false; $("fail").setAttribute("aria-pressed", "false"); continue; }   // escrita no índice perdida
+      dualQueue.push({ at: t + 200 + Math.random() * 1000, kind, row: after ? { ...after } : { ...before } });
+    }
+    return n;
+  }
+  function apply(map, kind, row) { if (kind === "DELETE") map.delete(row.id); else map.set(row.id, { ...row }); }
+
+  function tick(dt) {
+    const end = t + dt;
+    while (t < end) {
+      t += 100;
+      // transações longas que commitam agora
+      pendingTx = pendingTx.filter(p => { if (p.commitAt <= t) { commitTx(p.ops, p.start, p.rollback); if (p.rollback) say("idle", "A transação foi desfeita (rollback): nada no banco, nada no log, nada nas cópias."); else say("warn", `A transação longa commitou agora, com <code>updated_at</code> = ${secs(p.start)}: o polling já passou desse instante.`); return false; } return true; });
+      // dupla escrita: aplica na ordem de chegada
+      dualQueue.sort((a, b) => a.at - b.at);
+      while (dualQueue.length && dualQueue[0].at <= t) { const w = dualQueue.shift(); apply(dual, w.kind, w.row); }
+      // polling a cada 2 s
+      if (t % 2000 === 0) {
+        pollQueries++;
+        let max = pollLast;
+        for (const r of db.values()) if (r.updatedAt > pollLast) { poll.set(r.id, { ...r }); max = Math.max(max, r.updatedAt); }
+        pollLast = max;
+      }
+      // CDC a cada 300 ms
+      if (!cdcStopped && t % 300 === 0) for (const e of wal) if (e.lsn > cdcLsn) { apply(cdc, e.op, e.after || e.before); cdcLsn = e.lsn; }
+    }
+    render();
+  }
+
+  // ---------- desenho ----------
+  function paneRows(map, isSrc) {
+    const ids = [...new Set([...db.keys(), ...map.keys()])].sort((a, b) => a - b);
+    let wrong = 0;
+    const lis = ids.map(id => {
+      const s = db.get(id), c = map.get(id);
+      if (isSrc) return `<li><span>${esc(s.name)}</span><span>R$ ${s.price}</span></li>`;
+      if (!c) { wrong++; return `<li class="missing"><span>${esc(s.name)}</span><span>falta</span></li>`; }
+      if (!s) { wrong++; return `<li class="ghost"><span>${esc(c.name)}</span><span>R$ ${c.price}</span></li>`; }
+      if (s.price !== c.price) { wrong++; return `<li class="stale"><span>${esc(c.name)}</span><span>R$ ${c.price}</span></li>`; }
+      return `<li><span>${esc(c.name)}</span><span>R$ ${c.price}</span></li>`;
+    });
+    if (isSrc) pendingTx.filter(p => !p.rollback).forEach(p => p.ops.forEach(o => lis.push(`<li class="pending"><span>${esc((db.get(o.id) || {}).name || "?")}</span><span>R$ ${o.price} (não commitado)</span></li>`)));
+    return { html: lis.join(""), wrong };
+  }
+  function render() {
+    const panes = [
+      ["src", "Banco (fonte da verdade)", "tabela produtos", db],
+      ["", "Dupla escrita", `${dualQueue.length} escrita(s) a caminho`, dual],
+      ["", "Polling (updated_at, 2 s)", `último visto: ${secs(pollLast)}`, poll],
+      ["", "CDC (lê o WAL)", cdcStopped ? `parado em LSN ${cdcLsn}` : `LSN ${cdcLsn}`, cdc]];
+    $("panes").innerHTML = panes.map(([cls, title, sub, map]) => {
+      const r = paneRows(map, cls === "src");
+      const badge = cls === "src" ? "" : `<span class="badge ${r.wrong ? "bad" : "ok"}">${r.wrong ? r.wrong + " linha(s) errada(s)" : "em dia"}</span>`;
+      return `<div class="pane ${cls}"><h3>${title}</h3><span class="sub">${esc(sub)}</span>${badge}<ul class="tbl">${r.html}</ul></div>`;
+    }).join("");
+    $("wal").innerHTML = wal.length ? wal.slice(-30).map(e => {
+      const row = e.after || e.before;
+      const txt = e.op === "UPDATE" ? `${row.name}: R$ ${e.before.price} → R$ ${e.after.price}` : e.op === "INSERT" ? `${row.name}: R$ ${row.price}` : `${row.name}`;
+      return `<li class="${e.lsn > cdcLsn ? "unread" : ""}"><span class="k">lsn ${e.lsn} · ${secs(e.commit)} ·</span> ${e.op} ${esc(txt)}</li>`;
+    }).join("") : `<li class="k">vazio: nenhuma mudança commitada ainda</li>`;
+    $("wal").scrollTop = 1e6;
+    $("sT").textContent = secs(t);
+    $("sQ").textContent = pollQueries.toLocaleString("pt-BR");
+    const retained = wal.filter(e => e.lsn > cdcLsn).length;
+    $("sW").textContent = `${retained} entrada${retained === 1 ? "" : "s"}`;
+    const sel = $("prod"), cur = +sel.value;
+    const ids = [...db.keys()].sort((a, b) => a - b);
+    sel.innerHTML = ids.map(id => `<option value="${id}">${esc(db.get(id).name)} (R$ ${db.get(id).price})</option>`).join("") || `<option value="">(tabela vazia)</option>`;
+    if (ids.includes(cur)) sel.value = cur;
+  }
+
+  // ---------- controles ----------
+  const chosen = () => +$("prod").value;
+  const price = () => Math.max(1, Math.round(+$("price").value || 1));
+  $("upd").addEventListener("click", () => { const id = chosen(); if (!db.has(id)) return; commitTx([{ kind: "upd", id, price: price() }], t); say("idle", `UPDATE commitado. A dupla escrita chega ao índice em 0,2 a 1,2 s; o polling, no próximo múltiplo de 2 s; o CDC, em até 0,3 s.`); render(); });
+  $("del").addEventListener("click", () => { const id = chosen(); if (!db.has(id)) return; commitTx([{ kind: "del", id }], t); say("warn", "DELETE commitado. O CDC vai remover a linha da cópia. O polling nunca: não há linha para o SELECT achar."); render(); });
+  $("ins").addEventListener("click", () => { if (nextId > NAMES.length) { say("idle", "Acabaram os nomes de produto: recomece para inserir mais."); return; } const id = nextId++; commitTx([{ kind: "ins", id, name: NAMES[id - 1], price: price() }], t); say("ok", `INSERT de ${esc(NAMES[id - 1])} commitado.`); render(); });
+  $("long").addEventListener("click", () => { const id = chosen(); if (!db.has(id)) return; pendingTx.push({ start: t, commitAt: t + 3000, ops: [{ kind: "upd", id, price: price() }] }); say("warn", `Transação começou em ${secs(t)} e só commita daqui a 3 s. O <code>updated_at</code> vai ser ${secs(t)}.`); render(); });
+  $("rb").addEventListener("click", () => { const id = chosen(); if (!db.has(id)) return; pendingTx.push({ start: t, commitAt: t + 1500, rollback: true, ops: [{ kind: "upd", id, price: price() }] }); say("idle", "Transação aberta; vai ser desfeita em 1,5 s."); render(); });
+  $("fail").addEventListener("click", (e) => { failNext = !failNext; e.currentTarget.setAttribute("aria-pressed", String(failNext)); say(failNext ? "warn" : "idle", failNext ? "A próxima escrita da aplicação no índice vai falhar (timeout). O banco commita normalmente." : "Falha desarmada."); });
+  $("stop").addEventListener("click", (e) => { cdcStopped = !cdcStopped; e.currentTarget.setAttribute("aria-pressed", String(cdcStopped)); e.currentTarget.textContent = cdcStopped ? "Retomar o consumidor de CDC" : "Parar o consumidor de CDC"; say(cdcStopped ? "warn" : "ok", cdcStopped ? "Consumidor parado. O slot de replicação faz o banco guardar todo o WAL que ele ainda não leu." : "Consumidor retomado: ele continua do LSN onde parou e alcança a fonte."); render(); });
+  $("reset").addEventListener("click", reset);
+
+  reset();
+  timer = setInterval(() => tick(100), 100);
+  // avança o tempo simulado sem esperar (para testes e para pular adiante pelo console)
+  window.cdcSim = { advance(ms) { tick(ms); }, state() { return { t, wal: wal.length, cdcLsn, pollQueries, wrong: { dual: paneRows(dual).wrong, poll: paneRows(poll).wrong, cdc: paneRows(cdc).wrong } }; } };
+})();
+</script>

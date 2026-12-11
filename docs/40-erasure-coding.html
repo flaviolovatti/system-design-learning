@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Erasure Coding</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30, 40).
+   Fragmentos ao vivo no topo (codificar, perder, reconstruir com o mesmo GF(256) do Java); depois a ideia → de perto → todas as perdas → espaço → LRC → durabilidade → reparo → latência → CPU → quente × frio → produção → entrevista. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] {
+  font: 500 0.95rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); min-width: 0; max-width: 100%; width: 16em;
+}
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.shards { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.shard {
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+  cursor: pointer; background: var(--surface); text-align: left; font: inherit; color: inherit; min-width: 0;
+}
+.shard .hd { font-family: var(--font-mono); font-size: 0.78rem; font-weight: 600; display: flex; justify-content: space-between; gap: 6px; }
+.shard .hd span { font-weight: 400; color: var(--muted); }
+.shard .bytes { font-family: var(--font-mono); font-size: 0.72rem; overflow-wrap: anywhere; }
+.shard .txt { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); min-height: 1.2em; overflow-wrap: anywhere; }
+.shard.data { border-color: var(--accent); }
+.shard.lost { background: var(--bad-soft); border-color: var(--bad); }
+.shard.lost .bytes { text-decoration: line-through; opacity: 0.5; }
+.shard.read { box-shadow: 0 0 0 2px var(--accent); }
+.shard.rebuilt { background: var(--ok-soft); border-color: var(--ok); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .d { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+svg .p { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .x { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.92rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; white-space: nowrap; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html" aria-current="page">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 40 · armazenamento</span>
+  <h1>Erasure coding × replicação</h1>
+  <p class="lede">Guardar três cópias de tudo é simples e tolera a perda de dois discos, mas triplica o espaço. Com <strong>erasure coding</strong>, o dado é cortado em k pedaços e ganha m pedaços de paridade calculados com álgebra sobre bytes; <strong>quaisquer k dos k+m pedaços</strong> reconstroem o original. RS(10,4) tolera 4 perdas com 1,4× de espaço, contra 2 perdas com 3×. É assim que S3, Azure, HDFS e Ceph guardam a maior parte dos dados. O preço aparece no reparo, que lê k pedaços para refazer um, na latência e na CPU.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Codifique, perca fragmentos e reconstrua</h2>
+  <p>O simulador usa o mesmo GF(256) e a mesma matriz de Cauchy do Java: com "SYSTEMDESIGN" e RS(4,2), os bytes de paridade são os do Cenário 1 da demo. Clique nos fragmentos para perdê-los e reconstrua.</p>
+  <div class="sim">
+    <div class="row">
+      <input type="text" id="txt" value="SYSTEMDESIGN" aria-label="Dado a codificar" maxlength="48" autocomplete="off" spellcheck="false">
+      <select id="preset" aria-label="Esquema">
+        <option value="rs">Reed-Solomon RS(k, m)</option>
+        <option value="rep">replicação 3×</option>
+        <option value="xor">paridade XOR (k + 1)</option>
+      </select>
+      <button type="button" class="solid" id="rebuild">Reconstruir</button>
+      <button type="button" id="rand">Perder m ao acaso</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="params" id="params">
+      <div><label for="kIn">k, fragmentos de dados <b id="kOut">4</b></label><input type="range" id="kIn" min="2" max="6" value="4"></div>
+      <div><label for="mIn">m, fragmentos de paridade <b id="mOut">2</b></label><input type="range" id="mIn" min="1" max="3" value="2"></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Clique em até m fragmentos para perdê-los.</div>
+    <div class="shards" id="shards"></div>
+    <div class="stats">
+      <div class="stat"><span class="l">espaço guardado</span><span class="n" id="sSpace">—</span></div>
+      <div class="stat"><span class="l">perdas toleradas</span><span class="n" id="sTol">—</span></div>
+      <div class="stat"><span class="l">perdidos agora</span><span class="n" id="sLost">0</span></div>
+      <div class="stat"><span class="l">lidos para reparar 1</span><span class="n" id="sRepair">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) perca D1 e D3 e reconstrua: os dados voltam a partir de D0, D2 e das duas paridades. (2) Perca 3 com m = 2: a reconstrução falha, não importa quais. (3) Troque para replicação 3×: perder 2 cópias funciona, mas o espaço vai a 3×. (4) Com XOR, uma perda volta e duas não.</p>
+</section>
+
+<section aria-labelledby="idea-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="idea-h">Cópias × equações</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="À esquerda, replicação 3×: o dado inteiro em três discos; perder dois ainda deixa uma cópia; espaço 3×. À direita, RS(4,2): o dado é cortado em D0 a D3 e ganha P0 e P1, cada uma uma soma ponderada dos quatro; perder dois quaisquer, por exemplo D1 e P0, ainda deixa quatro equações para quatro incógnitas; espaço 1,5×.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">REPLICAÇÃO 3× · ESPAÇO 3,0×</text>
+<text class="t-accent" x="440" y="22">REED-SOLOMON RS(4,2) · ESPAÇO 1,5×</text>
+<line class="divider" x1="420" y1="10" x2="420" y2="240"/>
+<rect class="d" x="20" y="40" width="360" height="34" rx="6"/><text class="t-mono" x="200" y="62" text-anchor="middle">disco 1: SYSTEMDESIGN</text>
+<rect class="x" x="20" y="84" width="360" height="34" rx="6"/><text class="t-mono" x="200" y="106" text-anchor="middle">disco 2: perdido</text>
+<rect class="x" x="20" y="128" width="360" height="34" rx="6"/><text class="t-mono" x="200" y="150" text-anchor="middle">disco 3: perdido</text>
+<text class="t-ok" x="20" y="192">sobra 1 cópia inteira: lê e copia</text>
+<text class="t-small" x="20" y="212">tolera 2 perdas · reparo lê 1× o que perdeu</text>
+<text class="t-small" x="20" y="230">36 bytes guardados para 12 de dado</text>
+<rect class="d" x="440" y="40" width="70" height="34" rx="6"/><text class="t-mono" x="475" y="62" text-anchor="middle">D0 SYS</text>
+<rect class="x" x="516" y="40" width="70" height="34" rx="6"/><text class="t-mono" x="551" y="62" text-anchor="middle">D1 ✕</text>
+<rect class="d" x="592" y="40" width="70" height="34" rx="6"/><text class="t-mono" x="627" y="62" text-anchor="middle">D2 DES</text>
+<rect class="d" x="668" y="40" width="70" height="34" rx="6"/><text class="t-mono" x="703" y="62" text-anchor="middle">D3 IGN</text>
+<rect class="x" x="744" y="40" width="70" height="34" rx="6"/><text class="t-mono" x="779" y="62" text-anchor="middle">P0 ✕</text>
+<rect class="p" x="820" y="40" width="80" height="34" rx="6"/><text class="t-mono" x="860" y="62" text-anchor="middle">P1</text>
+<text class="t-mono" x="440" y="104">P0 = 47·D0 + A7·D1 + 7A·D2 + BA·D3</text>
+<text class="t-mono" x="440" y="124">P1 = A7·D0 + 47·D1 + BA·D2 + 7A·D3</text>
+<text class="t-small" x="440" y="146">(+ e · em GF(256): soma é XOR, produto por tabela)</text>
+<text class="t-ok" x="440" y="192">sobram 4 de 6: 4 equações para 4 incógnitas → resolve</text>
+<text class="t-small" x="440" y="212">tolera 2 perdas QUAISQUER · reparo lê 4× o que perdeu</text>
+<text class="t-small" x="440" y="230">18 bytes guardados para 12 de dado</text>
+</svg>
+    </div>
+    <figcaption>Replicação guarda o dado inteiro várias vezes. Reed-Solomon guarda o dado uma vez, em pedaços, mais m "equações" independentes sobre esses pedaços. Com quaisquer k fragmentos, há k equações para k incógnitas, e o sistema se resolve. A matriz de Cauchy garante que qualquer escolha de k linhas é invertível, por isso não importa QUAIS fragmentos sumiram, só QUANTOS.</figcaption>
+  </figure>
+  <div class="notes">
+    <div class="note"><h3>Por que GF(256)</h3><p>Com aritmética comum, os coeficientes e resultados cresceriam além de um byte. No corpo finito GF(2⁸), soma é XOR, todo valor ≠ 0 tem inverso e tudo cabe em 8 bits. Dá para inverter matrizes sobre bytes sem arredondamento.</p></div>
+    <div class="note"><h3>Sistemático</h3><p>Os k primeiros fragmentos são o próprio dado, cortado. Ler sem falhas é só juntar os pedaços; a álgebra entra para calcular a paridade e para reconstruir.</p></div>
+    <div class="note"><h3>Replicação é um caso particular</h3><p>Com k = 1, cada "fragmento" é o dado inteiro, e a paridade é uma cópia. Na demo, replicação, XOR, Reed-Solomon e LRC são o mesmo código linear com matrizes diferentes.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="close-h">
+  <span class="eyebrow">Saída real do ErasureCodingDemo · Cenário 1</span>
+  <h2 id="close-h">De perto: 12 bytes, 6 fragmentos</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">ErasureCode.java · matriz e codificação</span>
+<pre><span class="c">// paridade i: C[i][j] = 1/(x_i + y_j), x_i = k+i, y_j = j</span>
+r[j] = GF256.inv(GF256.add(k + i, j));
+
+<span class="c">// fragmento r = Σ linha[r][j] · D_j, byte a byte</span>
+<span class="k">for</span> (<span class="k">int</span> j = 0; j &lt; coef.length; j++) {
+    <span class="k">byte</span>[] mulRow = GF256.MUL[coef[j]];
+    <span class="k">for</span> (<span class="k">int</span> b = 0; b &lt; size; b++)
+        <span class="hl">out[b] ^= mulRow[src[j][b] &amp; 0xff];  <span class="c">// soma = XOR</span></span>
+}
+
+<span class="c">// reconstruir: k linhas disponíveis, inverte, multiplica</span>
+<span class="k">int</span>[][] inv = invert(sub);
+data[j] = combine(inv[j], src, size);</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do ErasureCodingDemo · RS(4,2)</span>
+<pre>P0 = 47·D0 + A7·D1 + 7A·D2 + BA·D3
+P1 = A7·D0 + 47·D1 + BA·D2 + 7A·D3
+D0  53 59 53   "SYS"
+D1  54 45 4D   "TEM"
+D2  44 45 53   "DES"
+D3  49 47 4E   "IGN"
+P0  D7 26 0A
+P1  E4 E9 B0
+perdemos D1 e D3 (dois discos de dados):
+<span class="hl">lê [D0 D2 P0 P1], inverte a submatriz 4×4</span>
+D1 = 54 45 4D "TEM", D3 = 49 47 4E "IGN"
+texto reconstruído: "SYSTEMDESIGN"</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="all-h">
+  <span class="eyebrow">Saída real do ErasureCodingDemo · Cenários 2 e 3</span>
+  <h2 id="all-h">Quantos, não quais</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Arquivo de 1 MB</th><th>Perdas</th><th>Reconstruídas byte a byte</th></tr></thead>
+        <tbody>
+          <tr><td>Replicação 3×</td><td>2 de 3</td><td><span class="pill ok">3 de 3</span></td></tr>
+          <tr><td>Replicação 3×</td><td>3 de 3</td><td><span class="pill bad">0 de 1</span></td></tr>
+          <tr><td>XOR 4+1</td><td>1 de 5</td><td><span class="pill ok">5 de 5</span></td></tr>
+          <tr><td>XOR 4+1</td><td>2 de 5</td><td><span class="pill bad">0 de 10</span></td></tr>
+          <tr class="us"><td>RS(6,3)</td><td>3 de 9</td><td><span class="pill ok">84 de 84</span></td></tr>
+          <tr><td>RS(6,3)</td><td>4 de 9</td><td><span class="pill bad">0 de 126</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Esquema</th><th>Discos</th><th>Espaço</th><th>Perdas toleradas</th></tr></thead>
+        <tbody>
+          <tr><td>Replicação 2×</td><td>2</td><td>2,00×</td><td>1</td></tr>
+          <tr><td>Replicação 3×</td><td>3</td><td>3,00×</td><td>2</td></tr>
+          <tr><td>XOR 4+1 (RAID-5)</td><td>5</td><td>1,25×</td><td>1</td></tr>
+          <tr><td>RS(4,2)</td><td>6</td><td>1,50×</td><td>2</td></tr>
+          <tr><td>RS(6,3)</td><td>9</td><td>1,50×</td><td>3</td></tr>
+          <tr class="us"><td>RS(10,4)</td><td>14</td><td>1,40×</td><td>4</td></tr>
+          <tr><td>RS(17,3)</td><td>20</td><td>1,18×</td><td>3</td></tr>
+          <tr><td>LRC(12,2,2)</td><td>16</td><td>1,33×</td><td>3</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>As perdas toleradas foram conferidas testando todas as combinações, não pela fórmula. RS(10,4) tolera o dobro de perdas da replicação 3× com menos da metade do espaço. RS(17,3) é o esquema que o Backblaze descreve publicamente para os seus "vaults": 17 de dados e 3 de paridade em 20 discos.</p>
+</section>
+
+<section aria-labelledby="dur-h">
+  <span class="eyebrow">Saída real do ErasureCodingDemo · Cenário 5</span>
+  <h2 id="dur-h">Durabilidade: quantas perdas, e quão rápido se repara</h2>
+  <div class="formula">
+    <div>estado = discos falhos agora (0 … m); m+1 = dado perdido</div>
+    <div>i → i+1 com taxa (n − i)·λ   ·   i → i−1 com taxa i·μ <span>  λ = falhas por disco por ano, μ = 1 / tempo de reparo</span></div>
+    <div>MTTDL ≈ m! · μ<sup>m</sup> / (λ<sup>m+1</sup> · n·(n−1)·…·(n−m)) <span>  aproximação clássica, quando μ ≫ λ</span></div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">conferindo a conta (discos ruins de propósito: 40% falham por ano, reparo de 20 dias)</span>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Perda em 1 ano</th><th>Monte Carlo (200 mil grupos)</th><th>Cadeia de Markov</th><th>Aproximação</th></tr></thead>
+          <tbody>
+            <tr><td>Replicação 2×</td><td>2,449%</td><td>2,604%</td><td>2,819%</td></tr>
+            <tr><td>Replicação 3×</td><td>0,094%</td><td>0,109%</td><td>0,120%</td></tr>
+            <tr><td>XOR 4+1</td><td>19,628%</td><td>20,421%</td><td>24,871%</td></tr>
+            <tr><td>RS(4,2)</td><td>1,738%</td><td>1,898%</td><td>2,373%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">A cadeia de Markov, resolvida exatamente, bate com a simulação; o resto da diferença vem de o ano começar com todos os discos bons. A aproximação clássica exagera quando o reparo não é muito mais rápido que as falhas. Nos valores reais abaixo, as duas coincidem.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">valores realistas (2% dos discos falham por ano, falhas independentes)</span>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Perda por ano</th><th>Reparo em 24 h</th><th>Noves</th><th>Reparo em 72 h</th><th>Noves</th></tr></thead>
+          <tbody>
+            <tr><td>Replicação 2×</td><td>2,2 × 10⁻⁶</td><td>5,7</td><td>6,7 × 10⁻⁶</td><td>5,2</td></tr>
+            <tr><td>Replicação 3×</td><td>1,9 × 10⁻¹⁰</td><td>9,7</td><td>1,7 × 10⁻⁹</td><td>8,8</td></tr>
+            <tr><td>XOR 4+1</td><td>2,2 × 10⁻⁵</td><td>4,7</td><td>6,7 × 10⁻⁵</td><td>4,2</td></tr>
+            <tr><td>RS(6,3)</td><td>1,7 × 10⁻¹²</td><td>11,8</td><td>4,7 × 10⁻¹¹</td><td>10,3</td></tr>
+            <tr class="us"><td>RS(10,4)</td><td>1,9 × 10⁻¹⁵</td><td>14,7</td><td>1,5 × 10⁻¹³</td><td>12,8</td></tr>
+            <tr><td>RS(17,3)</td><td>6,6 × 10⁻¹¹</td><td>10,2</td><td>1,8 × 10⁻⁹</td><td>8,7</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Paridade multiplica</h3><p>Um fragmento a mais de paridade multiplica a durabilidade por milhares de vezes: de 2× para 3× de replicação, a perda anual cai de 2,2 × 10⁻⁶ para 1,9 × 10⁻¹⁰. RS(17,3), com 1,18× de espaço, é mais durável que a replicação 3×, porque tolera 3 perdas e não 2.</p></div>
+    <div class="note"><h3>Reparar rápido importa</h3><p>Com reparo 3 vezes mais lento, RS(10,4) fica 79 vezes menos durável (cerca de 3⁴): o tempo em que o grupo está vulnerável cresce a cada nível de falha. E reparo de erasure coding é mais lento, porque lê k fragmentos (próxima seção).</p></div>
+    <div class="note"><h3>Os números reais são piores</h3><p>A conta supõe falhas independentes. Racks, energia, um lote de discos defeituoso e erros de software correlacionam falhas. Por isso os fragmentos vão para racks e zonas diferentes, e os "11 noves" anunciados pela AWS para o S3 são uma meta de projeto, não esta conta.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="rep-h">
+  <span class="eyebrow">Saída real do ErasureCodingDemo · Cenários 4 e 6</span>
+  <h2 id="rep-h">O custo escondido: reparar lê k vezes mais</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Disco de 16 TB morreu</th><th>Fragmentos lidos</th><th>Lido e transferido</th></tr></thead>
+        <tbody>
+          <tr><td>Replicação 3×</td><td>1</td><td><span class="pill ok">16 TB</span></td></tr>
+          <tr><td>XOR 4+1</td><td>4</td><td>64 TB</td></tr>
+          <tr><td>RS(6,3)</td><td>6</td><td>96 TB</td></tr>
+          <tr><td>RS(10,4)</td><td>10</td><td><span class="pill warn">160 TB</span></td></tr>
+          <tr><td>RS(12,4)</td><td>12</td><td>192 TB</td></tr>
+          <tr><td>RS(17,3)</td><td>17</td><td><span class="pill bad">272 TB</span></td></tr>
+          <tr class="us"><td>LRC(12,2,2), fragmento de dados</td><td>6</td><td>96 TB</td></tr>
+          <tr><td>LRC(12,2,2), paridade global</td><td>12</td><td>192 TB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Medido na demo</h3><p>Perdendo um fragmento de dados de um arquivo de 1 MB: a replicação reconstrói 1.024 KB lendo 1.024 KB; RS(10,4) reconstrói 102 KB lendo 1.024 KB, dez vezes o que perdeu.</p></div>
+      <div class="note"><h3>Rede, não disco</h3><p>Os k fragmentos estão em nós (e racks) diferentes, então o reparo atravessa a rede. Num cluster grande, discos morrem todo dia, e o tráfego de reparo vira uma carga constante que disputa banda com os clientes.</p></div>
+    </div>
+  </div>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 200" role="img" aria-label="LRC(12,2,2): doze fragmentos de dados em dois grupos locais de seis, cada grupo com uma paridade local XOR; mais duas paridades globais sobre os doze. Perder D3 se repara lendo os outros cinco dados do grupo e a paridade local L0: seis leituras, em vez de doze.">
+<text class="t-accent" x="20" y="22">LRC(12,2,2) DO AZURE: 12 DADOS + 2 PARIDADES LOCAIS + 2 GLOBAIS = 16 FRAGMENTOS (1,33×)</text>
+<rect x="16" y="40" width="436" height="72" rx="10" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 4"/>
+<text class="t-small" x="26" y="56">grupo local 0</text>
+<rect x="476" y="40" width="436" height="72" rx="10" fill="none" stroke="var(--line)" stroke-width="1.4" stroke-dasharray="5 4"/>
+<text class="t-small" x="486" y="56">grupo local 1</text>
+<g id="lrcBoxes"></g>
+<text class="t-ok" x="20" y="146">D3 perdido: lê D0 D1 D2 D4 D5 e L0 (6 fragmentos), XOR → D3</text>
+<text class="t-small" x="20" y="166">RS(12,4), com o mesmo espaço, leria 12. Em troca, o LRC tolera 3 perdas quaisquer, não 4.</text>
+<text class="t-small" x="20" y="186">G0 e G1 entram quando há mais de uma perda num grupo.</text>
+</svg>
+    </div>
+    <figcaption>Local Reconstruction Codes: a falha mais comum, um fragmento só, se resolve dentro do grupo local, com metade da leitura. As paridades globais cobrem os casos raros, com mais perdas.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Mesmo espaço, 1,33×</th><th>3 perdas quaisquer</th><th>4 perdas quaisquer</th><th>Reparo de 1</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>LRC(12,2,2)</td><td>560 de 560</td><td><span class="pill warn">1.555 de 1.820</span></td><td>6 lidos</td></tr>
+          <tr><td>RS(12,4)</td><td>560 de 560</td><td><span class="pill ok">1.820 de 1.820</span></td><td>12 lidos</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">as 4 perdas que o LRC não aguenta (grupo = 6 dados + a paridade local)</span>
+<pre>4 num grupo, 0 no outro, 0 globais     70
+3 num grupo, 0 no outro, 1 global     140
+2 num grupo, 2 no outro, 0 globais     13
+2 num grupo, 0 no outro, 2 globais     42</pre>
+      <p class="hint">Quase todas concentram perdas num grupo, onde sobram menos equações (1 local + 2 globais) que fragmentos perdidos. As 13 de "2 + 2" falham por causa dos coeficientes que esta demo usa (Cauchy comum); o Azure escolhe coeficientes para só falhar o que é impossível pela teoria. Sem essas 13 seriam 1.568 de 1.820, 86%, o número que a Microsoft publicou para o LRC(12,2,2).</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="lat-h">
+  <span class="eyebrow">Saída real do ErasureCodingDemo · Cenários 7 e 8</span>
+  <h2 id="lat-h">Ler de vários nós: a cauda vira o normal</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>200 mil leituras (nó: ~5 ms, 1% com +50 a 300 ms)</th><th>p50</th><th>p99</th><th>p99,9</th></tr></thead>
+      <tbody>
+        <tr><td>Replicação 3×: lê 1 réplica</td><td>5,0 ms</td><td>19,5 ms</td><td>282,9 ms</td></tr>
+        <tr><td>Replicação 3×: pede 2, usa a primeira</td><td>4,1 ms</td><td>7,9 ms</td><td>10,1 ms</td></tr>
+        <tr><td>RS(10,4): pede os 10 de dados</td><td>8,7 ms</td><td><span class="pill bad">280,0 ms</span></td><td>302,9 ms</td></tr>
+        <tr class="us"><td>RS(10,4): pede 12, usa os 10 primeiros</td><td>6,6 ms</td><td>9,7 ms</td><td>11,8 ms</td></tr>
+        <tr><td>RS(10,4): pede os 14, usa os 10 primeiros</td><td>5,9 ms</td><td>7,9 ms</td><td>8,8 ms</td></tr>
+        <tr><td>RS(10,4) degradado: 1 nó fora, pede 11</td><td>8,7 ms</td><td>280,2 ms</td><td>302,8 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O pior de 10</h3><p>Com 1% de chance de um nó estar lento, a chance de pelo menos um dos 10 estar lento é ~10%. Esperar os 10 transforma a cauda de um nó (p99) no comportamento comum. Pedir 2 fragmentos a mais e usar os 10 primeiros derruba o p99 de 280 para 9,7 ms, ao custo de 20% mais leituras.</p></div>
+    <div class="note"><h3>Leitura degradada</h3><p>Com um nó fora e 11 pedidos, a latência fica igual à de pedir os 10. O custo da leitura degradada é ler paridade e decodificar, que gasta CPU.</p></div>
+    <div class="note"><h3>CPU (medido nesta máquina, varia)</h3><p>Java puro com tabela de multiplicação: 505 MB/s para codificar 64 MB com RS(10,4) e 539 MB/s para reconstruir 4 fragmentos perdidos, com resultado idêntico. Bibliotecas de produção (ISA-L, klauspost/reedsolomon) usam instruções SIMD e passam de GB/s. Replicação não gasta CPU.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="hc-h">
+  <span class="eyebrow">Saída real do ErasureCodingDemo · Cenário 9</span>
+  <h2 id="hc-h">Quente replicado, frio codificado</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1 PB de dados</th><th>Disco bruto</th><th>Discos de 16 TB</th></tr></thead>
+        <tbody>
+          <tr><td>Tudo em replicação 3×</td><td>3,00 PB</td><td>188</td></tr>
+          <tr><td>Tudo em RS(10,4)</td><td>1,40 PB</td><td>88</td></tr>
+          <tr><td>Tudo em RS(17,3)</td><td>1,18 PB</td><td>74</td></tr>
+          <tr class="us"><td>10% quente em 3× + 90% frio em RS(10,4)</td><td>1,56 PB</td><td>98</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Escolhendo k e m</h3><p>m é quantas falhas simultâneas aguentar (e, junto com o tempo de reparo, a durabilidade). k é o espaço (n/k): k maior economiza mais, mas cada leitura e cada reparo tocam mais nós, e o grupo precisa de k + m domínios de falha (racks, zonas) distintos.</p></div>
+      <div class="note"><h3>Por temperatura</h3><p>Dado novo e muito lido fica replicado: leitura de um nó, escrita simples, reparo barato. Quando esfria, é copiado para um armazenamento com erasure coding. No HDFS, a política de erasure coding é definida por diretório, e dados frios costumam ser copiados para um diretório com EC.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Amazon S3</h3><p>Segundo apresentações públicas da AWS, usa erasure coding com fragmentos espalhados entre zonas de disponibilidade, com meta publicada de 11 noves de durabilidade (99,999999999%) por ano. Os parâmetros exatos não são públicos.</p></div>
+    <div class="note"><h3>Azure Storage</h3><p>Criou o LRC (paper de 2012, valores públicos): LRC(12,2,2) com 1,33× de espaço e reparo de um fragmento lendo 6 em vez de 12.</p></div>
+    <div class="note"><h3>HDFS</h3><p>Desde o Hadoop 3, erasure coding por diretório, com políticas como RS-6-3 e RS-10-4, ao lado da replicação 3× padrão para dados quentes.</p></div>
+    <div class="note"><h3>Ceph, MinIO, Backblaze</h3><p>Ceph tem pools com erasure coding (perfis k e m configuráveis). MinIO codifica cada objeto entre os discos de um conjunto. O Backblaze descreve publicamente vaults de 20 discos com 17 de dados e 3 de paridade.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é erasure coding e por que usar em vez de replicação?</summary>
+      <p>Cortar o dado em k fragmentos e calcular m fragmentos de paridade, de forma que quaisquer k dos k+m reconstruam o original. Tolera m perdas com espaço (k+m)/k: RS(10,4) tolera 4 perdas com 1,4×, contra 2 perdas com 3× da replicação. Para petabytes, isso é metade dos discos.</p></details>
+    <details><summary>Qual é o preço?</summary>
+      <p>Reparo: para refazer um fragmento é preciso ler k, então o tráfego de reparo é k vezes maior. Latência: uma leitura espera k nós, e a cauda de um nó vira o comportamento comum (mitigado pedindo alguns a mais). CPU para codificar e decodificar. E escritas pequenas são ruins, porque mudar um pedaço exige recalcular paridade.</p></details>
+    <details><summary>Como funciona o Reed-Solomon, em uma frase?</summary>
+      <p>Cada fragmento de paridade é uma combinação linear dos k fragmentos de dados, com coeficientes escolhidos (por exemplo, numa matriz de Cauchy) para que quaisquer k linhas formem uma matriz invertível; reconstruir é resolver esse sistema linear em GF(256), byte a byte.</p></details>
+    <details><summary>Como estimar a durabilidade?</summary>
+      <p>Modelar o grupo como uma cadeia de Markov: falhas a taxa λ por disco, reparos a taxa μ, perda quando há m+1 falhas ao mesmo tempo. O MTTDL cresce como (μ/λ)^m, então durabilidade depende tanto de m quanto de reparar rápido. Falhas correlacionadas (rack, energia, lote) pioram tudo, por isso os fragmentos vão para domínios de falha diferentes.</p></details>
+    <details><summary>O que são Local Reconstruction Codes?</summary>
+      <p>Um código que divide os dados em grupos com paridade local, além das paridades globais. A falha mais comum, um fragmento, se repara lendo só o grupo (6 em vez de 12 no LRC(12,2,2) do Azure). Em troca, não tolera todas as combinações de m perdas que um RS com o mesmo espaço toleraria.</p></details>
+    <details><summary>Quando ainda faz sentido replicar?</summary>
+      <p>Para dados pequenos, quentes ou que mudam muito: leitura de um nó, escrita simples, reparo barato e latência previsível. Muitos sistemas replicam o dado novo e o recodificam com erasure coding quando ele esfria.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/erasurecoding/ErasureCodingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=40</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const hex = (b) => [...b].map(x => x.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+
+  // ---------- GF(256) idêntico ao GF256.java (polinômio 0x11D, gerador 2) ----------
+  const EXP = new Array(512), LOG = new Array(256).fill(0);
+  { let x = 1; for (let i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11D; } for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255]; }
+  const mul = (a, b) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+  const inv = (a) => EXP[255 - LOG[a]];
+
+  // ---------- código linear idêntico ao ErasureCode.java ----------
+  function makeCode(kind, k, m) {
+    const unit = (i) => { const r = new Array(k).fill(0); r[i] = 1; return r; };
+    if (kind === "rep") return { name: "replicação 3×", k: 1, rows: [[1], [1], [1]] };
+    if (kind === "xor") { const rows = []; for (let i = 0; i < k; i++) rows.push(unit(i)); rows.push(new Array(k).fill(1)); return { name: `XOR ${k}+1`, k, rows }; }
+    const rows = []; for (let i = 0; i < k; i++) rows.push(unit(i));
+    for (let i = 0; i < m; i++) { const r = []; for (let j = 0; j < k; j++) r.push(inv((k + i) ^ j)); rows.push(r); }
+    return { name: `RS(${k},${m})`, k, rows };
+  }
+  function combine(coef, shards, size) {
+    const out = new Uint8Array(size);
+    coef.forEach((c, j) => { if (c) for (let b = 0; b < size; b++) out[b] ^= mul(c, shards[j][b]); });
+    return out;
+  }
+  function encode(code, data) {
+    const k = code.k, size = Math.ceil(data.length / k) || 1, ds = [];
+    for (let j = 0; j < k; j++) { const s = new Uint8Array(size); for (let b = 0; b < size; b++) s[b] = data[j * size + b] || 0; ds.push(s); }
+    return code.rows.map(r => combine(r, ds, size));
+  }
+  function pickRows(code, avail) {
+    const k = code.k, basis = [], piv = [], chosen = [];
+    for (let r = 0; r < code.rows.length && chosen.length < k; r++) {
+      if (!avail[r]) continue;
+      const v = code.rows[r].slice();
+      basis.forEach((row, b) => { const p = piv[b]; if (v[p]) { const f = v[p]; for (let j = 0; j < k; j++) v[j] ^= mul(f, row[j]); } });
+      const p = v.findIndex(x => x !== 0); if (p < 0) continue;
+      const iv = inv(v[p]); for (let j = 0; j < k; j++) v[j] = mul(v[j], iv);
+      basis.forEach(row => { if (row[p]) { const f = row[p]; for (let j = 0; j < k; j++) row[j] ^= mul(f, v[j]); } });
+      basis.push(v); piv.push(p); chosen.push(r);
+    }
+    return chosen.length === k ? chosen : null;
+  }
+  function invert(m) {
+    const k = m.length, a = m.map((r, i) => [...r, ...Array.from({ length: k }, (_, j) => (i === j ? 1 : 0))]);
+    for (let c = 0; c < k; c++) {
+      let p = c; while (a[p][c] === 0) p++;
+      [a[p], a[c]] = [a[c], a[p]];
+      const iv = inv(a[c][c]); for (let j = 0; j < 2 * k; j++) a[c][j] = mul(a[c][j], iv);
+      for (let i = 0; i < k; i++) { if (i === c || !a[i][c]) continue; const f = a[i][c]; for (let j = 0; j < 2 * k; j++) a[i][j] ^= mul(f, a[c][j]); }
+    }
+    return a.map(r => r.slice(k));
+  }
+  function reconstruct(code, shards) {
+    const avail = shards.map(s => s != null), use = pickRows(code, avail);
+    if (!use) return null;
+    const size = shards.find(s => s).length, src = use.map(i => shards[i]), iv = invert(use.map(i => code.rows[i]));
+    const data = iv.map(r => combine(r, src, size));
+    return { shards: shards.map((s, r) => s || combine(code.rows[r], data, size)), use };
+  }
+  // quantas perdas quaisquer o código tolera (testando todas as combinações)
+  function tolerated(code) {
+    const n = code.rows.length;
+    for (let t = 1; t <= n; t++) {
+      const idx = Array.from({ length: t }, (_, i) => i);
+      while (true) {
+        const avail = new Array(n).fill(true); idx.forEach(i => avail[i] = false);
+        if (!pickRows(code, avail)) return t - 1;
+        let i = t - 1; while (i >= 0 && idx[i] === n - t + i) i--;
+        if (i < 0) break; idx[i]++; for (let j = i + 1; j < t; j++) idx[j] = idx[j - 1] + 1;
+      }
+    }
+    return n;
+  }
+
+  // ---------- estado e desenho ----------
+  let code, data, shards, lost, result;
+  const label = (i) => code.k === 1 ? "cópia " + (i + 1) : i < code.k ? "D" + i : "P" + (i - code.k);
+  function setup() {
+    const kind = $("preset").value, k = +$("kIn").value, m = +$("mIn").value;
+    $("params").style.display = kind === "rep" ? "none" : "";
+    $("mIn").disabled = kind === "xor";
+    $("kOut").textContent = k; $("mOut").textContent = kind === "xor" ? 1 : m;
+    code = makeCode(kind, k, m);
+    data = new TextEncoder().encode($("txt").value || " ");
+    shards = encode(code, data); lost = new Set(); result = null;
+    say("idle", `Clique em até ${code.rows.length - code.k} fragmento(s) para perdê-los.`);
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  function render() {
+    const n = code.rows.length, dec = new TextDecoder();
+    $("shards").innerHTML = shards.map((s, i) => {
+      const isLost = lost.has(i) && !result, rebuilt = result && lost.has(i), read = result && result.use.includes(i);
+      const cls = ["shard", i < code.k ? "data" : "", isLost ? "lost" : "", rebuilt ? "rebuilt" : "", read ? "read" : ""].join(" ");
+      const shown = rebuilt ? result.shards[i] : s;
+      const txt = i < code.k || code.k === 1 ? `"${esc(dec.decode(shown).replace(/\0/g, "·"))}"` : esc(code.rows[i].map((c, j) => c.toString(16).toUpperCase().padStart(2, "0") + "·D" + j).join(" + "));
+      return `<button type="button" class="${cls}" data-i="${i}" aria-pressed="${isLost}"><span class="hd">${label(i)}<span>${isLost ? "perdido" : rebuilt ? "reconstruído" : read ? "lido" : i < code.k ? "dado" : code.k === 1 ? "cópia" : "paridade"}</span></span><span class="bytes">${isLost ? "✕ ✕ ✕" : hex(shown)}</span><span class="txt">${txt}</span></button>`;
+    }).join("");
+    $("sSpace").textContent = (n / code.k).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "×";
+    $("sTol").textContent = tolerated(code);
+    $("sLost").textContent = lost.size;
+    $("sRepair").textContent = code.k + (code.k === 1 ? " cópia" : " fragmentos");
+  }
+
+  $("shards").addEventListener("click", (e) => {
+    const b = e.target.closest(".shard"); if (!b) return;
+    const i = +b.dataset.i;
+    if (result) { lost = new Set(); result = null; }
+    lost.has(i) ? lost.delete(i) : lost.add(i);
+    say(lost.size > code.rows.length - code.k ? "warn" : "idle", `${lost.size} perdido(s). ${lost.size > code.rows.length - code.k ? "Mais que m: a reconstrução vai falhar." : "Clique em Reconstruir."}`);
+    render();
+  });
+  $("rebuild").addEventListener("click", () => {
+    if (!lost.size) { say("idle", "Nenhum fragmento perdido: ler é só juntar os k de dados."); return; }
+    const damaged = shards.map((s, i) => lost.has(i) ? null : s);
+    const r = reconstruct(code, damaged);
+    if (!r) { say("bad", `Restam ${shards.length - lost.size} fragmentos, e são precisos ${code.k} linearmente independentes: <b>não dá para reconstruir</b>, sejam quais forem os perdidos.`); return; }
+    result = r;
+    const back = new TextDecoder().decode(code.k === 1 ? r.shards[0] : (() => { const out = new Uint8Array(data.length); for (let j = 0; j < code.k; j++) for (let b = 0; b < r.shards[0].length; b++) if (j * r.shards[0].length + b < data.length) out[j * r.shards[0].length + b] = r.shards[j][b]; return out; })());
+    const same = back === new TextDecoder().decode(data);
+    const names = [...lost].sort((a, b) => a - b).map(label), list = names.length > 1 ? names.slice(0, -1).join(", ") + " e " + names[names.length - 1] : names[0];
+    const how = code.k === 1 ? `Copiou da ${label(r.use[0])} para refazer ${list}` : `Leu [${r.use.map(label).join(" ")}], inverteu a submatriz ${code.k}×${code.k} em GF(256) e recalculou ${list}`;
+    say(same ? "ok" : "bad", `${how}. Texto: <b>"${esc(back)}"</b> ${same ? "(idêntico)" : "(diferente!)"}.`);
+    render();
+  });
+  $("rand").addEventListener("click", () => {
+    const n = code.rows.length, m = n - code.k, all = [...Array(n).keys()];
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+    lost = new Set(all.slice(0, m)); result = null;
+    say("idle", `Perdidos ao acaso: ${[...lost].map(label).join(", ")}. Clique em Reconstruir.`);
+    render();
+  });
+  ["preset", "kIn", "mIn"].forEach(id => $(id).addEventListener("input", setup));
+  $("txt").addEventListener("input", setup);
+  $("reset").addEventListener("click", () => { $("preset").value = "rs"; $("kIn").value = 4; $("mIn").value = 2; $("txt").value = "SYSTEMDESIGN"; setup(); });
+
+  // diagrama do LRC
+  (() => {
+    let s = "";
+    const box = (x, y, w, cls, t) => `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="30" rx="5"/><text class="t-mono" x="${x + w / 2}" y="${y + 20}" text-anchor="middle">${t}</text>`;
+    for (let i = 0; i < 6; i++) s += box(26 + i * 58, 66, 52, i === 3 ? "x" : "d", i === 3 ? "D3 ✕" : "D" + i);
+    s += box(26 + 6 * 58, 66, 52, "p", "L0");
+    for (let i = 0; i < 6; i++) s += box(486 + i * 58, 66, 52, "d", "D" + (i + 6));
+    s += box(486 + 6 * 58, 66, 52, "p", "L1");
+    $("lrcBoxes").innerHTML = s + `<rect class="p" x="760" y="124" width="70" height="30" rx="5"/><text class="t-mono" x="795" y="144" text-anchor="middle">G0</text><rect class="p" x="840" y="124" width="70" height="30" rx="5"/><text class="t-mono" x="875" y="144" text-anchor="middle">G1</text>`;
+  })();
+
+  setup();
+  window.ecSim = { setup, state: () => ({ name: code.name, shards: shards.map(hex), lost: [...lost], result: result && { use: result.use } }) };
+})();
+</script>

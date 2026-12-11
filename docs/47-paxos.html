@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Paxos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
+   Rede ao vivo no topo (2 proposers, 5 acceptors, learner); depois as duas fases → a regra-chave → duelo → falhas → Multi-Paxos → buracos no log → Paxos × Raft → caos → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button[aria-pressed="false"].rule { background: var(--bad-soft); border-color: var(--bad); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="range"] { width: 100%; accent-color: var(--accent); max-width: 100%; }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 20px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stage { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.net svg { display: block; width: 100%; height: auto; color: var(--fg); }
+.net .lane { stroke: var(--line); stroke-width: 1; }
+.net .node rect { fill: var(--surface); stroke: var(--fg); stroke-width: 1.4; }
+.net .node.down rect { fill: var(--bad-soft); stroke: var(--bad); stroke-dasharray: 4 3; }
+.net .node.acc { cursor: pointer; }
+.net .node.won rect { fill: var(--ok-soft); stroke: var(--ok); }
+.net .node text { font-family: var(--font-mono); font-size: 11px; fill: currentColor; }
+.net .node text.t { font-weight: 600; font-size: 12.5px; }
+.net .node text.s { fill: var(--muted); font-size: 10.5px; }
+.net .dot { stroke: var(--surface); stroke-width: 1.5; }
+.side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.card h3 { font-size: 0.92rem; }
+.kv { font-family: var(--font-mono); font-size: 0.76rem; display: flex; justify-content: space-between; gap: 8px; }
+.chosen { font-family: var(--font-mono); font-size: 1.05rem; font-weight: 600; }
+.chosen.bad { color: var(--bad); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.78rem; color: var(--muted); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.trace { list-style: none; margin: 0; padding: 8px 10px; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 1px; max-height: 13em; overflow-y: auto; background: var(--bg); border-radius: 10px; }
+.trace li.bad { color: var(--bad); }
+.trace li.ok { color: var(--ok); font-weight: 600; }
+.trace li.lost { color: var(--muted); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .sbox-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.6; }
+svg .lanel { stroke: var(--line); stroke-width: 1.5; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg .ring-a { fill: var(--accent-soft); fill-opacity: .55; stroke: var(--accent); stroke-width: 1.6; }
+svg .ring-b { fill: var(--warn-soft); fill-opacity: .55; stroke: var(--warn); stroke-width: 1.6; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html" aria-current="page">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 47 · particionamento e replicação</span>
+  <h1>Paxos</h1>
+  <p class="lede">Cinco máquinas precisam concordar num único valor (quem é o líder, qual o próximo comando do log), com mensagens que se perdem, atrasam e chegam fora de ordem, e com máquinas que caem. O <strong>Paxos</strong> (Lamport, 1989) resolve isso com duas fases e uma regra: quem quer propor primeiro reserva um número, e se descobrir que algum valor já pode ter sido escolhido, propõe esse valor e não o seu. O resultado nunca tem dois valores escolhidos, aconteça o que acontecer. É a base do Chubby e do Spanner, e o antecessor direto do <a href="11-raft-consensus.html">Raft</a>.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Dois proposers, cinco acceptors, ao vivo</h2>
+  <p>P1 quer escolher <code>X</code> e P2 quer <code>Y</code>. Cada acceptor mostra o que prometeu (p) e o que aceitou (a). Clique num acceptor para derrubá-lo ou religá-lo. O mesmo protocolo da demo em Java, em tempo desacelerado.</p>
+  <div class="sim">
+    <div class="row">
+      <button type="button" class="solid" id="p1">P1 propõe X</button>
+      <button type="button" class="solid" id="p2">P2 propõe Y</button>
+      <button type="button" id="both">Os dois ao mesmo tempo</button>
+      <button type="button" id="script">Roteiro: valor escolhido + P2 depois</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="params">
+      <div><label for="retry">ao ser recusado</label><select id="retry"><option value="random" selected>espera aleatória</option><option value="now">tenta de novo na hora</option></select></div>
+      <div><label for="loss">perda de mensagens <b id="lossOut">0%</b></label><input type="range" id="loss" min="0" max="50" step="5" value="0"></div>
+      <div><label for="speed">velocidade</label><select id="speed"><option value="0.02">lenta</option><option value="0.05" selected>normal</option><option value="0.2">rápida</option></select></div>
+      <div><label>regra-chave</label><button type="button" class="rule" id="rule" aria-pressed="true">adotar valor aceito: ligada</button></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Comece com "P1 propõe X". Depois tente os dois ao mesmo tempo, e o roteiro com a regra desligada.</div>
+    <div class="stage">
+      <div class="net"><svg id="net" viewBox="0 0 560 380" role="img" aria-label="Rede com os proposers P1 e P2 à esquerda, os acceptors A1 a A5 no meio e o learner à direita; pontos coloridos são mensagens em trânsito."></svg>
+        <div class="legend"><span><i style="background:var(--accent)"></i>prepare / promessa</span><span><i style="background:var(--fg)"></i>accept / aceito</span><span><i style="background:var(--bad)"></i>recusa</span><span><i style="background:var(--warn)"></i>para o learner</span></div>
+      </div>
+      <div class="side">
+        <div class="card"><h3>Learner: escolhido</h3><span class="chosen" id="chosen">nada ainda</span><span class="kv"><span>tempo</span><b id="sT">0 ms</b></span><span class="kv"><span>mensagens</span><b id="sM">0</b></span></div>
+        <div class="card"><h3>P1 (valor X)</h3><span class="kv"><span>proposta</span><b id="p1b">—</b></span><span class="kv"><span>fase</span><b id="p1f">parado</b></span><span class="kv"><span>rodadas</span><b id="p1r">0</b></span></div>
+        <div class="card"><h3>P2 (valor Y)</h3><span class="kv"><span>proposta</span><b id="p2b">—</b></span><span class="kv"><span>fase</span><b id="p2f">parado</b></span><span class="kv"><span>rodadas</span><b id="p2r">0</b></span></div>
+      </div>
+    </div>
+    <ul class="trace" id="trace" aria-label="Mensagens"></ul>
+  </div>
+  <p class="hint">Tente: (1) "P1 propõe X" e acompanhe as duas idas e voltas. (2) Com o X escolhido, "P2 propõe Y": a promessa que ele recebe traz o X, e ele propõe X. (3) Derrube três acceptors e proponha: nada é escolhido até um voltar. (4) "Os dois ao mesmo tempo" com "tenta de novo na hora": os dois se atropelam por algumas rodadas. (5) Desligue a regra-chave e rode o roteiro: o learner registra dois valores escolhidos.</p>
+</section>
+
+<section aria-labelledby="ph-h">
+  <span class="eyebrow">Saída real do PaxosDemo · Cenário 1</span>
+  <h2 id="ph-h">Duas fases: reservar um número, depois gravar um valor</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="Diagrama de sequência. O proposer manda prepare(1.1) aos acceptors; cada um promete ignorar números menores e conta o que já aceitou. Com promessas de uma maioria, o proposer manda accept(1.1, valor); cada acceptor aceita se não prometeu nada maior. Com aceites de uma maioria, o valor está escolhido.">
+<defs><marker id="q1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="q2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-acc" x="40" y="14" width="140" height="32" rx="8"/><text class="t-title" x="110" y="35" text-anchor="middle">proposer P1</text>
+<rect class="sbox" x="420" y="14" width="160" height="32" rx="8"/><text class="t-title" x="500" y="35" text-anchor="middle">acceptors A1…A5</text>
+<rect class="sbox" x="730" y="14" width="150" height="32" rx="8"/><text class="t-title" x="805" y="35" text-anchor="middle">learner</text>
+<line class="lanel" x1="110" y1="46" x2="110" y2="320"/><line class="lanel" x1="500" y1="46" x2="500" y2="320"/><line class="lanel" x1="805" y1="46" x2="805" y2="320"/>
+<text class="t-accent" x="8" y="78">FASE 1</text>
+<line class="edge-acc" x1="110" y1="72" x2="496" y2="84" marker-end="url(#q2)"/><text class="t-mono" x="170" y="68" style="fill:var(--accent)">prepare(1.1)</text>
+<rect class="sbox-soft" x="512" y="80" width="280" height="44" rx="6"/><text class="t-small" x="522" y="98">se 1.1 &gt; prometido: promete 1.1 e responde</text><text class="t-small" x="522" y="114">com o que já aceitou (aqui: nada)</text>
+<line class="edge-acc" x1="496" y1="134" x2="114" y2="146" marker-end="url(#q2)"/><text class="t-mono" x="190" y="132" style="fill:var(--accent)">promessa(1.1, aceito: nada) × 3</text>
+<rect class="sbox-acc" x="122" y="154" width="290" height="30" rx="6"/><text class="t-mono" x="132" y="173">maioria prometeu → escolhe o valor a propor</text>
+<text class="t-accent" x="8" y="214">FASE 2</text>
+<line class="edge" x1="110" y1="206" x2="496" y2="218" marker-end="url(#q1)"/><text class="t-mono" x="170" y="202">accept(1.1, pedido-42)</text>
+<rect class="sbox-soft" x="512" y="214" width="280" height="30" rx="6"/><text class="t-small" x="522" y="233">aceita se não prometeu nada maior que 1.1</text>
+<line class="edge" x1="496" y1="262" x2="114" y2="274" marker-end="url(#q1)"/><text class="t-mono" x="190" y="260">aceito(1.1) × 3</text>
+<line class="edge" x1="504" y1="262" x2="801" y2="274" marker-end="url(#q1)"/><text class="t-mono" x="560" y="260">aceito(1.1, pedido-42)</text>
+<rect class="sbox-ok" x="690" y="284" width="210" height="30" rx="6"/><text class="t-ok" x="700" y="303">maioria na mesma proposta: ESCOLHIDO</text>
+</svg>
+    </div>
+    <figcaption>O número de proposta (rodada.id do proposer, como 1.1 ou 2.2) é único e ordena tudo. A fase 1 garante que nenhum acceptor da maioria vai aceitar propostas mais antigas, e traz notícias do passado; a fase 2 grava o valor. Um valor está escolhido quando uma maioria aceita a mesma proposta, mesmo que ninguém saiba disso ainda.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Acceptor.java (grava em disco antes de responder)</span>
+<pre>Promise prepare(<span class="k">long</span> ballot) {
+    <span class="k">if</span> (ballot &gt; promised) {
+        promised = ballot;
+        <span class="k">return new</span> Promise(<span class="k">true</span>, promised,
+            acceptedBallot, acceptedValue);
+    }
+    <span class="k">return new</span> Promise(<span class="k">false</span>, promised, ...);
+}
+
+<span class="k">boolean</span> accept(<span class="k">long</span> ballot, String value) {
+    <span class="hl"><span class="k">if</span> (ballot &gt;= promised) {</span>
+        promised = ballot;
+        acceptedBallot = ballot;
+        acceptedValue = value;
+        <span class="k">return true</span>;
+    }
+    <span class="k">return false</span>;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do PaxosDemo (5 acceptors, rede 5 ms + ~3 ms)</span>
+<pre>t=  0,0  P1 começa a proposta 1.1
+t=  5,0  P1 → A3: prepare(1.1)
+t= 11,3  A3 → P1: promessa(1.1, aceito nada)
+t= 13,3  A2 → P1: promessa(1.1, aceito nada)
+t= 16,0  A1 → P1: promessa(1.1, aceito nada)
+<span class="hl">t= 16,0  P1: maioria prometeu 1.1 → propõe pedido-42</span>
+t= 21,5  P1 → A3: accept(1.1, pedido-42)
+t= 27,1  A3 → P1: aceito(1.1)
+t= 28,5  A4 → P1: aceito(1.1)
+<span class="hl">t= 29,0  P1: maioria aceitou 1.1 → pedido-42 ESCOLHIDO</span>
+
+escolhido: pedido-42 em 29,0 ms · 25 mensagens · 1 rodada</pre>
+      <p class="hint">25 mensagens: 5 prepare, 5 promessas, 5 accept, 5 aceites ao proposer e 5 ao learner. Bastava uma maioria; as respostas que chegam depois só confirmam.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="rule-h">
+  <span class="eyebrow">Saída real do PaxosDemo · Cenário 2</span>
+  <h2 id="rule-h">A regra-chave: adotar o valor aceito de maior número</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 210" role="img" aria-label="Cinco acceptors. A maioria de P1, A1 A2 A3, aceitou A: está escolhido. A maioria de P2, A3 A4 A5, cruza com a de P1 no A3. A promessa do A3 conta que aceitou 1.1 igual a A, e P2 propõe A em vez de B.">
+<ellipse class="ring-a" cx="300" cy="104" rx="250" ry="62"/>
+<ellipse class="ring-b" cx="620" cy="104" rx="250" ry="62"/>
+<text class="t-accent" x="90" y="34">MAIORIA DE P1 (1.1): ACEITOU "A" → ESCOLHIDO</text>
+<text class="t-accent" x="560" y="34" style="fill:var(--warn)">MAIORIA DE P2 (2.2)</text>
+<g><rect class="sbox" x="120" y="86" width="70" height="36" rx="6"/><text class="t-mono" x="155" y="108" text-anchor="middle">A1 · A</text></g>
+<g><rect class="sbox" x="240" y="86" width="70" height="36" rx="6"/><text class="t-mono" x="275" y="108" text-anchor="middle">A2 · A</text></g>
+<g><rect class="sbox-acc" x="425" y="80" width="70" height="48" rx="6"/><text class="t-mono" x="460" y="100" text-anchor="middle">A3 · A</text><text class="t-small" x="460" y="117" text-anchor="middle">nos dois</text></g>
+<g><rect class="sbox" x="610" y="86" width="70" height="36" rx="6"/><text class="t-mono" x="645" y="108" text-anchor="middle">A4 · —</text></g>
+<g><rect class="sbox" x="730" y="86" width="70" height="36" rx="6"/><text class="t-mono" x="765" y="108" text-anchor="middle">A5 · —</text></g>
+<text class="t-small" x="460" y="190" text-anchor="middle">duas maiorias de 5 sempre se cruzam em pelo menos 1 acceptor: é por ele que o "A" chega a P2</text>
+</svg>
+    </div>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">COM a regra</span>
+<pre>P1 (1.1): prepare e accept em A1, A2, A3
+  → "A" ESCOLHIDO. Os accept para A4 e A5 se perdem.
+P2 (2.2) quer "B": prepare em A3, A4, A5
+  → promessas: [aceitou 1.1=A, nada, nada]
+<span class="hl">P2 propõe "A" → escolhidos: [A] → SEGURO</span></pre>
+      <span class="file-tag">Proposer.java · fase 2</span>
+<pre>String v = myValue;
+<span class="k">long</span> best = -1;
+<span class="k">for</span> (Acceptor.Promise q : promises)
+    <span class="k">if</span> (q.acceptedValue() != <span class="k">null</span>
+            &amp;&amp; q.acceptedBallot() &gt; best) {
+        best = q.acceptedBallot();
+        <span class="hl">v = q.acceptedValue();  <span class="c">// adota o valor aceito</span></span>
+    }</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">SEM a regra (propõe sempre o próprio valor)</span>
+<pre>P1 (1.1): prepare e accept em A1, A2, A3
+  → "A" ESCOLHIDO.
+P2 (2.2) quer "B": prepare em A3, A4, A5
+  → promessas: [aceitou 1.1=A, nada, nada]
+P2 propõe "B" e A3, A4, A5 aceitam
+<span class="hl">  → escolhidos: [A, B] → VIOLAÇÃO</span>
+estado: A1, A2 com A (1.1) · A3, A4, A5 com B (2.2)</pre>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+        <div class="note"><h3>Por que funciona</h3><p>Se um valor foi escolhido com a proposta n, toda proposta maior que chegar à fase 2 passou por uma maioria na fase 1, que cruza com a maioria que aceitou. O acceptor do cruzamento conta o valor, e o proposer o adota. Por indução, todas as propostas seguintes carregam o mesmo valor.</p></div>
+        <div class="note"><h3>O valor pode já estar escolhido sem ninguém saber</h3><p>P2 não sabe se "A" foi escolhido, só que pode ter sido. A regra é conservadora: na dúvida, repete o que pode ter sido escolhido.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="duel-h">
+  <span class="eyebrow">Saída real do PaxosDemo · Cenário 3</span>
+  <h2 id="duel-h">Duelo de proposers: seguro, mas pode não terminar</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">pior caso, escalonamento adversarial</span>
+<pre>rodada 1: P1 prepara 1.1, P2 prepara 1.2,
+          accept de P1 recusado (0/3),
+          P1 prepara 2.1, accept de P2 recusado (0/3)
+rodada 2: P1 prepara 3.1, P2 prepara 3.2,
+          accept de P1 recusado (0/3),
+          P1 prepara 4.1, accept de P2 recusado (0/3)
+<span class="hl">… depois de 50 rodadas: nada escolhido</span>
+A1{prometeu 100.1, aceitou nada}</pre>
+      <p class="hint">Cada prepare novo invalida o accept do outro, que ainda estava a caminho. Nada errado acontece, mas nada acontece. É o resultado FLP (Fischer, Lynch e Paterson, 1985) na prática: nenhum protocolo determinístico garante terminar numa rede assíncrona com falhas.</p>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Rede simulada, 200 execuções, timeout 40 ms</th><th>Decidiram</th><th>Rodadas (méd.)</th><th>Rodadas (máx.)</th><th>Tempo p90</th></tr></thead>
+        <tbody>
+          <tr><td>Tenta de novo na hora</td><td>200/200</td><td>4,4</td><td><span class="pill warn">16</span></td><td>57 ms</td></tr>
+          <tr><td>Espera aleatória até 40 ms</td><td>200/200</td><td>2,3</td><td>4</td><td>25 ms</td></tr>
+          <tr class="us"><td>Um líder: só P1 propõe</td><td>200/200</td><td>1,0</td><td>1</td><td>25 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>Com latências aleatórias, o duelo acaba terminando, mas sem espera chega a 16 rodadas. Espera aleatória (o mesmo truque do timeout de eleição do Raft) encurta o duelo, e um líder único, que é o que todo sistema real usa, elimina a disputa. A eleição do líder pode até ser feita com o próprio Paxos.</p>
+</section>
+
+<section aria-labelledby="fail-h">
+  <span class="eyebrow">Saída real do PaxosDemo · Cenário 4</span>
+  <h2 id="fail-h">Falhas: 2f + 1 acceptors aguentam f fora</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>5 acceptors</th><th>Resultado</th><th>Rodadas</th><th>Mensagens</th></tr></thead>
+        <tbody>
+          <tr><td>0 fora</td><td>escolhido em 32 ms</td><td>1</td><td>25</td></tr>
+          <tr><td>1 fora</td><td>escolhido em 38 ms</td><td>1</td><td>22</td></tr>
+          <tr class="us"><td>2 fora (o limite)</td><td>escolhido em 34 ms</td><td>1</td><td>19</td></tr>
+          <tr><td>3 fora, A1 volta em t = 1 s</td><td><span class="pill warn">escolhido em 1.079 ms</span></td><td>15</td><td>117</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Perda de mensagens (200 execuções, 5 s)</th><th>Decidiram</th><th>Rodadas (méd.)</th><th>p50</th><th>p99</th></tr></thead>
+        <tbody>
+          <tr><td>10%</td><td>194</td><td>1,12</td><td>33 ms</td><td>139 ms</td></tr>
+          <tr><td>30%</td><td>146</td><td>4,71</td><td>124 ms</td><td>888 ms</td></tr>
+          <tr><td>50%</td><td><span class="pill bad">80</span></td><td>44,65</td><td>2.064 ms</td><td>4.975 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>Sem maioria, o proposer fica tentando e não escolhe nada, nem errado. Perda de mensagens só atrasa: com 50% de perda, menos da metade das execuções decide em 5 s, mas nenhuma decide errado. Paxos troca disponibilidade por segurança, como qualquer protocolo CP.</p>
+</section>
+
+<section aria-labelledby="multi-h">
+  <span class="eyebrow">Saída real do PaxosDemo · Cenários 5 e 6</span>
+  <h2 id="multi-h">Multi-Paxos: um log, um líder, uma ida e volta por comando</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>200 comandos, 5 acceptors</th><th>Tempo total</th><th>Mensagens por comando</th><th>Latência média</th></tr></thead>
+      <tbody>
+        <tr><td>Paxos por slot (prepare + accept a cada comando)</td><td>6.187 ms</td><td>20,0</td><td>30,9 ms</td></tr>
+        <tr><td>Líder estável, 1 comando por vez</td><td>3.104 ms</td><td>10,1</td><td>15,5 ms</td></tr>
+        <tr class="us"><td>Líder estável, 20 em voo (pipeline)</td><td><span class="pill ok">167 ms</span></td><td>10,0</td><td>15,2 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Um log replicado é uma sequência de decisões, uma instância de Paxos por posição (slot). O líder faz a fase 1 uma vez, valendo para todos os slots seguintes, e cada comando passa a custar só a fase 2. Com vários comandos em voo, a vazão deixa de depender da latência.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 220" role="img" aria-label="Log de cinco slots depois que o líder L1 caiu. Slots 1 e 2 escolhidos; slot 3 aceito só por A1; slot 4 vazio; slot 5 escolhido por A1, A2 e A3. O novo líder L2 com quórum A3, A4, A5 preenche 3 e 4 com no-op e mantém cmd-5; com quórum A1, A2, A3 mantém cmd-3, no-op no 4 e cmd-5.">
+<text class="t-accent" x="20" y="22">LOG DEPOIS DA QUEDA DE L1</text>
+<g>
+<rect class="sbox-ok" x="20" y="34" width="150" height="40" rx="6"/><text class="t-mono" x="95" y="52" text-anchor="middle">1: cmd-1</text><text class="t-small" x="95" y="67" text-anchor="middle">5 aceitaram</text>
+<rect class="sbox-ok" x="180" y="34" width="150" height="40" rx="6"/><text class="t-mono" x="255" y="52" text-anchor="middle">2: cmd-2</text><text class="t-small" x="255" y="67" text-anchor="middle">5 aceitaram</text>
+<rect class="sbox-soft" x="340" y="34" width="150" height="40" rx="6"/><text class="t-mono" x="415" y="52" text-anchor="middle">3: cmd-3</text><text class="t-small" x="415" y="67" text-anchor="middle">só A1</text>
+<rect class="sbox-bad" x="500" y="34" width="150" height="40" rx="6"/><text class="t-mono" x="575" y="52" text-anchor="middle">4: (buraco)</text><text class="t-small" x="575" y="67" text-anchor="middle">ninguém</text>
+<rect class="sbox-ok" x="660" y="34" width="150" height="40" rx="6"/><text class="t-mono" x="735" y="52" text-anchor="middle">5: cmd-5</text><text class="t-small" x="735" y="67" text-anchor="middle">A1, A2, A3</text>
+</g>
+<text class="t-accent" x="20" y="108">L2 COM QUÓRUM {A3, A4, A5}</text>
+<g>
+<rect class="sbox-ok" x="20" y="118" width="150" height="30" rx="6"/><text class="t-mono" x="95" y="138" text-anchor="middle">cmd-1</text>
+<rect class="sbox-ok" x="180" y="118" width="150" height="30" rx="6"/><text class="t-mono" x="255" y="138" text-anchor="middle">cmd-2</text>
+<rect class="sbox-acc" x="340" y="118" width="150" height="30" rx="6"/><text class="t-mono" x="415" y="138" text-anchor="middle">no-op</text>
+<rect class="sbox-acc" x="500" y="118" width="150" height="30" rx="6"/><text class="t-mono" x="575" y="138" text-anchor="middle">no-op</text>
+<rect class="sbox-ok" x="660" y="118" width="150" height="30" rx="6"/><text class="t-mono" x="735" y="138" text-anchor="middle">cmd-5</text>
+</g>
+<text class="t-accent" x="20" y="172">L2 COM QUÓRUM {A1, A2, A3}</text>
+<g>
+<rect class="sbox-ok" x="20" y="182" width="150" height="30" rx="6"/><text class="t-mono" x="95" y="202" text-anchor="middle">cmd-1</text>
+<rect class="sbox-ok" x="180" y="182" width="150" height="30" rx="6"/><text class="t-mono" x="255" y="202" text-anchor="middle">cmd-2</text>
+<rect class="sbox-acc" x="340" y="182" width="150" height="30" rx="6"/><text class="t-mono" x="415" y="202" text-anchor="middle">cmd-3</text>
+<rect class="sbox-acc" x="500" y="182" width="150" height="30" rx="6"/><text class="t-mono" x="575" y="202" text-anchor="middle">no-op</text>
+<rect class="sbox-ok" x="660" y="182" width="150" height="30" rx="6"/><text class="t-mono" x="735" y="202" text-anchor="middle">cmd-5</text>
+</g>
+</svg>
+    </div>
+    <figcaption>Cada slot é decidido de forma independente, então o log pode ter buracos: o slot 5 foi escolhido e o 4 nem chegou a ninguém. O novo líder roda a fase 1 a partir do primeiro slot que não sabe decidido. O que alguém do quórum aceitou, ele repropõe; o resto, preenche com no-op. O slot 5, escolhido, sobrevive nos dois casos. O slot 3 não estava escolhido, então pode virar cmd-3 ou no-op, e as duas saídas são corretas.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="raft-h">
+  <span class="eyebrow">Comparando</span>
+  <h2 id="raft-h">Paxos × Raft</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Multi-Paxos</th><th><a href="11-raft-consensus.html">Raft</a></th></tr></thead>
+      <tbody>
+        <tr><td>Unidade básica</td><td>uma decisão (single-decree); o log é uma sequência de instâncias</td><td>o log, desde o começo</td></tr>
+        <tr><td>Líder</td><td>otimização: qualquer um pode propor, o líder só evita duelos</td><td>obrigatório: só o líder aceita escritas</td></tr>
+        <tr><td>Troca de líder</td><td>fase 1 descobre o que pode ter sido escolhido em cada slot</td><td>eleição com regra: só ganha quem tem o log mais atualizado</td></tr>
+        <tr><td>Buracos no log</td><td>possíveis; o novo líder preenche com no-op</td><td>impossíveis: o log é sempre contínuo</td></tr>
+        <tr><td>Especificação</td><td>o artigo descreve uma decisão; o Multi-Paxos real ficou em detalhes de cada implementação</td><td>escrito para ser implementado: eleição, log, membros e snapshots</td></tr>
+        <tr><td>Desempenho no caminho comum</td><td colspan="2">o mesmo: uma ida e volta do líder a uma maioria por comando</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>São equivalentes na essência: maiorias que se cruzam, números que só crescem (proposta no Paxos, termo no Raft) e um líder no caminho comum. O Raft fixou as escolhas que o Paxos deixa abertas, por isso é o que se implementa hoje (etcd, Consul, CockroachDB). Paxos continua sendo a forma de raciocinar sobre o problema.</p>
+</section>
+
+<section aria-labelledby="chaos-h">
+  <span class="eyebrow">Saída real do PaxosDemo · Cenário 7</span>
+  <h2 id="chaos-h">Verificador de segurança sob caos</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1.000 execuções por versão</th><th>Decidiram</th><th>Dois valores escolhidos</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>Correta</td><td>996</td><td><span class="pill ok">0</span></td></tr>
+          <tr><td>Sem a regra (propõe o próprio valor)</td><td>996</td><td><span class="pill bad">953</span></td></tr>
+          <tr><td>Acceptor sem disco (esquece ao voltar)</td><td>996</td><td><span class="pill bad">42</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O caos</h3><p>3 proposers com valores diferentes, começando em instantes aleatórios; até 30% de perda; cada acceptor com 60% de chance de cair por 20 a 170 ms; 3 s simulados por execução.</p></div>
+      <div class="note"><h3>Gravar antes de responder</h3><p>Um acceptor que volta de um crash sem a promessa e o aceito em disco aceita propostas antigas e "desaceita" o que ajudou a escolher. Em 42 de 1.000 execuções, isso bastou para escolher dois valores. A promessa é um compromisso durável, não um estado em memória.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Chubby e Spanner (Google)</h3><p>O Chubby, serviço de lock e eleição de líder, usa Multi-Paxos entre réplicas. No Spanner, cada fatia de dados é um grupo Paxos, e transações entre grupos usam o <a href="20-two-phase-commit.html">2PC</a> por cima deles.</p></div>
+    <div class="note"><h3>Cassandra LWT</h3><p>As transações leves (<code>INSERT … IF NOT EXISTS</code>, <code>UPDATE … IF</code>) usam Paxos por partição: quatro idas e voltas em vez de uma escrita comum, por isso são caras.</p></div>
+    <div class="note"><h3>ZooKeeper (Zab) e os Raft</h3><p>O ZooKeeper usa Zab, um protocolo de broadcast atômico da mesma família. etcd, Consul, CockroachDB e TiKV usam Raft. Todos dependem das mesmas maiorias que se cruzam.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Explique o Paxos em poucas frases.</summary>
+      <p>Um proposer escolhe um número de proposta único e maior que os que já viu e manda prepare a todos. Cada acceptor promete ignorar números menores e conta o que já aceitou. Com promessas de uma maioria, o proposer manda accept com o valor aceito de maior número que apareceu nas promessas (ou o seu, se nenhum apareceu). Quando uma maioria aceita a mesma proposta, o valor está escolhido.</p></details>
+    <details><summary>Por que um valor escolhido nunca muda?</summary>
+      <p>Porque duas maiorias sempre se cruzam. Qualquer proposta posterior passa, na fase 1, por um acceptor que aceitou o valor escolhido, e a regra obriga o proposer a adotar esse valor. Sem a regra, a demo escolhe dois valores; com ela, nunca.</p></details>
+    <details><summary>Paxos sempre termina?</summary>
+      <p>Não. Dois proposers podem invalidar o accept um do outro indefinidamente (livelock). O FLP mostra que nenhum protocolo determinístico garante terminar numa rede assíncrona com falhas. Na prática, usa-se um líder único e espera aleatória ao disputar.</p></details>
+    <details><summary>Quantos nós para tolerar f falhas?</summary>
+      <p>2f + 1 acceptors, porque uma maioria (f + 1) precisa estar de pé. Com 5, aguenta 2 fora; com 3 fora, para de decidir, mas não decide nada errado.</p></details>
+    <details><summary>O que é Multi-Paxos?</summary>
+      <p>Uma instância de Paxos por posição do log, com um líder estável que faz a fase 1 uma vez para todos os slots seguintes. Cada comando passa a custar uma ida e volta (só a fase 2). Na troca de líder, o novo líder descobre o que pode ter sido escolhido em cada slot e preenche buracos com no-op.</p></details>
+    <details><summary>Paxos ou Raft?</summary>
+      <p>Têm o mesmo desempenho no caminho comum e as mesmas garantias. O Raft especifica tudo (eleição com restrição de log, log sem buracos, mudança de membros), por isso é mais fácil de implementar certo. Paxos é mais geral (qualquer um pode propor) e aparece em sistemas antigos e em variações acadêmicas.</p></details>
+    <details><summary>O que o acceptor precisa gravar em disco?</summary>
+      <p>A maior promessa e a última proposta aceita (número e valor), antes de responder. Se esquecer depois de um crash, pode aceitar uma proposta antiga e quebrar a segurança; na demo, isso escolheu dois valores em 42 de 1.000 execuções.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/paxos/PaxosDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=47</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmtB = (b) => b < 0 ? "—" : Math.floor(b / 10) + "." + (b % 10);
+
+  // ---------- rede e protocolo (mesma lógica do Net/Acceptor/Proposer/Learner em Java) ----------
+  let t, q, seq, msgs, trace, inflight, A, P, learner, useRule, blocked, rng;
+  const LAT = 5, JIT = 3, TIMEOUT = 60, BACKOFF = 40;
+  function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let x = Math.imul(a ^ a >>> 15, 1 | a); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+  const after = (d, fn) => q.push({ at: t + d, seq: seq++, fn });
+  const isDown = (n) => !!(A[n] && A[n].down);
+  const log = (s, cls = "") => { trace.push({ t, s, cls }); if (trace.length > 200) trace.shift(); };
+  function send(from, to, what, kind, fn) {
+    if (isDown(from)) return;
+    msgs++;
+    if (rng() < +$("loss").value / 100 || blocked.has(from + ">" + to)) { log(`${from} → ${to}: ${what} (perdida)`, "lost"); return; }
+    const lat = LAT - JIT * Math.log(1 - rng());
+    inflight.push({ from, to, kind, sent: t, at: t + lat });
+    after(lat, () => { if (isDown(to)) return; log(`${from} → ${to}: ${what}`, kind === "nack" ? "bad" : ""); fn(); });
+  }
+
+  function reset() {
+    t = 0; q = []; seq = 0; msgs = 0; trace = []; inflight = []; blocked = new Set(); rng = mulberry(42);
+    A = {}; for (let i = 1; i <= 5; i++) A["A" + i] = { name: "A" + i, promised: -1, ab: -1, av: null, down: false };
+    learner = { votes: {}, chosenBallots: new Set(), chosen: [] };
+    P = { P1: mkProposer("P1", 1, "X"), P2: mkProposer("P2", 2, "Y") };
+    say("idle", 'Comece com "P1 propõe X". Depois tente os dois ao mesmo tempo, e o roteiro com a regra desligada.');
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  function mkProposer(name, id, value) { return { name, id, value, maxRound: 0, ballot: -1, phase: 0, promises: [], acks: new Set(), done: false, rounds: 0, decided: null, active: false }; }
+
+  function newRound(p) {
+    if (p.done) return;
+    p.active = true; p.rounds++; p.maxRound++;
+    const b = p.maxRound * 10 + p.id; p.ballot = b; p.phase = 1; p.promises = []; p.acks = new Set();
+    log(`${p.name} começa a proposta ${fmtB(b)}`);
+    for (const a of Object.values(A)) send(p.name, a.name, `prepare(${fmtB(b)})`, "p1", () => {
+      if (b > a.promised) { a.promised = b; const ab = a.ab, av = a.av; send(a.name, p.name, `promessa(${fmtB(b)}, aceito ${av == null ? "nada" : fmtB(ab) + "=" + av})`, "p1", () => onPromise(p, b, ab, av)); }
+      else { const pr = a.promised; send(a.name, p.name, `recusa(prometi ${fmtB(pr)})`, "nack", () => onNack(p, b, pr)); }
+    });
+    after(TIMEOUT, () => { if (!p.done && p.ballot === b) { log(`${p.name}: timeout na ${fmtB(b)}`); retry(p, b); } });
+  }
+  function onPromise(p, b, ab, av) {
+    if (b !== p.ballot || p.phase !== 1) return;
+    p.promises.push({ ab, av });
+    if (p.promises.length < 3) return;
+    p.phase = 2;
+    let v = p.value, best = -1;
+    if (useRule) for (const pr of p.promises) if (pr.av != null && pr.ab > best) { best = pr.ab; v = pr.av; }
+    log(`${p.name}: maioria prometeu ${fmtB(b)} → propõe ${v}${v !== p.value ? " (adotado de uma promessa)" : ""}`);
+    for (const a of Object.values(A)) send(p.name, a.name, `accept(${fmtB(b)}, ${v})`, "p2", () => {
+      if (b >= a.promised) {
+        a.promised = b; a.ab = b; a.av = v;
+        send(a.name, p.name, `aceito(${fmtB(b)})`, "p2", () => onAccepted(p, b, a.name, v));
+        send(a.name, "learner", `aceito(${fmtB(b)}, ${v})`, "learn", () => learn(a.name, b, v));
+      } else { const pr = a.promised; send(a.name, p.name, `recusa(prometi ${fmtB(pr)})`, "nack", () => onNack(p, b, pr)); }
+    });
+  }
+  function onAccepted(p, b, from, v) {
+    if (p.done || b !== p.ballot || p.phase !== 2) return;
+    p.acks.add(from);
+    if (p.acks.size >= 3) { p.done = true; p.decided = v; p.active = false; log(`${p.name}: maioria aceitou ${fmtB(b)} → ${v} ESCOLHIDO`, "ok"); }
+  }
+  function onNack(p, b, pr) { p.maxRound = Math.max(p.maxRound, Math.floor(pr / 10)); if (b === p.ballot) retry(p, b); }
+  function retry(p, b) {
+    if (p.done || b !== p.ballot) return;
+    p.ballot = -1;
+    after($("retry").value === "now" ? 0 : rng() * BACKOFF, () => newRound(p));
+  }
+  function learn(acc, b, v) {
+    const m = learner.votes[b] = learner.votes[b] || {};
+    m[acc] = v;
+    if (Object.keys(m).length >= 3 && !learner.chosenBallots.has(b)) {
+      learner.chosenBallots.add(b);
+      if (!learner.chosen.includes(v)) learner.chosen.push(v);
+      if (learner.chosen.length > 1) say("bad", `<b>VIOLAÇÃO</b>: o learner viu dois valores escolhidos, ${learner.chosen.join(" e ")}. Isso só acontece com a regra-chave desligada.`);
+      else say("ok", `<b>${v}</b> escolhido: uma maioria aceitou a proposta ${fmtB(b)}.`);
+    }
+  }
+
+  function step(dt) {
+    const end = t + dt;
+    q.sort((a, b) => a.at - b.at || a.seq - b.seq);
+    while (q.length && q[0].at <= end) { const e = q.shift(); t = e.at; e.fn(); q.sort((a, b) => a.at - b.at || a.seq - b.seq); }
+    t = end;
+    inflight = inflight.filter(m => m.at > t);
+  }
+
+  // ---------- desenho ----------
+  const pos = { P1: [70, 120], P2: [70, 260], learner: [490, 190] };
+  for (let i = 1; i <= 5; i++) pos["A" + i] = [290, 40 + (i - 1) * 75];
+  const colors = { p1: "var(--accent)", p2: "var(--fg)", nack: "var(--bad)", learn: "var(--warn)" };
+  function render() {
+    let s = "";
+    for (const p of ["P1", "P2"]) for (let i = 1; i <= 5; i++) s += `<line class="lane" x1="${pos[p][0] + 46}" y1="${pos[p][1]}" x2="${pos["A" + i][0] - 50}" y2="${pos["A" + i][1]}"/>`;
+    for (let i = 1; i <= 5; i++) s += `<line class="lane" x1="${pos["A" + i][0] + 50}" y1="${pos["A" + i][1]}" x2="${pos.learner[0] - 50}" y2="${pos.learner[1]}"/>`;
+    for (const m of inflight) {
+      const [x1, y1] = pos[m.from], [x2, y2] = pos[m.to], f = Math.min(1, Math.max(0, (t - m.sent) / (m.at - m.sent)));
+      s += `<circle class="dot" r="6.5" cx="${x1 + (x2 - x1) * f}" cy="${y1 + (y2 - y1) * f}" fill="${colors[m.kind]}"/>`;
+    }
+    for (const name of ["P1", "P2"]) {
+      const p = P[name], [x, y] = pos[name];
+      s += `<g class="node ${p.done ? "won" : ""}"><rect x="${x - 46}" y="${y - 26}" width="92" height="52" rx="8"/><text class="t" x="${x}" y="${y - 6}" text-anchor="middle">${name} · ${p.value}</text><text class="s" x="${x}" y="${y + 12}" text-anchor="middle">${p.done ? "decidiu " + p.decided : p.active ? "proposta " + fmtB(p.ballot) : "parado"}</text></g>`;
+    }
+    for (const a of Object.values(A)) {
+      const [x, y] = pos[a.name];
+      s += `<g class="node acc ${a.down ? "down" : ""}" data-a="${a.name}" tabindex="0" role="button" aria-label="${a.name}${a.down ? ", fora do ar" : ""}: prometeu ${fmtB(a.promised)}, aceitou ${a.av ?? "nada"}"><rect x="${x - 50}" y="${y - 24}" width="100" height="48" rx="8"/><text class="t" x="${x}" y="${y - 6}" text-anchor="middle">${a.name}${a.down ? " ✕" : ""}</text><text class="s" x="${x}" y="${y + 12}" text-anchor="middle">p ${fmtB(a.promised)} · a ${a.av == null ? "—" : fmtB(a.ab) + "=" + a.av}</text></g>`;
+    }
+    const [lx, ly] = pos.learner;
+    s += `<g class="node ${learner.chosen.length ? "won" : ""}"><rect x="${lx - 50}" y="${ly - 26}" width="100" height="52" rx="8"/><text class="t" x="${lx}" y="${ly - 6}" text-anchor="middle">learner</text><text class="s" x="${lx}" y="${ly + 12}" text-anchor="middle">${learner.chosen.length ? learner.chosen.join(", ") : "nada"}</text></g>`;
+    $("net").innerHTML = s;
+    const c = $("chosen");
+    c.textContent = learner.chosen.length ? learner.chosen.join(" e ") + (learner.chosen.length > 1 ? " (dois valores!)" : "") : "nada ainda";
+    c.className = "chosen" + (learner.chosen.length > 1 ? " bad" : "");
+    $("sT").textContent = t.toFixed(1).replace(".", ",") + " ms";
+    $("sM").textContent = msgs;
+    for (const name of ["P1", "P2"]) {
+      const p = P[name], k = name.toLowerCase();
+      $(k + "b").textContent = p.ballot > 0 ? fmtB(p.ballot) : p.done ? "—" : "—";
+      $(k + "f").textContent = p.done ? "decidiu " + p.decided : !p.active ? "parado" : p.ballot < 0 ? "esperando para tentar" : p.phase === 1 ? "fase 1 (prepare)" : "fase 2 (accept)";
+      $(k + "r").textContent = p.rounds;
+    }
+    $("trace").innerHTML = trace.slice(-60).map(e => `<li class="${e.cls}">t=${e.t.toFixed(1).replace(".", ",")}  ${e.s.replace(/[&<>]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]))}</li>`).join("");
+    $("trace").scrollTop = 1e6;
+  }
+
+  let last = null;
+  function loop(ts) {
+    if (last != null) step(Math.min(100, ts - last) * +$("speed").value);
+    last = ts;
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- controles ----------
+  function start(p) { if (P[p].done) { say("idle", `${p} já decidiu ${P[p].decided}. Recomece para uma nova decisão.`); return; } if (!P[p].active) newRound(P[p]); }
+  $("p1").addEventListener("click", () => { start("P1"); say("idle", "P1 propõe X: fase 1 (prepare) e, com uma maioria de promessas, fase 2 (accept)."); });
+  $("p2").addEventListener("click", () => { start("P2"); say("idle", learner.chosen.length && useRule ? "P2 propõe Y, mas o X já pode ter sido escolhido: a promessa vai contar isso, e P2 deve propor X." : "P2 propõe Y."); });
+  $("both").addEventListener("click", () => { start("P1"); start("P2"); say("warn", "Os dois começam juntos: cada prepare novo pode invalidar o accept do outro."); });
+  $("script").addEventListener("click", () => {
+    reset();
+    for (const a of ["A4", "A5"]) blocked.add("P1>" + a);
+    for (const a of ["A1", "A2"]) blocked.add("P2>" + a);
+    newRound(P.P1);
+    const waitP1 = () => { if (learner.chosen.length) { newRound(P.P2); } else after(5, waitP1); };
+    after(5, waitP1);
+    say("warn", `Roteiro: P1 só alcança A1–A3 e escolhe X; depois P2 só alcança A3–A5. ${useRule ? "Com a regra, P2 vai adotar o X que o A3 conta." : "Sem a regra, P2 vai propor Y mesmo assim."}`);
+  });
+  $("rule").addEventListener("click", (e) => { useRule = !useRule; e.currentTarget.setAttribute("aria-pressed", String(useRule)); e.currentTarget.textContent = "adotar valor aceito: " + (useRule ? "ligada" : "desligada"); });
+  $("loss").addEventListener("input", () => { $("lossOut").textContent = $("loss").value + "%"; });
+  $("reset").addEventListener("click", reset);
+  const toggleAcc = (n) => { A[n].down = !A[n].down; say(A[n].down ? "warn" : "idle", `${n} ${A[n].down ? "caiu: não recebe nem responde. O estado dele continua em disco." : "voltou, com a promessa e o aceito que tinha gravado."}`); render(); };
+  $("net").addEventListener("click", (e) => { const g = e.target.closest("[data-a]"); if (g) toggleAcc(g.dataset.a); });
+  $("net").addEventListener("keydown", (e) => { const g = e.target.closest("[data-a]"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleAcc(g.dataset.a); } });
+
+  useRule = true;
+  reset();
+  requestAnimationFrame(loop);
+  // avança o tempo simulado sem animação (para testes ou pelo console)
+  window.paxosSim = { advance(ms) { for (let i = 0; i < ms; i++) step(1); render(); }, state() { return { chosen: [...learner.chosen], t, msgs, P1: { ...P.P1, acks: undefined, promises: undefined }, P2: { ...P.P2, acks: undefined, promises: undefined } }; } };
+})();
+</script>

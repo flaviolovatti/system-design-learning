@@ -1,0 +1,738 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pipeline de Logs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento verde-floresta do tema observabilidade (exemplos 55, 56, 72).
+   Simulador no topo (o agente no pico); depois caminho da linha → políticas de buffer → parsing → máscara → índice × rótulos → cardinalidade → correlação → retenção → auditoria → produção → entrevista.
+   Gráfico: séries com o par azul/laranja da página 55 (o acento não é cor de série). */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1B5E20;
+  --accent-soft: #DCEFDD;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #7CC48A; --accent-soft: #16301A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #7CC48A; --accent-soft: #16301A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"], button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="number"] { font: 500 0.88rem var(--font-mono); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 7em; max-width: 100%; }
+.panel[hidden] { display: none; }
+.panel { display: flex; flex-direction: column; gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="56-distributed-tracing.html">56 · Tracing distribuído</a>
+    <a href="72-log-pipeline.html" aria-current="page">72 · Pipeline de logs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 72 · observabilidade</span>
+  <h1>Pipeline de logs</h1>
+  <p class="lede">Cada serviço escreve linhas de log, e alguém precisa levá-las até um lugar onde dê para buscar: um <strong>agente</strong> na máquina lê e guarda num buffer, um <strong>transporte</strong> absorve o volume, o <strong>processamento</strong> transforma texto em campos e esconde dados sensíveis, e o <strong>armazenamento</strong> decide quanto indexar e por quanto tempo. O problema é o momento: num incidente, o volume de logs se multiplica justamente quando ele mais importa. Nesse pico o pipeline precisa escolher o que perder, e indexar tudo de forma ingênua custa mais do que o próprio sistema que gera os logs.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Mexa no pico</h2>
+  <div class="sim">
+    <div class="row">
+      <span class="group-label" style="margin:0">quando o buffer enche</span>
+      <button type="button" data-pol="MEMORY" aria-pressed="true">memória: descarta</button>
+      <button type="button" data-pol="DISK" aria-pressed="false">disco: guarda tudo</button>
+      <button type="button" data-pol="BACKPRESSURE" aria-pressed="false">backpressure: a app espera</button>
+      <button type="button" data-pol="SAMPLING" aria-pressed="false">amostragem por nível</button>
+    </div>
+    <div class="row">
+      <label class="group-label" for="sRate" style="margin:0">pico do incidente</label>
+      <select id="sRate">
+        <option value="10000">10.000 linhas/s (5×)</option>
+        <option value="20000" selected>20.000 linhas/s (10×)</option>
+        <option value="40000">40.000 linhas/s (20×)</option>
+      </select>
+      <label class="group-label" for="sCap" style="margin:0 0 0 8px">o agente envia até</label>
+      <select id="sCap">
+        <option value="4000">4.000 linhas/s</option>
+        <option value="6000" selected>6.000 linhas/s</option>
+        <option value="10000">10.000 linhas/s</option>
+        <option value="25000">25.000 linhas/s</option>
+      </select>
+      <label class="group-label" for="sBuf" style="margin:0 0 0 8px">buffer (memória)</label>
+      <select id="sBuf">
+        <option value="50000" selected>50.000 linhas</option>
+        <option value="500000">500.000 linhas</option>
+        <option value="2000000">2.000.000 linhas</option>
+      </select>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">linhas perdidas</span><span class="n" id="oLost">—</span></div>
+      <div class="stat"><span class="l">ERROR perdidas</span><span class="n" id="oErr">—</span></div>
+      <div class="stat"><span class="l">auditoria perdida</span><span class="n" id="oAud">—</span></div>
+      <div class="stat"><span class="l">atraso máximo no agente</span><span class="n" id="oDelay">—</span></div>
+      <div class="stat"><span class="l">aplicação travada no logger</span><span class="n" id="oApp">—</span></div>
+      <div class="stat"><span class="l">tudo enviado em</span><span class="n" id="oDrain">—</span></div>
+    </div>
+    <div class="chart" id="qChart">
+      <div class="legend" aria-hidden="true"><span><i class="key-line" style="background:var(--s1)"></i>linhas esperando no agente</span><span><i class="key-line" style="background:var(--s2)"></i>linhas presas na aplicação</span><span><i class="key-line" style="background:var(--line);height:10px;opacity:.9"></i>incidente</span></div>
+      <svg id="qSvg" viewBox="0 0 720 260" tabindex="0" role="img" aria-label="Linhas esperando no agente e presas na aplicação ao longo de 30 minutos, com o incidente entre 5 e 10 minutos."></svg>
+      <div class="tip" id="qTip"></div>
+    </div>
+    <div class="msg idle" id="sMsg" aria-live="polite"></div>
+  </div>
+  <p class="hint">O mesmo modelo do <code>Pipeline.java</code>, segundo a segundo: 2.000 linhas/s normais, incidente entre 300 e 600 s, 30 minutos no total. Com os valores que vêm marcados (20.000/s, 6.000/s, 50.000 linhas), o simulador dá exatamente os números da demo. Os outros valores dos seletores não estão na demo. Tente: (1) compare memória e amostragem: o total perdido é igual, mas o que se perde não é. (2) Em backpressure, nenhuma linha se perde, e a aplicação fica 22 minutos esperando o logger. (3) Suba a capacidade para 25.000/s: nenhuma política perde nada, porque o problema era só a falta de capacidade de envio.</p>
+</section>
+
+<section aria-labelledby="vol-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 1</span>
+  <h2 id="vol-h">O caminho de uma linha e o pico do incidente</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 300" role="img" aria-label="Pipeline: 20 serviços escrevem em stdout; o agente na máquina lê para um buffer; envia a um log particionado; o processamento faz parse, enriquecimento e máscara; o armazenamento tem 7 dias quentes indexados e 90 dias frios em object storage. A auditoria vai por uma fila durável própria.">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <rect class="sbox-soft" x="10" y="40" width="130" height="120" rx="10"/>
+        <text class="t-title" x="24" y="64">20 serviços</text>
+        <text class="t-mono" x="24" y="88">stdout / arquivo</text>
+        <text class="t-small" x="24" y="112">2.000 linhas/s</text>
+        <text class="t-small" x="24" y="130">no incidente:</text>
+        <text class="t-bad" x="24" y="148">20.000/s</text>
+
+        <rect class="sbox" x="175" y="40" width="140" height="120" rx="10"/>
+        <text class="t-title" x="189" y="64">agente</text>
+        <text class="t-small" x="189" y="86">lê, junta em lotes</text>
+        <rect class="sbox-acc" x="189" y="98" width="112" height="26" rx="5"/>
+        <text class="t-mono" x="197" y="116">buffer</text>
+        <text class="t-small" x="189" y="146">envia até 6.000/s</text>
+
+        <rect class="sbox" x="350" y="40" width="150" height="120" rx="10"/>
+        <text class="t-title" x="364" y="64">transporte</text>
+        <text class="t-small" x="364" y="86">log particionado</text>
+        <text class="t-small" x="364" y="104">(exemplo 22)</text>
+        <text class="t-small" x="364" y="128">absorve o pico,</text>
+        <text class="t-small" x="364" y="146">reprocessa depois</text>
+
+        <rect class="sbox" x="535" y="40" width="160" height="120" rx="10"/>
+        <text class="t-title" x="549" y="64">processamento</text>
+        <text class="t-mono" x="549" y="88">parse → campos</text>
+        <text class="t-mono" x="549" y="110">+ host, região</text>
+        <text class="t-mono" x="549" y="132">e-mail → ***@***</text>
+        <text class="t-small" x="549" y="150">antes de indexar</text>
+
+        <rect class="sbox-acc" x="730" y="20" width="160" height="70" rx="10"/>
+        <text class="t-title" x="744" y="44">quente · 7 dias</text>
+        <text class="t-small" x="744" y="64">indexado, busca rápida</text>
+        <text class="t-small" x="744" y="80">SSD, 2 cópias</text>
+        <rect class="sbox-soft" x="730" y="110" width="160" height="70" rx="10"/>
+        <text class="t-title" x="744" y="134">frio · 90 dias</text>
+        <text class="t-small" x="744" y="154">blocos comprimidos</text>
+        <text class="t-small" x="744" y="170">object storage (ex. 58)</text>
+
+        <path class="edge" d="M140,100 H172" marker-end="url(#ar)"/>
+        <path class="edge" d="M315,100 H347" marker-end="url(#ar)"/>
+        <path class="edge" d="M500,100 H532" marker-end="url(#ar)"/>
+        <path class="edge" d="M695,80 L727,60" marker-end="url(#ar)"/>
+        <path class="edge" d="M695,120 L727,140" marker-end="url(#ar)"/>
+        <path class="edge" d="M810,90 V107" marker-end="url(#ar)"/>
+        <text class="t-small" x="818" y="103">idade</text>
+
+        <rect class="sbox-soft" x="175" y="215" width="715" height="60" rx="10"/>
+        <text class="t-accent" x="189" y="238">AUDITORIA</text>
+        <text class="t-small" x="189" y="258">caminho próprio: fila durável, sem amostragem, retenção definida por regra (anos), acesso restrito</text>
+        <path class="edge-acc" d="M75,160 V245 H172" marker-end="url(#ara)"/>
+      </svg>
+    </div>
+    <figcaption>Cada etapa desacopla a anterior da próxima: o agente protege a aplicação do transporte, o transporte protege o processamento do pico, e o armazenamento separa o que é buscado todo dia do que é guardado por obrigação.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>20 serviços</th><th>Linhas</th><th>ERROR</th></tr></thead>
+        <tbody>
+          <tr><td>5 min normais (2.000/s)</td><td>600.000</td><td>18.000 (3%)</td></tr>
+          <tr class="us"><td>5 min de incidente (20.000/s)</td><td>6.000.000</td><td>1.200.000 (20%)</td></tr>
+          <tr><td>Multiplicador</td><td><span class="pill bad">10×</span></td><td><span class="pill bad">67×</span></td></tr>
+          <tr><td>Um dia normal (134 bytes/linha em JSON)</td><td>172.800.000</td><td>23,1 GB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O pico tem a pior composição</h3><p>No incidente, além de 10× mais linhas, a fração de ERROR vai de 3% para 20% (retentativas, timeouts, stack traces). Os 5 minutos de incidente são só 0,8 GB, 3% de um dia, mas chegam 10× mais rápido do que o agente foi dimensionado para enviar.</p></div>
+      <div class="note"><h3>Premissas da demo</h3><p>DEBUG 60%, INFO 30%, WARN 7%, ERROR 3% no normal; 40/20/20/20% no incidente. 1 em 50 mensagens leva o e-mail de um cliente; 1 em 200 eventos é de auditoria.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="buf-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 2</span>
+  <h2 id="buf-h">O agente no pico: o que fazer com o que não cabe</h2>
+  <p>De 300 a 600 s chegam 20.000 linhas/s e o agente envia 6.000/s. São 14.000 linhas/s a mais, 4,2 milhões no total. Há quatro respostas possíveis:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Política</th><th>Perdidas</th><th>ERROR perd.</th><th>Auditoria perd.</th><th>Atraso máx.</th><th>App travada</th><th>Tudo enviado em</th></tr></thead>
+      <tbody>
+        <tr><td>Memória (50.000 linhas), descarta o excesso</td><td><span class="pill bad">4.150.000</span></td><td><span class="pill bad">830.000</span></td><td><span class="pill bad">20.750</span></td><td>8 s</td><td>—</td><td>612 s</td></tr>
+        <tr><td>Disco, sem limite</td><td><span class="pill ok">0</span></td><td>0</td><td>0</td><td><span class="pill warn">700 s</span></td><td>—</td><td>1.649 s</td></tr>
+        <tr><td>Backpressure, a aplicação espera</td><td><span class="pill ok">0</span></td><td>0</td><td>0</td><td>8 s</td><td><span class="pill bad">1.334 s</span></td><td>1.649 s</td></tr>
+        <tr class="us"><td>Amostragem por nível (50.000 linhas)</td><td><span class="pill warn">4.150.000</span></td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td><td>8 s</td><td>—</td><td>612 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Memória perde sem escolher</h3><p>O descarte atinge todos os níveis na proporção em que chegam: 2.490.000 de DEBUG/INFO, 830.000 de WARN e <b>830.000 de ERROR</b>. Vão embora justamente as linhas que explicariam o incidente.</p></div>
+      <div class="note"><h3>Disco segura, mas atrasa</h3><p>Nada se perde, mas no fim do pico há 700 s de logs na fila: uma linha escrita nesse momento só sai do agente quase 12 minutos depois, quando o incidente talvez já tenha passado. O disco da máquina precisa caber 4,2 milhões de linhas (≈ 0,6 GB a 134 bytes).</p></div>
+      <div class="note"><h3>Backpressure trava o usuário</h3><p>Com o buffer cheio, a escrita do log bloqueia a thread da requisição. Chegam a ficar 4.150.000 linhas presas na aplicação, e a última espera 692 s para ser escrita. Na prática isso é uma queda: o log, que existe para observar o sistema, derruba o sistema. É pior do que perder linhas.</p></div>
+      <div class="note"><h3>Amostragem escolhe o que perder</h3><p>Perde o mesmo total que o buffer em memória, mas por prioridade: 3.528.400 de DEBUG/INFO, 621.600 de WARN, nenhum ERROR e nenhuma auditoria. Os ERROR mais auditoria do pico (4.100/s) cabem nos 6.000/s; se não coubessem, sobraria só aumentar a capacidade.</p></div>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Pipeline.java · amostragem por prioridade</span>
+<pre><span class="c">// [DEBUG, INFO sem auditoria, WARN, ERROR + auditoria]</span>
+<span class="k">double</span>[] lv = {arr * f[0], arr * f[1] - arr * AUDIT,
+                arr * f[2], arr * f[3] + arr * AUDIT};
+<span class="k">double</span>[] cut = <span class="k">new double</span>[4];
+<span class="c">// corta do menos importante para o mais importante</span>
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; 4 &amp;&amp; excess &gt; 0; i++) {
+<span class="hl">    cut[i] = Math.min(lv[i], excess);</span>
+    excess -= cut[i];
+}
+
+<span class="c">// backpressure: o que não cabe fica na aplicação</span>
+<span class="k">double</span> want = accepted + appBacklog;
+accepted = Math.min(want, room);
+<span class="hl">appBacklog = want - accepted;</span></pre>
+      <p class="hint">Na prática, a amostragem costuma ser decidida antes do agente, no próprio logger ou numa regra do agente (manter 100% de ERROR, 10% de DEBUG), e por <code>trace_id</code>, para que uma requisição amostrada tenha todas as suas linhas ou nenhuma.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="par-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 3</span>
+  <h2 id="par-h">Texto livre com regex × log estruturado</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>200.000 eventos</th><th>Linhas</th><th>Não parseadas</th></tr></thead>
+        <tbody>
+          <tr><td>Texto livre + regex do time</td><td>208.478</td><td><span class="pill bad">13.548 (6,5%)</span></td></tr>
+          <tr><td>&nbsp;&nbsp;pedaços de stack trace</td><td>—</td><td>8.478</td></tr>
+          <tr><td>&nbsp;&nbsp;<code>pagamentos</code> depois de mudar o formato</td><td>—</td><td>5.070</td></tr>
+          <tr class="us"><td>JSON, um evento por linha</td><td>200.000</td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Parsing.java</span>
+<pre><span class="c">// o formato que o regex espera</span>
+<span class="c">// 1700000042 [ERROR] checkout trace=ab12 - timeout</span>
+<span class="k">static final</span> Pattern TEXT = Pattern.compile(
+<span class="hl">  "^(\\d+) \\[(DEBUG|INFO|WARN|ERROR)\\] (\\S+) trace=(\\w+) - (.*)$");</span>
+
+<span class="c">// a partir da metade, pagamentos passa a escrever</span>
+<span class="c">// 1700000042 level=ERROR svc=pagamentos trace=ab12 msg=...</span>
+<span class="c">// e a stack trace ocupa 3 linhas a mais</span>
+<span class="c">// \tat com.loja.pagamentos.Cliente.cobrar(Cliente.java:87)</span></pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Linha não parseada some</h3><p>Uma linha que o regex não reconhece não tem nível nem serviço: não aparece no filtro <code>level=ERROR</code>, não entra no alerta de taxa de erro e não é mascarada por campo. As 5.070 linhas de pagamentos são justamente as do serviço com mais erro.</p></div>
+    <div class="note"><h3>Stack trace em várias linhas</h3><p>Cada linha da stack trace vira um "evento" separado, sem horário e sem serviço. O agente pode juntá-las por regra de multilinha (linha que começa com espaço é continuação), mas a regra quebra com o próximo formato.</p></div>
+    <div class="note"><h3>Estruturado na origem</h3><p>Em JSON, a stack trace vai escapada dentro de <code>msg</code> e os campos já vêm com nome. O formato pode evoluir (campo novo) sem quebrar quem lê. O custo são mais bytes por linha, que a compressão recupera.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="pii-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 4</span>
+  <h2 id="pii-h">Dados sensíveis: mascarar antes de indexar</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>200.000 eventos</th><th>Linhas com e-mail visível</th></tr></thead>
+        <tbody>
+          <tr><td>Eventos com e-mail de cliente</td><td>3.834</td></tr>
+          <tr><td>Guardados como chegaram</td><td><span class="pill bad">3.834</span></td></tr>
+          <tr class="us"><td>Mascarados no processamento</td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Parsing.java</span>
+<pre><span class="k">static final</span> Pattern EMAIL =
+    Pattern.compile("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+");
+
+<span class="k">static</span> String mask(String s) {
+<span class="hl">    <span class="k">return</span> EMAIL.matcher(s).replaceAll("***@***");</span>
+}</pre>
+    </div>
+  </div>
+  <p>Depois de indexado, o e-mail está no índice invertido, nas réplicas, nos snapshots e em todo lugar para onde o log foi copiado, e apagá-lo para atender a um pedido da LGPD vira uma caçada. Mascarar é uma etapa do processamento, antes de qualquer armazenamento. A regra cobre o que se conhece (e-mail, CPF, cartão, token); a defesa melhor é não logar o dado, e a máscara fica como rede de segurança.</p>
+</section>
+
+<section aria-labelledby="idx-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 5</span>
+  <h2 id="idx-h">Indexar tudo × indexar só rótulos</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 270" role="img" aria-label="À esquerda, o índice completo: cada termo de cada campo aponta para uma lista de documentos, e os documentos ficam guardados sem compressão. À direita, só os rótulos service e level são indexados e apontam para blocos de mil linhas comprimidos.">
+        <text class="t-accent" x="20" y="26">ÍNDICE COMPLETO (ESTILO ELASTICSEARCH)</text>
+        <rect class="sbox-soft" x="20" y="40" width="200" height="190" rx="10"/>
+        <text class="t-mono" x="34" y="66">service:pagamentos</text>
+        <text class="t-mono" x="34" y="92">level:ERROR</text>
+        <text class="t-mono" x="34" y="118">msg:timeout</text>
+        <text class="t-mono" x="34" y="144">trace_id:9f3a…</text>
+        <text class="t-mono" x="34" y="170">msg:pedido</text>
+        <text class="t-small" x="34" y="200">290.146 termos</text>
+        <text class="t-small" x="34" y="216">14,1 MB de índice</text>
+        <rect class="sbox" x="250" y="40" width="190" height="190" rx="10"/>
+        <text class="t-mono" x="264" y="66">→ 12, 85, 301, …</text>
+        <text class="t-mono" x="264" y="92">→ 4, 12, 19, …</text>
+        <text class="t-mono" x="264" y="118">→ 12, 40, 301, …</text>
+        <text class="t-mono" x="264" y="144">→ 123456</text>
+        <text class="t-small" x="264" y="200">+ documentos crus</text>
+        <text class="t-small" x="264" y="216">26,6 MB → total 1,53×</text>
+
+        <text class="t-accent" x="480" y="26">SÓ RÓTULOS + BLOCOS (ESTILO LOKI)</text>
+        <rect class="sbox-acc" x="480" y="40" width="170" height="190" rx="10"/>
+        <text class="t-mono" x="494" y="66">{pagamentos,ERROR}</text>
+        <text class="t-mono" x="494" y="92">{pagamentos,INFO}</text>
+        <text class="t-mono" x="494" y="118">{checkout,ERROR}</text>
+        <text class="t-mono" x="494" y="144">… 80 streams</text>
+        <text class="t-small" x="494" y="200">índice: 4,6 KB</text>
+        <rect class="sbox" x="680" y="50" width="60" height="26" rx="4"/>
+        <rect class="sbox" x="748" y="50" width="60" height="26" rx="4"/>
+        <rect class="sbox" x="680" y="80" width="60" height="26" rx="4"/>
+        <rect class="sbox" x="680" y="110" width="60" height="26" rx="4"/>
+        <rect class="sbox" x="748" y="110" width="60" height="26" rx="4"/>
+        <rect class="sbox" x="816" y="110" width="60" height="26" rx="4"/>
+        <text class="t-small" x="680" y="168">blocos de 1.000 linhas,</text>
+        <text class="t-small" x="680" y="184">comprimidos (Deflate)</text>
+        <text class="t-small" x="680" y="200">221 blocos, 3,9 MB</text>
+        <text class="t-small" x="680" y="216">total 0,14× o cru</text>
+        <path class="edge" d="M650,63 H677" marker-end="url(#ar)"/>
+        <path class="edge" d="M650,89 H677" marker-end="url(#ar)"/>
+        <path class="edge" d="M650,115 C662,115 664,123 677,123" marker-end="url(#ar)"/>
+      </svg>
+    </div>
+    <figcaption>O índice completo é o índice invertido do <a href="39-inverted-index.html">exemplo 39</a> aplicado a cada campo de cada linha. O índice por rótulos só sabe em quais blocos está cada combinação de <code>service</code> e <code>level</code>; o resto se descobre descomprimindo e varrendo.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>200.000 eventos (26,6 MB crus)</th><th>Índice completo</th><th>Só rótulos</th></tr></thead>
+      <tbody>
+        <tr><td>Armazenado</td><td><span class="pill bad">40,7 MB (1,53×)</span></td><td><span class="pill ok">3,9 MB (0,14×)</span></td></tr>
+        <tr><td>Consulta A: <code>pagamentos</code>, ERROR, "timeout"</td><td>159 achadas · 22.784 postings lidos · 3,5 ms</td><td>159 achadas · 509 linhas varridas (75,5 KB) · 2,5 ms</td></tr>
+        <tr><td>Consulta B: um <code>trace_id</code></td><td><span class="pill ok">1 posting lido · 0,07 ms</span></td><td><span class="pill bad">200.000 linhas varridas (26,7 MB) · 95 ms</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Quando o rótulo filtra, varrer é barato</h3><p>Na consulta A, os rótulos já levam a 1 stream de 509 linhas, e varrê-las custa o mesmo que cruzar as listas do índice (os tempos são desta máquina e variam entre execuções). É o caso comum: quase toda busca começa por serviço e nível.</p></div>
+    <div class="note"><h3>Quando não filtra, varre tudo</h3><p>Na consulta B, <code>trace_id</code> não é rótulo: são 80 streams, todos os blocos descomprimidos, mais de 1.000× mais lento que o índice. Com 23 GB por dia, essa varredura precisa de muitos processos em paralelo, e é isso que o Loki faz (quebra a consulta por intervalo de tempo e por stream).</p></div>
+    <div class="note"><h3>O preço do índice</h3><p>O índice completo é maior que os próprios dados comprimidos (14,1 MB contra 3,9 MB) e cada linha ingerida atualiza vários termos, o que custa CPU e escrita aleatória no pico. Premissas do tamanho: 4 bytes por posting, termo + 8 bytes por entrada, documento em JSON sem compressão.</p></div>
+  </div>
+  <div class="codecol">
+    <span class="file-tag">Storage.java · LabelStore.grep</span>
+<pre><span class="k">for</span> (Map.Entry&lt;String, List&lt;<span class="k">byte</span>[]&gt;&gt; e : chunks.entrySet()) {
+<span class="hl">    <span class="k">if</span> (!streamFilter.test(e.getKey())) <span class="k">continue</span>;</span>
+    <span class="k">for</span> (<span class="k">byte</span>[] z : e.getValue()) {
+        String txt = inflate(z);
+        <span class="k">for</span> (String l : txt.split("\n")) { scanned++; <span class="k">if</span> (l.contains(needle)) found++; }
+    }
+}</pre>
+  </div>
+</section>
+
+<section aria-labelledby="car-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 6</span>
+  <h2 id="car-h">Cardinalidade: o que vira rótulo</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Rótulos</th><th>Streams</th><th>Linhas/bloco</th><th>Armazenado</th></tr></thead>
+        <tbody>
+          <tr class="us"><td><code>service</code>, <code>level</code></td><td>80</td><td>905,0</td><td><span class="pill ok">3,9 MB</span></td></tr>
+          <tr><td>+ shard (64 valores)</td><td>5.118</td><td>39,1</td><td>4,9 MB</td></tr>
+          <tr><td>+ <code>trace_id</code></td><td><span class="pill bad">200.000</span></td><td><span class="pill bad">1,0</span></td><td><span class="pill bad">34,7 MB</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Um stream por requisição</h3><p>Com <code>trace_id</code> como rótulo, cada requisição vira um stream com um bloco de 1 linha: nada para a compressão aproveitar, um índice do tamanho dos dados e 9× mais bytes que com dois rótulos (34,7 MB contra 3,9 MB). É a mesma armadilha do <code>user_id</code> como label de métrica (<a href="55-metrics-timeseries.html">exemplo 55</a>).</p></div>
+      <div class="note"><h3>Rótulo é para o que tem poucos valores</h3><p>Serviço, ambiente, região, nível. Valores sem limite (trace_id, user_id, pedido) ficam no conteúdo: buscados por varredura dentro dos streams certos, ou por um índice à parte só para eles.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="tr-h">
+  <span class="eyebrow">Correlação</span>
+  <h2 id="tr-h">Do trace para os logs</h2>
+  <p>O campo <code>trace_id</code> é o que liga os três sinais: o alerta de métrica (<a href="55-metrics-timeseries.html">exemplo 55</a>) aponta o problema, o trace (<a href="56-distributed-tracing.html">exemplo 56</a>) mostra qual chamada demorou, e os logs com o mesmo <code>trace_id</code> contam o que aconteceu dentro dela. Para isso funcionar, o logger precisa pôr o <code>trace_id</code> do contexto em toda linha automaticamente, e a consulta precisa limitar o tempo: com o intervalo do trace (alguns segundos), mesmo a varredura sem índice da consulta B lê poucos blocos.</p>
+</section>
+
+<section aria-labelledby="ret-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 7</span>
+  <h2 id="ret-h">Retenção em camadas e custo</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>23,1 GB/dia crus</th><th>Guardado</th><th>Custo relativo</th></tr></thead>
+        <tbody>
+          <tr><td>Tudo indexado por 30 dias</td><td>2.127 GB</td><td><span class="pill bad">2.127</span></td></tr>
+          <tr><td>Só rótulos em object storage por 30 dias</td><td>100 GB</td><td><span class="pill ok">10</span></td></tr>
+          <tr class="us"><td>7 dias indexado + 90 dias frio</td><td>797 GB</td><td><span class="pill warn">526</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O modelo (premissas declaradas)</h3><p>Custo relativo por GB-mês: disco quente indexado 1,00 por cópia, com 2 cópias (primária e réplica); object storage 0,10, já com a durabilidade dele (<a href="58-object-storage.html">exemplo 58</a>). Fatores de tamanho medidos no cenário 5: 1,53× e 0,14× o cru. Não são preços de nenhum fornecedor.</p></div>
+      <div class="note"><h3>3× o histórico por 25% do custo</h3><p>Quase toda busca é sobre os últimos dias. Manter 7 dias indexados e 90 dias em blocos comprimidos dá 97 dias de histórico por 526, contra 2.127 de 30 dias indexados. A busca no frio é lenta, e para investigar o mês passado isso é aceitável.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="aud-h">
+  <span class="eyebrow">Saída real do LogsDemo · Cenário 8</span>
+  <h2 id="aud-h">Auditoria não se amostra</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Mesmo pico do cenário 2</th><th>Auditoria perdida</th></tr></thead>
+        <tbody>
+          <tr><td>Buffer em memória estourando</td><td><span class="pill bad">20.750</span></td></tr>
+          <tr><td>Amostragem que trata auditoria como INFO</td><td><span class="pill bad">29.600</span></td></tr>
+          <tr class="us"><td>Amostragem que nunca descarta auditoria</td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>A amostragem ingênua é pior que nada</h3><p>Durante o pico a amostragem descarta todo o INFO; se a auditoria for só um INFO com a palavra "AUDIT", ela perde 29.600 registros, mais que o buffer que descarta sem escolher (20.750).</p></div>
+      <div class="note"><h3>Outro caminho, outras regras</h3><p>"Quem alterou a permissão de quem" é exigência legal ou contratual: precisa estar completo, não pode ser alterado e fica guardado por anos. Por isso vai por uma fila durável própria (com confirmação, como no <a href="22-partitioned-log.html">exemplo 22</a>), nunca é amostrado e tem retenção definida por regra, não por custo.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Agentes: Fluent Bit, Vector, Logstash</h3><p>Fluent Bit e Vector rodam em cada máquina (num Kubernetes, como DaemonSet lendo os arquivos dos containers) e têm buffer em memória ou em disco configurável, com limites. Logstash é mais pesado e costuma ficar no meio, processando.</p></div>
+    <div class="note"><h3>Transporte: Kafka</h3><p>Um tópico de logs entre os agentes e o processamento absorve o pico, permite vários consumidores (indexação, arquivamento, detecção de fraude) e reprocessar quando o parser muda.</p></div>
+    <div class="note"><h3>Índice completo: Elasticsearch e OpenSearch</h3><p>Índices invertidos por campo, geralmente um índice por dia, com políticas de ciclo de vida que movem índices antigos para nós mais baratos ou para snapshots em object storage.</p></div>
+    <div class="note"><h3>Só rótulos: Loki</h3><p>Indexa só rótulos e guarda blocos comprimidos em object storage; as consultas (LogQL) filtram por rótulo e varrem o conteúdo em paralelo. A documentação recomenda poucos rótulos de baixa cardinalidade.</p></div>
+    <div class="note"><h3>SaaS: Splunk, CloudWatch Logs e similares</h3><p>Cobram por GB ingerido e por GB guardado, o que torna amostragem, filtros no agente e retenção uma decisão de orçamento. CloudWatch Logs Insights varre os grupos de log por consulta.</p></div>
+    <div class="note"><h3>OpenTelemetry</h3><p>Padroniza o formato dos logs e a propagação do <code>trace_id</code>, e o OpenTelemetry Collector faz o papel de agente e de processamento (filtros, máscara, amostragem).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Desenhe um sistema de logs para centenas de serviços.</summary>
+      <p>Logs estruturados (JSON) com <code>trace_id</code>; agente por máquina com buffer limitado; um log particionado como transporte; processamento que faz parse, enriquece e mascara; armazenamento em camadas, com dias recentes indexados e o histórico em blocos comprimidos no object storage. Auditoria por um caminho próprio. Dimensionar pelo pico de incidente, não pela média.</p></details>
+    <details><summary>O que acontece quando chegam mais logs do que o pipeline aguenta?</summary>
+      <p>O buffer enche e é preciso escolher: descartar (barato, mas perde ERROR junto com DEBUG), guardar em disco (sem perda, com atraso de minutos), bloquear a aplicação (nunca: o log derruba o serviço) ou amostrar por prioridade (perde DEBUG/INFO e mantém ERROR e auditoria). O transporte durável no meio reduz o problema ao agente.</p></details>
+    <details><summary>Por que não indexar todos os campos de todos os logs?</summary>
+      <p>Porque o índice é maior que os dados comprimidos (na demo, 1,53× o cru contra 0,14×), cada linha custa várias atualizações de índice no pico e o custo cresce com a retenção. Indexar só rótulos de baixa cardinalidade e varrer blocos comprimidos é muito mais barato; o preço são as buscas que não filtram por rótulo, mais lentas.</p></details>
+    <details><summary>Por que trace_id não deve ser rótulo?</summary>
+      <p>Cada valor distinto cria um stream: com <code>trace_id</code>, um por requisição, com blocos de 1 linha que não comprimem e um índice do tamanho dos dados (na demo, 34,7 MB contra 3,9 MB). Ele fica como campo do conteúdo, e a busca por ele é limitada pelo intervalo de tempo do trace.</p></details>
+    <details><summary>Como evitar que dados pessoais apareçam nos logs?</summary>
+      <p>Primeiro, não logar: objetos de domínio com <code>toString</code> seguro e listas do que pode ser logado. Depois, mascarar no processamento, antes de indexar, por padrões (e-mail, CPF, cartão). Depois de indexado, o dado está em índices, réplicas e backups, e apagar fica caro.</p></details>
+    <details><summary>Qual a diferença entre logs, métricas e traces?</summary>
+      <p>Métricas são números agregados, baratos e bons para alertar; logs são eventos individuais com detalhe, caros por volume; traces mostram o caminho de uma requisição entre serviços. O <code>trace_id</code> liga os três: do alerta para o trace e do trace para as linhas de log.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/observability/logs/LogsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=72</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmtN = (x) => Math.round(x).toLocaleString("pt-BR");
+  const NORMAL = [0.60, 0.30, 0.07, 0.03], INCIDENT = [0.40, 0.20, 0.20, 0.20], AUDIT = 0.005;
+  const BASE = 2000, START = 300, END = 600, HORIZON = 1800;
+  const tr = Math.trunc;
+
+  // O mesmo laço do Pipeline.run(policy), segundo a segundo.
+  function run(p, incidentRate, capacity, bufferCap) {
+    const r = { lost: 0, lostError: 0, lostAudit: 0, lostDebugInfo: 0, lostWarn: 0, blockedSeconds: 0, blockedLines: 0,
+      maxAppWaitSec: 0, maxDelaySec: 0, drainedAt: -1, agent: [], app: [] };
+    let buf = 0, appBacklog = 0;
+    for (let t = 0; t < HORIZON; t++) {
+      const inc = t >= START && t < END, f = inc ? INCIDENT : NORMAL, arr = inc ? incidentRate : BASE;
+      let accepted = arr;
+      const room = (p === "DISK" ? Infinity : bufferCap - buf) + capacity;
+      if (p === "BACKPRESSURE") {
+        const want = accepted + appBacklog;
+        accepted = Math.min(want, room);
+        appBacklog = want - accepted;
+        if (appBacklog > 0) r.blockedSeconds++;
+        r.blockedLines = Math.max(r.blockedLines, tr(appBacklog));
+        r.maxAppWaitSec = Math.max(r.maxAppWaitSec, appBacklog / capacity);
+      } else if (accepted > room && p === "SAMPLING") {
+        let excess = accepted - room;
+        r.lost += tr(excess);
+        const lv = [arr * f[0], arr * f[1] - arr * AUDIT, arr * f[2], arr * f[3] + arr * AUDIT], cut = [0, 0, 0, 0];
+        for (let i = 0; i < 4 && excess > 0; i++) { cut[i] = Math.min(lv[i], excess); excess -= cut[i]; }
+        r.lostDebugInfo += tr(cut[0] + cut[1]); r.lostWarn += tr(cut[2]);
+        r.lostError += tr(cut[3] * f[3] / (f[3] + AUDIT)); r.lostAudit += tr(cut[3] * AUDIT / (f[3] + AUDIT));
+        accepted = room;
+      } else if (accepted > room) {
+        const excess = accepted - room, share = excess / accepted;
+        r.lost += tr(excess);
+        r.lostError += tr(arr * f[3] * share); r.lostAudit += tr(arr * AUDIT * share);
+        r.lostDebugInfo += tr(arr * (f[0] + f[1]) * share); r.lostWarn += tr(arr * f[2] * share);
+        accepted = room;
+      }
+      buf += accepted;
+      buf -= Math.min(capacity, buf);
+      r.maxDelaySec = Math.max(r.maxDelaySec, buf / capacity);
+      if (t >= END && buf < 1 && appBacklog < 1 && r.drainedAt < 0) r.drainedAt = t;
+      r.agent.push(buf); r.app.push(appBacklog);
+    }
+    return r;
+  }
+
+  const state = { policy: "MEMORY", rate: 20000, cap: 6000, buf: 50000, result: null };
+
+  // ---------- gráfico ----------
+  const NS = "http://www.w3.org/2000/svg";
+  const W = 720, H = 260, L = 58, R = 12, T = 12, B = 30;
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.appendChild(e); return e; };
+  const short = (v) => v >= 1e6 ? (v / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " mi" : v >= 1e3 ? Math.round(v / 1e3) + " mil" : String(Math.round(v));
+  function nice(max) { if (max <= 0) return 1; const e = Math.pow(10, Math.floor(Math.log10(max))); for (const m of [1, 2, 2.5, 5, 10]) if (m * e >= max) return m * e; return 10 * e; }
+  function draw() {
+    const svg = $("qSvg"), r = state.result; svg.innerHTML = "";
+    const max = nice(Math.max(1, ...r.agent, ...r.app) * 1.05);
+    const x = (t) => L + (W - L - R) * t / HORIZON, y = (v) => T + (H - T - B) * (1 - v / max);
+    el("rect", { x: x(START), y: T, width: x(END) - x(START), height: H - T - B, fill: "var(--line)", opacity: 0.45 }, svg);
+    for (let i = 0; i <= 4; i++) {
+      const v = max * i / 4;
+      el("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }, svg);
+      el("text", { class: "axis-t", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = short(v);
+    }
+    for (let m = 0; m <= 30; m += 5) el("text", { class: "axis-t", x: x(m * 60), y: H - 10, "text-anchor": "middle" }, svg).textContent = m + " min";
+    const path = (arr) => arr.map((v, t) => (t ? "L" : "M") + x(t).toFixed(1) + "," + y(v).toFixed(1)).join("");
+    if (r.app.some(v => v > 0)) el("path", { d: path(r.app), fill: "none", stroke: "var(--s2)", "stroke-width": 2 }, svg);
+    el("path", { d: path(r.agent), fill: "none", stroke: "var(--s1)", "stroke-width": 2 }, svg);
+    const cursor = el("line", { x1: 0, x2: 0, y1: T, y2: H - B, stroke: "var(--muted)", "stroke-width": 1, opacity: 0 }, svg);
+    const tip = $("qTip");
+    const move = (t) => {
+      t = Math.max(0, Math.min(HORIZON - 1, t));
+      cursor.setAttribute("x1", x(t)); cursor.setAttribute("x2", x(t)); cursor.setAttribute("opacity", 1);
+      tip.innerHTML = `${Math.floor(t / 60)} min ${t % 60} s<br><i style="background:var(--s1)"></i>agente: ${fmtN(r.agent[t])}<br><i style="background:var(--s2)"></i>aplicação: ${fmtN(r.app[t])}`;
+      const box = svg.getBoundingClientRect(), px = x(t) / W * box.width;
+      tip.style.left = Math.min(px + 12, box.width - 170) + "px"; tip.style.top = "30px"; tip.style.opacity = 1;
+    };
+    svg.onpointermove = (e) => { const box = svg.getBoundingClientRect(); move(Math.round(((e.clientX - box.left) / box.width * W - L) / (W - L - R) * HORIZON)); };
+    svg.onpointerleave = () => { tip.style.opacity = 0; cursor.setAttribute("opacity", 0); };
+    let kt = START;
+    svg.onkeydown = (e) => { if (e.key === "ArrowRight") kt += 30; else if (e.key === "ArrowLeft") kt -= 30; else return; e.preventDefault(); kt = Math.max(0, Math.min(HORIZON - 1, kt)); move(kt); };
+    svg.onblur = svg.onpointerleave;
+  }
+
+  function update() {
+    const r = state.result = run(state.policy, state.rate, state.cap, state.buf);
+    $("oLost").textContent = fmtN(r.lost);
+    $("oErr").textContent = fmtN(r.lostError);
+    $("oAud").textContent = fmtN(r.lostAudit);
+    $("oDelay").textContent = fmtN(r.maxDelaySec) + " s";
+    $("oApp").textContent = state.policy === "BACKPRESSURE" ? fmtN(r.blockedSeconds) + " s" : "—";
+    $("oDrain").textContent = r.drainedAt < 0 ? "não terminou" : fmtN(r.drainedAt) + " s";
+    const m = $("sMsg");
+    if (r.lost === 0 && r.blockedSeconds === 0 && r.maxDelaySec < 60) {
+      m.className = "msg ok"; m.textContent = "Com essa capacidade, nada se perde e quase nada se atrasa: o pico cabe no envio e no buffer.";
+    } else if (state.policy === "MEMORY") {
+      m.className = "msg bad"; m.textContent = `Descartou ${fmtN(r.lost)} linhas sem escolher: ${fmtN(r.lostDebugInfo)} de DEBUG/INFO, ${fmtN(r.lostWarn)} de WARN e ${fmtN(r.lostError)} de ERROR, além de ${fmtN(r.lostAudit)} registros de auditoria.`;
+    } else if (state.policy === "DISK") {
+      m.className = "msg warn"; m.textContent = `Nada se perdeu, mas uma linha escrita no pior momento só sai do agente ${fmtN(r.maxDelaySec)} s depois, e a fila só zera aos ${fmtN(r.drainedAt)} s. O disco precisa caber ${fmtN(Math.max(...r.agent))} linhas.`;
+    } else if (state.policy === "BACKPRESSURE") {
+      m.className = "msg bad"; m.textContent = `Nenhuma linha perdida, e a aplicação ficou ${fmtN(r.blockedSeconds)} s bloqueada no logger, com até ${fmtN(r.blockedLines)} linhas presas; a última esperou ${fmtN(r.maxAppWaitSec)} s. As requisições dos usuários esperaram junto.`;
+    } else {
+      const ok = r.lostError === 0 && r.lostAudit === 0;
+      m.className = ok ? "msg ok" : "msg warn";
+      m.textContent = `Perdeu ${fmtN(r.lost)} linhas por prioridade: ${fmtN(r.lostDebugInfo)} de DEBUG/INFO, ${fmtN(r.lostWarn)} de WARN, ${fmtN(r.lostError)} de ERROR e ${fmtN(r.lostAudit)} de auditoria.` +
+        (ok ? " Todo ERROR e toda auditoria chegaram." : " Nem ERROR e auditoria sozinhos cabem no envio: aqui falta capacidade, e nenhuma política resolve isso.");
+    }
+    draw();
+  }
+
+  document.querySelectorAll("[data-pol]").forEach(b => b.addEventListener("click", () => {
+    state.policy = b.dataset.pol;
+    document.querySelectorAll("[data-pol]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    update();
+  }));
+  $("sRate").addEventListener("change", (e) => { state.rate = +e.target.value; update(); });
+  $("sCap").addEventListener("change", (e) => { state.cap = +e.target.value; update(); });
+  $("sBuf").addEventListener("change", (e) => { state.buf = +e.target.value; update(); });
+
+  window.logsSim = {
+    run,
+    setPolicy(p) { document.querySelector(`[data-pol="${p}"]`).click(); },
+    set(o) {
+      for (const [k, id] of [["rate", "sRate"], ["cap", "sCap"], ["buf", "sBuf"]]) if (o[k] != null) { $(id).value = String(o[k]); $(id).dispatchEvent(new Event("change")); }
+    },
+    state: () => ({ policy: state.policy, rate: state.rate, cap: state.cap, buf: state.buf,
+      lost: state.result.lost, lostError: state.result.lostError, lostAudit: state.result.lostAudit, lostWarn: state.result.lostWarn,
+      lostDebugInfo: state.result.lostDebugInfo, maxDelaySec: Math.round(state.result.maxDelaySec), blockedSeconds: state.result.blockedSeconds,
+      blockedLines: state.result.blockedLines, maxAppWaitSec: Math.round(state.result.maxAppWaitSec), drainedAt: state.result.drainedAt, msg: $("sMsg").textContent })
+  };
+  update();
+})();
+</script>
+</html>

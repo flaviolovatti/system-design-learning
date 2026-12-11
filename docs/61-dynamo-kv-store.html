@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Key-value store estilo Dynamo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: estudo de caso 61 (acento marrom do grupo). Simulador do carrinho num anel de 8 nós; depois arquitetura → anel e R/W → leituras velhas → conflitos → reparo → gossip e latência → produção → entrevista.
+   Tokens copiados do exemplo 25. */
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplo 25).
+   Encurtador ao vivo no topo; depois estimativas → arquitetura → gerar o código → leitura com cache e shards → 301 × 302 e cliques → abuso → peças do caderno → entrevista.
+   Acento validado com o validador do dataviz: contraste e croma nas duas superfícies. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 260px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.links { max-height: 15em; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.links table td, .links table th { padding: 5px 10px; font-size: 0.8rem; }
+.links td.u { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); overflow-wrap: anywhere; white-space: normal; }
+.links td.c { font-family: var(--font-mono); font-weight: 600; }
+.links tr.dup td { background: var(--warn-soft); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+
+.small { font-size: 0.82rem; color: var(--muted); }
+.stage { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+#ring { display: block; width: 100%; max-width: 380px; margin: 0 auto; height: auto; color: var(--fg); }
+#ring .nd { cursor: pointer; }
+#ring .nd circle { fill: var(--surface); stroke: var(--fg); stroke-width: 1.5; }
+#ring .nd.owner circle { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.5; }
+#ring .nd.down circle { fill: var(--bad-soft); stroke: var(--bad); }
+#ring .side { font-family: var(--font-mono); font-size: 12px; font-weight: 600; fill: var(--warn); text-anchor: middle; dominant-baseline: central; }
+#ring .nd text { font-family: var(--font-mono); font-size: 13px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; fill: currentColor; }
+.nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 0.82rem; min-width: 0; }
+.card.own { border-color: var(--accent); }
+.card.off { background: var(--bad-soft); border-color: var(--bad); }
+.card ul { list-style: none; margin: 4px 0 0; padding: 0; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.card li { background: var(--bg); border-radius: 4px; padding: 1px 6px; }
+.card li.hint-row { background: var(--warn-soft); color: var(--warn); }
+.muted { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html" aria-current="page">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 61 · estudo de caso</span>
+  <h1>Key-value store distribuído (estilo Dynamo)</h1>
+  <p class="lede">Um banco chave-valor que nunca recusa uma escrita, mesmo com nós caindo e a rede partida. É o desenho do paper do Dynamo (2007), que inspirou Cassandra, Riak e ScyllaDB. Ele junta peças que o caderno já explicou separadas: o <a href="04-consistent-hashing.html">anel com vnodes</a> decide quem guarda cada chave, o <a href="10-quorum-replication.html">quórum N/R/W</a> escolhe entre consistência e disponibilidade, os relógios lógicos (<a href="10-quorum-replication.html">10</a>, <a href="28-logical-clocks.html">28</a>) guardam versões concorrentes em vez de jogar uma fora, o <a href="19-gossip.html">gossip</a> descobre quem está vivo e a <a href="24-merkle-anti-entropy.html">Merkle tree</a> conserta réplicas que divergiram.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um carrinho, oito nós</h2>
+  <p>A chave <code>carrinho:ana</code> mora em 3 nós do anel (os mesmos que a demo em Java calcula: n7, n4 e n1). Adicione itens pelos dois lados, derrube nós, parta a rede e veja o que cada nó guarda.</p>
+  <div class="sim">
+    <div class="row">
+      <label class="small" for="rSel">R</label><select id="rSel"><option>1</option><option selected>2</option><option>3</option></select>
+      <label class="small" for="wSel">W</label><select id="wSel"><option>1</option><option selected>2</option><option>3</option></select>
+      <button type="button" id="sloppy" aria-pressed="true">Sloppy quorum</button>
+      <button type="button" id="rr" aria-pressed="true">Read repair</button>
+      <button type="button" id="part" aria-pressed="false">Partição: n1–n4 | n5–n8</button>
+    </div>
+    <div class="row">
+      <select id="item" aria-label="Item"><option>caneca</option><option>fone</option><option>caderno</option><option>livro</option></select>
+      <button type="button" class="solid" id="addA">Ana adiciona (lado A, coordenador n1)</button>
+      <button type="button" class="solid" id="addB">Bia adiciona (lado B, coordenador n5)</button>
+      <button type="button" id="rmA">Ana remove o item</button>
+    </div>
+    <div class="row">
+      <button type="button" id="readA">Ler (lado A)</button>
+      <button type="button" id="hints">Entregar hints</button>
+      <button type="button" id="ae">Anti-entropy</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Clique num nó para derrubá-lo ou religá-lo.</div>
+    <div class="stage">
+      <svg id="ring" viewBox="0 0 360 360" role="img" aria-label="Anel com os 8 nós; os 3 donos da chave em destaque"></svg>
+      <div class="nodes" id="nodes"></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) parta a rede e adicione um item de cada lado; religue a rede, entregue os hints e leia: voltam duas irmãs, e a leitura grava a união. (2) Desligue o sloppy quorum, derrube n4 e n7 e adicione um item: com R = 2 a leitura do contexto já falha; mude R para 1 e veja a escrita falhar com W = 2. (3) Com o sloppy ligado e n4 fora, escreva: o hint fica num vizinho até n4 voltar. (4) Remova um item de um lado e adicione outro do outro lado: a união traz o item removido de volta.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">A arquitetura</span>
+  <h2 id="arch-h">Quem guarda, quem coordena, quem substitui</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 340" role="img" aria-label="Anel de consistent hashing. A chave cai num ponto do anel; os três primeiros nós físicos no sentido horário são os donos. O coordenador manda a escrita aos três e responde com W confirmações. Se um dono está fora, o próximo nó saudável aceita com um hint e devolve quando o dono volta.">
+<defs>
+<marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<circle cx="190" cy="170" r="120" fill="none" stroke="var(--line)" stroke-width="2"/>
+<circle cx="190" cy="50" r="7" fill="var(--warn)"/><text class="t-mono" x="200" y="40">hash("carrinho:ana")</text>
+<g>
+<circle cx="275" cy="85" r="20" class="sbox-acc"/><text class="t-mono" x="275" y="89" text-anchor="middle">n7</text>
+<circle cx="310" cy="170" r="20" class="sbox-acc"/><text class="t-mono" x="310" y="174" text-anchor="middle">n4</text>
+<circle cx="275" cy="255" r="20" class="sbox-acc"/><text class="t-mono" x="275" y="259" text-anchor="middle">n1</text>
+<circle cx="190" cy="290" r="20" class="sbox" stroke-dasharray="4 3"/><text class="t-mono" x="190" y="294" text-anchor="middle">n2</text>
+<circle cx="105" cy="255" r="20" class="sbox"/><text class="t-mono" x="105" y="259" text-anchor="middle">n5</text>
+<circle cx="70" cy="170" r="20" class="sbox"/><text class="t-mono" x="70" y="174" text-anchor="middle">n3</text>
+<circle cx="105" cy="85" r="20" class="sbox"/><text class="t-mono" x="105" y="89" text-anchor="middle">n6</text>
+<circle cx="190" cy="50" r="0"/>
+</g>
+<text class="t-small" x="190" y="166" text-anchor="middle">sentido horário: os 3 primeiros</text>
+<text class="t-small" x="190" y="182" text-anchor="middle">nós físicos são os donos (N = 3)</text>
+<rect class="sbox-acc" x="470" y="40" width="200" height="56" rx="10"/><text class="t-title" x="570" y="64" text-anchor="middle">coordenador</text><text class="t-small" x="570" y="82" text-anchor="middle">put: manda aos N donos</text>
+<line class="edge-acc" x1="470" y1="68" x2="300" y2="85" marker-end="url(#m2)"/>
+<text class="t-small" x="700" y="58">responde ao cliente com</text><text class="t-small" x="700" y="74">W confirmações e lê com R</text>
+<rect class="sbox-soft" x="470" y="140" width="420" height="70" rx="10"/>
+<text class="t-title" x="490" y="164">dono fora do ar ou do outro lado da partição</text>
+<text class="t-small" x="490" y="184">sloppy quorum: o próximo nó saudável (n2) aceita a escrita</text>
+<text class="t-small" x="490" y="200">e guarda um hint "isto é do n4"</text>
+<path class="edge-warn" d="M470 190 C 330 210, 260 300, 212 292" marker-end="url(#m3)"/>
+<rect class="sbox-soft" x="470" y="230" width="420" height="92" rx="10"/>
+<text class="t-title" x="490" y="254">depois</text>
+<text class="t-small" x="490" y="274">hinted handoff: n2 devolve ao n4 quando ele volta</text>
+<text class="t-small" x="490" y="290">read repair: quem respondeu com versão velha recebe a nova</text>
+<text class="t-small" x="490" y="306">anti-entropy: Merkle tree acha e troca só o que diverge</text>
+</svg>
+    </div>
+    <figcaption>Cada chave tem N donos consecutivos no anel. Qualquer nó pode coordenar: ele manda a escrita aos donos e responde quando W confirmam; na leitura, junta as R primeiras respostas. Quando um dono não responde, o próximo nó saudável aceita no lugar dele com um hint. Três mecanismos de reparo trazem as réplicas de volta à mesma versão.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Problema</th><th>Técnica</th><th>Vantagem</th><th>No caderno</th></tr></thead>
+      <tbody>
+        <tr><td>Particionar os dados</td><td>Consistent hashing com vnodes</td><td>Um nó novo leva só ~1/N das réplicas</td><td><a href="04-consistent-hashing.html">04</a></td></tr>
+        <tr><td>Alta disponibilidade de escrita</td><td>Quórum N/R/W + sloppy quorum</td><td>Escreve mesmo com donos fora</td><td><a href="10-quorum-replication.html">10</a></td></tr>
+        <tr><td>Versões concorrentes</td><td>Vector clocks (com ponto) e irmãs</td><td>Nada é descartado sem o cliente saber</td><td><a href="10-quorum-replication.html">10</a>, <a href="26-crdts.html">26</a>, <a href="28-logical-clocks.html">28</a></td></tr>
+        <tr><td>Falhas temporárias</td><td>Hinted handoff</td><td>O dono recebe o que perdeu quando volta</td><td>este exemplo</td></tr>
+        <tr><td>Réplicas que divergiram</td><td>Read repair + anti-entropy com Merkle tree</td><td>Troca só o que difere</td><td><a href="24-merkle-anti-entropy.html">24</a></td></tr>
+        <tr><td>Quem está vivo</td><td>Gossip com heartbeats</td><td>Sem coordenador central</td><td><a href="19-gossip.html">19</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="ring-h">
+  <span class="eyebrow">Saída real do KvStoreDemo · Cenários 1 e 2</span>
+  <h2 id="ring-h">O anel e o preço de cada R e W</h2>
+  <p>8 nós com 64 vnodes cada e 100 mil chaves com N = 3: cada nó guarda de 34.655 a 40.987 réplicas (máximo 1,09× a média). Quando n9 entra, 35.326 chaves (35,3%) mudam algum dono, mas só 35.326 réplicas são copiadas, 11,8% das 300 mil: o nó novo pega ~1/9 do total, um pouco de cada vizinho.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>2.000 chaves · escritas / leituras ok</th><th>0 nós fora</th><th>1 fora (n3)</th><th>2 fora (n3, n6)</th></tr></thead>
+      <tbody>
+        <tr><td>R = 2, W = 2 · estrito</td><td>100% / 100%</td><td>100% / 100%</td><td><span class="pill warn">89,5% / 89,5%</span></td></tr>
+        <tr><td>R = 2, W = 2 · sloppy</td><td>100% / 100%</td><td>100% / 100%</td><td>100% / 100%</td></tr>
+        <tr><td>R = 1, W = 3 · estrito</td><td>100% / 100%</td><td><span class="pill bad">61,7%</span> / 100%</td><td><span class="pill bad">40,3%</span> / 100%</td></tr>
+        <tr class="us"><td>R = 1, W = 3 · sloppy</td><td>100% / 100%</td><td>100% / 100%</td><td>100% / 100%</td></tr>
+        <tr><td>R = 3, W = 1 · estrito</td><td>100% / 100%</td><td>100% / <span class="pill bad">61,7%</span></td><td>100% / <span class="pill bad">40,3%</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>No quórum estrito, uma escrita com W = 3 falha em toda chave que tem um dono fora do ar: 38% das chaves com n3 fora. Com sloppy quorum, o próximo nó saudável do anel assume e nada falha enquanto houver N nós vivos. O custo aparece na leitura: as R respostas podem vir de substitutos, e uma leitura logo depois pode não ver a escrita.</p>
+</section>
+
+<section aria-labelledby="stale-h">
+  <span class="eyebrow">Saída real do KvStoreDemo · Cenário 3</span>
+  <h2 id="stale-h">R + W &gt; N: ler logo depois de escrever</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Leituras velhas (100 mil)</th><th>+0 ms</th><th>+1 ms</th><th>+5 ms</th><th>+20 ms</th></tr></thead>
+        <tbody>
+          <tr><td>R = 1, W = 1</td><td>6,98%</td><td>2,72%</td><td>1,99%</td><td>0,87%</td></tr>
+          <tr><td>R = 1, W = 2</td><td>3,50%</td><td>2,12%</td><td>1,87%</td><td>0,71%</td></tr>
+          <tr><td>R = 2, W = 1</td><td>0,25%</td><td>0,05%</td><td>0,03%</td><td>0,00%</td></tr>
+          <tr class="us"><td>R = 2, W = 2</td><td>0%</td><td>0%</td><td>0%</td><td>0%</td></tr>
+          <tr><td>R = 1, W = 3</td><td>0%</td><td>0%</td><td>0%</td><td>0%</td></tr>
+          <tr><td>R = 3, W = 1</td><td>0%</td><td>0%</td><td>0%</td><td>0%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que zero</h3><p>Com R + W &gt; N, as R réplicas lidas sempre incluem uma das W que já confirmaram a escrita. Com R + W ≤ N, a leitura pode cair só em réplicas que ainda não receberam; esperar alguns milissegundos resolve quase tudo (o PBS do <a href="10-quorum-replication.html">exemplo 10</a>).</p></div>
+      <div class="note"><h3>Não é linearizável</h3><p>Mesmo com R + W &gt; N, o sloppy quorum e escritas concorrentes deixam brechas: o <a href="54-consistency-models.html">exemplo 54</a> mostra históricos de quórum que não são linearizáveis. Dynamo escolhe disponibilidade.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="conf-h">
+  <span class="eyebrow">Saída real do KvStoreDemo · Cenário 4</span>
+  <h2 id="conf-h">Partição: o carrinho não perde itens</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">1.000 carrinhos, R = W = 2, a rede partida em n1–n4 | n5–n8</span>
+<pre>cada carrinho começa com [livro]
+lado A adiciona caneca · lado B adiciona fone
+<span class="hl">depois da partição: 3.000 hints entregues</span>
+1.000 de 1.000 carrinhos voltam com 2 irmãs
+exemplo: [caneca,livro {n1=1001}]
+         [fone,livro {n1=1, n5=1}]
+
+last-write-wins (maior horário): 1.225 itens perdidos
+vector clock + união pelo cliente: 0 itens perdidos
+1.000 de 1.000 voltam a 1 versão depois do merge
+
+remove livro de um lado, põe fone do outro
+<span class="hl">→ união = [caneca, fone, livro]  (o livro voltou)</span></pre>
+      <p class="hint">O last-write-wins perde mais de um item por carrinho em média porque algumas irmãs foram escritas a partir de leituras que só alcançaram substitutos vazios.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Versioned.java · o ponto de cada escrita</span>
+<pre><span class="c">// ctx = o que o cliente leu</span>
+<span class="c">// (actor, counter) = o ponto desta escrita</span>
+record Versioned(String value, VClock ctx,
+        String actor, <span class="k">long</span> counter, <span class="k">long</span> wall) {
+
+    <span class="c">// escrita por quem já tinha visto o?</span>
+    <span class="hl"><span class="k">boolean</span> descends(Versioned o) {</span>
+    <span class="hl">    <span class="k">return</span> ctx.get(o.actor) &gt;= o.counter;</span>
+    <span class="hl">}</span>
+}
+
+<span class="c">// Node.apply: some só o que a nova já tinha visto</span>
+cur.removeIf(v::descends);</pre>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+        <div class="note"><h3>Um bug que a demo achou</h3><p>A primeira versão usava um vector clock simples por coordenador. Uma leitura que só alcançou substitutos vazios devolvia contexto vazio, o n1 gerava de novo <code>{n1=1}</code>, igual ao da versão "livro", e a escrita era descartada como repetida: 220 itens sumiam. O ponto único por escrita (o dotted version vector do Riak 2.0) resolve.</p></div>
+        <div class="note"><h3>O cliente decide</h3><p>O banco não sabe juntar carrinhos; ele devolve as irmãs e o cliente grava a união com o contexto de todas. A união nunca perde um item adicionado, mas ressuscita removidos. O OR-Set do <a href="26-crdts.html">exemplo 26</a> resolve isso.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="hint-h">
+  <span class="eyebrow">Saída real do KvStoreDemo · Cenários 5 e 6</span>
+  <h2 id="hint-h">Hints, read repair e anti-entropy</h2>
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>n3 fora durante 10 mil escritas (W = 2)</th><th>Escritas ok</th><th>Hints</th><th>n3 sem a chave ao voltar</th><th>Depois do handoff</th></tr></thead>
+        <tbody>
+          <tr><td>Quórum estrito</td><td>10.000</td><td>0</td><td>3.658 de 3.658</td><td><span class="pill bad">3.658</span></td></tr>
+          <tr class="us"><td>Sloppy + hints</td><td>10.000</td><td>3.658</td><td>3.658 de 3.658</td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Reparando o n3 (quórum estrito)</th><th>n3 ainda sem a chave</th></tr></thead>
+        <tbody>
+          <tr><td>Antes</td><td>3.658</td></tr>
+          <tr><td>Depois de 10 mil leituras (Zipf)</td><td>2.586</td></tr>
+          <tr><td>Depois de 50 mil leituras (Zipf)</td><td>1.079</td></tr>
+          <tr class="us"><td>Depois da anti-entropy (Merkle)</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>Com W = 2, os dois modos aceitam todas as escritas, porque 2 dos 3 donos estão vivos; a diferença aparece quando n3 volta. Sem hints, ele fica sem as 3.658 escritas do período. O read repair conserta só o que alguém lê: depois de 50 mil leituras com popularidade Zipf, ainda faltam 1.079 chaves frias. A anti-entropy com Merkle tree compara 2.495 hashes com os vizinhos, encontra 730 buckets diferentes e troca 7.096 chaves (comparar tudo trocaria 14.632). O ganho é só de 2× porque as chaves que faltam estão espalhadas, a mesma lição do <a href="24-merkle-anti-entropy.html">exemplo 24</a>.</p>
+</section>
+
+<section aria-labelledby="gl-h">
+  <span class="eyebrow">Saída real do KvStoreDemo · Cenários 7 e 8</span>
+  <h2 id="gl-h">Quem está vivo, e quanto custa esperar</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Gossip (timeout 5 s, 20 execuções)</th><th>1º percebe a queda</th><th>Todos percebem</th><th>Todos conhecem um novo</th></tr></thead>
+        <tbody>
+          <tr><td>8 nós</td><td>5,0 s</td><td>6,5 s</td><td>2,8 s</td></tr>
+          <tr><td>32 nós</td><td>5,0 s</td><td>7,9 s</td><td>4,7 s</td></tr>
+          <tr><td>128 nós</td><td>5,0 s</td><td>9,1 s</td><td>6,1 s</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>N = 3 · 20 mil leituras</th><th>p50</th><th>p99</th><th>p99, um nó de disco lento</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>R = 1</td><td>1,24 ms</td><td>2,66 ms</td><td>3,14 ms</td></tr>
+          <tr><td>R = 2</td><td>1,71 ms</td><td>4,23 ms</td><td>28,23 ms</td></tr>
+          <tr><td>R = 3</td><td>2,68 ms</td><td>55,59 ms</td><td>59,97 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>Ninguém avisa uma queda: cada nó percebe sozinho quando o heartbeat para de subir (<a href="19-gossip.html">exemplo 19</a>), e o intervalo cresce devagar com o cluster. Enquanto isso, o sloppy quorum mantém as escritas. Na latência, a resposta sai na R-ésima mais rápida: esperar 1 das 3 foge da cauda, esperar as 3 herda a pior, e um único nó lento contamina R = 2 e R = 3 (a <a href="53-tail-latency.html">latência de cauda do exemplo 53</a>). Por isso Dynamo usa R e W menores que N.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Dynamo (2007)</h3><p>O paper da Amazon descreve exatamente este desenho, para o carrinho de compras: sloppy quorum, hinted handoff, vector clocks com reconciliação pelo cliente, Merkle trees e gossip. O DynamoDB atual é outro sistema, com líder por partição e escrita condicional; herdou o nome, não o desenho.</p></div>
+    <div class="note"><h3>Cassandra e ScyllaDB</h3><p>Anel com vnodes, consistência por consulta (ONE, QUORUM, ALL), hinted handoff, read repair e <code>nodetool repair</code> com Merkle trees. Em vez de vector clocks, usam last-write-wins por coluna com timestamps.</p></div>
+    <div class="note"><h3>Riak</h3><p>O mais fiel ao paper: irmãs devolvidas ao cliente, dotted version vectors a partir da versão 2.0 e tipos de dados CRDT (contadores, conjuntos, mapas) para quem não quer reconciliar à mão.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Projete um key-value store distribuído e altamente disponível.</summary>
+      <p>Anel de consistent hashing com vnodes para particionar; N réplicas por chave nos nós seguintes do anel; qualquer nó coordena; quórum R/W configurável por operação; sloppy quorum e hinted handoff para não recusar escritas; versões concorrentes guardadas como irmãs (vector clocks) e reconciliadas pelo cliente ou por CRDTs; read repair e anti-entropy com Merkle trees; membership e detecção de falhas por gossip.</p></details>
+    <details><summary>O que é sloppy quorum e qual o custo?</summary>
+      <p>Quando um dono não responde, o próximo nó saudável do anel aceita a escrita no lugar dele e guarda um hint para devolver depois. As escritas não falham, mas as W confirmações podem vir de substitutos: uma leitura dos donos logo depois pode não ver a escrita, mesmo com R + W &gt; N.</p></details>
+    <details><summary>Por que vector clocks e não last-write-wins?</summary>
+      <p>LWW escolhe uma versão pelo horário e descarta a outra em silêncio; com relógios tortos, pode descartar a mais nova. Vector clocks detectam que as versões são concorrentes e guardam as duas, e quem entende o dado (o carrinho) junta. O custo é o cliente lidar com irmãs e os relógios crescerem.</p></details>
+    <details><summary>Como as réplicas voltam a concordar?</summary>
+      <p>Três mecanismos: hinted handoff para falhas curtas, read repair para chaves lidas (gratuito, mas não alcança as frias) e anti-entropy com Merkle trees em segundo plano, que compara hashes por faixa e troca só os buckets diferentes.</p></details>
+    <details><summary>Como escolher N, R e W?</summary>
+      <p>N = 3 é o comum. R + W &gt; N para ler a última escrita confirmada (R = W = 2); W = 1 para escrita sempre disponível e rápida; R = 1 para leitura rápida quando dados um pouco velhos servem. R ou W = N herdam a latência da réplica mais lenta.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/kvstore/KvStoreDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=61</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  // ---------- o mesmo anel do Ring.java (FNV-1a + fmix64, 64 vnodes, ordem de long com sinal) ----------
+  const MASK = (1n << 64n) - 1n, enc = new TextEncoder();
+  function hash(s) {
+    let h = 0xcbf29ce484222325n;
+    for (const b of enc.encode(s)) { h ^= BigInt(b); h = (h * 0x100000001b3n) & MASK; }
+    h ^= h >> 33n; h = (h * 0xff51afd7ed558ccdn) & MASK; h ^= h >> 33n; h = (h * 0xc4ceb9fe1a85ec53n) & MASK; h ^= h >> 33n;
+    return h >= (1n << 63n) ? h - (1n << 64n) : h;
+  }
+  const IDS = ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"], KEY = "carrinho:ana";
+  const points = [];
+  for (const id of IDS) for (let i = 0; i < 64; i++) points.push([hash(id + "#" + i), id]);
+  points.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const kh = hash(KEY), WALK = [];
+  for (const [p, id] of [...points.filter(x => x[0] >= kh), ...points.filter(x => x[0] < kh)]) if (!WALK.includes(id)) WALK.push(id);
+  const OWNERS = WALK.slice(0, 3), SIDE_A = new Set(["n1", "n2", "n3", "n4"]);
+
+  let nodes, counterOf, part, sloppy, rr, R, W;
+  const ctxGet = (ctx, a) => ctx[a] || 0;
+  const full = (v) => { const c = { ...v.ctx }; c[v.actor] = Math.max(c[v.actor] || 0, v.counter); return c; };
+  const descends = (a, b) => ctxGet(a.ctx, b.actor) >= b.counter;
+  const same = (a, b) => a.actor === b.actor && a.counter === b.counter;
+  const mergeCtx = (vs) => { const c = {}; for (const v of vs) for (const [k, n] of Object.entries(full(v))) c[k] = Math.max(c[k] || 0, n); return c; };
+  function apply(node, v) {
+    for (const c of node.store) if (same(c, v) || descends(c, v)) return false;
+    node.store = node.store.filter(c => !descends(v, c));
+    node.store.push(v);
+    return true;
+  }
+  function reconcile(vs) {
+    const out = [];
+    for (const v of vs) {
+      if (vs.some(o => o !== v && !same(o, v) && descends(o, v))) continue;
+      if (!out.some(o => same(o, v))) out.push(v);
+    }
+    return out;
+  }
+  const reach = (a, b) => !part || SIDE_A.has(a) === SIDE_A.has(b);
+  const usable = (coord, id) => nodes[id].up && reach(coord, id);
+
+  function reset() {
+    nodes = {}; for (const id of IDS) nodes[id] = { id, up: true, store: [], hints: [] };
+    counterOf = {}; part = false; sloppy = true; rr = true; R = 2; W = 2;
+    $("rSel").value = "2"; $("wSel").value = "2";
+    $("sloppy").setAttribute("aria-pressed", "true"); $("rr").setAttribute("aria-pressed", "true"); $("part").setAttribute("aria-pressed", "false");
+    put("n1", ["livro"], {});
+    say("idle", `O carrinho começa com <b>[livro]</b>, gravado pelo n1. Donos da chave: <b>${OWNERS.join(", ")}</b>. Clique num nó para derrubá-lo.`);
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function put(coord, items, ctx) {
+    counterOf[coord] = (counterOf[coord] || 0) + 1;
+    const v = { items: [...items].sort(), ctx: { ...ctx }, actor: coord, counter: counterOf[coord] };
+    const missing = []; let acks = 0, hinted = [];
+    for (const o of OWNERS) { if (usable(coord, o)) { apply(nodes[o], v); acks++; } else missing.push(o); }
+    if (sloppy) for (const s of WALK.slice(3)) {
+      if (!missing.length) break;
+      if (!usable(coord, s)) continue;
+      const owner = missing.shift(); nodes[s].hints.push({ owner, v }); acks++; hinted.push(`${s} guarda para ${owner}`);
+    }
+    return { ok: acks >= W, acks, hinted, v };
+  }
+  function get(coord) {
+    const targets = [];
+    WALK.forEach((t, i) => { if (targets.length < 3 && usable(coord, t) && (i < 3 || sloppy)) targets.push(t); });
+    if (targets.length < R) return { ok: false, targets };
+    const used = targets.slice(0, R), all = [];
+    for (const t of used) { all.push(...nodes[t].store); for (const h of nodes[t].hints) all.push(h.v); }
+    const sib = reconcile(all);
+    let repaired = 0;
+    if (rr) for (const t of targets) for (const v of sib) if (apply(nodes[t], v)) repaired++;
+    return { ok: true, sib, used, repaired };
+  }
+  const show = (v) => `[${v.items.join(", ")}] ${JSON.stringify(full(v)).replace(/"/g, "")}`;
+
+  function change(side, item, remove) {
+    const coord = side === "A" ? "n1" : "n5";
+    if (!nodes[coord].up) { say("bad", `O coordenador ${coord} está fora do ar.`); return render(); }
+    const rd = get(coord);
+    if (!rd.ok) { say("bad", `Leitura falhou: só ${rd.targets.length} réplica(s) alcançável(is), R = ${R}. Sem ler, o cliente não tem o contexto.`); return render(); }
+    const set = new Set(); for (const v of rd.sib) v.items.forEach(x => set.add(x));
+    if (remove) set.delete(item); else set.add(item);
+    const wr = put(coord, set, mergeCtx(rd.sib));
+    const who = side === "A" ? "Ana" : "Bia";
+    say(wr.ok ? "ok" : "bad", `${who} leu ${rd.sib.length ? rd.sib.map(show).join(" e ") : "nada"} de ${rd.used.join(", ")} e gravou <b>${show(wr.v)}</b>: ${wr.acks} confirmação(ões), W = ${W} → <b>${wr.ok ? "OK" : "FALHOU"}</b>.` +
+      (wr.hinted.length ? ` Sloppy quorum: ${wr.hinted.join("; ")}.` : "") + (!wr.ok ? " (As réplicas que receberam continuam com a versão: Dynamo não desfaz.)" : ""));
+    render();
+  }
+  function read() {
+    if (!nodes.n1.up) { say("bad", "O coordenador n1 está fora do ar."); return render(); }
+    const rd = get("n1");
+    if (!rd.ok) { say("bad", `Leitura falhou: só ${rd.targets.length} réplica(s) alcançável(is), R = ${R}.`); return render(); }
+    let html = `Leu de ${rd.used.join(", ")}: ${rd.sib.map(show).join(" e ")}.` + (rr && rd.repaired ? ` Read repair atualizou ${rd.repaired} réplica(s).` : "");
+    if (rd.sib.length > 1) {
+      const set = new Set(); rd.sib.forEach(v => v.items.forEach(x => set.add(x)));
+      const wr = put("n1", set, mergeCtx(rd.sib));
+      html = `<b>${rd.sib.length} irmãs</b>: ${rd.sib.map(show).join(" e ")}. O cliente junta e grava <b>${show(wr.v)}</b>, que descende das duas.`;
+      say("warn", html);
+    } else say("ok", html);
+    render();
+  }
+  function deliver() {
+    let n = 0;
+    for (const id of IDS) {
+      const h = nodes[id]; if (!h.up) continue;
+      h.hints = h.hints.filter(x => { const o = nodes[x.owner]; if (o.up && reach(id, o.id)) { apply(o, x.v); n++; return false; } return true; });
+    }
+    say(n ? "ok" : "idle", n ? `Hinted handoff: ${n} hint(s) devolvido(s) aos donos.` : "Nenhum hint pôde ser entregue (dono fora do ar ou do outro lado da partição).");
+    render();
+  }
+  function antiEntropy() {
+    let fixed = 0;
+    const live = OWNERS.filter(o => nodes[o].up);
+    for (const a of live) for (const b of live) if (a !== b && reach(a, b)) for (const v of [...nodes[a].store]) if (apply(nodes[b], v)) fixed++;
+    say(fixed ? "ok" : "idle", fixed ? `Anti-entropy entre os donos vivos: ${fixed} versão(ões) copiada(s). Os donos agora guardam as mesmas irmãs.` : "Os donos alcançáveis já concordam.");
+    render();
+  }
+
+  function render() {
+    const cx = 180, cy = 180, rad = 130;
+    let s = `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="none" stroke="var(--line)" stroke-width="2"/>`;
+    s += `<circle cx="${cx}" cy="${cy - rad}" r="6" fill="var(--warn)"/><text class="t-mono" x="${cx}" y="${cy - rad + 56}" text-anchor="middle">${KEY}</text>`;
+    WALK.forEach((id, i) => {
+      const a = -Math.PI / 2 + (i + 0.5) / 8 * 2 * Math.PI, x = cx + rad * Math.cos(a), y = cy + rad * Math.sin(a), n = nodes[id];
+      const cls = !n.up ? "nd down" : OWNERS.includes(id) ? "nd owner" : "nd";
+      s += `<g class="${cls}" data-id="${id}" tabindex="0" role="button" aria-label="${id}${n.up ? "" : ", fora"}"><circle cx="${x}" cy="${y}" r="20"/><text x="${x}" y="${y}">${n.up ? id : "✕"}</text></g>`;
+      if (part) s += `<text class="side" x="${cx + (rad + 34) * Math.cos(a)}" y="${cy + (rad + 34) * Math.sin(a)}">${SIDE_A.has(id) ? "A" : "B"}</text>`;
+    });
+    $("ring").innerHTML = s;
+    $("nodes").innerHTML = WALK.map(id => {
+      const n = nodes[id], role = OWNERS.includes(id) ? "dono" : "substituto", side = part ? (SIDE_A.has(id) ? " · lado A" : " · lado B") : "";
+      const vs = n.store.length ? n.store.map(v => `<li>${esc(show(v))}</li>`).join("") : `<li class="muted">sem a chave</li>`;
+      const hs = n.hints.map(h => `<li class="hint-row">hint p/ ${h.owner}: ${esc(show(h.v))}</li>`).join("");
+      return `<div class="card ${n.up ? "" : "off"} ${OWNERS.includes(id) ? "own" : ""}"><b>${id}</b> <span class="muted">${role}${side}${n.up ? "" : " · FORA"}</span><ul>${vs}${hs}</ul></div>`;
+    }).join("");
+  }
+
+  $("ring").addEventListener("click", (e) => { const g = e.target.closest(".nd"); if (!g) return; const n = nodes[g.dataset.id]; n.up = !n.up; say(n.up ? "ok" : "warn", `${n.id} ${n.up ? "voltou" : "caiu"}.` + (n.up && OWNERS.includes(n.id) ? " Entregue os hints ou rode a anti-entropy para ele recuperar o que perdeu." : "")); render(); });
+  $("ring").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { const g = e.target.closest(".nd"); if (g) { e.preventDefault(); g.dispatchEvent(new MouseEvent("click", { bubbles: true })); } } });
+  $("rSel").addEventListener("change", () => { R = +$("rSel").value; });
+  $("wSel").addEventListener("change", () => { W = +$("wSel").value; });
+  $("sloppy").addEventListener("click", (e) => { sloppy = !sloppy; e.currentTarget.setAttribute("aria-pressed", String(sloppy)); });
+  $("rr").addEventListener("click", (e) => { rr = !rr; e.currentTarget.setAttribute("aria-pressed", String(rr)); });
+  $("part").addEventListener("click", (e) => { part = !part; e.currentTarget.setAttribute("aria-pressed", String(part)); say(part ? "warn" : "ok", part ? "Rede partida: n1–n4 não falam com n5–n8." : "Rede de volta. Os hints esperam ser entregues."); render(); });
+  $("addA").addEventListener("click", () => change("A", $("item").value, false));
+  $("addB").addEventListener("click", () => change("B", $("item").value, false));
+  $("rmA").addEventListener("click", () => change("A", $("item").value, true));
+  $("readA").addEventListener("click", read);
+  $("hints").addEventListener("click", deliver);
+  $("ae").addEventListener("click", antiEntropy);
+  $("reset").addEventListener("click", reset);
+  reset();
+  window.kvSim = { owners: () => OWNERS, add: (side, item) => change(side, item, false), remove: (item) => change("A", item, true), read, deliver, antiEntropy,
+    toggle: (id) => { nodes[id].up = !nodes[id].up; render(); }, partition: (on) => { part = on; render(); }, set: (o) => { if (o.r) R = o.r; if (o.w) W = o.w; if (o.sloppy !== undefined) sloppy = o.sloppy; if (o.rr !== undefined) rr = o.rr; },
+    state: () => Object.fromEntries(IDS.map(id => [id, { up: nodes[id].up, store: nodes[id].store.map(show), hints: nodes[id].hints.length }])), msg: () => $("msg").innerText };
+})();
+</script>

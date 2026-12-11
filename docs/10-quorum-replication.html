@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quorum Replication</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: mesma família do exemplo 04 (acento verde-azulado, tema particionamento e replicação).
+   Playground de quórum no topo; depois R + W > N → disponibilidade → latência → leituras velhas → sloppy quorum → conflitos → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Playground ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 24px; }
+@media (max-width: 820px) { .sim { grid-template-columns: minmax(0, 1fr); } }
+.ring-wrap svg { width: 100%; height: auto; display: block; color: var(--fg); }
+#ring .node { cursor: pointer; }
+#ring .node:focus-visible circle { stroke: var(--accent); stroke-width: 4; }
+.panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; }
+@media (max-width: 480px) { .controls { grid-template-columns: minmax(0, 1fr); } }
+.control label { display: flex; justify-content: space-between; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-weight: 600; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { font: 0.9rem var(--font-body); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rule { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.rule.ok { background: var(--ok-soft); color: var(--fg); border-left: 4px solid var(--ok); }
+.rule.weak { background: var(--warn-soft); color: var(--fg); border-left: 4px solid var(--warn); }
+.rule b { font-family: var(--font-mono); }
+.reps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 520px) { .reps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.rep { border: 1.5px solid var(--line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 2px; font-family: var(--font-mono); font-size: 0.75rem; min-width: 0; }
+.rep b { font-family: var(--font-display); font-size: 1rem; }
+.rep.pref { border-color: var(--fg); }
+.rep.down { opacity: 0.45; border-style: dashed; }
+.rep .val { font-size: 0.85rem; font-weight: 600; }
+.rep .tag { color: var(--muted); }
+.rep.flash-ok { box-shadow: 0 0 0 3px var(--ok); }
+.rep.flash-hint { box-shadow: 0 0 0 3px var(--warn); }
+.rep.flash-read { box-shadow: 0 0 0 3px var(--accent); }
+.log { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.76rem; display: flex; flex-direction: column; gap: 4px; min-height: 6em; }
+.log li { color: var(--muted); }
+.log li b.ok { color: var(--ok); } .log li b.bad { color: var(--bad); } .log li b.warn { color: var(--warn); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-node { font-family: var(--font-display); font-weight: 700; font-size: 16px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .box-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .down { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .set-w { fill: none; stroke: var(--ok); stroke-width: 2.5; }
+svg .set-r { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 6 4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.8; stroke-dasharray: 5 4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; }
+svg .ringline { fill: none; stroke: var(--line); stroke-width: 8; }
+svg .life { stroke: var(--line); stroke-width: 1.5; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-warn { fill: var(--warn); } svg .mk-acc { fill: var(--accent); } svg .mk-bad { fill: var(--bad); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.mid td:not(:first-child), table.mid th:not(:first-child) { text-align: center; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html" aria-current="page">10 · Replicação com quórum</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 10 · particionamento e replicação</span>
+  <h1>Quorum Replication</h1>
+  <p class="lede">Guardar cada dado em N máquinas protege contra falhas, mas cria uma pergunta: quantas precisam confirmar uma escrita, e quantas precisam responder uma leitura? Num sistema sem líder (Dynamo, Cassandra, Riak), a resposta são dois números, <strong>W</strong> e <strong>R</strong>. Se <strong>R + W &gt; N</strong>, toda leitura encontra pelo menos uma réplica com a última escrita confirmada. O resto da página é sobre o preço dessa regra e o que fazer quando ela não basta.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Playground de quórum</h2>
+  <p>Cinco nós num anel. A chave mora nos <strong>N</strong> primeiros nós no sentido horário a partir do seu hash (a lista de preferência do <a href="04-consistent-hashing.html">exemplo 04</a>). Clique num nó para derrubá-lo ou trazê-lo de volta. Cada leitura pergunta às réplicas numa ordem aleatória, simulando quais respondem mais rápido.</p>
+
+  <div class="sim">
+    <div class="ring-wrap">
+      <svg id="ring" viewBox="0 0 380 380" role="img" aria-label="Anel com cinco nós e a lista de preferência da chave"></svg>
+    </div>
+    <div class="panel">
+      <div class="controls">
+        <div class="control"><label for="n">N réplicas <output id="nOut">3</output></label><input type="range" id="n" min="1" max="5" value="3"></div>
+        <div class="control"><label for="w">W escrita <output id="wOut">2</output></label><input type="range" id="w" min="1" max="3" value="2"></div>
+        <div class="control"><label for="r">R leitura <output id="rOut">2</output></label><input type="range" id="r" min="1" max="3" value="2"></div>
+      </div>
+      <div class="row">
+        <label for="key" class="hint" style="font-size:.85rem">Chave</label>
+        <select id="key"></select>
+        <button type="button" id="sloppy" aria-pressed="false">Sloppy quorum</button>
+        <button type="button" id="rr" aria-pressed="true">Read repair</button>
+      </div>
+      <div class="rule ok" id="rule"></div>
+      <div class="row">
+        <button type="button" class="solid" id="doWrite">Escrever nova versão</button>
+        <button type="button" class="solid" id="doRead">Ler</button>
+        <button type="button" id="doHandoff">Entregar dicas (handoff)</button>
+        <button type="button" id="doReset">Reiniciar</button>
+      </div>
+      <div class="reps" id="reps"></div>
+      <ul class="log" id="log" aria-live="polite"><li>As operações aparecem aqui.</li></ul>
+    </div>
+  </div>
+  <p class="hint">Roteiro: (1) com N=3, R=2, W=2, derrube uma réplica da lista, escreva, traga-a de volta e leia algumas vezes. Às vezes a leitura pega a réplica atrasada, mas a outra resposta tem a versão nova, e o read repair conserta a atrasada. (2) Mude para R=1, W=1, derrube duas, escreva, traga-as de volta e leia: algumas leituras voltam com a versão velha. (3) Com W=2 e duas réplicas fora, a escrita falha; ligue o sloppy quorum e ela passa, com dicas guardadas em outros nós.</p>
+</section>
+
+<section aria-labelledby="rule-h">
+  <span class="eyebrow">A regra</span>
+  <h2 id="rule-h">Por que R + W &gt; N garante a leitura mais recente</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 240" role="img" aria-label="Com R igual a 2 e W igual a 2, o conjunto de réplicas que confirmou a escrita e o conjunto que respondeu a leitura se cruzam na réplica B, que tem a versão nova. Com R igual a 1 e W igual a 1, os conjuntos podem ser disjuntos, e a leitura vê a versão velha.">
+<text class="t-accent" x="20" y="22">R=2, W=2 · R + W = 4 > 3</text>
+<rect class="box" x="60" y="94" width="90" height="56" rx="8"/>
+<text class="t-node" x="105" y="118" text-anchor="middle">A</text>
+<text class="t-mono" x="105" y="138" text-anchor="middle">v2</text>
+<rect class="box-ok" x="180" y="94" width="90" height="56" rx="8"/>
+<text class="t-node" x="225" y="118" text-anchor="middle">B</text>
+<text class="t-mono" x="225" y="138" text-anchor="middle">v2</text>
+<rect class="box-soft" x="300" y="94" width="90" height="56" rx="8"/>
+<text class="t-node" x="345" y="118" text-anchor="middle">C</text>
+<text class="t-mono" x="345" y="138" text-anchor="middle">v1</text>
+<rect class="set-w" x="50" y="80" width="230" height="84" rx="12"/>
+<rect class="set-r" x="170" y="74" width="230" height="96" rx="14"/>
+<text class="t-ok" x="50" y="68">W=2 confirmaram v2</text>
+<text style="fill:var(--accent);font-weight:600;font-size:12px" x="400" y="62" text-anchor="end">R=2 responderam</text>
+<text class="t-ok" x="225" y="200" text-anchor="middle">B está nos dois conjuntos: a leitura vê v2</text>
+<text class="t-small" x="225" y="222" text-anchor="middle">C ainda tem v1, mas a leitura escolhe a versão mais nova</text>
+<line class="divider" x1="460" y1="10" x2="460" y2="230"/>
+<text class="t-accent" x="490" y="22">R=1, W=1 · R + W = 2 ≤ 3</text>
+<rect class="box" x="530" y="94" width="90" height="56" rx="8"/>
+<text class="t-node" x="575" y="118" text-anchor="middle">A</text>
+<text class="t-mono" x="575" y="138" text-anchor="middle">v2</text>
+<rect class="box-soft" x="650" y="94" width="90" height="56" rx="8"/>
+<text class="t-node" x="695" y="118" text-anchor="middle">B</text>
+<text class="t-mono" x="695" y="138" text-anchor="middle">v1</text>
+<rect class="box-soft" x="770" y="94" width="90" height="56" rx="8"/>
+<text class="t-node" x="815" y="118" text-anchor="middle">C</text>
+<text class="t-mono" x="815" y="138" text-anchor="middle">v1</text>
+<rect class="set-w" x="520" y="80" width="110" height="84" rx="12"/>
+<rect class="set-r" x="760" y="74" width="110" height="96" rx="14"/>
+<text class="t-ok" x="520" y="68">W=1 confirmou v2</text>
+<text style="fill:var(--accent);font-weight:600;font-size:12px" x="870" y="62" text-anchor="end">R=1 respondeu</text>
+<text class="t-bad" x="695" y="200" text-anchor="middle">nenhuma réplica em comum: a leitura vê v1</text>
+<text class="t-small" x="695" y="222" text-anchor="middle">B e C têm v1 até a escrita chegar ou o read repair consertar</text>
+</svg>
+    </div>
+    <figcaption>As W réplicas que confirmaram a escrita e as R que respondem a leitura são dois subconjuntos das mesmas N. Se R + W &gt; N, eles não cabem separados: têm pelo menos uma réplica em comum (o princípio da casa dos pombos), e ela tem a versão nova. A leitura fica com a versão de maior timestamp entre as R respostas.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">QuorumStore.java · put()</span>
+<pre>List&lt;String&gt; prefs = ring.nodesFor(key, cfg.n());   <span class="c">// lista de preferência</span>
+<span class="k">for</span> (String id : prefs) {
+    Replica r = replicas.get(id);
+    <span class="k">if</span> (r.isUp()) { r.write(key, v); acked.add(id); }
+    <span class="k">else</span> down.add(id);
+}
+<span class="k">if</span> (cfg.sloppy() &amp;&amp; !down.isEmpty()) {
+    <span class="c">// próximos nós saudáveis do anel, fora da lista,</span>
+    <span class="c">// guardam a escrita com uma dica para o dono</span>
+    ...
+}
+<span class="hl"><span class="k">boolean</span> ok = acked.size() + hintedTo.size() &gt;= cfg.w();</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">QuorumStore.java · get()</span>
+<pre><span class="k">for</span> (String id : order) {            <span class="c">// as R primeiras de pé</span>
+    <span class="k">if</span> (responses.size() == cfg.r()) <span class="k">break</span>;
+    <span class="k">if</span> (replicas.get(id).isUp()) responses.put(id, ...read(key));
+}
+<span class="k">if</span> (responses.size() &lt; cfg.r()) <span class="k">return</span> falha;
+
+<span class="hl">Versioned newest = <span class="c">/* maior timestamp entre as R */</span>;</span>
+
+<span class="k">if</span> (cfg.readRepair())                 <span class="c">// conserta quem respondeu velho</span>
+    <span class="k">for</span> (var e : responses.entrySet())
+        <span class="k">if</span> (newest.newerThan(e.getValue()))
+            replicas.get(e.getKey()).write(key, newest);</pre>
+    </div>
+  </div>
+<pre>Cenário 1 do QuorumDemo · N=3, lista de preferência de pedido:42 = [C, B, A]
+a) R=2, W=2   A fora na escrita → confirmaram [C, B] → OK
+              A volta; leitura pega B e A → {B=pago@1, A=null} → pago@1 · read repair em [A]
+b) R=1, W=1   B e A fora na escrita → confirmou [C] → OK
+              leitura pega só A → {A=null} → <span class="hl">null: a escrita confirmada não foi vista</span></pre>
+</section>
+
+<section aria-labelledby="av-h">
+  <span class="eyebrow">Saída real do QuorumDemo · Cenário 2</span>
+  <h2 id="av-h">Disponibilidade: quantas réplicas podem cair?</h2>
+  <div class="table-wrap">
+    <table class="mid">
+      <thead><tr><th>Configuração</th><th>R + W &gt; N?</th><th>0 fora</th><th>1 fora</th><th>2 fora</th></tr></thead>
+      <tbody>
+        <tr><td>N=3, R=1, W=3</td><td>sim</td><td>lê · escreve</td><td>lê · <span class="pill bad">não escreve</span></td><td>lê · <span class="pill bad">não escreve</span></td></tr>
+        <tr class="us"><td>N=3, R=2, W=2</td><td>sim</td><td>lê · escreve</td><td>lê · escreve</td><td><span class="pill bad">nada</span></td></tr>
+        <tr><td>N=3, R=3, W=1</td><td>sim</td><td>lê · escreve</td><td><span class="pill bad">não lê</span> · escreve</td><td><span class="pill bad">não lê</span> · escreve</td></tr>
+        <tr><td>N=3, R=1, W=1</td><td><span class="pill warn">não</span></td><td>lê · escreve</td><td>lê · escreve</td><td>lê · escreve</td></tr>
+        <tr class="us"><td>N=5, R=3, W=3</td><td>sim</td><td>lê · escreve</td><td>lê · escreve</td><td>lê · escreve</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Escrever exige que pelo menos W réplicas estejam de pé; ler exige R. A regra prática: com N = 2f + 1 réplicas e R = W = f + 1 (maioria), o sistema tolera <strong>f</strong> falhas para leitura e escrita ao mesmo tempo. N=3 tolera 1; N=5 tolera 2. R=1, W=1 é o mais disponível, mas é o único da tabela sem a garantia de ler a última escrita.</p>
+</section>
+
+<section aria-labelledby="lat-h">
+  <span class="eyebrow">Saída real do QuorumDemo · Cenário 3</span>
+  <h2 id="lat-h">Latência: esperar K de N é esperar a K-ésima mais rápida</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Esperar (réplicas com cauda longa)</th><th>p50</th><th>p99</th><th>p99,9</th></tr></thead>
+      <tbody>
+        <tr><td>1 réplica sozinha (referência)</td><td>4,0 ms</td><td>133,7 ms</td><td>317,7 ms</td></tr>
+        <tr class="us"><td>a 1ª de 3 (R=1 ou W=1)</td><td>2,0 ms</td><td><span class="pill ok">8,0 ms</span></td><td>12,6 ms</td></tr>
+        <tr><td>a 2ª de 3 (quórum de maioria)</td><td>4,0 ms</td><td>17,6 ms</td><td>91,1 ms</td></tr>
+        <tr><td>a 3ª de 3 (R=N ou W=N)</td><td>8,2 ms</td><td><span class="pill bad">221,2 ms</span></td><td>416,6 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cada réplica responde em ~5 ms, mas em 5% das vezes tem um soluço de ~80 ms (GC, disco, rede). Esperar só a mais rápida das três corta a cauda: o p99 cai de 134 ms para 8 ms, porque é raro as três soluçarem juntas. Esperar todas faz o contrário: o quórum herda a <em>pior</em> das três, e o p99 sobe para 221 ms. A maioria (2 de 3) é o meio-termo: tolera uma réplica lenta sem pagar a cauda dela.</p>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Saída real do QuorumDemo · Cenário 4</span>
+  <h2 id="st-h">Quão velha é a leitura quando R + W ≤ N?</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>N=3, lendo assim que a escrita confirma</th><th>Leituras velhas</th></tr></thead>
+        <tbody>
+          <tr><td>R=1, W=1</td><td><span class="pill bad">17,80%</span></td></tr>
+          <tr><td>R=1, W=2</td><td><span class="pill warn">8,03%</span></td></tr>
+          <tr><td>R=2, W=1</td><td><span class="pill warn">1,98%</span></td></tr>
+          <tr class="us"><td>R=2, W=2</td><td><span class="pill ok">0,00%</span></td></tr>
+          <tr><td>R=1, W=3</td><td><span class="pill ok">0,00%</span></td></tr>
+          <tr><td>R=3, W=1</td><td><span class="pill ok">0,00%</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>R=1, W=1, lendo depois de…</th><th>Leituras velhas</th></tr></thead>
+        <tbody>
+          <tr><td>0 ms</td><td>17,80%</td></tr>
+          <tr><td>1 ms</td><td>12,54%</td></tr>
+          <tr><td>5 ms</td><td>5,24%</td></tr>
+          <tr><td>20 ms</td><td>2,86%</td></tr>
+          <tr><td>100 ms</td><td>0,39%</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>A escrita vai para as três réplicas, mas é confirmada quando W aplicaram; as outras aplicam um pouco depois. Uma leitura imediata que pergunta às R mais rápidas pode não pegar nenhuma das que já aplicaram. Com R + W &gt; N isso é impossível. Com R + W ≤ N, a chance existe e cai rápido com o tempo. Essa é a ideia do <strong>PBS</strong> (<em>Probabilistically Bounded Staleness</em>, Bailis et al.): "eventualmente consistente" vira um número mensurável, e às vezes 0,4% de leituras com 100 ms de atraso é um preço aceitável por latência menor.</p>
+</section>
+
+<section aria-labelledby="sl-h">
+  <span class="eyebrow">Saída real do QuorumDemo · Cenário 5</span>
+  <h2 id="sl-h">Sloppy quorum e hinted handoff</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 320" role="img" aria-label="Anel com A, E, D, C e B. A chave carrinho:7 tem como réplicas oficiais A, E e D. E e D estão fora: A confirma, e os próximos nós saudáveis, C e B, guardam a escrita com dicas para E e D. Quando E e D voltam, C e B entregam as dicas.">
+<defs><marker id="h1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<circle class="ringline" cx="180" cy="160" r="105"/>
+<circle cx="135.6" cy="64.8" r="6" class="mk"/>
+<text class="t-mono" x="125.6" y="52.8" text-anchor="end">carrinho:7</text>
+<circle class="box-ok" cx="180.0" cy="55.0" r="24"/>
+<text class="t-node" x="180.0" y="61.0" text-anchor="middle">A</text>
+<text class="t-ok" x="180.0" y="15.0" text-anchor="middle">oficial ✓</text>
+<circle class="down" cx="279.9" cy="127.6" r="24"/>
+<text class="t-node" x="279.9" y="133.6" text-anchor="middle">E</text>
+<text class="t-small" x="321.7" y="118.0" text-anchor="middle">oficial · fora</text>
+<circle class="down" cx="241.7" cy="244.9" r="24"/>
+<text class="t-node" x="241.7" y="250.9" text-anchor="middle">D</text>
+<text class="t-small" x="267.6" y="284.5" text-anchor="middle">oficial · fora</text>
+<circle class="box-warn" cx="118.3" cy="244.9" r="24"/>
+<text class="t-node" x="118.3" y="250.9" text-anchor="middle">C</text>
+<text class="t-warn" x="92.4" y="284.5" text-anchor="middle">dica p/ E</text>
+<circle class="box-warn" cx="80.1" cy="127.6" r="24"/>
+<text class="t-node" x="80.1" y="133.6" text-anchor="middle">B</text>
+<text class="t-warn" x="38.3" y="118.0" text-anchor="middle">dica p/ D</text>
+<path class="edge-warn" d="M133.6 223.9 Q180 160 253.2 136.2" marker-end="url(#h1)"/>
+<path class="edge-warn" d="M104.9 135.6 Q180 160 225.3 222.3" marker-end="url(#h1)"/>
+<text class="t-small" x="180" y="164" text-anchor="middle">handoff</text>
+<circle cx="430" cy="54" r="11" class="box-soft"/><text class="t-mono" x="430" y="58" text-anchor="middle">1</text>
+<text class="t-mono" x="450" y="58">escrita com W=2: só A está de pé entre as oficiais</text>
+<circle cx="430" cy="94" r="11" class="box-soft"/><text class="t-mono" x="430" y="98" text-anchor="middle">2</text>
+<text class="t-bad" x="450" y="98">quórum estrito: 1 de 2 → FALHA</text>
+<circle cx="430" cy="134" r="11" class="box-soft"/><text class="t-mono" x="430" y="138" text-anchor="middle">3</text>
+<text class="t-warn" x="450" y="138">sloppy: C e B, os próximos do anel, guardam com dica → 3 ≥ 2, OK</text>
+<circle cx="430" cy="174" r="11" class="box-soft"/><text class="t-mono" x="430" y="178" text-anchor="middle">4</text>
+<text class="t-bad" x="450" y="178">E e D voltam; leitura em D e E antes do handoff → null</text>
+<circle cx="430" cy="214" r="11" class="box-soft"/><text class="t-mono" x="430" y="218" text-anchor="middle">5</text>
+<text class="t-ok" x="450" y="218">handoff: C entrega para E, B entrega para D</text>
+<circle cx="430" cy="254" r="11" class="box-soft"/><text class="t-mono" x="430" y="258" text-anchor="middle">6</text>
+<text class="t-ok" x="450" y="258">agora A, E e D têm livro@1</text>
+</svg>
+    </div>
+    <figcaption>Com duas das três réplicas oficiais fora, o quórum estrito (W=2) recusa a escrita. O sloppy quorum aceita: a escrita vai para os próximos nós saudáveis do anel, que a guardam com uma dica ("isto é do E"). Quando E e D voltam, os substitutos entregam o que guardaram.</figcaption>
+  </figure>
+<pre>QUÓRUM ESTRITO · lista [A, E, D] · E e D fora
+  put(carrinho:7=livro) → confirmaram [A] → <span class="hl">FALHOU: só 1 de W=2</span>
+
+SLOPPY QUORUM · lista [A, E, D] · E e D fora
+  put(carrinho:7=livro) → confirmaram [A] + dicas [C(p/ E), B(p/ D)] → OK (W=2)
+  E e D voltam; leitura pelas oficiais D e E antes do handoff:
+  get(carrinho:7) → {D=null, E=null} → <span class="hl">null</span>
+  handoff: B entrega para D · C entrega para E → A, E e D com livro@1</pre>
+  <p>O sloppy quorum troca consistência por disponibilidade de escrita: a escrita "conta" W confirmações, mas não nas réplicas que a leitura vai consultar. Até o handoff acontecer, R + W &gt; N deixa de garantir a leitura mais recente. Para um carrinho de compras, que nunca pode recusar "adicionar item", é a troca certa; para um saldo bancário, não.</p>
+  <div class="notes">
+    <div class="note"><h3>Read repair</h3><p>Conserta réplicas atrasadas durante as leituras. Rápido para chaves lidas com frequência; chaves frias podem ficar divergentes por muito tempo.</p></div>
+    <div class="note"><h3>Anti-entropia</h3><p>Um processo em segundo plano compara réplicas e copia o que falta. Para não comparar chave por chave, cada réplica mantém uma <em>Merkle tree</em> (árvore de hashes): se a raiz bate, tudo bate; se não, desce só pelos ramos diferentes.</p></div>
+    <div class="note"><h3>Hinted handoff</h3><p>Cobre falhas curtas. Se o nó ficar fora por muito tempo, as dicas podem expirar, e quem resolve é a anti-entropia.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cf-h">
+  <span class="eyebrow">Saída real do QuorumDemo · Cenário 6</span>
+  <h2 id="cf-h">Escritas concorrentes: last-write-wins ou vector clock</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 290" role="img" aria-label="Alice e Bob partem do carrinho vazio. Com last-write-wins, fica só o fone, de maior timestamp, e o livro se perde. Com vector clock, as versões A:1 e B:1 são concorrentes; o banco guarda as duas e a aplicação junta em fone e livro com o relógio A:2, B:1.">
+<defs><marker id="v1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">LAST-WRITE-WINS</text>
+<rect class="box-soft" x="20" y="118" width="110" height="54" rx="8"/>
+<text class="t-mono" x="75" y="140" text-anchor="middle">carrinho: []</text>
+<text class="t-small" x="75" y="158" text-anchor="middle">lido por ambos</text>
+<rect class="box" x="170" y="48" width="120" height="54" rx="8"/>
+<text class="t-title" x="230" y="70" text-anchor="middle">Alice: [livro]</text>
+<text class="t-mono" x="230" y="88" text-anchor="middle">@1000</text>
+<path class="edge" d="M130 145 Q150 75 168 75" marker-end="url(#v1)"/>
+<path class="edge" d="M290 75 Q310 145 328 145" marker-end="url(#v1)"/>
+<rect class="box" x="170" y="192" width="120" height="54" rx="8"/>
+<text class="t-title" x="230" y="214" text-anchor="middle">Bob: [fone]</text>
+<text class="t-mono" x="230" y="232" text-anchor="middle">@1003</text>
+<path class="edge" d="M130 145 Q150 219 168 219" marker-end="url(#v1)"/>
+<path class="edge" d="M290 219 Q310 145 328 145" marker-end="url(#v1)"/>
+<rect class="box-bad" x="330" y="112" width="120" height="66" rx="8"/>
+<text class="t-mono" x="390" y="136" text-anchor="middle">[fone]@1003</text>
+<text class="t-bad" x="390" y="156" text-anchor="middle">livro perdido</text>
+<text class="t-small" x="235" y="276" text-anchor="middle">maior timestamp vence; a outra escrita some sem erro</text>
+<line class="divider" x1="460" y1="10" x2="460" y2="285"/>
+<text class="t-accent" x="480" y="22">VECTOR CLOCK</text>
+<rect class="box-soft" x="480" y="118" width="110" height="54" rx="8"/>
+<text class="t-mono" x="535" y="140" text-anchor="middle">carrinho: []</text>
+<text class="t-small" x="535" y="158" text-anchor="middle">{} · lido por ambos</text>
+<rect class="box" x="630" y="48" width="120" height="54" rx="8"/>
+<text class="t-title" x="690" y="70" text-anchor="middle">Alice: [livro]</text>
+<text class="t-mono" x="690" y="88" text-anchor="middle">{A:1}</text>
+<path class="edge" d="M590 145 Q610 75 628 75" marker-end="url(#v1)"/>
+<path class="edge" d="M750 75 Q770 145 788 145" marker-end="url(#v1)"/>
+<rect class="box" x="630" y="192" width="120" height="54" rx="8"/>
+<text class="t-title" x="690" y="214" text-anchor="middle">Bob: [fone]</text>
+<text class="t-mono" x="690" y="232" text-anchor="middle">{B:1}</text>
+<path class="edge" d="M590 145 Q610 219 628 219" marker-end="url(#v1)"/>
+<path class="edge" d="M750 219 Q770 145 788 145" marker-end="url(#v1)"/>
+<rect class="box-ok" x="790" y="104" width="120" height="82" rx="8"/>
+<text class="t-small" x="850" y="124" text-anchor="middle">CONCURRENT</text>
+<text class="t-mono" x="850" y="144" text-anchor="middle">[fone, livro]</text>
+<text class="t-mono" x="850" y="162" text-anchor="middle">{A:2, B:1}</text>
+<text class="t-ok" x="850" y="178" text-anchor="middle">app juntou</text>
+<text class="t-small" x="695" y="276" text-anchor="middle">nenhuma descende da outra: o banco guarda as duas e a aplicação junta</text>
+</svg>
+    </div>
+    <figcaption>Alice e Bob leem o mesmo carrinho vazio e adicionam um item cada, por coordenadores diferentes. Com last-write-wins, a versão de maior timestamp vence e o livro some, sem erro nenhum. Com vector clock, o banco percebe que nenhuma versão descende da outra, guarda as duas, e a próxima leitura devolve as duas para a aplicação juntar.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">VectorClock.java · compare()</span>
+<pre><span class="k">for</span> (String k : todosOsNos) {
+    <span class="k">long</span> a = counters.getOrDefault(k, 0L);
+    <span class="k">long</span> b = o.counters.getOrDefault(k, 0L);
+    <span class="k">if</span> (a &lt; b) less = <span class="k">true</span>;
+    <span class="k">if</span> (a &gt; b) greater = <span class="k">true</span>;
+}
+<span class="hl"><span class="k">if</span> (less &amp;&amp; greater) <span class="k">return</span> Order.CONCURRENT;   <span class="c">// conflito</span></span>
+<span class="k">if</span> (less) <span class="k">return</span> Order.BEFORE;                 <span class="c">// o é mais nova</span>
+<span class="k">if</span> (greater) <span class="k">return</span> Order.AFTER;              <span class="c">// esta é mais nova</span>
+<span class="k">return</span> Order.EQUAL;</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 6 do QuorumDemo</span>
+<pre><span class="c">LWW:</span>
+[livro]@1000 e [fone]@1003 → fica [fone]@1003
+<span class="hl">o "livro" sumiu sem erro nenhum</span>
+
+<span class="c">vector clock:</span>
+Alice: [livro] {A:1}     Bob: [fone] {B:1}
+comparação: CONCURRENT → guarda as duas (siblings)
+aplicação junta → [fone, livro], grava com {A:2, B:1}
+{A:2, B:1} vs {A:1}: AFTER → substitui as duas</pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>LWW (Cassandra)</h3><p>Simples e sempre converge, mas perde escritas concorrentes e depende de relógios sincronizados: um nó com o relógio adiantado "vence" todo mundo. Bom quando escritas concorrentes na mesma chave são raras, ou quando cada escrita substitui o valor inteiro de propósito.</p></div>
+    <div class="note"><h3>Vector clock (Dynamo, Riak)</h3><p>Detecta concorrência de verdade, independentemente de relógios. O custo é empurrar o conflito para a aplicação, que precisa saber juntar as versões, e o relógio cresce com o número de nós que escrevem.</p></div>
+    <div class="note"><h3>CRDTs</h3><p>Tipos de dado que se juntam sozinhos (contadores, conjuntos, mapas) com regras matemáticas que sempre convergem. O carrinho como um conjunto CRDT resolve o caso acima sem código de merge na aplicação.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Quórum em produção</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Cassandra · nível de consistência</th><th>Esperar</th><th>Com RF=3</th></tr></thead>
+      <tbody>
+        <tr><td><code>ONE</code></td><td>1 réplica</td><td>rápido e disponível; ONE + ONE pode ler velho</td></tr>
+        <tr class="us"><td><code>QUORUM</code></td><td>maioria de todas as réplicas</td><td>2 de 3; QUORUM + QUORUM lê a última escrita</td></tr>
+        <tr><td><code>LOCAL_QUORUM</code></td><td>maioria no datacenter local</td><td>quórum sem pagar a latência entre regiões</td></tr>
+        <tr><td><code>ALL</code></td><td>todas</td><td>uma réplica fora já causa erro</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cassandra · CQL</span>
+<pre><span class="k">CREATE KEYSPACE</span> loja <span class="k">WITH</span> replication = {
+  'class': 'NetworkTopologyStrategy', 'sp': 3   <span class="c">-- N=3 no datacenter "sp"</span>
+};
+
+<span class="c">-- no cqlsh, o nível vale para as próximas consultas</span>
+<span class="hl"><span class="k">CONSISTENCY</span> LOCAL_QUORUM;</span>
+<span class="k">SELECT</span> * <span class="k">FROM</span> loja.pedidos <span class="k">WHERE</span> id = 42;</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Dynamo × DynamoDB</h3><p>O artigo do Dynamo (2007) descreve exatamente este modelo: sem líder, N/R/W, sloppy quorum, hinted handoff, vector clocks. O DynamoDB, o serviço gerenciado, é diferente por dentro: cada partição tem um líder replicado com Paxos, e você escolhe entre leitura eventual (mais barata) e fortemente consistente.</p></div>
+      <div class="note"><h3>Com líder (Raft, Paxos)</h3><p>A alternativa ao quórum sem líder: um líder ordena todas as escritas e só confirma quando a maioria as gravou (etcd, ZooKeeper, CockroachDB). A maioria continua lá, mas com ordem total e sem conflitos para resolver; o preço é passar tudo pelo líder e eleger outro quando ele cai.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que significa R + W &gt; N, e por que funciona?</summary>
+      <p>As W réplicas que confirmaram a escrita e as R que respondem a leitura vêm do mesmo conjunto de N. Se R + W &gt; N, os dois conjuntos se cruzam em pelo menos uma réplica, que tem a versão nova. A leitura escolhe a versão mais nova entre as respostas. Com N=3, R=W=2 é a configuração clássica.</p></details>
+    <details><summary>R + W &gt; N garante consistência forte (linearizabilidade)?</summary>
+      <p>Não totalmente. Garante ver a última escrita <em>confirmada</em>, mas há casos de borda: uma escrita que falhou no quórum pode ter chegado a algumas réplicas e aparecer em leituras; duas leituras concorrentes com uma escrita em andamento podem ver valores em ordens diferentes; e o sloppy quorum desliga a garantia. Para linearizabilidade de verdade, use consenso (Raft/Paxos) ou leituras com read repair síncrono.</p></details>
+    <details><summary>Como escolher N, R e W?</summary>
+      <p>N pelo número de falhas a tolerar e pelo custo de armazenamento (3 é o padrão). Leitura muito mais frequente que escrita: R=1, W=N lê rápido, mas qualquer falha bloqueia escritas. Escrita que nunca pode falhar (carrinho, logs): W=1 com sloppy quorum. Equilíbrio: R=W=maioria. Se puder ler algo levemente velho, R=W=1 é o mais rápido e disponível.</p></details>
+    <details><summary>Por que esperar todas as réplicas é ruim para a latência?</summary>
+      <p>Porque o quórum herda a cauda da pior réplica: a chance de pelo menos uma de três estar num soluço é quase o triplo da de uma só. No Cenário 3, o p99 de esperar as três foi 221 ms, contra 8 ms esperando a mais rápida. Esperar a maioria tolera uma réplica lenta.</p></details>
+    <details><summary>O que é sloppy quorum e hinted handoff?</summary>
+      <p>Quando réplicas oficiais estão fora, a escrita vai para outros nós do anel com uma dica de para quem ela era; quando o dono volta, o substituto a entrega. Aumenta a disponibilidade de escrita, mas uma leitura logo depois pode não encontrar o valor nas réplicas oficiais.</p></details>
+    <details><summary>Como resolver escritas concorrentes na mesma chave?</summary>
+      <p>Last-write-wins (o maior timestamp vence, e o resto se perde), vector clocks (detectam a concorrência e devolvem as versões para a aplicação juntar) ou CRDTs (estruturas que se juntam automaticamente). A escolha depende de quanto custa perder uma escrita.</p></details>
+    <details><summary>Como as réplicas voltam a ficar iguais?</summary>
+      <p>Três mecanismos: read repair (durante leituras), hinted handoff (depois de falhas curtas) e anti-entropia em segundo plano com Merkle trees, que comparam réplicas inteiras trocando poucos hashes.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/quorum/QuorumDemo.java</code> e clique em Run. No terminal (o exemplo usa o anel do exemplo 04): <code>./mvnw -q compile exec:java -Dexec.args=10</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const IDS = ["A", "B", "C", "D", "E"], ANG = { A: 20, B: 92, C: 164, D: 236, E: 308 };
+  const KEYS = { "pedido:42": 330, "carrinho:7": 120, "usuário:9": 200 };
+  const S = { n: 3, r: 2, w: 2, sloppy: false, rr: true, key: "pedido:42" };
+  let nodes, ts, committed, logLines, flash;
+
+  function reset() {
+    nodes = {}; IDS.forEach(id => nodes[id] = { up: true, data: {}, hints: [] });
+    ts = 0; committed = {}; logLines = []; flash = {};
+    render();
+  }
+  // nós em ordem horária a partir do ângulo da chave
+  function clockwise(keyAngle) {
+    return IDS.slice().sort((a, b) => ((ANG[a] - keyAngle + 360) % 360) - ((ANG[b] - keyAngle + 360) % 360));
+  }
+  const prefs = () => clockwise(KEYS[S.key]).slice(0, S.n);
+  const newer = (a, b) => a && (!b || a.ts > b.ts);
+  function log(html) { logLines.unshift(html); logLines.length = Math.min(logLines.length, 6); }
+
+  function doWrite() {
+    const v = { val: "v" + (ts + 1), ts: ++ts }, p = prefs(), acked = [], hinted = [], down = [];
+    p.forEach(id => { if (nodes[id].up) { if (newer(v, nodes[id].data[S.key])) nodes[id].data[S.key] = v; acked.push(id); } else down.push(id); });
+    if (S.sloppy && down.length) {
+      const fb = clockwise(KEYS[S.key]).filter(id => !p.includes(id) && nodes[id].up);
+      down.forEach((t, i) => { const sub = fb[i]; if (!sub) return; if (newer(v, nodes[sub].data[S.key])) nodes[sub].data[S.key] = v; nodes[sub].hints.push({ target: t, key: S.key, v }); hinted.push(sub + "→" + t); });
+    }
+    const ok = acked.length + hinted.length >= S.w;
+    if (ok) committed[S.key] = v;
+    flash = {}; acked.forEach(id => flash[id] = "flash-ok"); hinted.forEach(h => flash[h.split("→")[0]] = "flash-hint");
+    log(`escreve <b>${v.val}</b> → confirmaram [${acked.join(", ")}]${hinted.length ? " + dicas [" + hinted.join(", ") + "]" : ""} → <b class="${ok ? "ok" : "bad"}">${ok ? "OK" : "FALHOU (" + (acked.length + hinted.length) + " de W=" + S.w + ")"}</b>`);
+    render();
+  }
+  function doRead() {
+    const order = prefs().filter(id => nodes[id].up).sort(() => Math.random() - 0.5);
+    flash = {};
+    if (order.length < S.r) { log(`lê → só ${order.length} de R=${S.r} de pé → <b class="bad">FALHOU</b>`); render(); return; }
+    const resp = order.slice(0, S.r);
+    let best = null; resp.forEach(id => { const v = nodes[id].data[S.key]; if (newer(v, best)) best = v; });
+    const repaired = [];
+    if (S.rr && best) resp.forEach(id => { if (newer(best, nodes[id].data[S.key])) { nodes[id].data[S.key] = best; repaired.push(id); } });
+    resp.forEach(id => flash[id] = "flash-read");
+    const c = committed[S.key];
+    const fresh = !c || (best && best.ts >= c.ts);
+    log(`lê de [${resp.join(", ")}] → <b class="${fresh ? "ok" : "bad"}">${best ? best.val : "nada"}${fresh ? "" : " (VELHO: a última confirmada é " + c.val + ")"}</b>${repaired.length ? " · read repair em [" + repaired.join(", ") + "]" : ""}`);
+    render();
+  }
+  function doHandoff() {
+    let n = 0;
+    IDS.forEach(h => { nodes[h].hints = nodes[h].hints.filter(x => { if (nodes[x.target].up) { if (newer(x.v, nodes[x.target].data[x.key])) nodes[x.target].data[x.key] = x.v; n++; flash[x.target] = "flash-hint"; return false; } return true; }); });
+    log(n ? `handoff: <b class="warn">${n} dica(s)</b> entregue(s)` : "handoff: nenhuma dica para entregar (o destino ainda está fora?)");
+    render();
+  }
+
+  function render() {
+    // anel
+    const p = prefs(), cx = 190, cy = 190, R = 130;
+    const pt = (a, r) => [cx + r * Math.sin(a * Math.PI / 180), cy - r * Math.cos(a * Math.PI / 180)];
+    let svg = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--line)" stroke-width="8"/>`;
+    const ka = KEYS[S.key], [kx, ky] = pt(ka, R);
+    // arco da chave até a última réplica
+    const last = p[p.length - 1], span = ((ANG[last] - ka + 360) % 360);
+    const steps = 40; let d = "";
+    for (let i = 0; i <= steps; i++) { const [x, y] = pt(ka + span * i / steps, R); d += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1); }
+    svg += `<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round" opacity="0.5"/>`;
+    svg += `<circle cx="${kx}" cy="${ky}" r="7" fill="var(--fg)"/>`;
+    const [lx, ly] = pt(ka, R - 30);
+    svg += `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--fg)">${S.key}</text>`;
+    IDS.forEach(id => {
+      const [x, y] = pt(ANG[id], R), inP = p.indexOf(id), up = nodes[id].up;
+      const stroke = !up ? "var(--muted)" : inP >= 0 ? "var(--accent)" : "var(--line)";
+      svg += `<g class="node" data-id="${id}" tabindex="0" role="button" aria-label="Nó ${id}, ${up ? "de pé" : "fora"}. Clique para alternar.">
+        <circle cx="${x}" cy="${y}" r="24" fill="${up ? "var(--surface)" : "var(--bg)"}" stroke="${stroke}" stroke-width="${inP >= 0 ? 3 : 1.5}" ${up ? "" : 'stroke-dasharray="4 3"'}/>
+        <text x="${x}" y="${y + 6}" text-anchor="middle" font-family="var(--font-display)" font-weight="700" font-size="17" fill="var(--fg)">${id}</text>
+        ${inP >= 0 ? `<text x="${pt(ANG[id], R + 40)[0]}" y="${pt(ANG[id], R + 40)[1] + 4}" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--accent)">réplica ${inP + 1}</text>` : ""}
+        ${up ? "" : `<text x="${x}" y="${y + 40}" text-anchor="middle" font-size="11" fill="var(--muted)">fora</text>`}
+      </g>`;
+    });
+    $("ring").innerHTML = svg;
+
+    // réplicas
+    $("reps").innerHTML = IDS.map(id => {
+      const nd = nodes[id], v = nd.data[S.key], inP = p.includes(id), c = committed[S.key];
+      const stale = v && c && v.ts < c.ts;
+      return `<div class="rep ${inP ? "pref" : ""} ${nd.up ? "" : "down"} ${flash[id] || ""}">
+        <b>${id}</b><span class="tag">${inP ? "réplica oficial" : "fora da lista"}${nd.up ? "" : " · fora"}</span>
+        <span class="val" style="color:${!v ? "var(--muted)" : stale ? "var(--bad)" : "var(--fg)"}">${v ? v.val : "—"}${stale ? " velho" : ""}</span>
+        <span class="tag">${nd.hints.length ? nd.hints.length + " dica(s) p/ " + [...new Set(nd.hints.map(h => h.target))].join(",") : "&nbsp;"}</span>
+      </div>`;
+    }).join("");
+
+    const strong = S.r + S.w > S.n;
+    $("rule").className = "rule " + (strong && !S.sloppy ? "ok" : "weak");
+    $("rule").innerHTML = strong
+      ? `<b>R + W = ${S.r + S.w} &gt; N = ${S.n}</b>: toda leitura encontra a última escrita confirmada` + (S.sloppy ? ", <strong>exceto</strong> enquanto houver dicas não entregues (sloppy quorum)." : ".") +
+        ` Tolera ${S.n - S.w} fora na escrita e ${S.n - S.r} na leitura.`
+      : `<b>R + W = ${S.r + S.w} ≤ N = ${S.n}</b>: os conjuntos podem não se cruzar, e leituras velhas são possíveis. Tolera ${S.n - S.w} fora na escrita e ${S.n - S.r} na leitura.`;
+    $("log").innerHTML = logLines.length ? logLines.map(l => `<li>${l}</li>`).join("") : "<li>As operações aparecem aqui.</li>";
+  }
+
+  // controles
+  function syncRanges() {
+    ["w", "r"].forEach(k => { const el = $(k); el.max = S.n; if (S[k] > S.n) { S[k] = S.n; el.value = S.n; } $(k + "Out").textContent = S[k]; });
+    $("nOut").textContent = S.n;
+  }
+  $("n").addEventListener("input", e => { S.n = +e.target.value; syncRanges(); render(); });
+  $("w").addEventListener("input", e => { S.w = +e.target.value; syncRanges(); render(); });
+  $("r").addEventListener("input", e => { S.r = +e.target.value; syncRanges(); render(); });
+  $("key").innerHTML = Object.keys(KEYS).map(k => `<option>${k}</option>`).join("");
+  $("key").addEventListener("change", e => { S.key = e.target.value; flash = {}; render(); });
+  $("sloppy").addEventListener("click", e => { S.sloppy = !S.sloppy; e.currentTarget.setAttribute("aria-pressed", String(S.sloppy)); render(); });
+  $("rr").addEventListener("click", e => { S.rr = !S.rr; e.currentTarget.setAttribute("aria-pressed", String(S.rr)); });
+  $("doWrite").addEventListener("click", doWrite);
+  $("doRead").addEventListener("click", doRead);
+  $("doHandoff").addEventListener("click", doHandoff);
+  $("doReset").addEventListener("click", reset);
+  const toggle = (id) => { nodes[id].up = !nodes[id].up; flash = {}; log(`nó <b class="${nodes[id].up ? "ok" : "bad"}">${id} ${nodes[id].up ? "voltou" : "caiu"}</b>`); render(); };
+  $("ring").addEventListener("click", e => { const g = e.target.closest(".node"); if (g) toggle(g.dataset.id); });
+  $("ring").addEventListener("keydown", e => { const g = e.target.closest(".node"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(g.dataset.id); } });
+
+  reset(); syncRanges();
+})();
+</script>

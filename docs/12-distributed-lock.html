@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Distributed Lock</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do grupo particionamento e replicação (acento verde-azulado).
+   Linha do tempo interativa no topo; depois lease → pausa → fencing → release seguro → renovação → relógios → Redlock → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --b: #6B4FB0;
+  --b-soft: #ECE6F7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --b: #AC93EE; --b-soft: #251D3A;
+    --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --b: #AC93EE; --b-soft: #251D3A;
+  --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; }
+.control { flex: 1 1 200px; min-width: 0; }
+.control label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-weight: 600; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.timeline { overflow-x: auto; }
+.timeline svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+.verdict { border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; }
+.verdict.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.verdict.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.verdict.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.verdict strong { font-family: var(--font-display); font-size: 1.05rem; }
+.verdict span { font-size: 0.92rem; }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.presets button { font-size: 0.8rem; padding: 6px 10px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html" aria-current="page">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 12 · particionamento e replicação</span>
+  <h1>Distributed Lock</h1>
+  <p class="lede">Um lock distribuído deveria garantir que só um processo por vez mexa num recurso. Mesmo com um serviço de lock perfeito (um etcd com o Raft do <a href="11-raft-consensus.html">exemplo 11</a>), a garantia escapa pelo lado dos clientes: eles caem, pausam e têm relógios próprios. O lock precisa de prazo (<strong>lease</strong>), e um prazo pode vencer sem que o dono perceba. A defesa que funciona não está no lock, e sim no recurso: o <strong>fencing token</strong>.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">A linha do tempo de dois donos</h2>
+  <p>O cliente A pega o lock e, depois de 4 s de trabalho, sofre uma pausa (um GC stop-the-world, uma VM migrada). O cliente B tenta o lock a cada segundo. Ajuste a pausa e o lease e veja quando os dois acham que são donos, e o que o armazenamento faz com a escrita atrasada de A.</p>
+
+  <div class="sim">
+    <div class="controls">
+      <div class="control"><label for="ttl">Lease (TTL) <output id="ttlOut">10 s</output></label><input type="range" id="ttl" min="2" max="20" step="1" value="10"></div>
+      <div class="control"><label for="pause">Pausa de A <output id="pauseOut">15 s</output></label><input type="range" id="pause" min="0" max="20" step="0.5" value="15"></div>
+      <div>
+        <span class="group-label">Renovação</span>
+        <div class="seg"><button type="button" id="renew" aria-pressed="false">A renova a cada TTL/3</button></div>
+      </div>
+    </div>
+    <div>
+      <span class="group-label">O armazenamento confere o fencing token?</span>
+      <div class="seg" role="group" aria-label="Fencing">
+        <button type="button" data-f="none" aria-pressed="true">Não</button>
+        <button type="button" data-f="write" aria-pressed="false">Nas escritas</button>
+        <button type="button" data-f="rw" aria-pressed="false">Nas leituras e escritas</button>
+      </div>
+    </div>
+    <div>
+      <span class="group-label">Exemplos prontos</span>
+      <div class="presets">
+        <button type="button" data-p="15,10,0,none">Pausa longa, sem fencing</button>
+        <button type="button" data-p="15,10,0,write">Pausa longa, com fencing</button>
+        <button type="button" data-p="7.5,10,0,write">A acorda no meio do trabalho de B</button>
+        <button type="button" data-p="3,10,0,none">Pausa curta: nada acontece</button>
+        <button type="button" data-p="15,10,1,none">Renovar não salva uma pausa</button>
+      </div>
+    </div>
+    <div class="timeline"><svg id="tl" viewBox="0 0 900 330" role="img" aria-label="Linha do tempo do serviço de lock, dos clientes A e B e do armazenamento"></svg></div>
+    <div class="verdict" id="verdict" aria-live="polite"></div>
+  </div>
+  <p class="hint">O caso "A acorda no meio do trabalho de B" é o mais sutil: com fencing só nas escritas, a escrita de A é aceita (o armazenamento ainda não viu o token 34, porque B só tinha lido), e o incremento de A se perde quando B grava. Conferir o token também na leitura fecha essa porta.</p>
+</section>
+
+<section aria-labelledby="lease-h">
+  <span class="eyebrow">Saída real do DistributedLockDemo · Cenário 1</span>
+  <h2 id="lease-h">Por que todo lock distribuído tem prazo</h2>
+<pre>t=     0  A ADQUIRE relatório · token 33 · lease até t=10.000
+t=     0  B pede relatório → ocupado por A (token 33, expira em t=10.000)
+t= 2.000  A LIBERA relatório
+t= 2.100  B ADQUIRE relatório · token 34 · lease até t=12.100
+          … B cai sem liberar (kill -9, máquina desligada) …
+t= 5.000  C pede relatório → ocupado por B (token 34, expira em t=12.100)
+t=12.100  <span class="hl">lease de B (token 34) EXPIROU</span>
+t=12.100  C ADQUIRE relatório · token 35 · lease até t=22.100</pre>
+  <p>Num processo só, um lock morre junto com o processo. Num sistema distribuído, o serviço de lock não tem como distinguir um cliente morto de um cliente lento ou isolado pela rede. A única saída é o lock expirar sozinho. O lease resolve o cliente morto, mas cria o cliente zumbi: o que estava só lento e continua achando que é dono.</p>
+</section>
+
+<section aria-labelledby="pause-h">
+  <span class="eyebrow">Saída real do DistributedLockDemo · Cenário 2</span>
+  <h2 id="pause-h">A pausa de processo e o fencing token</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 360" role="img" aria-label="Duas linhas do tempo. Em cima, sem fencing: A tem o lease com token 33 até 10 segundos, pausa de 9,9 a 24,9 segundos; B pega o lease com token 34 em 10,5 segundos e grava; A acorda e grava por cima, apagando a versão de B. Embaixo, com fencing: a mesma sequência, mas o armazenamento recusa a escrita de A porque o token 33 é menor que o 34.">
+<defs><marker id="p1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path style="fill:var(--accent)" d="M0 0 L10 5 L0 10 z"/></marker><marker id="p2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path style="fill:var(--b)" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="24">SEM FENCING TOKEN</text>
+<text class="t-title" x="20" y="58">Cliente A</text><line x1="130" y1="54" x2="880" y2="54" stroke="var(--line)"/>
+<text class="t-title" x="20" y="108">Cliente B</text><line x1="130" y1="104" x2="880" y2="104" stroke="var(--line)"/>
+<text class="t-title" x="20" y="158">Armazenamento</text><line x1="130" y1="154" x2="880" y2="154" stroke="var(--line)"/>
+<rect x="130.0" y="34" width="277.77777777777777" height="8" rx="3" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text class="t-small" x="130.0" y="29">lease · token 33 · até 10 s</text>
+<rect x="130.0" y="47" width="275.0" height="14" rx="3" style="fill:var(--accent)"/>
+<rect x="405.0" y="47" width="416.66666666666663" height="14" rx="3" style="fill:var(--warn-soft);stroke:var(--warn);stroke-dasharray:4 3"/>
+<text class="t-small" x="613.3333333333333" y="58" text-anchor="middle" style="fill:var(--fg)">pausa de GC (15 s)</text>
+<rect x="421.6666666666667" y="84" width="277.77777777777777" height="8" rx="3" style="fill:var(--b-soft);stroke:var(--b)"/>
+<text class="t-small" x="421.6666666666667" y="79">lease · token 34</text>
+<line x1="421.6666666666667" y1="104" x2="421.6666666666667" y2="142" style="stroke:var(--b);stroke-width:1.8" marker-end="url(#p2)"/>
+<circle cx="421.6666666666667" cy="154" r="9" style="fill:var(--b)"/><text x="421.6666666666667" y="158" text-anchor="middle" style="fill:var(--surface);font-weight:700;font-size:11px">✓</text>
+<text class="t-mono" x="435.6666666666667" y="158">B grava (34)</text>
+<line x1="821.6666666666666" y1="61" x2="821.6666666666666" y2="142" style="stroke:var(--accent);stroke-width:1.8;stroke-dasharray:5 4" marker-end="url(#p1)"/>
+<circle cx="821.6666666666666" cy="154" r="9" style="fill:var(--accent)"/><text x="821.6666666666666" y="158" text-anchor="middle" style="fill:var(--surface);font-weight:700;font-size:11px">✓</text>
+<text class="t-bad" x="807.6666666666666" y="158" text-anchor="end">A grava (33) por cima: versão de B perdida</text>
+<text class="t-accent" x="20" y="204">COM FENCING TOKEN</text>
+<text class="t-title" x="20" y="238">Cliente A</text><line x1="130" y1="234" x2="880" y2="234" stroke="var(--line)"/>
+<text class="t-title" x="20" y="288">Cliente B</text><line x1="130" y1="284" x2="880" y2="284" stroke="var(--line)"/>
+<text class="t-title" x="20" y="338">Armazenamento</text><line x1="130" y1="334" x2="880" y2="334" stroke="var(--line)"/>
+<rect x="130.0" y="214" width="277.77777777777777" height="8" rx="3" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text class="t-small" x="130.0" y="209">lease · token 33 · até 10 s</text>
+<rect x="130.0" y="227" width="275.0" height="14" rx="3" style="fill:var(--accent)"/>
+<rect x="405.0" y="227" width="416.66666666666663" height="14" rx="3" style="fill:var(--warn-soft);stroke:var(--warn);stroke-dasharray:4 3"/>
+<text class="t-small" x="613.3333333333333" y="238" text-anchor="middle" style="fill:var(--fg)">pausa de GC (15 s)</text>
+<rect x="421.6666666666667" y="264" width="277.77777777777777" height="8" rx="3" style="fill:var(--b-soft);stroke:var(--b)"/>
+<text class="t-small" x="421.6666666666667" y="259">lease · token 34</text>
+<line x1="421.6666666666667" y1="284" x2="421.6666666666667" y2="322" style="stroke:var(--b);stroke-width:1.8" marker-end="url(#p2)"/>
+<circle cx="421.6666666666667" cy="334" r="9" style="fill:var(--b)"/><text x="421.6666666666667" y="338" text-anchor="middle" style="fill:var(--surface);font-weight:700;font-size:11px">✓</text>
+<text class="t-mono" x="435.6666666666667" y="338">B grava (34)</text>
+<line x1="821.6666666666666" y1="241" x2="821.6666666666666" y2="322" style="stroke:var(--accent);stroke-width:1.8;stroke-dasharray:5 4" marker-end="url(#p1)"/>
+<circle cx="821.6666666666666" cy="334" r="9" class="box-bad"/><text x="821.6666666666666" y="338" text-anchor="middle" style="fill:var(--bad);font-weight:700;font-size:11px">✕</text>
+<text class="t-bad" x="807.6666666666666" y="338" text-anchor="end">A grava (33) → recusado: 33 &lt; 34</text>
+<line class="divider" x1="20" y1="180" x2="900" y2="180"/>
+<text class="t-small" x="130.0" y="354" text-anchor="middle">0 s</text>
+<text class="t-small" x="268.8888888888889" y="354" text-anchor="middle">5 s</text>
+<text class="t-small" x="407.77777777777777" y="354" text-anchor="middle">10 s</text>
+<text class="t-small" x="546.6666666666667" y="354" text-anchor="middle">15 s</text>
+<text class="t-small" x="685.5555555555555" y="354" text-anchor="middle">20 s</text>
+<text class="t-small" x="824.4444444444445" y="354" text-anchor="middle">25 s</text>
+</svg>
+    </div>
+    <figcaption>Em cima, sem fencing: A confere o lease, pausa, e quando acorda grava por cima da versão de B. Embaixo, o armazenamento guarda o maior token já visto (34) e recusa a escrita com token 33. É o diagrama do artigo <em>How to do distributed locking</em> (Martin Kleppmann, 2016), com os mesmos tokens.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">LockService.java · tryAcquire()</span>
+<pre>Lease cur = current(resource);       <span class="c">// expira de forma preguiçosa</span>
+<span class="k">if</span> (cur != <span class="k">null</span>) <span class="k">return</span> Optional.empty(); <span class="c">// ocupado</span>
+
+<span class="hl">Lease l = <span class="k">new</span> Lease(resource, owner, nextToken++,</span>
+<span class="hl">                    now() + ttlMs);   <span class="c">// token só cresce</span></span>
+locks.put(resource, l);
+<span class="k">return</span> Optional.of(l);</pre>
+      <p class="hint">O serviço precisa ser consistente (etcd, ZooKeeper, Consul: consenso por baixo) para que dois clientes nunca recebam o mesmo lock nem tokens fora de ordem.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">FencedStorage.java · o recurso confere</span>
+<pre><span class="k">public synchronized void</span> write(String key, <span class="k">int</span> value, <span class="k">long</span> token) {
+    <span class="k">if</span> (fencing != Fencing.NONE) check(token);
+    data.put(key, value);
+}
+
+<span class="k">private void</span> check(<span class="k">long</span> token) {
+    <span class="hl"><span class="k">if</span> (token &lt; maxToken)</span>
+        <span class="hl"><span class="k">throw new</span> StaleTokenException(token, maxToken);</span>
+    maxToken = token;
+}</pre>
+      <p class="hint">O fencing exige que o recurso participe: um banco com coluna de versão, um storage com escrita condicional, um serviço que aceita o token num header. Se o recurso não sabe conferir, o lock é só um acordo entre cavalheiros.</p>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Conferir antes não resolve</h3><p>"Antes de gravar, confiro se o lease ainda vale" deixa uma janela: a pausa pode vir entre a conferência e a escrita. Nenhum código no cliente garante que ele não vai pausar no meio, porque o GC, o sistema operacional e o hypervisor não pedem licença.</p></div>
+    <div class="note"><h3>A pausa não é exótica</h3><p>GCs de vários segundos em heaps grandes, swap, VMs migradas ao vivo, um <code>SIGSTOP</code>, um pacote preso na rede por 30 s: tudo isso acontece em produção, e para o resto do sistema parece um processo que congelou.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="lost-h">
+  <span class="eyebrow">Saída real do DistributedLockDemo · Cenário 5</span>
+  <h2 id="lost-h">Quantas atualizações se perdem</h2>
+  <p>Cinco clientes fazem "ler, somar 1, gravar" num contador, com lease de 1 s. Em 3% das operações, o cliente pausa por ~1,5 s em média (mais que o lease). São 20 execuções de 2 minutos simulados.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Proteção</th><th>Escritas aceitas</th><th>Valor final</th><th>Atualizações perdidas</th><th>Recusadas pelo token</th></tr></thead>
+      <tbody>
+        <tr><td>Sem lock</td><td>152.778</td><td>34.015</td><td><span class="pill bad">118.763 (78%)</span></td><td>0</td></tr>
+        <tr><td>Lock com lease, sem fencing</td><td>48.481</td><td>41.317</td><td><span class="pill bad">7.164 (15%)</span></td><td>0</td></tr>
+        <tr><td>Lock + fencing nas escritas</td><td>47.777</td><td>47.754</td><td><span class="pill warn">23</span></td><td>704</td></tr>
+        <tr class="us"><td>Lock + fencing nas leituras e escritas</td><td>47.748</td><td>47.748</td><td><span class="pill ok">0</span></td><td>733</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O lock sozinho reduz as perdas, mas cada pausa maior que o lease ainda deixa dois donos. Fencing nas escritas recusa a escrita atrasada quando o novo dono já gravou, mas não quando ele só leu: o armazenamento ainda não conhece o token novo. Essa janela é pequena (23 perdas em quase 48 mil), mas existe. Conferindo o token também na leitura, nenhuma atualização se perde: as 733 operações recusadas eram de clientes que tinham perdido o lock sem saber, e eles simplesmente tentaram de novo.</p>
+</section>
+
+<section aria-labelledby="rel-h">
+  <span class="eyebrow">Saída real do DistributedLockDemo · Cenários 3 e 4</span>
+  <h2 id="rel-h">Liberar com segurança e renovar o lease</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 3 · DEL cego</span>
+<pre>t=    0  A ADQUIRE pedido:42 · token 33 · lease até t=5.000
+t=5.000  lease de A (token 33) EXPIROU
+t=6.000  B ADQUIRE pedido:42 · token 34
+t=7.000  A LIBERA pedido:42  <span class="hl">← mas o lock era de B (token 34)!</span>
+t=7.100  C ADQUIRE pedido:42 · token 35
+         » B e C trabalham ao mesmo tempo</pre>
+      <span class="file-tag">Redis · adquirir e liberar com segurança</span>
+<pre><span class="c"># adquirir: só se não existir, com prazo</span>
+SET lock:pedido:42 &lt;token-do-cliente&gt; NX PX 5000
+
+<span class="c">-- liberar: script Lua, atômico (compare-and-delete)</span>
+<span class="hl"><span class="k">if</span> redis.call(<span class="k">"GET"</span>, KEYS[1]) == ARGV[1] <span class="k">then</span></span>
+  <span class="k">return</span> redis.call(<span class="k">"DEL"</span>, KEYS[1])
+<span class="k">end</span>
+<span class="k">return</span> 0</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 4 · job de 30 s, lease de 10 s, renova a cada 3 s</span>
+<pre>t=    0  worker-1 ADQUIRE migração · token 33
+t=3.000  renova → lease até t=13.000
+t=6.000  renova → lease até t=16.000
+t=9.000  renova → lease até t=19.000
+         … worker-1 congela por 11 s …
+t=19.000 lease de worker-1 EXPIROU
+t=23.000 worker-2 ADQUIRE migração · token 34
+t=23.000 worker-1 tenta renovar → <span class="hl">PERDEU o lock</span>
+         worker-1 ABORTA (não grava o resultado)</pre>
+      <p class="hint">Renovar permite um TTL curto (liberação rápida numa queda) com jobs longos. É o <em>watchdog</em> do Redisson e o <code>KeepAlive</code> dos leases do etcd. Mas quando o processo inteiro congela, o renovador congela junto. A renovação limita a janela; não a elimina.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="clk-h">
+  <span class="eyebrow">Saída real do DistributedLockDemo · Cenário 6</span>
+  <h2 id="clk-h">Relógios e o Redlock</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Relógio do cliente (lease de 10 s)</th><th>O cliente acha que vale até</th><th>O serviço expira em</th><th>Dois donos por</th></tr></thead>
+      <tbody>
+        <tr><td>exato</td><td>10,0 s</td><td>10,0 s</td><td>0,0 s</td></tr>
+        <tr><td>5% mais lento</td><td>10,5 s</td><td>10,0 s</td><td><span class="pill warn">0,5 s</span></td></tr>
+        <tr><td>20% mais lento</td><td>12,5 s</td><td>10,0 s</td><td><span class="pill bad">2,5 s</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O serviço expira o lease pelo relógio dele, e o cliente decide se ainda pode trabalhar pelo seu. Se o do cliente anda devagar, ou se o NTP o ajusta para trás, os dois discordam. O cliente deve se considerar dono por menos tempo que o TTL (validade = TTL − tempo gasto na aquisição − margem de deriva), o que reduz a janela sem fechá-la.</p>
+  <div class="notes">
+    <div class="note"><h3>Redlock</h3><p>O algoritmo do Redis para locks em vários nós: o cliente tenta o lock em 5 instâncias independentes e só se considera dono se conseguir a maioria dentro de um tempo menor que o TTL. Ele tolera a queda de instâncias, mas não emite fencing tokens e depende de suposições de tempo (pausas e relógios limitados).</p></div>
+    <div class="note"><h3>O debate</h3><p>Kleppmann argumentou que, sem fencing e dependendo de tempo, o Redlock não serve quando a corretude importa; Salvatore Sanfilippo (antirez), criador do Redis, respondeu defendendo as suposições. A leitura prática: para evitar trabalho duplicado, um Redis basta; para proteger dados, use um serviço com consenso e fencing.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="kind-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="kind-h">Lock de eficiência ou de corretude?</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Eficiência</th><th>Corretude</th></tr></thead>
+      <tbody>
+        <tr><td>Objetivo</td><td>evitar trabalho repetido (mandar o mesmo e-mail duas vezes, rodar o mesmo cron em dois nós)</td><td>evitar dado corrompido (saldo, estoque, arquivo)</td></tr>
+        <tr><td>Se falhar uma vez</td><td>um pouco de trabalho a mais</td><td>dano permanente</td></tr>
+        <tr><td>Serviço de lock</td><td>um Redis com <code>SET NX PX</code> e release seguro basta</td><td>etcd, ZooKeeper ou Consul (consenso)</td></tr>
+        <tr><td>Fencing token</td><td>dispensável</td><td><span class="pill ok">obrigatório</span>, conferido pelo recurso</td></tr>
+        <tr><td>Alternativa sem lock</td><td>tarefas idempotentes</td><td>escrita condicional no próprio banco (<code>UPDATE … WHERE versão = 7</code>), transações</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Essa distinção, também do artigo do Kleppmann, é a melhor resposta de entrevista. Muitas vezes a melhor solução de corretude nem usa lock: se o recurso já sabe fazer escrita condicional (compare-and-set, controle otimista com versão), essa versão <em>é</em> o fencing token, e o lock vira só uma otimização para não desperdiçar tentativas.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Locks distribuídos em produção</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">etcd · lock com lease, e a revision como fencing token</span>
+<pre><span class="c"># roda o comando segurando o lock; o lease expira em 10 s</span>
+<span class="c"># se o etcdctl morrer sem liberar</span>
+<span class="hl">etcdctl lock --ttl=10 migracao ./rodar-migracao.sh</span>
+
+<span class="c"># o comando recebe no ambiente:</span>
+<span class="c">#   ETCD_LOCK_KEY  a chave do lock</span>
+<span class="c">#   ETCD_LOCK_REV  a revision: cresce sempre, use como token</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">ZooKeeper · a receita de lock (sem efeito manada)</span>
+<pre><span class="c">1. create /locks/migracao/lock- EPHEMERAL_SEQUENTIAL</span>
+   → /locks/migracao/lock-0000000007
+<span class="c">2. getChildren(/locks/migracao)</span>
+<span class="c">3. sou o menor número?  → tenho o lock</span>
+<span class="hl"><span class="c">4. senão: watch só no nó IMEDIATAMENTE anterior (…006)</span></span>
+<span class="c">   e espero ele sumir; volto ao passo 2</span>
+
+<span class="c"># EPHEMERAL: some se a sessão do cliente morrer (o lease)</span>
+<span class="c"># SEQUENTIAL: fila justa, e o número serve de token</span></pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Por que vigiar só o anterior</h3><p>Se todos vigiassem o dono atual, cada liberação acordaria todos os clientes esperando ao mesmo tempo (o efeito manada do <a href="08-retry-backoff.html">exemplo 08</a>). Vigiando só o anterior, cada liberação acorda exatamente um.</p></div>
+    <div class="note"><h3>Dentro de um banco só</h3><p>Se todos os clientes usam o mesmo PostgreSQL, <code>pg_advisory_lock(42)</code> ou <code>SELECT … FOR UPDATE</code> resolvem sem serviço extra. O lock morre com a conexão, e o próprio banco é o recurso.</p></div>
+    <div class="note"><h3>Chubby</h3><p>O serviço de lock do Google (2006) já entregava um <em>sequencer</em> (o fencing token) para os servidores conferirem. A ideia não é nova; o que costuma faltar é o recurso conferir.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Por que um lock distribuído precisa de TTL?</summary>
+      <p>Porque o serviço de lock não sabe distinguir um cliente que morreu de um que está lento ou isolado. Sem prazo, uma queda prenderia o recurso para sempre. Com prazo, o lock se libera sozinho, ao custo de um cliente lento poder continuar trabalhando depois de perder o lock.</p></details>
+    <details><summary>Como dois clientes podem achar que têm o mesmo lock?</summary>
+      <p>O cliente A pega o lock e pausa (GC, swap, VM migrada) por mais que o lease. O lease expira, B pega o lock. A acorda sem saber que o tempo passou e continua como se fosse dono. Conferir o lease antes de agir não ajuda, porque a pausa pode vir entre a conferência e a ação.</p></details>
+    <details><summary>O que é um fencing token?</summary>
+      <p>Um número que cresce a cada aquisição do lock e vai junto com cada operação no recurso protegido. O recurso guarda o maior token visto e recusa tokens menores, então a operação de um dono antigo é rejeitada. Ele precisa ser conferido pelo recurso, de preferência também nas leituras.</p></details>
+    <details><summary>Como implementar um lock com Redis?</summary>
+      <p><code>SET chave valor-único NX PX ttl</code> para adquirir, e um script Lua que só faz DEL se o valor ainda for o seu para liberar. Para jobs longos, renove o TTL periodicamente. Isso é bom para locks de eficiência. Para corretude, um Redis sozinho pode perder o lock num failover, e nem ele nem o Redlock emitem fencing tokens.</p></details>
+    <details><summary>Redlock é seguro?</summary>
+      <p>É mais robusto a quedas que um Redis só, mas depende de suposições de tempo (pausas e diferenças de relógio limitadas) e não oferece fencing. Para locks em que perder a exclusão corrompe dados, prefira um serviço com consenso (etcd, ZooKeeper) e fencing token, ou escrita condicional no próprio armazenamento.</p></details>
+    <details><summary>Como evitar o efeito manada quando o lock é liberado?</summary>
+      <p>Com uma fila: na receita do ZooKeeper, cada cliente cria um nó sequencial e vigia só o nó imediatamente anterior. Quando um lock é liberado, só o próximo da fila acorda.</p></details>
+    <details><summary>Dá para não usar lock?</summary>
+      <p>Muitas vezes, sim. Operações idempotentes dispensam o lock de eficiência. Para corretude, a escrita condicional no próprio banco (<code>UPDATE … WHERE versão = X</code>, compare-and-set, transações) já resolve, e a versão faz o papel do fencing token.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/distlock/DistributedLockDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=12</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const S = { ttl: 10, pause: 15, renew: false, fencing: "none" };
+  const WORK = 4, B_WORK = 2, SPAN = 30, X0 = 110, X1 = 880;
+  const x = (t) => X0 + (Math.min(t, SPAN) / SPAN) * (X1 - X0);
+
+  function compute() {
+    const r = { A: {}, B: {}, lock: [], store: [] };
+    // lease de A: com renovação, a última renovação acontece antes da pausa
+    let lastRenew = 0;
+    if (S.renew) { const step = S.ttl / 3; lastRenew = Math.floor(WORK / step) * step; }
+    const expA = lastRenew + S.ttl;
+    const wakeA = WORK + S.pause, writeA = wakeA + 0.2;
+    // A acorda antes do lease vencer: tudo normal (renova, grava, libera)
+    const aStillOwner = wakeA < expA;
+    const releaseA = aStillOwner ? writeA + 0.3 : null;
+    const freeAt = aStillOwner ? releaseA : expA;
+    const tB = Math.ceil(Math.max(1, freeAt)), readB = tB + 0.1, writeB = tB + B_WORK, relB = writeB + 0.3;
+    r.A = { expA, wakeA, writeA, aStillOwner, releaseA, lastRenew };
+    r.B = { tB, readB, writeB, relB, polls: [] };
+    for (let t = 1; t < tB; t++) r.B.polls.push(t);
+    // ordem das operações no armazenamento
+    const ops = [{ t: readB, who: "B", kind: "read", token: 34 }, { t: writeB, who: "B", kind: "write", token: 34 }, { t: writeA, who: "A", kind: "write", token: 33 }];
+    if (!aStillOwner) ops.push({ t: 0.3, who: "A", kind: "read", token: 33 }); else ops.push({ t: 0.3, who: "A", kind: "read", token: 33 });
+    ops.sort((a, b) => a.t - b.t);
+    let max = 0; const results = [];
+    for (const op of ops) {
+      let ok = true;
+      const checks = (op.kind === "write" && S.fencing !== "none") || (op.kind === "read" && S.fencing === "rw");
+      if (checks) { if (op.token < max) ok = false; else max = op.token; }
+      results.push({ ...op, ok, checked: checks });
+    }
+    r.store = results;
+    const wA = results.find(o => o.who === "A" && o.kind === "write"), wB = results.find(o => o.who === "B" && o.kind === "write");
+    r.overlap = !aStillOwner && writeA > tB;             // A agiu depois de B virar dono
+    // veredito
+    if (aStillOwner) r.verdict = ["ok", "Nenhum conflito", `A acordou em t=${fmt(wakeA)} s, antes do lease vencer (t=${fmt(expA)} s): ainda era dono, gravou e liberou. B pegou o lock depois.`];
+    else if (!wA.ok) r.verdict = ["ok", "Escrita atrasada recusada", `A acordou em t=${fmt(wakeA)} s, ${fmt(wakeA - expA)} s depois de perder o lease, e tentou gravar com o token 33. O armazenamento já tinha visto o 34 e recusou. A descobre que perdeu o lock e tenta de novo, sem estragar nada.`];
+    else if (wA.t > wB.t) r.verdict = ["bad", "A versão de B foi perdida", `A gravou em t=${fmt(writeA)} s, depois de B (t=${fmt(writeB)} s), achando que ainda era dono. Sem conferir o token, o armazenamento aceitou e a escrita de B sumiu.`];
+    else r.verdict = ["bad", "O incremento de A foi perdido", `A gravou em t=${fmt(writeA)} s, quando B já tinha lido (t=${fmt(readB)} s) mas ainda não gravado. ${S.fencing === "write" ? "Com fencing só nas escritas, o armazenamento ainda não conhecia o token 34 e aceitou o 33." : "Sem fencing, o armazenamento aceitou."} Depois B gravou um valor calculado sem a escrita de A.`];
+    return r;
+  }
+  const fmt = (v) => (Math.round(v * 10) / 10).toLocaleString("pt-BR");
+
+  function render() {
+    const r = compute();
+    const lanes = { lock: 60, A: 135, B: 205, store: 275 };
+    let s = "";
+    const lane = (y, label, sub) => `<text x="16" y="${y + 4}" font-family="var(--font-display)" font-weight="700" font-size="13" fill="var(--fg)">${label}</text><text x="16" y="${y + 19}" font-size="10.5" fill="var(--muted)">${sub}</text><line x1="${X0}" y1="${y}" x2="${X1}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
+    s += lane(lanes.lock, "Lock", "serviço") + lane(lanes.A, "Cliente A", "token 33") + lane(lanes.B, "Cliente B", "token 34") + lane(lanes.store, "Armazen.", S.fencing === "none" ? "sem fencing" : S.fencing === "write" ? "fencing: escritas" : "fencing: leitura+escrita");
+    for (let t = 0; t <= SPAN; t += 5) s += `<line x1="${x(t)}" y1="30" x2="${x(t)}" y2="300" stroke="var(--line)" stroke-width="1" opacity="0.5"/><text x="${x(t)}" y="320" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--muted)">${t} s</text>`;
+    // leases
+    const aEnd = r.A.aStillOwner ? r.A.releaseA : r.A.expA;
+    s += `<rect x="${x(0)}" y="${lanes.lock - 12}" width="${x(aEnd) - x(0)}" height="24" rx="5" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>`;
+    s += `<text x="${x(0) + 6}" y="${lanes.lock + 4}" font-family="var(--font-mono)" font-size="11" fill="var(--fg)">A · 33${S.renew ? " (renovado)" : ""}</text>`;
+    if (!r.A.aStillOwner) s += `<text x="${x(r.A.expA)}" y="${lanes.lock - 18}" text-anchor="middle" font-size="10.5" fill="var(--bad)">expira</text>`;
+    s += `<rect x="${x(r.B.tB)}" y="${lanes.lock - 12}" width="${Math.max(2, x(r.B.relB) - x(r.B.tB))}" height="24" rx="5" fill="var(--b-soft)" stroke="var(--b)" stroke-width="1.5"/>`;
+    s += `<text x="${x(r.B.tB) + 6}" y="${lanes.lock + 4}" font-family="var(--font-mono)" font-size="11" fill="var(--fg)">B · 34</text>`;
+    // A
+    s += `<rect x="${x(0)}" y="${lanes.A - 9}" width="${x(WORK) - x(0)}" height="18" rx="4" fill="var(--accent)"/>`;
+    s += `<text x="${x(WORK / 2)}" y="${lanes.A + 4}" text-anchor="middle" font-size="10.5" fill="var(--surface)">lê e trabalha</text>`;
+    if (S.pause > 0) {
+      s += `<rect x="${x(WORK)}" y="${lanes.A - 9}" width="${x(r.A.wakeA) - x(WORK)}" height="18" rx="4" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+      s += `<text x="${(x(WORK) + x(r.A.wakeA)) / 2}" y="${lanes.A + 4}" text-anchor="middle" font-size="10.5" fill="var(--fg)">pausa (GC) ${fmt(S.pause)} s</text>`;
+    }
+    const wA = r.store.find(o => o.who === "A" && o.kind === "write");
+    if (r.A.writeA <= SPAN) {
+      s += `<line x1="${x(r.A.writeA)}" y1="${lanes.A + 9}" x2="${x(r.A.writeA)}" y2="${lanes.store - 10}" stroke="var(--accent)" stroke-width="1.8" stroke-dasharray="${r.overlap ? "5 4" : "0"}"/>`;
+    }
+    // B
+    for (const t of r.B.polls) s += `<circle cx="${x(t)}" cy="${lanes.B}" r="4" fill="none" stroke="var(--muted)" stroke-width="1.5"/>`;
+    if (r.B.polls.length) s += `<text x="${x(r.B.polls[0]) + 8}" y="${lanes.B - 10}" font-size="10.5" fill="var(--muted)">tenta: ocupado</text>`;
+    s += `<rect x="${x(r.B.tB)}" y="${lanes.B - 9}" width="${x(r.B.writeB) - x(r.B.tB)}" height="18" rx="4" fill="var(--b)"/>`;
+    s += `<text x="${(x(r.B.tB) + x(r.B.writeB)) / 2}" y="${lanes.B + 4}" text-anchor="middle" font-size="10.5" fill="var(--surface)">lê e trabalha</text>`;
+    s += `<line x1="${x(r.B.writeB)}" y1="${lanes.B + 9}" x2="${x(r.B.writeB)}" y2="${lanes.store - 10}" stroke="var(--b)" stroke-width="1.8"/>`;
+    // armazenamento
+    for (const op of r.store.filter(o => o.kind === "write")) {
+      if (op.t > SPAN) continue;
+      const col = op.who === "A" ? "var(--accent)" : "var(--b)";
+      s += `<circle cx="${x(op.t)}" cy="${lanes.store}" r="9" fill="${op.ok ? col : "var(--bad-soft)"}" stroke="${op.ok ? col : "var(--bad)"}" stroke-width="2"/>`;
+      s += `<text x="${x(op.t)}" y="${lanes.store + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="${op.ok ? "var(--surface)" : "var(--bad)"}">${op.ok ? "✓" : "✕"}</text>`;
+      s += `<text x="${x(op.t)}" y="${lanes.store + 24}" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--fg)">${op.who} · ${op.token}</text>`;
+    }
+    if (r.overlap) {
+      const a = x(r.B.tB), b = x(Math.min(SPAN, Math.max(r.A.writeA, r.B.tB + 0.5)));
+      s += `<rect x="${a}" y="32" width="${Math.max(4, b - a)}" height="${lanes.B + 14 - 32}" fill="var(--bad)" opacity="0.08"/>`;
+      s += `<text x="${a + 4}" y="44" font-size="10.5" fill="var(--bad)">A e B acham que são donos</text>`;
+    }
+    $("tl").innerHTML = s;
+    const [cls, title, text] = r.verdict;
+    $("verdict").className = "verdict " + cls;
+    $("verdict").innerHTML = `<strong>${title}</strong><span>${text}</span>`;
+  }
+
+  function setFencing(f) {
+    S.fencing = f;
+    document.querySelectorAll("[data-f]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.f === f)));
+  }
+  function sync() {
+    $("ttl").value = S.ttl; $("pause").value = S.pause;
+    $("ttlOut").textContent = S.ttl + " s"; $("pauseOut").textContent = fmt(S.pause) + " s";
+    $("renew").setAttribute("aria-pressed", String(S.renew));
+    setFencing(S.fencing); render();
+  }
+  $("ttl").addEventListener("input", e => { S.ttl = +e.target.value; sync(); });
+  $("pause").addEventListener("input", e => { S.pause = +e.target.value; sync(); });
+  $("renew").addEventListener("click", () => { S.renew = !S.renew; sync(); });
+  document.querySelectorAll("[data-f]").forEach(b => b.addEventListener("click", () => { S.fencing = b.dataset.f; sync(); }));
+  document.querySelectorAll("[data-p]").forEach(b => b.addEventListener("click", () => {
+    const [p, ttl, renew, f] = b.dataset.p.split(",");
+    Object.assign(S, { pause: +p, ttl: +ttl, renew: renew === "1", fencing: f }); sync();
+  }));
+  sync();
+})();
+</script>

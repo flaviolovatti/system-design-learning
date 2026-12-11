@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Leaderboard em Tempo Real</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33–36).
+   Skip list ao vivo no topo (níveis, spans, caminho do ZREVRANK); depois comandos → por que não SQL → skip list por dentro → empates e janelas → shards → rank aproximado → amigos e trending → arquitetura → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select, input[type="number"] {
+  font: 500 0.9rem var(--font-mono); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); max-width: 100%; min-width: 0;
+}
+input[type="number"] { width: 6.5em; }
+.board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .board { grid-template-columns: minmax(0, 1fr); } }
+.top { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-family: var(--font-mono); font-size: 0.78rem; }
+.top li { display: grid; grid-template-columns: 2.4em minmax(0, 1fr) auto; gap: 6px; padding: 3px 8px; border-radius: 6px; background: var(--bg); }
+.top li.hit { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-soft); }
+.top li .r { color: var(--muted); }
+.panel { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.panel h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.panel h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.sl { overflow-x: auto; }
+.sl svg { display: block; height: auto; color: var(--fg); }
+.sl .cell { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+.sl .cell.on { stroke: var(--fg); }
+.sl .cell.target { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+.sl .lnk { stroke: var(--muted); stroke-width: 1.1; fill: none; opacity: 0.55; }
+.sl .lnk.path { stroke: var(--accent); stroke-width: 2.4; opacity: 1; }
+.sl text { font-family: var(--font-mono); fill: currentColor; }
+.sl .nm { font-size: 10px; }
+.sl .sc { font-size: 9.5px; fill: var(--muted); }
+.sl .sp { font-size: 9px; fill: var(--muted); }
+.sl .sp.path { fill: var(--accent); font-weight: 600; font-size: 10px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 2; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html" aria-current="page">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 36 · estudo de caso</span>
+  <h1>Leaderboard em tempo real</h1>
+  <p class="lede">Um jogo com milhões de jogadores precisa responder duas perguntas o tempo todo, enquanto as pontuações mudam a cada partida: <strong>quem são os 10 primeiros?</strong> e <strong>qual é a minha posição?</strong> A primeira um banco resolve com um índice. A segunda é a difícil: saber que você é o 48.213º exige saber quantos estão na sua frente. A resposta clássica é o <strong>sorted set</strong> do Redis, uma skip list em que cada atalho sabe quantos jogadores pula. Este estudo de caso mede por quê, e depois escala o desenho para além de um servidor.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma skip list de verdade, com spans</h2>
+  <p>Cada coluna é um jogador, do primeiro (esquerda) ao último. A altura de cada um é sorteada ao entrar (sobe um nível com probabilidade 1/4, como no Redis). O número em cada atalho é o <em>span</em>: quantos jogadores ele pula. Peça a posição de alguém e veja o caminho: somar os spans percorridos dá o rank.</p>
+  <div class="sim">
+    <div class="row">
+      <select id="who" aria-label="Jogador"></select>
+      <input type="number" id="pts" value="50" min="1" max="999" aria-label="Pontos">
+      <button type="button" class="solid" id="incr">ZINCRBY (marcar pontos)</button>
+      <button type="button" class="solid" id="rank">ZREVRANK (minha posição)</button>
+      <button type="button" id="game">10 partidas aleatórias</button>
+      <button type="button" id="join">Novo jogador entra</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Escolha um jogador e peça a posição dele.</div>
+    <div class="board">
+      <div class="panel"><h3>ZREVRANGE 0 9 <span>top 10</span></h3><ol class="top" id="top"></ol></div>
+      <div class="panel"><h3>Skip list <span id="slInfo"></span></h3><div class="sl" id="sl"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">jogadores</span><span class="n" id="sN">—</span></div>
+      <div class="stat"><span class="l">comparações no último ZREVRANK</span><span class="n" id="sC">—</span></div>
+      <div class="stat"><span class="l">sem índice, o mesmo rank compara</span><span class="n" id="sV">—</span></div>
+      <div class="stat"><span class="l">níveis</span><span class="n" id="sL">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) peça a posição do último colocado e veja o caminho descer pelos atalhos em vez de andar jogador por jogador. (2) Dê pontos a alguém do fim da lista e veja a coluna dele mudar de lugar (sai da posição antiga, entra na nova). (3) Faça novos jogadores entrarem até a lista crescer: o número de comparações do rank cresce devagar, enquanto o "sem índice" cresce junto com o número de jogadores.</p>
+</section>
+
+<section aria-labelledby="cmd-h">
+  <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 1</span>
+  <h2 id="cmd-h">Três comandos resolvem o produto</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do LeaderboardDemo</span>
+<pre>t= 2 s  ZINCRBY placar bia   +300 → 300 · posição 1
+t= 6 s  ZINCRBY placar fabio +300 → 300 · posição 2
+t= 8 s  ZINCRBY placar ana   +180 → 300 · posição 3
+t=10 s  ZINCRBY placar duda  +50  → 300 · posição 4
+
+ZREVRANGE placar 0 4 (top 5):
+  1º  bia   300
+  2º  fabio 300
+  3º  ana   300
+  4º  duda  300
+  5º  caio  230
+ZREVRANK placar gabi → 7º de 7</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>ZINCRBY</h3><p>Soma pontos a um jogador e o reposiciona. Uma partida, um like, uma resposta aceita: cada evento é um incremento.</p></div>
+      <div class="note"><h3>ZREVRANGE e ZREVRANK</h3><p>O top-N (as N primeiras posições) e a posição de um jogador, da maior pontuação para a menor. São as duas telas do produto.</p></div>
+      <div class="note"><h3>Empates</h3><p>Quatro jogadores com 300. A ordem aqui é de quem chegou a 300 primeiro (t = 2, 6, 8 e 10 s). No Redis, empates são ordenados pelo nome; para "quem chegou antes", o truque comum é codificar o tempo na própria pontuação, por exemplo <code>pontos × 10¹⁰ + (MAX − timestamp)</code>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sql-h">
+  <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 2</span>
+  <h2 id="sql-h">Por que não só um banco: o "minha posição"</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1 milhão de jogadores</th><th>Atualizar</th><th>Top-10</th><th>"Minha posição"</th><th>Comparações por rank</th></tr></thead>
+      <tbody>
+        <tr><td>Tabela sem índice (<code>COUNT(*) WHERE pontos &gt; …</code>)</td><td>0,29 µs</td><td><span class="pill bad">67.516 µs</span></td><td><span class="pill bad">11.899 µs</span></td><td>1.000.000</td></tr>
+        <tr><td>Índice ordenado sem contagem (TreeMap)</td><td>1,92 µs</td><td><span class="pill ok">0,26 µs</span></td><td><span class="pill bad">5.706 µs</span></td><td>conta os que vêm antes</td></tr>
+        <tr class="us"><td>Skip list com span (sorted set)</td><td>2,08 µs</td><td><span class="pill ok">0,35 µs</span></td><td><span class="pill ok">1,62 µs</span></td><td>37</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O índice resolve metade</h3><p>Com um índice em pontuação, <code>ORDER BY pontos DESC LIMIT 10</code> anda 10 passos. Mas a posição é <code>SELECT COUNT(*) WHERE pontos &gt; :meus</code>: o índice acha o lugar, e depois conta um por um quem vem antes. Para o último colocado, conta a tabela inteira. É o mesmo problema de <code>OFFSET 500000</code>.</p></div>
+    <div class="note"><h3>O que falta é a contagem</h3><p>Uma árvore só responde "quantos vêm antes" em O(log n) se cada nó souber o tamanho da sua subárvore (uma <em>order statistic tree</em>). Índices B-tree comuns não guardam isso. A skip list do Redis guarda o equivalente: o span de cada atalho.</p></div>
+    <div class="note"><h3>Números desta máquina</h3><p>Tempos em Java, em memória, num laptop: a ordem de grandeza é o que importa. 1,6 µs contra 12 ms por consulta é a diferença entre uns 600 mil "minha posição" por segundo num núcleo e uns 80.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="in-h">
+  <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 3</span>
+  <h2 id="in-h">A skip list por dentro</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 230" role="img" aria-label="Skip list com cabeça e seis jogadores. No nível mais alto, a cabeça aponta para o terceiro jogador com span 3. No nível do meio, há atalhos de span 1 e 2. No nível de baixo, todos os jogadores ligados com span 1. Para achar a posição do quinto jogador, o caminho usa o atalho de span 3 e depois um de span 2: 3 + 2 = 5.">
+<defs><marker id="k1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="k2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">ZREVRANK duda → 3 + 2 = 5º</text>
+<rect class="sbox-soft" x="20" y="40" width="70" height="150" rx="6"/><text class="t-mono" x="55" y="210" text-anchor="middle">cabeça</text>
+<g>
+<rect class="sbox" x="170" y="160" width="90" height="30" rx="5"/><text class="t-mono" x="215" y="180" text-anchor="middle">bia 300</text>
+<rect class="sbox" x="300" y="110" width="90" height="80" rx="5"/><text class="t-mono" x="345" y="180" text-anchor="middle">fabio 300</text>
+<rect class="sbox" x="430" y="60" width="90" height="130" rx="5"/><text class="t-mono" x="475" y="180" text-anchor="middle">ana 300</text>
+<rect class="sbox" x="560" y="160" width="90" height="30" rx="5"/><text class="t-mono" x="605" y="180" text-anchor="middle">caio 230</text>
+<rect class="sbox-acc" x="690" y="110" width="90" height="80" rx="5"/><text class="t-mono" x="735" y="180" text-anchor="middle">duda 220</text>
+<rect class="sbox" x="820" y="160" width="80" height="30" rx="5"/><text class="t-mono" x="860" y="180" text-anchor="middle">eva 180</text>
+</g>
+<line class="edge-acc" x1="90" y1="75" x2="428" y2="75" marker-end="url(#k2)"/><text class="t-mono" x="260" y="68" text-anchor="middle" style="fill:var(--accent)">span 3</text>
+<line class="edge" x1="90" y1="125" x2="298" y2="125" marker-end="url(#k1)"/><text class="t-mono" x="195" y="118" text-anchor="middle">2</text>
+<line class="edge" x1="390" y1="125" x2="428" y2="125" marker-end="url(#k1)"/><text class="t-mono" x="409" y="118" text-anchor="middle">1</text>
+<line class="edge-acc" x1="520" y1="125" x2="688" y2="125" marker-end="url(#k2)"/><text class="t-mono" x="604" y="118" text-anchor="middle" style="fill:var(--accent)">span 2</text>
+<line class="edge" x1="90" y1="150" x2="168" y2="150" marker-end="url(#k1)"/><line class="edge" x1="260" y1="150" x2="298" y2="150" marker-end="url(#k1)"/><line class="edge" x1="390" y1="150" x2="428" y2="150" marker-end="url(#k1)"/><line class="edge" x1="520" y1="150" x2="558" y2="150" marker-end="url(#k1)"/><line class="edge" x1="650" y1="150" x2="688" y2="150" marker-end="url(#k1)"/><line class="edge" x1="780" y1="150" x2="818" y2="150" marker-end="url(#k1)"/>
+<text class="t-small" x="120" y="145">1</text>
+</svg>
+    </div>
+    <figcaption>A busca anda pelo nível mais alto enquanto o próximo nó ainda vem antes do alvo, e desce um nível quando passaria do ponto. Somando os spans dos atalhos usados, sai a posição. Inserir ou remover um jogador ajusta os spans dos atalhos que passam por cima dele, também em O(log n).</figcaption>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Altura do nó (1 milhão, p = 1/4)</th><th>Nós</th><th>Esperado</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>749.621</td><td>750.000</td></tr>
+          <tr><td>2</td><td>187.668</td><td>187.500</td></tr>
+          <tr><td>3</td><td>47.121</td><td>46.875</td></tr>
+          <tr><td>4</td><td>11.626</td><td>11.719</td></tr>
+          <tr><td>5</td><td>2.973</td><td>2.930</td></tr>
+          <tr><td>6 a 13</td><td>991</td><td>976</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">SkipList.java · rank</span>
+<pre><span class="k">int</span> r = 0; Node x = head;
+<span class="k">for</span> (<span class="k">int</span> i = level - 1; i &gt;= 0; i--) {  <span class="c">// de cima</span>
+    <span class="k">while</span> (x.next[i] != <span class="k">null</span> &amp;&amp; vemAntesOuÉ(x.next[i])) {
+        <span class="hl">r += x.span[i];      <span class="c">// quantos o atalho pula</span></span>
+        x = x.next[i];
+        <span class="k">if</span> (x.member.equals(member)) <span class="k">return</span> r;
+    }
+}</pre>
+      <p class="hint">1,334 ponteiro por nó (teoria: 1/(1−p) = 1,333) e 35,6 comparações por ZREVRANK, perto do esperado (1/p)·log₄ n ≈ 40. Com p = 1/4, a skip list gasta menos memória que uma árvore (2 filhos por nó) e faz umas duas vezes mais comparações. Não há rebalanceamento: cada nó sorteia a altura ao nascer.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="w-h">
+  <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 4</span>
+  <h2 id="w-h">Ranking do dia, da semana, da temporada</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">100 mil jogadores, 7 dias, 2,1 milhões de ZINCRBY</span>
+<pre>conjuntos ranking:2026-12-04 ... ranking:2026-12-10
+jogadores por dia: 66.771 a 67.044 · na semana: 88.501
+
+ZUNIONSTORE semana 7 ... AGGREGATE SUM
+  468.495 entradas lidas, 115 ms
+
+     dia 10/12           semana
+1º   j2786     556       j5550   2.283
+2º   j2533     556       j614    2.207
+3º   j1263     547       j7478   2.193</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Um conjunto por período</h3><p>Cada partida incrementa o conjunto do dia. Expirar o dia mais antigo é apagar uma chave (<code>EXPIRE</code> na criação), não decrementar 100 mil jogadores num conjunto acumulado.</p></div>
+      <div class="note"><h3>Semana derivada dos dias</h3><p>A semana é a soma dos 7 dias (<code>ZUNIONSTORE … AGGREGATE SUM</code>), recalculada de tempos em tempos, ou mantida em paralelo com um segundo ZINCRBY por partida. O campeão do dia não é o da semana: rankings de janelas diferentes são produtos diferentes.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sh-h">
+  <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 5</span>
+  <h2 id="sh-h">Maior que um servidor: como dividir</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>8 shards, 1 milhão de jogadores, 200 mil partidas</th><th>Jogadores por shard</th><th>Escritas por shard</th><th>Shards consultados por "minha posição"</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>Por jogador (hash do id)</td><td>124.993 a 125.007</td><td>24.701 a 25.340</td><td>8 (soma de cada um)</td></tr>
+        <tr><td>Por faixa de pontos</td><td><span class="pill bad">261 a 564.888</span></td><td><span class="pill bad">55 a 86.046</span></td><td>1 (+ tamanhos das faixas acima)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Top-N juntando os tops</h3><p>Com shards por jogador, o top-10 global está com certeza entre os top-10 de cada shard: pedir 10 a cada um e juntar os 80 candidatos dá o resultado exato (conferido na demo).</p></div>
+    <div class="note"><h3>Rank custa um pedido por shard</h3><p>"Minha posição" vira a soma, em cada shard, de quantos têm mais pontos que eu (<code>ZCOUNT</code>): 8 consultas em paralelo. Funciona, mas multiplica a carga de leitura pelo número de shards.</p></div>
+    <div class="note"><h3>Faixas de pontos desequilibram</h3><p>Com pontuações de cauda longa, as 3 faixas de baixo têm 91% dos jogadores e 87% das escritas, e 72% das partidas fizeram o jogador mudar de shard (sair de um, entrar no outro, de forma atômica entre dois servidores). Por jogador é o padrão; por faixa só com faixas recalibradas pela distribuição real.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="ap-h">
+  <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 6</span>
+  <h2 id="ap-h">"Você está entre os 12% melhores": rank aproximado</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Faixas (log)</th><th>Memória</th><th>Erro relativo mediano</th><th>p99</th></tr></thead>
+        <tbody>
+          <tr><td>100</td><td>800 B</td><td>0,57%</td><td>1,3%</td></tr>
+          <tr class="us"><td>1.000</td><td>7,8 KB</td><td>0,00%</td><td>0,1%</td></tr>
+          <tr><td>10.000</td><td>78,1 KB</td><td>0,00%</td><td>0,0%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">perto do topo, 1.000 faixas</span>
+<pre>real     1º (1.430.300 pontos) → estimado 1º
+real    10º (  116.598 pontos) → estimado 11º
+real   100º (   22.053 pontos) → estimado 101º
+real 1.000º (    3.152 pontos) → estimado 1.001º</pre>
+      <p class="hint">Um contador por faixa de pontos (em escala log). O rank estimado é a soma das faixas acima mais uma fração da faixa do jogador. Embaixo, onde está quase todo mundo, cada faixa cobre um valor só e a conta é exata. Atualizar é mexer em dois contadores, e 8 KB cabem em todo servidor de API.</p>
+    </div>
+  </div>
+  <p>Na primeira versão da demo, o erro <em>piorava</em> com mais faixas. A causa: pontuações são inteiras e há muitos empates (10% dos jogadores têm exatamente o mínimo), e a interpolação contínua colocava os empatados no meio do grupo. Fazer cada faixa saber quais inteiros contém resolveu. A lição vale além daqui: verifique as suposições de uma estimativa contra os dados reais. O erro depende da distribuição; com poucos jogadores espalhados por faixas largas, o comum é manter exato o top-10 mil e aproximado o resto.</p>
+</section>
+
+<section aria-labelledby="fr-h">
+  <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 7</span>
+  <h2 id="fr-h">Amigos e trending</h2>
+  <div class="notes">
+    <div class="note"><h3>Ranking entre amigos</h3><p>Não é um recorte do global. Com 300 amigos, buscar as 300 pontuações (<code>ZMSCORE</code>) e ordenar levou 28 µs na demo. Com grupos grandes (um clã, uma liga), mantém-se um conjunto por grupo, com um ZINCRBY extra por partida.</p></div>
+    <div class="note"><h3>Trending é outro problema</h3><p>"Mais tocadas agora" pondera o recente: conjuntos por janela curta (por minuto) somados, ou um decaimento no tempo, como a fórmula do Hacker News, pontos / (idade + 2)^1,8. Com itens demais para um contador cada, os <a href="23-hyperloglog-count-min.html">heavy hitters do Count-Min Sketch</a> acham o topo em memória fixa.</p></div>
+    <div class="note"><h3>Anti-trapaça</h3><p>O cliente nunca informa a pontuação: ele informa o evento (a partida), e o servidor calcula os pontos. Pontuações absurdas vão para revisão antes de entrar no ranking público.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="ar-h">
+  <span class="eyebrow">Juntando as peças</span>
+  <h2 id="ar-h">A arquitetura</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 260" role="img" aria-label="Servidores de jogo publicam eventos de partida num log particionado. Workers consomem e aplicam ZINCRBY nos sorted sets do Redis, divididos por jogador e por período. A API lê o top-N de um cache de 1 segundo e calcula a posição sob demanda; um histograma dá o rank aproximado. O banco guarda os eventos como fonte da verdade, e os conjuntos podem ser reconstruídos a partir do log.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="40" width="140" height="56" rx="8"/><text class="t-title" x="90" y="64" text-anchor="middle">servidores de jogo</text><text class="t-small" x="90" y="82" text-anchor="middle">"partida terminou"</text>
+<line class="edge" x1="160" y1="68" x2="218" y2="68" marker-end="url(#a1)"/>
+<rect class="sbox" x="220" y="40" width="150" height="56" rx="8"/><text class="t-title" x="295" y="64" text-anchor="middle">log de eventos</text><text class="t-small" x="295" y="82" text-anchor="middle">particionado por jogador</text>
+<line class="edge" x1="370" y1="68" x2="428" y2="68" marker-end="url(#a1)"/>
+<rect class="sbox" x="430" y="40" width="130" height="56" rx="8"/><text class="t-title" x="495" y="64" text-anchor="middle">workers</text><text class="t-small" x="495" y="82" text-anchor="middle">calculam pontos</text>
+<line class="edge-acc" x1="560" y1="68" x2="618" y2="68" marker-end="url(#a2)"/><text class="t-mono" x="589" y="60" text-anchor="middle" style="fill:var(--accent)">ZINCRBY</text>
+<rect class="sbox-acc" x="620" y="28" width="280" height="84" rx="10"/><text class="t-title" x="760" y="52" text-anchor="middle">Redis: sorted sets</text><text class="t-small" x="760" y="72" text-anchor="middle">um por período × shard por jogador</text><text class="t-small" x="760" y="90" text-anchor="middle">+ histograma de faixas</text>
+<rect class="sbox" x="620" y="170" width="280" height="64" rx="10"/><text class="t-title" x="760" y="194" text-anchor="middle">API do ranking</text><text class="t-small" x="760" y="212" text-anchor="middle">top-N em cache de 1 s · posição sob demanda</text>
+<line class="edge" x1="760" y1="112" x2="760" y2="168" marker-end="url(#a1)"/>
+<rect class="sbox-soft" x="220" y="170" width="300" height="64" rx="8"/><text class="t-title" x="370" y="194" text-anchor="middle">banco: eventos e perfis</text><text class="t-small" x="370" y="212" text-anchor="middle">fonte da verdade; o ranking é derivado</text>
+<path class="edge" d="M295 96 C 295 130, 330 150, 340 168" marker-end="url(#a1)"/><text class="t-small" x="322" y="128">arquiva</text>
+<text class="t-small" x="20" y="252">se o Redis perder dados, os conjuntos são reconstruídos relendo o log (como as projeções do exemplo 16)</text>
+</svg>
+    </div>
+    <figcaption>O ranking é uma <a href="16-cqrs-event-sourcing.html">projeção</a> dos eventos de partida: os workers consomem o <a href="22-partitioned-log.html">log particionado</a> por jogador (ordem por jogador garantida) e aplicam os incrementos. A API lê dos sorted sets; o top-N pode vir de um cache de 1 s, porque milhões de pessoas olham a mesma lista. O "minha posição" é calculado na hora, em O(log n), em cada shard.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Redis sorted sets</h3><p>Um dicionário (membro → pontuação) mais uma skip list com span, com <code>ZSKIPLIST_MAXLEVEL = 32</code> e p = 1/4, como na demo. Conjuntos pequenos (até 128 itens, por padrão) ficam num listpack compacto, e viram skip list quando crescem.</p></div>
+    <div class="note"><h3>Jogos</h3><p>Rankings globais, por região, por temporada e entre amigos são o caso clássico. Plataformas de jogos oferecem leaderboards prontos com as mesmas operações: enviar pontuação, top-N, posição do jogador e "jogadores perto de mim".</p></div>
+    <div class="note"><h3>Fora dos jogos</h3><p>Reputação em sites de perguntas e respostas, "mais vendidos" de lojas, repositórios em alta: todos são um conjunto ordenado por uma pontuação que muda, com uma janela de tempo e, às vezes, um decaimento.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Projete um leaderboard para 10 milhões de jogadores</summary>
+      <p>Eventos de partida num log; workers calculam pontos e fazem ZINCRBY em sorted sets do Redis (um por período, divididos por jogador se não couber num nó). Top-N com cache curto; posição sob demanda com ZREVRANK (somando ZCOUNT dos shards, se divididos). O banco guarda os eventos, e o ranking pode ser reconstruído a partir deles.</p></details>
+    <details><summary>Por que não SELECT COUNT(*) com um índice?</summary>
+      <p>O índice acha o lugar da pontuação, mas contar quantos vêm antes é percorrer todos eles: O(n) por consulta. Só uma árvore com contagem por subárvore (ou a skip list com span) responde o rank em O(log n).</p></details>
+    <details><summary>Como uma skip list calcula o rank?</summary>
+      <p>Cada ponteiro guarda quantos nós pula (span). A busca desce pelos níveis como numa árvore, e a soma dos spans dos ponteiros usados é a posição. Inserir e remover atualizam os spans no caminho. Tudo em O(log n) esperado, sem rebalanceamento.</p></details>
+    <details><summary>Como tratar empates?</summary>
+      <p>Definir a regra de produto (quem chegou antes, quem tem menos tempo de jogo) e codificá-la na ordenação: no Redis, pontuação composta, como pontos × 10¹⁰ + (MAX − timestamp), porque empates nativos são ordenados pelo nome do membro.</p></details>
+    <details><summary>E rankings diários e semanais?</summary>
+      <p>Um conjunto por período, com expiração; o semanal derivado dos diários (ZUNIONSTORE com SUM) ou mantido com um incremento extra por partida. Expirar um período é apagar uma chave.</p></details>
+    <details><summary>Não cabe num servidor. E agora?</summary>
+      <p>Dividir por jogador (carga uniforme): top-N juntando o top-N de cada shard, rank somando as contagens de cada shard. Dividir por faixa de pontos dá rank com uma consulta, mas desequilibra e obriga jogadores a mudar de shard. Para a maioria dos usuários, um rank aproximado por histograma basta e corta a carga.</p></details>
+    <details><summary>Como evitar trapaça?</summary>
+      <p>O cliente envia eventos, não pontuações; o servidor calcula. Validar limites plausíveis, detectar saltos, e manter os eventos para auditar e recalcular o ranking.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/leaderboard/LeaderboardDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=36</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- skip list com span, mesmo algoritmo do SkipList.java (p = 1/4) ----------
+  const MAXL = 12, P = 0.25;
+  let seed;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  let head, level, length, dict, clock, cmp, lastPath, lastTarget, joined;
+  const node = (m, s, t, lv) => ({ m, s, t, next: new Array(lv).fill(null), span: new Array(lv).fill(0) });
+  const before = (x, s, t, m) => { cmp++; if (x.s !== s) return x.s > s; if (x.t !== t) return x.t < t; return x.m < m; };
+  const randLevel = () => { let l = 1; while (l < MAXL && rnd() < P) l++; return l; };
+
+  function insert(m, s, t) {
+    const update = [], rank = [];
+    let x = head;
+    for (let i = level - 1; i >= 0; i--) {
+      rank[i] = i === level - 1 ? 0 : rank[i + 1];
+      while (x.next[i] && before(x.next[i], s, t, m)) { rank[i] += x.span[i]; x = x.next[i]; }
+      update[i] = x;
+    }
+    const lv = randLevel();
+    if (lv > level) { for (let i = level; i < lv; i++) { rank[i] = 0; update[i] = head; head.span[i] = length; } level = lv; }
+    const n = node(m, s, t, lv);
+    for (let i = 0; i < lv; i++) {
+      n.next[i] = update[i].next[i]; update[i].next[i] = n;
+      n.span[i] = update[i].span[i] - (rank[0] - rank[i]);
+      update[i].span[i] = (rank[0] - rank[i]) + 1;
+    }
+    for (let i = lv; i < level; i++) update[i].span[i]++;
+    length++;
+  }
+  function remove(m, s, t) {
+    const update = [];
+    let x = head;
+    for (let i = level - 1; i >= 0; i--) { while (x.next[i] && before(x.next[i], s, t, m)) x = x.next[i]; update[i] = x; }
+    x = x.next[0];
+    if (!x || x.m !== m) return;
+    for (let i = 0; i < level; i++) {
+      if (update[i].next[i] === x) { update[i].span[i] += x.span[i] - 1; update[i].next[i] = x.next[i]; } else update[i].span[i]--;
+    }
+    while (level > 1 && !head.next[level - 1]) level--;
+    length--;
+  }
+  /** ZREVRANK com o caminho percorrido: lista de [nó de onde sai, nível] para cada atalho usado. */
+  function rankOf(m) {
+    const e = dict.get(m); if (!e) return 0;
+    cmp = 0; const path = [];
+    let r = 0, x = head;
+    for (let i = level - 1; i >= 0; i--) {
+      while (x.next[i] && (before(x.next[i], e.s, e.t, m) || x.next[i].m === m)) {
+        path.push([x, i]); r += x.span[i]; x = x.next[i];
+        if (x.m === m) return { r, path, cmps: cmp };
+      }
+    }
+    return { r: 0, path, cmps: cmp };
+  }
+  function zincrby(m, d) {
+    const e = dict.get(m), s = (e ? e.s : 0) + d;
+    clock++;
+    if (e) remove(m, e.s, e.t);
+    insert(m, s, clock);
+    dict.set(m, { s, t: clock });
+  }
+
+  const NAMES = ["ana", "bia", "caio", "duda", "eva", "fabio", "gabi", "hugo", "ivo", "joao", "lia", "rui"];
+  const MORE = ["mel", "nina", "otto", "pia", "quim", "rosa", "saulo", "tais", "ugo", "vera", "wil", "xana", "yuri", "zeca"];
+  function reset() {
+    seed = 197; head = node(null, 0, 0, MAXL); level = 1; length = 0; dict = new Map(); clock = 0; cmp = 0; lastPath = null; lastTarget = null; joined = 0;
+    const start = [120, 300, 230, 220, 180, 300, 90, 60, 150, 40, 260, 75];
+    NAMES.forEach((n, i) => zincrby(n, start[i]));
+    say("idle", "Escolha um jogador e peça a posição dele.");
+    fillSelect(); render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  function order() { const out = []; for (let x = head.next[0]; x; x = x.next[0]) out.push(x); return out; }
+  function fillSelect() {
+    const cur = $("who").value;
+    $("who").innerHTML = order().map(x => `<option value="${esc(x.m)}">${esc(x.m)}</option>`).join("");
+    if ([...dict.keys()].includes(cur)) $("who").value = cur; else $("who").value = order()[order().length - 1].m;
+  }
+
+  function render() {
+    const nodes = order(), col = new Map(), W = 46, X0 = 62, H = 26, top = 18;
+    nodes.forEach((n, i) => col.set(n, X0 + i * W));
+    col.set(head, 8);
+    const width = X0 + nodes.length * W + 10, height = top + level * H + 46;
+    const pathSet = new Set((lastPath || []).map(([x, i]) => (x === head ? "h" : x.m) + ":" + i));
+    let s = `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Skip list com ${nodes.length} jogadores e ${level} níveis">`;
+    const yOf = (i) => top + (level - 1 - i) * H;
+    for (let i = 0; i < level; i++) {
+      s += `<rect class="cell on" x="8" y="${yOf(i)}" width="38" height="${H - 6}" rx="4"/>`;
+      let x = head;
+      while (x) {
+        const nx = x.next[i]; if (!nx) break;
+        const key = (x === head ? "h" : x.m) + ":" + i, on = pathSet.has(key);
+        const x1 = col.get(x) + 38, x2 = col.get(nx), y = yOf(i) + (H - 6) / 2;
+        s += `<line class="lnk ${on ? "path" : ""}" x1="${x1}" y1="${y}" x2="${x2}" y2="${y}"/>`;
+        s += `<text class="sp ${on ? "path" : ""}" x="${(x1 + x2) / 2}" y="${y - 3}" text-anchor="middle">${x.span[i]}</text>`;
+        x = nx;
+      }
+    }
+    s += `<text class="nm" x="27" y="${top + level * H + 12}" text-anchor="middle">cabeça</text>`;
+    nodes.forEach((n, idx) => {
+      const x = col.get(n);
+      for (let i = 0; i < n.next.length; i++) s += `<rect class="cell on ${n === lastTarget ? "target" : ""}" x="${x}" y="${yOf(i)}" width="38" height="${H - 6}" rx="4"/>`;
+      s += `<text class="nm" x="${x + 19}" y="${top + level * H + 12}" text-anchor="middle">${esc(n.m)}</text>`;
+      s += `<text class="sc" x="${x + 19}" y="${top + level * H + 26}" text-anchor="middle">${n.s}</text>`;
+    });
+    s += `</svg>`;
+    $("sl").innerHTML = s;
+    $("slInfo").textContent = `${nodes.length} jogadores · ${level} níveis`;
+    $("top").innerHTML = nodes.slice(0, 10).map((n, i) => `<li class="${n === lastTarget ? "hit" : ""}"><span class="r">${i + 1}º</span><span>${esc(n.m)}</span><b>${n.s}</b></li>`).join("");
+    $("sN").textContent = length;
+    $("sL").textContent = level;
+  }
+
+  $("incr").addEventListener("click", () => {
+    const m = $("who").value, d = Math.max(1, Math.min(999, +$("pts").value || 1));
+    const before = rankOf(m).r; zincrby(m, d); const after = rankOf(m);
+    lastPath = null; lastTarget = dict.has(m) ? order().find(x => x.m === m) : null;
+    say("ok", `ZINCRBY ${esc(m)} +${d} → ${dict.get(m).s} pontos: saiu da posição ${before} e entrou na ${after.r}. Por baixo, foi um remove e um insert na skip list, ajustando os spans no caminho.`);
+    fillSelect(); $("who").value = m; render();
+  });
+  $("rank").addEventListener("click", () => {
+    const m = $("who").value, res = rankOf(m);
+    lastPath = res.path; lastTarget = order().find(x => x.m === m);
+    const sums = res.path.map(([x, i]) => x.span[i]);
+    $("sC").textContent = res.cmps;
+    $("sV").textContent = length;
+    say("ok", `ZREVRANK ${esc(m)} = <b>${res.r}º</b>. Atalhos usados: ${sums.join(" + ")} = ${res.r}, com ${res.cmps} comparações. Sem índice, seria contar os ${length} jogadores.`);
+    render();
+  });
+  $("game").addEventListener("click", () => {
+    const names = [...dict.keys()];
+    for (let i = 0; i < 10; i++) zincrby(names[Math.floor(rnd() * names.length)], 10 + Math.floor(rnd() * 90));
+    lastPath = null; lastTarget = null;
+    say("idle", "10 partidas: cada uma foi um ZINCRBY. Veja quem subiu no top 10.");
+    fillSelect(); render();
+  });
+  $("join").addEventListener("click", () => {
+    const base = MORE[joined % MORE.length], name = joined < MORE.length ? base : base + Math.floor(joined / MORE.length);
+    joined++;
+    zincrby(name, 10 + Math.floor(rnd() * 300));
+    lastPath = null; lastTarget = order().find(x => x.m === name);
+    say("idle", `${esc(name)} entrou com ${dict.get(name).s} pontos, numa coluna de altura ${lastTarget.next.length} (sorteada).`);
+    fillSelect(); $("who").value = name; render();
+  });
+  $("reset").addEventListener("click", reset);
+  reset();
+  // para testes pelo console: window.leaderboardSim.rank("eva")
+  window.leaderboardSim = { rank: (m) => rankOf(m), size: () => length, levels: () => level };
+})();
+</script>

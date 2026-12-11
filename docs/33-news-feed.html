@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Feed de Notícias</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33…).
+   Rede ao vivo no topo (publicar e abrir feeds com push, pull ou híbrido); depois a conta → a rede → push × pull × híbrido → limiar → tamanho da timeline → inativos → cursor e remoção → arquitetura → peças do caderno → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stage { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.net svg { display: block; width: 100%; max-width: 460px; margin: 0 auto; height: auto; color: var(--fg); }
+.net .edge-f { stroke: var(--line); stroke-width: 1; }
+.net .fx { stroke-width: 2.2; transition: opacity .9s ease-out; }
+.net .fx.w { stroke: var(--accent); }
+.net .fx.r { stroke: var(--ok); stroke-dasharray: 5 3; }
+.net .node circle { fill: var(--surface); stroke: var(--fg); stroke-width: 1.4; }
+.net .node.celeb circle { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+.net .node.inactive circle { stroke-dasharray: 3 3; opacity: .55; }
+.net .node.reader circle { stroke: var(--ok); stroke-width: 3.5; }
+.net .node.author circle { fill: var(--accent); }
+.net .node text { font-family: var(--font-mono); font-size: 10px; text-anchor: middle; dominant-baseline: central; fill: currentColor; pointer-events: none; }
+.net .node.author text { fill: var(--surface); }
+.net .legend text { font-size: 10.5px; fill: var(--muted); }
+.panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.feed li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 0.85rem; display: flex; justify-content: space-between; gap: 8px; }
+.feed li .a { font-family: var(--font-mono); font-size: 0.78rem; font-weight: 600; }
+.feed li .a.c { color: var(--accent); }
+.feed li .id { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); }
+.feed li.empty { color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.6; stroke-dasharray: 5 3; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-ok { fill: var(--ok); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.tile .l { font-size: 0.8rem; color: var(--muted); }
+.tile .n { font-size: 1.5rem; font-weight: 600; }
+.tile .s { font-size: 0.78rem; color: var(--muted); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html" aria-current="page">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 33 · estudo de caso</span>
+  <h1>Feed de notícias</h1>
+  <p class="lede">Abrir o app e ver os posts mais recentes de quem você segue parece uma consulta simples. Em escala, ela vira a decisão central do sistema: <strong>montar o feed na hora da leitura</strong>, juntando os posts de centenas de contas, ou <strong>entregar cada post na hora da escrita</strong>, gravando-o na timeline de cada seguidor. A primeira opção pesa na leitura, que é 100 vezes mais frequente. A segunda quebra com quem tem 100 milhões de seguidores. A resposta usada na prática é um híbrido, e este exemplo mede por quê, usando peças do caderno: <a href="09-lru-cache.html">cache</a>, <a href="22-partitioned-log.html">log particionado</a>, <a href="29-sharding.html">sharding</a> e <a href="26-crdts.html">contadores</a>.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma rede pequena, ao vivo</h2>
+  <p>Vinte usuários comuns e duas contas grandes (<code>@jornal</code> e <code>@cantora</code>, seguidas por quase todos). Publique e abra feeds com cada estratégia. As linhas cheias são escritas em timelines; as tracejadas, buscas feitas na leitura.</p>
+  <div class="sim">
+    <div class="row">
+      <label class="group-label" for="strat" style="margin:0">estratégia</label>
+      <select id="strat">
+        <option value="push">push (fan-out na escrita)</option>
+        <option value="pull">pull (fan-out na leitura)</option>
+        <option value="hybrid" selected>híbrido (push, menos as contas grandes)</option>
+      </select>
+      <button type="button" id="skip" aria-pressed="false">Push só para ativos</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="postCeleb">@jornal publica</button>
+      <button type="button" class="solid" id="postCommon">Um usuário comum publica</button>
+      <label class="group-label" for="reader" style="margin:0 0 0 8px">abrir o feed de</label>
+      <select id="reader"></select>
+      <button type="button" class="solid" id="read">Abrir feed</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Escolha uma estratégia, publique e abra um feed.</div>
+    <div class="stage">
+      <div class="net"><svg id="net" viewBox="0 0 460 440" role="img" aria-label="Rede com 20 usuários em círculo e duas contas grandes no centro. Linhas cheias mostram escritas em timelines; tracejadas, buscas feitas na leitura."></svg></div>
+      <div class="panel">
+        <span class="group-label" id="feedTitle" style="margin:0">feed</span>
+        <ul class="feed" id="feed"><li class="empty">abra um feed</li></ul>
+        <div class="stats">
+          <div class="stat"><span class="l">escritas em timelines</span><span class="n" id="sW">0</span></div>
+          <div class="stat"><span class="l">buscas nas leituras</span><span class="n" id="sR">0</span></div>
+          <div class="stat"><span class="l">última operação</span><span class="n" id="sL">—</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) em push, faça o <code>@jornal</code> publicar: 17 escritas de uma vez, uma por seguidor. Em pull, nenhuma; mas abrir um feed vira uma busca por conta seguida. (2) No híbrido, o post do <code>@jornal</code> não gera escrita, e abrir o feed custa 1 busca na timeline + 1 por conta grande seguida. (3) Ligue "push só para ativos" (os contornos tracejados são usuários que não abrem o app) e abra o feed de um inativo: ele paga uma reconstrução por pull. O feed mostrado é o mesmo nas três estratégias.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Saída real do NewsFeedDemo · Cenário 1</span>
+  <h2 id="est-h">Primeiro, a conta</h2>
+  <div class="tiles">
+    <div class="tile"><span class="l">aberturas do feed</span><span class="n">23.148/s</span><span class="s">2 bilhões/dia; 69.444/s no pico</span></div>
+    <div class="tile"><span class="l">posts</span><span class="n">231/s</span><span class="s">20 milhões/dia</span></div>
+    <div class="tile"><span class="l">leituras por post</span><span class="n">100</span><span class="s">o feed é dominado pela leitura</span></div>
+    <div class="tile"><span class="l">escritas do push</span><span class="n">46.296/s</span><span class="s">4 bilhões/dia, 200 seguidores em média</span></div>
+    <div class="tile"><span class="l">um post de 100 mi de seguidores</span><span class="n">100 s</span><span class="s">100 milhões de escritas a 1 milhão/s</span></div>
+    <div class="tile"><span class="l">timelines em cache</span><span class="n">1,28 TB</span><span class="s">800 ids × 8 bytes × 200 milhões</span></div>
+  </div>
+  <p>Hipóteses: 200 milhões de usuários ativos por dia, 10 aberturas do feed por pessoa, 10% publicando um post por dia, 200 seguidores em média. A razão de 100 leituras por post diz que vale gastar na escrita para a leitura ficar barata. A cauda longa de seguidores diz que isso não vale para todo autor.</p>
+</section>
+
+<section aria-labelledby="net-h">
+  <span class="eyebrow">Saída real do NewsFeedDemo · Cenário 2</span>
+  <h2 id="net-h">A rede simulada: cauda longa de seguidores</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>50.000 usuários, 2.286.743 relações</th><th>Seguidores</th></tr></thead>
+        <tbody>
+          <tr><td>Mediana</td><td>32</td></tr>
+          <tr><td>p90</td><td>53</td></tr>
+          <tr><td>p99</td><td>240</td></tr>
+          <tr><td>p99,9</td><td>1.692</td></tr>
+          <tr class="us"><td>Maior conta</td><td>28.927 (58% da rede)</td></tr>
+          <tr><td>O 1% mais seguido (500 contas)</td><td>21% das relações</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Como a rede é gerada</h3><p>Cada usuário segue entre 10 e ~300 contas (46 em média). Metade das escolhas é por popularidade, com peso ∝ 1/posição<sup>0,9</sup> (quem é famoso atrai mais), e metade é ao acaso (amigos e conhecidos).</p></div>
+      <div class="note"><h3>Por que importa</h3><p>O custo do push é proporcional aos seguidores do autor. Com mediana de 32, o push é barato para quase todos. Com uma conta seguida por 58% da rede, um único post dela custa tanto quanto mil posts comuns.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pp-h">
+  <span class="eyebrow">Saída real do NewsFeedDemo · Cenário 3</span>
+  <h2 id="pp-h">Push × pull × híbrido</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 270" role="img" aria-label="Três estratégias. Push: o autor publica e o post é gravado na timeline de cada seguidor; a leitura lê uma timeline pronta. Pull: o autor grava só o próprio post; a leitura busca os posts recentes de cada conta seguida e junta. Híbrido: autores comuns fazem push; posts de contas grandes ficam só com elas; a leitura junta a timeline pronta com os posts das poucas contas grandes seguidas.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">PUSH · FAN-OUT NA ESCRITA</text>
+<text class="t-accent" x="330" y="22">PULL · FAN-OUT NA LEITURA</text>
+<text class="t-accent" x="640" y="22">HÍBRIDO</text>
+<line class="divider" x1="310" y1="10" x2="310" y2="260"/><line class="divider" x1="620" y1="10" x2="620" y2="260"/>
+<rect class="sbox-acc" x="20" y="44" width="90" height="30" rx="6"/><text class="t-mono" x="65" y="63" text-anchor="middle">autor posta</text>
+<rect class="sbox" x="170" y="40" width="120" height="22" rx="4"/><text class="t-mono" x="180" y="55">timeline seg. 1</text>
+<rect class="sbox" x="170" y="68" width="120" height="22" rx="4"/><text class="t-mono" x="180" y="83">timeline seg. 2</text>
+<rect class="sbox" x="170" y="96" width="120" height="22" rx="4"/><text class="t-mono" x="180" y="111">… seg. N</text>
+<path class="edge-acc" d="M110 56 L168 51" marker-end="url(#a1)"/><path class="edge-acc" d="M110 59 L168 79" marker-end="url(#a1)"/><path class="edge-acc" d="M110 64 L168 107" marker-end="url(#a1)"/>
+<text class="t-small" x="20" y="146">escrita: 1 por seguidor (até 28.927)</text>
+<rect class="sbox-soft" x="20" y="170" width="90" height="30" rx="6"/><text class="t-mono" x="65" y="189" text-anchor="middle">leitor</text>
+<rect class="sbox" x="170" y="170" width="120" height="30" rx="6"/><text class="t-mono" x="180" y="189">sua timeline</text>
+<line class="edge-ok" x1="110" y1="185" x2="168" y2="185" marker-end="url(#a2)"/>
+<text class="t-small" x="20" y="228">leitura: 1 busca, timeline pronta</text>
+<text class="t-ok" x="20" y="250">leitura barata</text><text class="t-bad" x="130" y="250">escrita explode</text>
+<rect class="sbox-acc" x="330" y="44" width="90" height="30" rx="6"/><text class="t-mono" x="375" y="63" text-anchor="middle">autor posta</text>
+<rect class="sbox" x="480" y="44" width="120" height="30" rx="6"/><text class="t-mono" x="490" y="63">posts do autor</text>
+<path class="edge-acc" d="M420 59 L478 59" marker-end="url(#a1)"/>
+<text class="t-small" x="330" y="104">escrita: 1</text>
+<rect class="sbox-soft" x="330" y="150" width="90" height="30" rx="6"/><text class="t-mono" x="375" y="169" text-anchor="middle">leitor</text>
+<rect class="sbox" x="480" y="126" width="120" height="20" rx="4"/><text class="t-mono" x="490" y="140">conta seguida 1</text>
+<rect class="sbox" x="480" y="152" width="120" height="20" rx="4"/><text class="t-mono" x="490" y="166">conta seguida 2</text>
+<rect class="sbox" x="480" y="178" width="120" height="20" rx="4"/><text class="t-mono" x="490" y="192">… até 300</text>
+<path class="edge-ok" d="M420 162 L478 137" marker-end="url(#a2)"/><path class="edge-ok" d="M420 165 L478 162" marker-end="url(#a2)"/><path class="edge-ok" d="M420 168 L478 188" marker-end="url(#a2)"/>
+<text class="t-small" x="330" y="228">leitura: 1 busca por conta seguida + merge</text>
+<text class="t-ok" x="330" y="250">escrita grátis</text><text class="t-bad" x="440" y="250">leitura cara</text>
+<rect class="sbox-acc" x="640" y="44" width="110" height="30" rx="6"/><text class="t-mono" x="695" y="63" text-anchor="middle">comum posta</text>
+<rect class="sbox" x="790" y="44" width="110" height="30" rx="6"/><text class="t-mono" x="800" y="63">timelines</text>
+<path class="edge-acc" d="M750 59 L788 59" marker-end="url(#a1)"/>
+<rect class="sbox-acc" x="640" y="88" width="110" height="30" rx="6"/><text class="t-mono" x="695" y="107" text-anchor="middle">celebridade</text>
+<rect class="sbox" x="790" y="88" width="110" height="30" rx="6"/><text class="t-mono" x="800" y="107">posts dela</text>
+<path class="edge-acc" d="M750 103 L788 103" marker-end="url(#a1)"/>
+<rect class="sbox-soft" x="640" y="150" width="110" height="30" rx="6"/><text class="t-mono" x="695" y="169" text-anchor="middle">leitor</text>
+<path class="edge-ok" d="M750 160 C 770 140, 780 90, 790 72" marker-end="url(#a2)"/><path class="edge-ok" d="M750 168 C 775 150, 785 125, 795 120" marker-end="url(#a2)"/>
+<text class="t-small" x="640" y="214">leitura: timeline + 1 busca por</text><text class="t-small" x="640" y="228">celebridade seguida</text>
+<text class="t-ok" x="640" y="250">corta o pior caso dos dois</text>
+</svg>
+    </div>
+    <figcaption>No push, o custo fica na escrita e é proporcional aos seguidores do autor. No pull, fica na leitura e é proporcional a quantas contas o leitor segue. O híbrido faz push para a maioria e pull só para as contas grandes, que são poucas: cada leitor segue só algumas delas.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>100 mil posts, 300 mil aberturas</th><th>Escritas em timelines</th><th>Maior fan-out de um post</th><th>Buscas por leitura (média)</th><th>Buscas (p99)</th><th>Latência p99 (modelo)</th><th>Post da maior conta entregue em</th></tr></thead>
+      <tbody>
+        <tr><td>Push</td><td>23.028.998</td><td><span class="pill bad">28.927</span></td><td>1,0</td><td>1</td><td>2 ms</td><td><span class="pill warn">2,9 s</span></td></tr>
+        <tr><td>Pull</td><td>0</td><td>0</td><td>45,7</td><td><span class="pill bad">215</span></td><td>8 ms</td><td>na hora</td></tr>
+        <tr class="us"><td>Híbrido (limiar 2.000)</td><td>13.095.215</td><td>1.962</td><td>5,7</td><td>18</td><td>2 ms</td><td>0,2 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>As três estratégias devolveram <strong>o mesmo feed em todas as 300.000 leituras</strong>: a diferença é só onde o trabalho acontece. No híbrido, 42 contas (0,08%) com 2.000 seguidores ou mais ficam fora do push. A latência usa um modelo declarado: buscas em paralelo em rodadas de até 32, ~1 ms cada, mais 1 ms para hidratar; o fan-out roda a 10.000 escritas por segundo. Em escala real, as diferenças crescem na mesma proporção: o pull de quem segue 2.000 contas, ou o push de quem tem 100 milhões de seguidores.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">FeedService.java · onPost</span>
+<pre><span class="k">if</span> (strategy == PULL || isCelebrity(author)) <span class="k">return</span>;  <span class="c">// sem fan-out</span>
+<span class="k">for</span> (<span class="k">int</span> f : g.followers[author]) {
+    <span class="k">if</span> (skipInactive &amp;&amp; !active[f]) <span class="k">continue</span>;  <span class="c">// ninguém vai ler</span>
+    <span class="hl">timeline(f).push(id);                    <span class="c">// 1 escrita por seguidor</span></span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">FeedService.java · read (híbrido)</span>
+<pre>List&lt;Integer&gt; out = timeline(user).page(limit, cursor);  <span class="c">// 1 busca</span>
+<span class="k">for</span> (<span class="k">int</span> v : g.followees[user])
+    <span class="k">if</span> (isCelebrity(v))                    <span class="c">// poucas por leitor</span>
+        <span class="hl">posts.latestOf(v, limit, cursor, out);   <span class="c">// pull</span></span>
+<span class="k">return</span> topDistinct(out, limit);         <span class="c">// merge por id</span></pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="th-h">
+  <span class="eyebrow">Saída real do NewsFeedDemo · Cenário 4</span>
+  <h2 id="th-h">Onde cortar: o limiar de "celebridade"</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Limiar de seguidores</th><th>Contas fora do push</th><th>Escritas totais</th><th>Maior fan-out</th><th>Buscas por leitura (média)</th><th>Buscas (p99)</th></tr></thead>
+      <tbody>
+        <tr><td>200</td><td>636</td><td>2.847.691</td><td>199</td><td>11,2</td><td>46</td></tr>
+        <tr><td>500</td><td>208</td><td>6.907.558</td><td>499</td><td>8,7</td><td>32</td></tr>
+        <tr><td>1.000</td><td>94</td><td>10.174.492</td><td>967</td><td>7,1</td><td>25</td></tr>
+        <tr class="us"><td>2.000</td><td>42</td><td>13.095.215</td><td>1.962</td><td>5,7</td><td>18</td></tr>
+        <tr><td>5.000</td><td>13</td><td>16.534.807</td><td>4.998</td><td>3,9</td><td>11</td></tr>
+        <tr><td>10.000</td><td>5</td><td>19.128.227</td><td>9.785</td><td>2,8</td><td>6</td></tr>
+        <tr><td>∞ (só push)</td><td>0</td><td>23.028.998</td><td>28.927</td><td>1,0</td><td>1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>É um botão contínuo entre push e pull. Tirar do push só as 42 maiores contas corta 43% das escritas e limita o maior fan-out a ~2 mil, a 5,7 buscas por leitura. Descer o limiar para 200 corta 88% das escritas, ao custo de 11 buscas por leitura. O ponto certo depende da capacidade de cada lado: quanto o fan-out aguenta por segundo e quantas buscas a leitura pode fazer dentro do orçamento de latência.</p>
+</section>
+
+<section aria-labelledby="cap-h">
+  <span class="eyebrow">Saída real do NewsFeedDemo · Cenário 5</span>
+  <h2 id="cap-h">Quantos posts guardar em cada timeline</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Ids guardados por timeline</th><th>Páginas servidas só pela timeline</th><th>Buscas por página</th><th>Memória para 200 mi de usuários</th></tr></thead>
+        <tbody>
+          <tr><td>20</td><td><span class="pill bad">60,7%</span></td><td>23,5</td><td>0,03 TB</td></tr>
+          <tr><td>50</td><td>86,6%</td><td>12,0</td><td>0,08 TB</td></tr>
+          <tr><td>100</td><td>97,9%</td><td>6,9</td><td>0,16 TB</td></tr>
+          <tr class="us"><td>200</td><td><span class="pill ok">100,0%</span></td><td>5,7</td><td>0,32 TB</td></tr>
+          <tr><td>800</td><td>100,0%</td><td>5,7</td><td>1,28 TB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Quase ninguém rola fundo</h3><p>Nas sessões simuladas, 60% veem só a primeira página de 20 posts, 20% veem duas, 10% três e 10% de quatro a dez. Guardar 200 ids já atendeu todas as páginas.</p></div>
+      <div class="note"><h3>Só ids, e um limite</h3><p>A timeline guarda ids de 8 bytes, não os posts: o conteúdo vem da tabela de posts na hidratação. Passou do limite, o id mais antigo sai. Uma página mais antiga que o guardado cai no pull (fallback), mais caro e raro.</p></div>
+      <div class="note"><h3>Em memória</h3><p>Timelines ficam num cache como o Redis (uma lista por usuário), particionado por usuário (<a href="29-sharding.html">sharding</a>). Perder o cache não perde dados: dá para reconstruir por pull.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="in-h">
+  <span class="eyebrow">Saída real do NewsFeedDemo · Cenário 6</span>
+  <h2 id="in-h">Não entregar para quem não vai ler</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>40% dos usuários ativos, 3% das leituras de quem voltou</th><th>Escritas em timelines</th><th>Reconstruções</th><th>Buscas nas reconstruções</th><th>Buscas por leitura (p99)</th></tr></thead>
+      <tbody>
+        <tr><td>Push para todos</td><td>22.767.047</td><td>0</td><td>0</td><td>1</td></tr>
+        <tr><td>Push só para ativos</td><td>11.075.999</td><td>7.775</td><td>354.258</td><td>42</td></tr>
+        <tr class="us"><td>Híbrido + só ativos</td><td>6.357.362</td><td>7.775</td><td>354.258</td><td>47</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Gravar na timeline de quem não abre o app há semanas é trabalho jogado fora. Pulando os inativos, as escritas caem pela metade; combinado com o híbrido, para 28% do push ingênuo. Quem volta paga uma reconstrução por pull, uma vez (em média, uma busca por conta seguida), e depois volta a receber push. O feed foi o mesmo nas três configurações em todas as 300.000 leituras.</p>
+</section>
+
+<section aria-labelledby="cur-h">
+  <span class="eyebrow">Saída real do NewsFeedDemo · Cenário 7</span>
+  <h2 id="cur-h">Paginação por cursor, posts apagados e ranking</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">chegam 5 posts enquanto o usuário lê a página 1</span>
+<pre>página 1: [130, 129, 128, 127, 126, 125, 124, 123, 122, 121]
+chegam 131, 132, 133, 134, 135
+
+<span class="c">por OFFSET (pula 10):</span>
+<span class="hl">[125, 124, 123, 122, 121, 120, …, 116] → 5 repetidos</span>
+
+<span class="c">por CURSOR (id &lt; 121):</span>
+[120, 119, 118, 117, 116, 115, …, 111] → 0 repetidos
+
+<span class="c">post apagado (conta com 1.474 seguidores):</span>
+id continua em 1.474 timelines
+mostrado 0 vezes: a hidratação filtra</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Cursor, não offset</h3><p>"Pule 10" desliza quando chegam posts novos no topo: aparecem repetidos (ou somem posts, se algo for apagado). "Me dê os anteriores ao id 121" é estável. Como o id cresce com o tempo (Snowflake, <a href="25-url-shortener.html">exemplo 25</a>), ele serve de cursor.</p></div>
+      <div class="note"><h3>Apagar e editar</h3><p>Como as timelines guardam só ids, apagar ou editar mexe numa linha da tabela de posts. A hidratação esconde o apagado; os ids órfãos saem com o tempo, pelo limite da timeline.</p></div>
+      <div class="note"><h3>Ranking</h3><p>Feeds ranqueados usam push e pull para gerar <em>candidatos</em> e um modelo para ordená-los por relevância. A paginação passa a usar um token que guarda o ranking da sessão, porque reordenar a cada página repetiria posts.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Juntando as peças</span>
+  <h2 id="arch-h">A arquitetura completa</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Arquitetura. Publicar: o serviço de posts grava na tabela de posts, particionada por autor, e publica um evento no log. Workers de fan-out consomem o log, consultam os seguidores e gravam os ids nas timelines em cache, particionadas por usuário, pulando celebridades e inativos. Ler: o serviço de feed lê a timeline, busca os posts das celebridades seguidas, junta, hidrata com o cache de posts e devolve a página com cursor. Contadores de curtidas e trending ficam ao lado.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="b2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">PUBLICAR</text><text class="t-accent" x="20" y="188">LER</text>
+<rect class="sbox-soft" x="20" y="40" width="100" height="40" rx="8"/><text class="t-title" x="70" y="65" text-anchor="middle">autor</text>
+<rect class="sbox" x="160" y="40" width="130" height="40" rx="8"/><text class="t-title" x="225" y="58" text-anchor="middle">serviço de posts</text><text class="t-small" x="225" y="73" text-anchor="middle">id = Snowflake</text>
+<rect class="sbox" x="330" y="30" width="150" height="40" rx="8"/><text class="t-title" x="405" y="48" text-anchor="middle">tabela de posts</text><text class="t-small" x="405" y="63" text-anchor="middle">shard por autor</text>
+<rect class="sbox-acc" x="330" y="90" width="150" height="40" rx="8"/><text class="t-title" x="405" y="108" text-anchor="middle">log de eventos</text><text class="t-small" x="405" y="123" text-anchor="middle">exemplo 22</text>
+<rect class="sbox" x="520" y="90" width="150" height="40" rx="8"/><text class="t-title" x="595" y="108" text-anchor="middle">workers de fan-out</text><text class="t-small" x="595" y="123" text-anchor="middle">pula celebridades e inativos</text>
+<rect class="sbox-acc" x="710" y="70" width="190" height="80" rx="10"/><text class="t-title" x="805" y="96" text-anchor="middle">timelines em cache</text><text class="t-small" x="805" y="113" text-anchor="middle">só ids, até ~200–800</text><text class="t-small" x="805" y="129" text-anchor="middle">shard por usuário (29)</text>
+<line class="edge" x1="120" y1="60" x2="158" y2="60" marker-end="url(#b1)"/>
+<line class="edge" x1="290" y1="55" x2="328" y2="50" marker-end="url(#b1)"/>
+<line class="edge" x1="290" y1="68" x2="328" y2="105" marker-end="url(#b1)"/>
+<line class="edge-acc" x1="480" y1="110" x2="518" y2="110" marker-end="url(#b2)"/>
+<line class="edge-acc" x1="670" y1="110" x2="708" y2="110" marker-end="url(#b2)"/>
+<text class="t-small" x="520" y="150">lê seguidores (grafo social)</text>
+<rect class="sbox-soft" x="20" y="206" width="100" height="40" rx="8"/><text class="t-title" x="70" y="231" text-anchor="middle">leitor</text>
+<rect class="sbox" x="160" y="206" width="150" height="40" rx="8"/><text class="t-title" x="235" y="224" text-anchor="middle">serviço de feed</text><text class="t-small" x="235" y="239" text-anchor="middle">merge + cursor</text>
+<line class="edge" x1="120" y1="226" x2="158" y2="226" marker-end="url(#b1)"/>
+<path class="edge" d="M310 214 C 600 214, 780 190, 800 152" marker-end="url(#b1)"/><text class="t-small" x="520" y="200">1 · timeline pronta</text>
+<path class="edge" d="M296 206 C 312 160, 312 80, 326 56" marker-end="url(#b1)"/><text class="t-small" x="300" y="164" text-anchor="end">2 · posts das celebridades</text>
+<rect class="sbox" x="360" y="236" width="170" height="40" rx="8"/><text class="t-title" x="445" y="254" text-anchor="middle">cache de posts</text><text class="t-small" x="445" y="269" text-anchor="middle">hidratar ids (exemplo 09)</text>
+<line class="edge" x1="310" y1="236" x2="358" y2="252" marker-end="url(#b1)"/><text class="t-small" x="296" y="270">3</text>
+<rect class="sbox-soft" x="570" y="236" width="150" height="40" rx="8"/><text class="t-title" x="645" y="254" text-anchor="middle">curtidas</text><text class="t-small" x="645" y="269" text-anchor="middle">contadores (23, 26)</text>
+<rect class="sbox-soft" x="750" y="236" width="150" height="40" rx="8"/><text class="t-title" x="825" y="254" text-anchor="middle">trending</text><text class="t-small" x="825" y="269" text-anchor="middle">top-k (23, 36)</text>
+</svg>
+    </div>
+    <figcaption>Publicar é síncrono só até gravar o post e o evento no log; o fan-out é assíncrono, consumido por workers que podem atrasar sem afetar quem publicou. Ler junta a timeline pronta com os posts das celebridades seguidas e hidrata os ids pelo cache de posts.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Problema</th><th>Peça</th><th>Exemplo</th></tr></thead>
+      <tbody>
+        <tr><td>Fan-out assíncrono que sobrevive a falhas</td><td>log particionado, consumer group</td><td><a href="22-partitioned-log.html">22 · log particionado</a>, <a href="13-dead-letter-queue.html">13 · fila</a></td></tr>
+        <tr><td>Não gravar o mesmo id duas vezes num reprocessamento</td><td>escrita idempotente (inserir o id num conjunto)</td><td><a href="14-exactly-once.html">14 · exactly-once</a></td></tr>
+        <tr><td>Timelines de 200 milhões de usuários</td><td>cache particionado por usuário</td><td><a href="29-sharding.html">29 · sharding</a>, <a href="04-consistent-hashing.html">04 · consistent hashing</a></td></tr>
+        <tr><td>Hidratar posts populares sem ir ao banco</td><td>cache LRU</td><td><a href="09-lru-cache.html">09 · cache LRU</a></td></tr>
+        <tr><td>Contar curtidas de posts virais</td><td>contadores que convergem sem coordenação</td><td><a href="26-crdts.html">26 · CRDTs</a>, <a href="23-hyperloglog-count-min.html">23 · Count-Min</a></td></tr>
+        <tr><td>Assuntos do momento</td><td>top-k num fluxo</td><td><a href="23-hyperloglog-count-min.html">23 · heavy hitters</a>, <a href="36-leaderboard.html">36 · leaderboard</a></td></tr>
+        <tr><td>Ids que ordenam por tempo e servem de cursor</td><td>Snowflake</td><td><a href="25-url-shortener.html">25 · encurtador de URL</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção (pelo que foi apresentado publicamente)</h2>
+  <div class="notes">
+    <div class="note"><h3>Twitter / X</h3><p>Nas apresentações sobre timelines em escala, as timelines ficavam em clusters Redis, com ~800 ids por usuário, montadas por fan-out na escrita; contas com muitos seguidores eram tratadas à parte e mescladas na leitura. É o híbrido deste exemplo.</p></div>
+    <div class="note"><h3>Facebook</h3><p>O feed é montado na leitura: o serviço de agregação busca ações recentes dos amigos e páginas (no grafo social servido pelo TAO) e um ranking escolhe o que mostrar. Pull com muito cache e muita computação na leitura.</p></div>
+    <div class="note"><h3>Instagram</h3><p>Começou com feed cronológico pré-computado e passou a ranqueado: o fan-out gera candidatos e um modelo ordena por relevância, com paginação por token.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Como conduzir a entrevista</h2>
+  <div>
+    <details><summary>Por onde começar?</summary>
+      <p>Pelos números: usuários ativos, aberturas do feed por dia, posts por dia, distribuição de seguidores. A conta mostra 100 leituras por post (vale pagar na escrita) e uma cauda longa de seguidores (não vale para todo autor). Pergunte também se o feed é cronológico ou ranqueado e qual a latência aceitável.</p></details>
+    <details><summary>Fan-out na escrita ou na leitura?</summary>
+      <p>Push deixa a leitura em uma busca, mas um post de quem tem milhões de seguidores vira milhões de escritas e demora para chegar a todos. Pull não gasta nada na escrita, mas cada leitura consulta cada conta seguida. Híbrido: push para a maioria e pull para as poucas contas grandes; o limiar é um botão entre o custo de escrita e o de leitura.</p></details>
+    <details><summary>O que guardar na timeline e quanto?</summary>
+      <p>Só ids, ordenados por tempo, e só os mais recentes (centenas). Quase ninguém rola fundo; o que passar do guardado cai no pull. Ids pequenos tornam o cache viável (800 ids × 8 bytes × 200 milhões ≈ 1,3 TB) e apagar ou editar não exige mexer nas timelines.</p></details>
+    <details><summary>Como evitar trabalho para quem não usa o app?</summary>
+      <p>Não fazer push para inativos. Quando um deles volta, a timeline é reconstruída por pull uma vez. Na simulação, isso cortou metade das escritas.</p></details>
+    <details><summary>Como paginar?</summary>
+      <p>Por cursor (o último id visto), nunca por offset: posts novos chegando no topo fazem o offset repetir itens. Com ranking, um token de paginação guarda o ranking da sessão.</p></details>
+    <details><summary>O que acontece quando uma celebridade posta?</summary>
+      <p>No híbrido, nada de fan-out: o post fica na tabela de posts dela e é buscado na leitura por quem a segue. Se o post viraliza, os contadores (curtidas, visualizações) viram o gargalo e pedem contadores distribuídos ou aproximados.</p></details>
+    <details><summary>E se o cache de timelines cair?</summary>
+      <p>Nenhum dado se perde: os posts estão no banco. As timelines são reconstruídas por pull sob demanda, com custo maior na leitura enquanto isso. Réplicas do cache e reconstrução gradual evitam a avalanche de pulls.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/newsfeed/NewsFeedDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=33</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const NAMES = ["ana", "bia", "caio", "duda", "eva", "fabio", "gabi", "hugo", "ivo", "joao", "lia", "rui", "nina", "otto", "paula", "quim", "rosa", "saulo", "tais", "vitor"];
+  const CELEBS = ["@jornal", "@cantora"];
+  const N = NAMES.length, THRESHOLD = 8;
+
+  // rede determinística: cada comum segue as contas grandes com 85% e mais 3 comuns ao acaso
+  let seed = 7;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const users = [...CELEBS, ...NAMES];                       // 0 e 1 são as contas grandes
+  const followees = users.map(() => new Set());
+  for (let u = 2; u < users.length; u++) {
+    for (const c of [0, 1]) if (rand() < 0.85) followees[u].add(c);
+    const target = followees[u].size + 3;
+    while (followees[u].size < target) {
+      const v = 2 + Math.floor(rand() * N);
+      if (v !== u) followees[u].add(v);
+    }
+  }
+  const followers = users.map(() => []);
+  followees.forEach((s, u) => s.forEach(v => followers[v].push(u)));
+  const inactive = new Set([4, 7, 10, 13, 16, 19, 21]);      // contornos tracejados
+
+  let strategy, skip, posts, timelines, active, writes, reads, nextId, reader, fx;
+  const isCeleb = (u) => strategy === "hybrid" && followers[u].length >= THRESHOLD;
+
+  function reset(keepStrategy) {
+    strategy = $("strat").value; skip = $("skip").getAttribute("aria-pressed") === "true";
+    posts = []; timelines = users.map(() => []); active = users.map((_, u) => !inactive.has(u));
+    writes = 0; reads = 0; nextId = 1; fx = [];
+    // alguns posts iniciais, aplicados com a estratégia atual
+    const seedAuthors = [0, 1];
+    for (let u = 2; u < users.length; u++) seedAuthors.push(u, ...(u % 7 === 0 ? [0] : u % 7 === 3 ? [1] : []));
+    for (const a of seedAuthors) publish(a, true);
+    writes = 0;
+    if (!keepStrategy) reader = 2;
+    say("idle", "Escolha uma estratégia, publique e abra um feed.");
+    render(null);
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function publish(author, silent) {
+    const id = nextId++;
+    posts.push({ id, author });
+    let w = 0;
+    if (strategy !== "pull" && !isCeleb(author)) {
+      for (const f of followers[author]) {
+        if (skip && !active[f]) continue;
+        timelines[f].unshift(id); w++;
+        if (!silent) fx.push({ a: author, b: f, k: "w" });
+      }
+    }
+    writes += w;
+    return { id, w };
+  }
+  const latestOf = (u, limit) => posts.filter(p => p.author === u).slice(-limit).map(p => p.id);
+  function readFeed(u) {
+    const limit = 6; let f = 0; const cand = []; let rebuilt = false;
+    if (strategy === "pull") {
+      for (const v of followees[u]) { cand.push(...latestOf(v, limit)); f++; fx.push({ a: u, b: v, k: "r" }); }
+    } else {
+      if (skip && !active[u]) {                              // reconstrução por pull
+        rebuilt = true;
+        const base = [];
+        for (const v of followees[u]) { if (!isCeleb(v)) base.push(...latestOf(v, 50)); f++; fx.push({ a: u, b: v, k: "r" }); }
+        timelines[u] = [...new Set(base)].sort((a, b) => b - a);
+        active[u] = true;
+      }
+      cand.push(...timelines[u].slice(0, limit)); f++;
+      for (const v of followees[u]) if (isCeleb(v)) { cand.push(...latestOf(v, limit)); f++; fx.push({ a: u, b: v, k: "r" }); }
+    }
+    reads += f;
+    const ids = [...new Set(cand)].sort((a, b) => b - a).slice(0, limit);
+    return { ids, f, rebuilt };
+  }
+
+  // ---------- desenho ----------
+  const pos = (u) => {
+    if (u === 0) return [192, 220]; if (u === 1) return [268, 220];
+    const a = -Math.PI / 2 + (u - 2) / N * 2 * Math.PI;
+    return [230 + 180 * Math.cos(a), 220 + 180 * Math.sin(a)];
+  };
+  function render(author) {
+    let s = "";
+    followees.forEach((set, u) => set.forEach(v => { const [x1, y1] = pos(u), [x2, y2] = pos(v); s += `<line class="edge-f" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`; }));
+    for (const e of fx) { const [x1, y1] = pos(e.a), [x2, y2] = pos(e.b); s += `<line class="fx ${e.k}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`; }
+    users.forEach((name, u) => {
+      const [x, y] = pos(u), cls = ["node", u < 2 ? "celeb" : "", inactive.has(u) && !active[u] ? "inactive" : "", u === reader ? "reader" : "", u === author ? "author" : ""].join(" ");
+      s += `<g class="${cls}"><circle cx="${x}" cy="${y}" r="${u < 2 ? 30 : 17}"/><text x="${x}" y="${y}">${u < 2 ? name : name.slice(0, 4)}</text></g>`;
+    });
+    s += `<g class="legend"><text x="6" y="432">${followers[0].length} seguem @jornal · ${followers[1].length} seguem @cantora</text></g>`;
+    $("net").innerHTML = s;
+    if (fx.length) { const lines = $("net").querySelectorAll(".fx"); requestAnimationFrame(() => requestAnimationFrame(() => lines.forEach(l => l.style.opacity = 0))); fx = []; }
+    $("sW").textContent = writes; $("sR").textContent = reads;
+  }
+  function showFeed(u, ids) {
+    $("feedTitle").textContent = `feed de ${users[u]} (mais novo primeiro)`;
+    $("feed").innerHTML = ids.length ? ids.map(id => { const p = posts[id - 1]; return `<li><span class="a ${p.author < 2 ? "c" : ""}">${users[p.author]}</span><span class="id">post #${id}</span></li>`; }).join("") : `<li class="empty">nada ainda</li>`;
+  }
+
+  // ---------- controles ----------
+  $("reader").innerHTML = users.map((n, u) => u < 2 ? "" : `<option value="${u}">${n}${inactive.has(u) ? " (inativo)" : ""}</option>`).join("");
+  $("postCeleb").addEventListener("click", () => {
+    const r = publish(0);
+    $("sL").textContent = `${r.w} escrita${r.w === 1 ? "" : "s"}`;
+    say(r.w ? "warn" : "ok", r.w ? `<b>@jornal</b> publicou o post #${r.id}: <b>${r.w} escritas</b>, uma por seguidor${skip ? " ativo" : ""}. Em escala real, seriam milhões.` :
+      `<b>@jornal</b> publicou o post #${r.id}: <b>nenhuma escrita em timelines</b>. ${strategy === "pull" ? "No pull, o post fica só na lista dele." : "No híbrido, contas grandes ficam fora do push; quem as segue busca na leitura."}`);
+    render(0);
+  });
+  $("postCommon").addEventListener("click", () => {
+    const pool = users.map((_, u) => u).filter(u => u >= 2 && active[u]);
+    const a = pool[Math.floor(Math.random() * pool.length)], r = publish(a);
+    $("sL").textContent = `${r.w} escrita${r.w === 1 ? "" : "s"}`;
+    say("ok", `<b>${users[a]}</b> (${followers[a].length} seguidores) publicou o post #${r.id}: ${r.w} escrita${r.w === 1 ? "" : "s"} em timelines.`);
+    render(a);
+  });
+  $("read").addEventListener("click", () => {
+    reader = +$("reader").value;
+    const r = readFeed(reader);
+    $("sL").textContent = `${r.f} busca${r.f === 1 ? "" : "s"}`;
+    const celebs = [...followees[reader]].filter(v => v < 2).length;
+    const rb = r.rebuilt ? `${followees[reader].size} da reconstrução + ` : "";
+    const how = strategy === "push" ? rb + "1 na timeline pronta" : strategy === "pull" ? `uma por conta seguida (${followees[reader].size})` : rb + `1 na timeline + ${celebs} por conta grande seguida`;
+    say(r.rebuilt ? "warn" : "ok", (r.rebuilt ? `<b>${users[reader]}</b> estava inativo: a timeline foi <b>reconstruída por pull</b> (uma busca por conta seguida). ` : "") + `Feed de <b>${users[reader]}</b>: ${r.f} busca${r.f === 1 ? "" : "s"} (${how}).`);
+    showFeed(reader, r.ids);
+    render(null);
+  });
+  $("strat").addEventListener("change", () => { reset(true); $("feed").innerHTML = `<li class="empty">abra um feed</li>`; $("sL").textContent = "—"; });
+  $("skip").addEventListener("click", (e) => { e.currentTarget.setAttribute("aria-pressed", String(e.currentTarget.getAttribute("aria-pressed") !== "true")); reset(true); $("feed").innerHTML = `<li class="empty">abra um feed</li>`; });
+  $("reset").addEventListener("click", () => { reset(false); $("feed").innerHTML = `<li class="empty">abra um feed</li>`; $("sL").textContent = "—"; });
+  reset(false);
+})();
+</script>

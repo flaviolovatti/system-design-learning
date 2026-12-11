@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Encurtador de URL</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplo 25).
+   Encurtador ao vivo no topo; depois estimativas → arquitetura → gerar o código → leitura com cache e shards → 301 × 302 e cliques → abuso → peças do caderno → entrevista.
+   Acento validado com o validador do dataviz: contraste e croma nas duas superfícies. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 260px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.links { max-height: 15em; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.links table td, .links table th { padding: 5px 10px; font-size: 0.8rem; }
+.links td.u { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); overflow-wrap: anywhere; white-space: normal; }
+.links td.c { font-family: var(--font-mono); font-weight: 600; }
+.links tr.dup td { background: var(--warn-soft); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html" aria-current="page">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 25 · estudo de caso</span>
+  <h1>Encurtador de URL</h1>
+  <p class="lede">É a pergunta de entrevista mais clássica de system design, e parece simples: receber uma URL longa, devolver um código curto e, quando alguém abrir o código, redirecionar. As decisões interessantes aparecem quando se faz a conta: <strong>bilhões de links</strong>, <strong>cem leituras para cada escrita</strong>, códigos que não podem colidir, cliques que precisam ser contados sem atrasar o redirecionamento. Este exemplo junta peças que o caderno já explicou: <a href="09-lru-cache.html">cache</a>, <a href="04-consistent-hashing.html">sharding</a>, <a href="01-rate-limiter-token-bucket.html">rate limiting</a>, <a href="13-dead-letter-queue.html">filas</a> e <a href="23-hyperloglog-count-min.html">contagem aproximada</a>.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um encurtador pequeno, ao vivo</h2>
+  <p>Encurte URLs com geradores diferentes e simule cliques. O hash truncado usa só 2 caracteres (3.844 códigos) para as colisões aparecerem logo; os outros geradores são os mesmos da demo em Java.</p>
+  <div class="sim">
+    <div class="row">
+      <input type="text" id="url" value="https://loja.exemplo.com/produtos/42?utm_source=newsletter" aria-label="URL longa" autocomplete="off" spellcheck="false">
+      <select id="gen" aria-label="Gerador do código">
+        <option value="hash">hash truncado (2 chars)</option>
+        <option value="counter">contador + base62</option>
+        <option value="scramble" selected>contador embaralhado (7 chars)</option>
+        <option value="snow">Snowflake</option>
+      </select>
+      <button type="button" class="solid" id="shorten">Encurtar</button>
+      <button type="button" id="many">Encurtar 50 URLs</button>
+    </div>
+    <div class="params">
+      <div><label for="cache">cache LRU <b id="cacheOut">10 links</b></label><input type="range" id="cache" min="0" max="100" step="5" value="10"></div>
+      <div><span class="group-label">redirecionamento</span><div class="row"><button type="button" id="r302" aria-pressed="true">302 (conta tudo)</button><button type="button" id="r301" aria-pressed="false">301 (navegador guarda)</button></div></div>
+      <div><span class="group-label">tráfego</span><div class="row"><button type="button" class="solid" id="clicks">2.000 cliques (Zipf)</button><button type="button" id="reset">Recomeçar</button></div></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Encurte uma URL ou várias de uma vez.</div>
+    <div class="links"><table><thead><tr><th>Código</th><th>URL longa</th><th>Cliques contados</th></tr></thead><tbody id="links"></tbody></table></div>
+    <div class="stats">
+      <div class="stat"><span class="l">links</span><span class="n" id="sL">0</span></div>
+      <div class="stat"><span class="l">colisões (retentativas)</span><span class="n" id="sC">0</span></div>
+      <div class="stat"><span class="l">acerto no cache</span><span class="n" id="sH">—</span></div>
+      <div class="stat"><span class="l">leituras no banco</span><span class="n" id="sD">0</span></div>
+      <div class="stat"><span class="l">cliques reais · contados</span><span class="n" id="sK">0 · 0</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) com o hash truncado, encurte 50 URLs algumas vezes e veja as colisões (as linhas amarelas precisaram de nova tentativa). (2) Troque para contador + base62: os códigos são 1, 2, 3… e qualquer um adivinha o próximo. (3) Com 100 links, simule cliques com cache 0 e depois 10: guardando só 10% dos links, mais de um terço dos cliques já vem do cache, e os mais clicados sobem na tabela. (4) Mude para 301 e simule de novo: os cliques contados despencam, porque o navegador não volta ao servidor.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Saída real do UrlShortenerDemo · Cenário 1</span>
+  <h2 id="est-h">Primeiro, a conta</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Premissas: 100 mi de links/mês, 100:1, 5 anos</th><th>Valor</th></tr></thead>
+        <tbody>
+          <tr><td>Escritas (média · pico 3×)</td><td>39/s · 116/s</td></tr>
+          <tr class="us"><td>Leituras (média · pico 3×)</td><td>3.858/s · 11.574/s</td></tr>
+          <tr><td>Links em 5 anos</td><td>6 bilhões</td></tr>
+          <tr><td>Armazenamento (500 bytes por link)</td><td>3,0 TB</td></tr>
+          <tr><td>Links novos por dia</td><td>3,3 mi · 1,67 GB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Tamanho do código</th><th>Códigos possíveis</th><th>Ocupação em 5 anos</th><th>Colisões, se hash truncado</th></tr></thead>
+        <tbody>
+          <tr><td>5 chars</td><td>916 mi</td><td><span class="pill bad">655%</span></td><td>19,6 bi</td></tr>
+          <tr><td>6 chars</td><td>56,8 bi</td><td>10,6%</td><td>317 mi</td></tr>
+          <tr class="us"><td>7 chars</td><td>3,5 tri</td><td>0,17%</td><td>5,1 mi</td></tr>
+          <tr><td>8 chars</td><td>218 tri</td><td>0,00%</td><td>82 mil</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Leitura domina</h3><p>Cem redirecionamentos para cada link criado. O desenho é sobre servir leituras rápido e barato; as escritas (116 por segundo no pico) cabem num único banco.</p></div>
+    <div class="note"><h3>3 TB não é muito</h3><p>Cabe em poucos servidores. Particionar é mais pela vazão de leitura e pela disponibilidade do que pelo espaço.</p></div>
+    <div class="note"><h3>O tamanho depende do gerador</h3><p>Com um contador, 6 caracteres bastam para 5 anos. Com hash truncado, as colisões crescem com n²: nem 8 caracteres as eliminam, e cada criação precisa conferir no banco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">A arquitetura</span>
+  <h2 id="arch-h">Dois caminhos: criar (raro) e redirecionar (o tempo todo)</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="Criar: o cliente chama POST /links; a API aplica rate limiting por usuário, gera o código e grava no shard dono do código. Redirecionar: GET /código vai ao cache LRU; no miss, ao shard; responde 302 com a URL longa e publica o clique numa fila. Um consumidor soma os cliques em lote nos contadores e estima visitantes únicos com HyperLogLog.">
+<defs>
+<marker id="u1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="u2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="u3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">CRIAR · ~40/s</text>
+<rect class="sbox-soft" x="20" y="38" width="120" height="44" rx="8"/><text class="t-mono" x="80" y="64" text-anchor="middle">POST /links</text>
+<line class="edge" x1="140" y1="60" x2="178" y2="60" marker-end="url(#u1)"/>
+<rect class="sbox" x="180" y="38" width="130" height="44" rx="8"/><text class="t-title" x="245" y="58" text-anchor="middle">rate limit</text><text class="t-small" x="245" y="74" text-anchor="middle">por usuário (01)</text>
+<line class="edge" x1="310" y1="60" x2="348" y2="60" marker-end="url(#u1)"/>
+<rect class="sbox" x="350" y="38" width="150" height="44" rx="8"/><text class="t-title" x="425" y="58" text-anchor="middle">gerador de código</text><text class="t-small" x="425" y="74" text-anchor="middle">bloco de ids + base62</text>
+<path class="edge" d="M500 60 C 560 60, 600 120, 638 150" marker-end="url(#u1)"/><text class="t-small" x="650" y="118">INSERT (UNIQUE código)</text>
+<line class="divider" x1="20" y1="108" x2="520" y2="108"/>
+<text class="t-accent" x="20" y="134">REDIRECIONAR · ~4.000/s</text>
+<rect class="sbox-soft" x="20" y="150" width="120" height="44" rx="8"/><text class="t-mono" x="80" y="176" text-anchor="middle">GET /aB3xK9q</text>
+<line class="edge-acc" x1="140" y1="172" x2="198" y2="172" marker-end="url(#u2)"/>
+<rect class="sbox-acc" x="200" y="146" width="140" height="52" rx="10"/><text class="t-title" x="270" y="168" text-anchor="middle">cache LRU</text><text class="t-small" x="270" y="186" text-anchor="middle">~59% de acerto (09)</text>
+<path class="edge-acc" d="M340 166 C 450 160, 540 160, 638 168" marker-end="url(#u2)"/><text class="t-small" x="460" y="152">miss → shard</text>
+<rect class="sbox" x="640" y="130" width="260" height="90" rx="10"/><text class="t-title" x="770" y="152" text-anchor="middle">banco particionado (04)</text>
+<rect class="sbox-soft" x="656" y="164" width="52" height="40" rx="5"/><text class="t-mono" x="682" y="188" text-anchor="middle">s1</text>
+<rect class="sbox-soft" x="716" y="164" width="52" height="40" rx="5"/><text class="t-mono" x="742" y="188" text-anchor="middle">s2</text>
+<rect class="sbox-soft" x="776" y="164" width="52" height="40" rx="5"/><text class="t-mono" x="802" y="188" text-anchor="middle">s3</text>
+<rect class="sbox-soft" x="836" y="164" width="52" height="40" rx="5"/><text class="t-mono" x="862" y="188" text-anchor="middle">s4</text>
+<path class="edge-acc" d="M240 198 C 230 244, 100 244, 82 198" marker-end="url(#u2)"/><text class="t-mono" x="96" y="256" style="fill:var(--accent)">302 Location: url longa</text>
+<path class="edge-warn" d="M300 198 C 330 250, 380 270, 418 272" marker-end="url(#u3)"/><text class="t-small" x="290" y="318">evento de clique, sem esperar</text>
+<rect class="sbox" x="420" y="250" width="150" height="44" rx="8"/><text class="t-title" x="495" y="270" text-anchor="middle">fila / log</text><text class="t-small" x="495" y="286" text-anchor="middle">(13, 22)</text>
+<line class="edge" x1="570" y1="272" x2="608" y2="272" marker-end="url(#u1)"/>
+<rect class="sbox" x="610" y="250" width="290" height="44" rx="8"/><text class="t-title" x="755" y="270" text-anchor="middle">consumidor: soma em lote</text><text class="t-small" x="755" y="286" text-anchor="middle">contadores · únicos com HyperLogLog (23)</text>
+</svg>
+    </div>
+    <figcaption>Criar passa pelo rate limiting, pelo gerador e por um INSERT com constraint UNIQUE no código. Redirecionar é o caminho quente: cache, banco só no miss, resposta imediata. O clique vira um evento numa fila, e um consumidor soma em lote: o redirecionamento nunca espera uma escrita. Os números entre parênteses são os exemplos do caderno que explicam cada peça.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="gen-h">
+  <span class="eyebrow">Saída real do UrlShortenerDemo · Cenários 2, 3 e 4</span>
+  <h2 id="gen-h">Gerar o código: quatro jeitos</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Hash truncado, 1 milhão de URLs</th><th>Espaço</th><th>Colisões medidas</th><th>Teoria</th></tr></thead>
+        <tbody>
+          <tr><td>4 chars</td><td>14,8 mi</td><td><span class="pill bad">32.941</span></td><td>33.087</td></tr>
+          <tr><td>5 chars</td><td>916 mi</td><td><span class="pill warn">547</span></td><td>546</td></tr>
+          <tr><td>6 chars</td><td>56,8 bi</td><td>14</td><td>9</td></tr>
+          <tr><td>7 chars</td><td>3,5 tri</td><td>1</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">CodeGenerators.java · hash truncado com nova tentativa</span>
+<pre><span class="k">byte</span>[] d = md5(attempt == 0 ? url : url + <span class="k">"#"</span> + attempt);
+<span class="k">long</span> v = <span class="c">/* primeiros 8 bytes */</span>;
+<span class="hl"><span class="k">return</span> Base62.encode(remainderUnsigned(v, 62^len), len);</span>
+
+<span class="c">// cenário 2, 5 chars: 547 retentativas e</span>
+<span class="c">// 1.000.547 consultas ao banco para 1 milhão de links</span></pre>
+      <p class="hint">A teoria (o paradoxo do aniversário, n − N·(1 − e<sup>−n/N</sup>)) acerta a medição. Mesmo com o código livre, duas criações simultâneas podem ver o mesmo código livre: só uma constraint UNIQUE no banco garante.</p>
+    </div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 3 · contador + base62 × embaralhado</span>
+<pre>id              base62    embaralhado
+1               1         03GSK6m
+2               2         062dmHn
+1.000           g8        BPqaExt
+1.001           <span class="hl">g9        BRLvh8u</span>
+1.000.000       4c92      NFT2VQn
+56.800.235.583  ZZZZZZ    0Z0duUk
+
+1 milhão de ids embaralhados: 0 colisões,
+0 erros ao desfazer (código → id)</pre>
+      <p class="hint">Embaralhar com <code>(A·id + B) mod 62⁷</code>, com A sem fator comum com 62⁷, é uma bijeção: não colide e esconde a ordem. Não é segurança; um link privado precisa de código aleatório longo ou de autenticação.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 4 · Snowflake e blocos pré-alocados</span>
+<pre>41 bits de tempo | 10 de máquina | 12 de sequência
+id 108.716.359.680.004.096 → máquina 1 · seq 0
+                           → código 81VatEI2mA (10 chars)
+
+rajada de 10.000 ids no mesmo ms: a sequência
+  esgotou 2 vezes e o id avançou para o ms seguinte
+relógio volta 5 ms: 1.000 ids, todos crescentes e únicos
+
+blocos de 1.000, 4 servidores, 1 milhão de links:
+  <span class="hl">1.001 idas ao contador central (em vez de 1 milhão)</span>
+servidor 3 cai: 969 ids da faixa perdidos, 0 repetidos</pre>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Gerador</th><th>Colisão</th><th>Coordenação</th><th>Tamanho</th><th>Ponto fraco</th></tr></thead>
+      <tbody>
+        <tr><td>Hash truncado</td><td><span class="pill bad">sim</span></td><td>nenhuma, mas consulta o banco a cada criação</td><td>7+</td><td>colisões crescem com n²; deduplica de graça</td></tr>
+        <tr><td>Contador + base62</td><td><span class="pill ok">não</span></td><td>um contador central em toda escrita</td><td>6</td><td>previsível; o contador vira gargalo e ponto único</td></tr>
+        <tr class="us"><td>Blocos + embaralhar</td><td><span class="pill ok">não</span></td><td>uma ida ao contador a cada 1.000 links</td><td>7</td><td>buracos quando um servidor cai (inofensivos)</td></tr>
+        <tr><td>Snowflake</td><td><span class="pill ok">não</span></td><td>nenhuma (só o id da máquina)</td><td>10–11</td><td>código longo; depende do relógio não voltar</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="rd-h">
+  <span class="eyebrow">Saída real do UrlShortenerDemo · Cenário 5</span>
+  <h2 id="rd-h">Leitura: poucos links levam quase todo o tráfego</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1 mi de links, 2 mi de cliques (Zipf)</th><th>Acerto</th><th>Leituras no banco</th><th>Shard mais carregado</th></tr></thead>
+        <tbody>
+          <tr><td>Sem cache</td><td>0%</td><td>2.000.000</td><td><span class="pill bad">38%</span></td></tr>
+          <tr><td>1.000 links (0,1%)</td><td>40,3%</td><td>1.193.855</td><td>28%</td></tr>
+          <tr class="us"><td>10.000 links (1%)</td><td>58,5%</td><td>830.715</td><td>28%</td></tr>
+          <tr><td>100.000 links (10%)</td><td>76,8%</td><td>463.874</td><td>28%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Zipf</h3><p>Os 1.000 links mais populares (0,1%) recebem 52% dos cliques, e o mais popular sozinho, 6,9%. Com 1% dos links em cache (~5 MB), mais da metade dos cliques nem chega ao banco; com 10%, três quartos. O que sobra para o banco é a cauda longa.</p></div>
+      <div class="note"><h3>A chave quente</h3><p>Sem cache, o shard que guarda o link mais popular leva 38% das leituras. Com cache, a carga volta perto da fatia de links de cada shard (o shard 3 guarda 28% dos links: 283 mil de 1 milhão, com 100 vnodes). Sharding sozinho não resolve um link viral; o cache resolve.</p></div>
+      <div class="note"><h3>Cache que não envelhece</h3><p>O destino de um link quase nunca muda, então o cache quase nunca fica inconsistente. A exceção é apagar ou expirar um link: a expiração é conferida também no que vem do cache.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ck-h">
+  <span class="eyebrow">Saída real do UrlShortenerDemo · Cenário 6</span>
+  <h2 id="ck-h">301 × 302, e contar cliques sem atrasar ninguém</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">200 visitantes, 5 cliques cada no mesmo link</span>
+<pre>301 (permanente): o servidor recebe 200 requisições
+                  e conta 200 cliques
+302 (temporário): o servidor recebe 1.000 requisições
+                  e conta 1.000 cliques</pre>
+      <span class="file-tag">2 milhões de cliques em 100 mil links: escritas no banco</span>
+<pre>um UPDATE por clique         2.000.000
+lotes de 1.000 pela fila     1.243.226  (1,6x menos)
+lotes de 100.000 pela fila     488.641  (4,1x menos)
+
+visitantes únicos do link mais popular: 127.311
+  (de 165.858 cliques)
+conjunto exato: ~8,1 MB · HyperLogLog: 12 KB por link</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>301 alivia, 302 conta</h3><p>Com 301, o navegador guarda o destino e não volta ao servidor: menos carga, mas os cliques repetidos somem das estatísticas e o destino não pode mais mudar para quem já visitou. Com 302 (ou 307), todo clique passa pelo servidor. Um meio-termo é 301 com <code>Cache-Control</code> curto.</p></div>
+      <div class="note"><h3>O lote ajuda pouco na cauda longa</h3><p>Um lote só junta cliques do mesmo link: os populares viram uma escrita só, a cauda longa continua quase uma por clique. O ganho principal da fila é outro: o redirecionamento não espera nenhuma escrita, e um pico de cliques vira fila, não carga no banco.</p></div>
+      <div class="note"><h3>Visitantes únicos</h3><p>Guardar o conjunto exato de quem clicou custa megabytes por link popular (a estimativa usa ~64 bytes por visitante). Um <a href="23-hyperloglog-count-min.html">HyperLogLog</a> responde com ~0,8% de erro em 12 KB (medido no exemplo 23), e os de cada hora podem ser juntados com um merge pelo máximo de cada registrador. Somar as contagens de cada hora contaria duas vezes quem voltou.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ab-h">
+  <span class="eyebrow">Saída real do UrlShortenerDemo · Cenário 7</span>
+  <h2 id="ab-h">Abuso e expiração</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">token bucket por usuário: rajada de 10, 1 por segundo, durante 10 s</span>
+<pre>robô: <span class="hl">19 de 1.000 tentativas aceitas</span>
+ana:  5 de 5 aceitas
+
+dia 1: promo24 → 302 · perm001 → 302
+dia 3: promo24 → <span class="hl">410 Gone</span>
+       perm001 → 302</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Criação é a porta do abuso</h3><p>Encurtadores são usados para esconder links de phishing e spam. Limite por usuário e por IP (o <a href="01-rate-limiter-token-bucket.html">token bucket</a> do exemplo 01), verifique o destino contra listas de domínios maliciosos e exija conta para volumes altos.</p></div>
+      <div class="note"><h3>Expirar sem reaproveitar</h3><p>A expiração é conferida na leitura (410), inclusive para o que veio do cache; um job apaga os vencidos depois. Não reaproveite códigos expirados: o link antigo continua circulando em e-mails e posts, e passaria a levar a outro lugar.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="map-h">
+  <span class="eyebrow">Juntando as peças</span>
+  <h2 id="map-h">O que cada exemplo do caderno resolve aqui</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Problema</th><th>Peça</th><th>Exemplo</th></tr></thead>
+      <tbody>
+        <tr><td>Robôs criando milhões de links</td><td>rate limiting por usuário</td><td><a href="01-rate-limiter-token-bucket.html">01 · token bucket</a></td></tr>
+        <tr><td>Distribuir 6 bilhões de links</td><td>sharding por código</td><td><a href="04-consistent-hashing.html">04 · consistent hashing</a></td></tr>
+        <tr><td>4.000 leituras por segundo, com picos</td><td>cache na frente do banco</td><td><a href="09-lru-cache.html">09 · cache LRU</a></td></tr>
+        <tr><td>Contar cliques sem atrasar o redirecionamento</td><td>fila e consumidor em lote</td><td><a href="13-dead-letter-queue.html">13 · fila</a>, <a href="22-partitioned-log.html">22 · log particionado</a></td></tr>
+        <tr><td>Visitantes únicos por link</td><td>contagem aproximada</td><td><a href="23-hyperloglog-count-min.html">23 · HyperLogLog</a></td></tr>
+        <tr><td>Não contar um clique duas vezes</td><td>consumidor idempotente</td><td><a href="14-exactly-once.html">14 · exactly-once</a></td></tr>
+        <tr><td>Réplicas do banco de links</td><td>quórum ou líder com réplicas</td><td><a href="10-quorum-replication.html">10 · quórum</a>, <a href="11-raft-consensus.html">11 · Raft</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Como conduzir a entrevista</h2>
+  <div>
+    <details><summary>Por onde começar?</summary>
+      <p>Pelos requisitos e pela conta: quantos links por mês, qual a razão leitura/escrita, por quanto tempo guardar, se precisa de estatísticas, links personalizados e expiração. A conta (39 escritas e 3.858 leituras por segundo, 6 bilhões de links, 3 TB) mostra que o desafio é a leitura e define o tamanho do código.</p></details>
+    <details><summary>Como gerar o código curto?</summary>
+      <p>Discuta as opções: hash truncado (colide e exige consulta ao banco), contador + base62 (sem colisão, previsível e centralizado), blocos de ids pré-alocados por servidor (sem colisão e sem gargalo) e Snowflake (sem coordenação, código mais longo). Blocos com embaralhamento é uma boa resposta padrão. Com 7 caracteres há 3,5 trilhões de códigos.</p></details>
+    <details><summary>301 ou 302?</summary>
+      <p>301 é permanente: o navegador guarda e não volta, o que alivia o servidor mas perde cliques e impede mudar o destino. 302 (ou 307) passa todo clique pelo servidor, que é o que um serviço com estatísticas quer.</p></details>
+    <details><summary>Como escalar a leitura?</summary>
+      <p>Cache na frente do banco (a popularidade segue Zipf: 1% dos links em cache resolve mais da metade dos cliques), banco particionado por código, réplicas de leitura e, para links muito populares, até uma CDN ou cache no próprio servidor de borda.</p></details>
+    <details><summary>Como contar cliques?</summary>
+      <p>Fora do caminho do redirecionamento: publicar um evento numa fila ou log e somar em lote num consumidor (idempotente, para não contar em dobro em reprocessamentos). Visitantes únicos com HyperLogLog. Para relatórios por hora ou país, um banco analítico alimentado pelo mesmo log.</p></details>
+    <details><summary>E links personalizados (bit.ly/minha-loja)?</summary>
+      <p>O usuário escolhe o código: só precisa da constraint UNIQUE e de um espaço de nomes separado (ou de um prefixo) para não colidir com os códigos gerados. Reserve palavras como admin, api e login.</p></details>
+    <details><summary>O que pode dar errado?</summary>
+      <p>Um link viral concentrando tráfego num shard (o cache absorve), abuso para phishing (rate limiting e verificação de domínio), o contador central cair (blocos pré-alocados dão autonomia por um tempo) e códigos expirados reaproveitados levando a outro destino (não reaproveitar).</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/urlshortener/UrlShortenerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=25</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const nf = (n) => n.toLocaleString("pt-BR");
+
+  // ---------- geradores (mesmas ideias do CodeGenerators.java) ----------
+  const ALPHA = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  function b62(n, width = 0) {
+    n = BigInt(n); let s = "";
+    if (n === 0n) s = "0";
+    while (n > 0n) { s = ALPHA[Number(n % 62n)] + s; n /= 62n; }
+    return s.padStart(width, "0");
+  }
+  const MASK = (1n << 64n) - 1n, enc = new TextEncoder();
+  function fnv(str) { let h = 0xcbf29ce484222325n; for (const b of enc.encode(str)) { h ^= BigInt(b); h = (h * 0x100000001b3n) & MASK; } h ^= h >> 33n; h = (h * 0xff51afd7ed558ccdn) & MASK; h ^= h >> 33n; return h; }
+  const M7 = 62n ** 7n, A = 2147483647n, B = 1234567891n;
+  const scramble = (id) => b62((A * BigInt(id) + B) % M7, 7);
+  const EPOCH = 1767225600000n;
+  let snowLast = -1n, snowSeq = 0n;
+  function snowflake() {
+    let now = BigInt(Date.now());
+    if (now < snowLast) now = snowLast;
+    if (now === snowLast) { snowSeq = (snowSeq + 1n) & 0xFFFn; if (snowSeq === 0n) now = snowLast + 1n; } else snowSeq = 0n;
+    snowLast = now;
+    return b62(((now - EPOCH) << 22n) | (1n << 12n) | snowSeq);
+  }
+
+  // ---------- estado ----------
+  let links, byCode, counter, collisions, cache, cacheHits, cacheMiss, dbReads, realClicks, counted, mode, browserCache;
+  function reset() {
+    links = []; byCode = new Map(); counter = 0; collisions = 0;
+    cache = new Map(); cacheHits = 0; cacheMiss = 0; dbReads = 0; realClicks = 0; counted = 0; browserCache = new Set();
+    say("idle", "Encurte uma URL ou várias de uma vez.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function shorten(url) {
+    const gen = $("gen").value;
+    let code, tries = 0;
+    if (gen === "hash") {
+      for (let attempt = 0; ; attempt++) {
+        code = b62(fnv(attempt ? url + "#" + attempt : url) % 3844n, 2);
+        const owner = byCode.get(code);
+        if (!owner || owner.url === url) break;
+        tries++;
+      }
+      collisions += tries;
+      if (byCode.has(code)) return { link: byCode.get(code), tries, existing: true };
+    } else if (gen === "counter") code = b62(++counter);
+    else if (gen === "scramble") code = scramble(++counter);
+    else code = snowflake();
+    const link = { code, url, clicks: 0, dup: tries > 0 };
+    links.push(link); byCode.set(code, link);
+    return { link, tries, existing: false };
+  }
+
+  // ---------- cliques: Zipf sobre os links, cache LRU, 301/302 ----------
+  function clickBurst(n) {
+    if (!links.length) { say("warn", "Encurte algumas URLs antes."); return; }
+    const N = links.length, cdf = []; let s = 0;
+    for (let k = 1; k <= N; k++) { s += 1 / k; cdf.push(s); }
+    const cap = +$("cache").value;
+    let h0 = cacheHits, m0 = cacheMiss, d0 = dbReads, c0 = counted;
+    for (let i = 0; i < n; i++) {
+      const r = Math.random() * s; let lo = 0, hi = N - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (cdf[mid] < r) lo = mid + 1; else hi = mid; }
+      const link = links[lo], visitor = "v" + Math.floor(Math.random() * 100);
+      realClicks++;
+      if (mode === 301 && browserCache.has(visitor + link.code)) continue;      // o navegador nem pergunta
+      if (cap > 0 && cache.has(link.code)) { cacheHits++; const v = cache.get(link.code); cache.delete(link.code); cache.set(link.code, v); }
+      else {
+        cacheMiss++; dbReads++;
+        if (cap > 0) { cache.set(link.code, link); if (cache.size > cap) cache.delete(cache.keys().next().value); }
+      }
+      if (mode === 301) browserCache.add(visitor + link.code);
+      link.clicks++; counted++;
+    }
+    const hits = cacheHits - h0, total = hits + cacheMiss - m0;
+    say(mode === 301 ? "warn" : "ok", `${nf(n)} cliques: o servidor recebeu ${nf(total)}${mode === 301 ? " (o resto o navegador resolveu sozinho)" : ""}; ${total ? Math.round(100 * hits / total) : 0}% vieram do cache e ${nf(dbReads - d0)} foram ao banco. Cliques contados: ${nf(counted - c0)}.`);
+    render();
+  }
+
+  function render() {
+    $("cacheOut").textContent = $("cache").value + " links";
+    // mais clicados primeiro; empate: mais recentes primeiro (assim as colisões recém-criadas aparecem)
+    const shown = links.map((l, i) => [l, i]).sort((a, b) => b[0].clicks - a[0].clicks || b[1] - a[1]).slice(0, 60).map(x => x[0]);
+    $("links").innerHTML = shown.map(l => `<tr class="${l.dup ? "dup" : ""}"><td class="c">${esc(l.code)}</td><td class="u">${esc(l.url)}</td><td>${nf(l.clicks)}</td></tr>`).join("") || `<tr><td colspan="3" class="u">nenhum link ainda</td></tr>`;
+    $("sL").textContent = nf(links.length);
+    $("sC").textContent = nf(collisions);
+    const tot = cacheHits + cacheMiss;
+    $("sH").textContent = tot ? Math.round(100 * cacheHits / tot) + "%" : "—";
+    $("sD").textContent = nf(dbReads);
+    $("sK").textContent = `${nf(realClicks)} · ${nf(counted)}`;
+  }
+
+  $("shorten").addEventListener("click", () => {
+    const u = $("url").value.trim(); if (!u) return;
+    const r = shorten(u);
+    if (r.existing) say("idle", `Essa URL já tinha código: <b>${esc(r.link.code)}</b> (o hash da mesma URL é sempre o mesmo).`);
+    else say(r.tries ? "warn" : "ok", `<b>${esc(r.link.code)}</b> → ${esc(u)}` + (r.tries ? ` · ${r.tries} colisão(ões) antes de achar um código livre` : ""));
+    render();
+  });
+  $("many").addEventListener("click", () => {
+    let t = 0;
+    for (let i = 0; i < 50; i++) t += shorten(`https://loja.exemplo.com/produtos/${Math.floor(Math.random() * 1e9)}?utm=c${i}`).tries;
+    say(t ? "warn" : "ok", `50 links criados${t ? `, ${t} colisões resolvidas com nova tentativa (linhas amarelas)` : ", nenhuma colisão"}.`);
+    render();
+  });
+  $("clicks").addEventListener("click", () => clickBurst(2000));
+  $("cache").addEventListener("input", () => { cache = new Map(); render(); });
+  const setMode = (m) => { mode = m; browserCache = new Set(); $("r302").setAttribute("aria-pressed", String(m === 302)); $("r301").setAttribute("aria-pressed", String(m === 301)); };
+  $("r302").addEventListener("click", () => setMode(302));
+  $("r301").addEventListener("click", () => setMode(301));
+  $("reset").addEventListener("click", reset);
+  mode = 302;
+  reset();
+})();
+</script>

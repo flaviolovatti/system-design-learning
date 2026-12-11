@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chat e Presença</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 34).
+   Chat ao vivo no topo (Ana ↔ Bia, perda, dedup, ordem, offline, presença); depois estimativas → transporte → roteamento → entrega → offline e grupos → presença → reconexão em massa → peças → produção → entrevista.
+   Acento validado com o validador do dataviz: contraste e croma nas duas superfícies. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 260px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.links { max-height: 15em; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.links table td, .links table th { padding: 5px 10px; font-size: 0.8rem; }
+.links td.u { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); overflow-wrap: anywhere; white-space: normal; }
+.links td.c { font-family: var(--font-mono); font-weight: 600; }
+.links tr.dup td { background: var(--warn-soft); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Chat ao vivo ---------- */
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.phone { border: 1px solid var(--line); border-radius: 18px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; background: var(--bg); }
+.phone.off { opacity: 0.6; }
+.phone h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.phone h3 span { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); font-weight: 400; }
+.presence { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); }
+.presence.on { color: var(--ok); font-weight: 600; }
+.bubbles { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-height: 10em; max-height: 16em; overflow-y: auto; }
+.bubbles li { font-size: 0.82rem; padding: 4px 10px; border-radius: 12px; max-width: 90%; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--line); }
+.bubbles li.me { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
+.bubbles li.dup { border-color: var(--bad); background: var(--bad-soft); }
+.bubbles li.ooo { border-color: var(--warn); background: var(--warn-soft); }
+.bubbles li .tick { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); margin-left: 6px; }
+.bubbles li .tick.read { color: var(--accent); font-weight: 600; }
+.mid { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mid h3 { font-size: 0.95rem; }
+.pipe { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.box { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 0.72rem; min-width: 0; }
+.box b { display: block; font-size: 0.78rem; }
+.box.acc { border-color: var(--accent); background: var(--accent-soft); }
+.flight { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.7rem; display: flex; flex-direction: column; gap: 2px; min-height: 4em; }
+.flight li { padding: 1px 6px; border-radius: 4px; background: var(--bg); }
+.flight li.lost { color: var(--bad); }
+.flight li.ack { color: var(--ok); }
+.trace { list-style: none; margin: 0; padding: 8px 10px; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; max-height: 11em; overflow-y: auto; background: var(--bg); border-radius: 10px; }
+.trace li { overflow-wrap: anywhere; }
+.trace li.lost { color: var(--bad); }
+.trace li.info { color: var(--muted); }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html" aria-current="page">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 34 · estudo de caso</span>
+  <h1>Chat e presença online</h1>
+  <p class="lede">Um app de mensagens parece simples: Ana escreve, Bia lê. Por baixo, são milhões de conexões abertas ao mesmo tempo, uma rede de celular que perde pacotes, aparelhos que somem e voltam, grupos de milhares de pessoas e uma bolinha verde de "online" que muda o tempo todo. Este estudo junta peças do caderno: entrega pelo menos uma vez com deduplicação (<a href="14-exactly-once.html">14</a>), heartbeats e detecção de falha (<a href="19-gossip.html">19</a>), IDs ordenáveis (<a href="25-url-shortener.html">25</a>), filas e logs (<a href="13-dead-letter-queue.html">13</a>, <a href="22-partitioned-log.html">22</a>) e jitter contra o efeito manada (<a href="08-retry-backoff.html">08</a>).</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Ana e Bia, ao vivo</h2>
+  <p>Ana está no servidor de conexão A, Bia no B. O tempo está desacelerado: a rede do celular leva ~0,4 a 1 s e o servidor reenvia o que não foi confirmado depois de 2,5 s. Aumente a perda e veja o que a deduplicação e a ordem por sequência fazem.</p>
+  <div class="sim">
+    <div class="row">
+      <button type="button" class="solid" id="send1">Ana manda 1</button>
+      <button type="button" class="solid" id="send5">Ana manda 5 seguidas</button>
+      <button type="button" id="online" aria-pressed="true">Bia conectada</button>
+      <button type="button" id="blink">Sinal da Bia pisca (2 s)</button>
+      <button type="button" id="viewing" aria-pressed="true">Bia com a conversa aberta</button>
+    </div>
+    <div class="row">
+      <button type="button" id="dedupe" aria-pressed="true">Deduplicar pelo id</button>
+      <button type="button" id="reorder" aria-pressed="true">Mostrar em ordem de sequência</button>
+      <button type="button" id="grace" aria-pressed="true">Carência de 5 s para "offline"</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="params">
+      <div><label for="loss">perda na rede do celular (mensagens e acks) <b id="lossOut">20%</b></label><input type="range" id="loss" min="0" max="50" step="5" value="20"></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Mande algumas mensagens com 20% de perda e repare nas que demoram: são reenvios.</div>
+    <div class="stage">
+      <div class="phone" id="anaPhone"><h3>Ana <span>servidor A</span></h3><div class="presence" id="bPresence">Bia: online</div><ul class="bubbles" id="anaB"></ul></div>
+      <div class="mid">
+        <h3>No caminho</h3>
+        <div class="pipe">
+          <div class="box"><b>servidor A</b>grava e numera</div>
+          <div class="box acc"><b>registro</b><span id="reg">bia → B</span></div>
+          <div class="box"><b>servidor B</b>entrega e reenvia</div>
+        </div>
+        <span class="group-label" style="margin:0">em trânsito</span>
+        <ul class="flight" id="flight"></ul>
+      </div>
+      <div class="phone" id="biaPhone"><h3>Bia <span id="biaSrv">servidor B</span></h3><div class="presence" id="biaState">conectada</div><ul class="bubbles" id="biaB"></ul></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">envios até o celular</span><span class="n" id="sSends">0</span></div>
+      <div class="stat"><span class="l">reenvios</span><span class="n" id="sResends">0</span></div>
+      <div class="stat"><span class="l">duplicatas</span><span class="n" id="sDups">0</span></div>
+      <div class="stat"><span class="l">mostradas fora de ordem</span><span class="n" id="sOoo">0</span></div>
+      <div class="stat"><span class="l">pushes</span><span class="n" id="sPush">0</span></div>
+      <div class="stat"><span class="l">atualizações de presença</span><span class="n" id="sPres">0</span></div>
+    </div>
+    <ul class="trace" id="trace" aria-label="Eventos"></ul>
+  </div>
+  <p class="hint">Tente: (1) 20% de perda, mande 5 seguidas: algumas chegam depois, por reenvio, e esperam o buraco para aparecer em ordem. (2) Desligue "deduplicar" e "em ordem": surgem mensagens repetidas (em vermelho) e fora de ordem (em amarelo). (3) Desconecte a Bia, mande mensagens (cada uma gera um push) e reconecte: ela pede tudo depois da última sequência que tem. (4) Pisque o sinal com e sem carência e compare as atualizações de presença.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Saída real do ChatDemo · Cenário 1</span>
+  <h2 id="est-h">Estimativas: o problema são as conexões</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>50 milhões de usuários ativos por dia</th><th>Valor</th></tr></thead>
+        <tbody>
+          <tr><td>Mensagens por dia (40 por usuário)</td><td>2 bilhões</td></tr>
+          <tr><td>Mensagens por segundo (média · pico ×3)</td><td>23.148 · 69.444</td></tr>
+          <tr class="us"><td>Conexões abertas no pico (20% online)</td><td>10.000.000</td></tr>
+          <tr><td>Servidores de conexão (100 mil conexões cada)</td><td>100 + folga</td></tr>
+          <tr><td>Memória por servidor (~20 KB por conexão)</td><td>1,9 GB</td></tr>
+          <tr><td>Armazenamento (200 bytes por mensagem)</td><td>400 GB/dia · 146 TB/ano</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Vazão é a parte fácil</h3><p>70 mil mensagens por segundo é carga comum para um log particionado (<a href="22-partitioned-log.html">22</a>) e um banco distribuído. O difícil é manter 10 milhões de conexões TCP abertas, com TLS, cada uma com o seu buffer e o seu heartbeat.</p></div>
+      <div class="note"><h3>Folga para perder um servidor</h3><p>Um servidor que cai derruba 100 mil conexões de uma vez, e todas vão tentar reconectar nos outros (cenário 8). A capacidade precisa sobrar para isso.</p></div>
+      <div class="note"><h3>Os números são hipóteses</h3><p>Uso por usuário, fração online e conexões por servidor variam muito. O que importa é a ordem de grandeza e qual recurso acaba primeiro.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="tr-h">
+  <span class="eyebrow">Saída real do ChatDemo · Cenário 2</span>
+  <h2 id="tr-h">Como o servidor avisa o celular</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10 mil usuários, 30 mensagens/hora cada</th><th>Requisições ou frames/h</th><th>Vazias</th><th>Atraso médio</th><th>KB/h por usuário</th></tr></thead>
+      <tbody>
+        <tr><td>Polling a cada 5 s</td><td>720</td><td><span class="pill bad">95,9%</span></td><td>2.551 ms</td><td><span class="pill bad">498,1</span></td></tr>
+        <tr><td>Polling a cada 30 s</td><td>120</td><td>77,9%</td><td><span class="pill bad">15.012 ms</span></td><td>87,9</td></tr>
+        <tr><td>Long polling (timeout 30 s)</td><td>136</td><td>77,8%</td><td>50 ms</td><td>98,7</td></tr>
+        <tr class="us"><td>WebSocket (ping a cada 30 s)</td><td>150</td><td>80,0% (pings)</td><td>50 ms</td><td><span class="pill ok">7,4</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Polling troca atraso por desperdício: de 5 em 5 s, 96% das requisições voltam vazias; de 30 em 30 s, a mensagem espera 15 s em média. Long polling entrega na hora, mas com uma mensagem a cada 2 minutos, 78% das requisições ainda terminam em timeout vazio, e cada uma carrega cabeçalhos HTTP. Com uma conexão aberta (WebSocket, ou um protocolo próprio sobre TCP), o servidor empurra cada mensagem num frame de poucos bytes; os pings só mantêm a conexão viva. Os tamanhos de cabeçalho são típicos, não medidos: ~700 bytes por requisição HTTP e 6 bytes por frame.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Saída real do ChatDemo · Cenário 3</span>
+  <h2 id="arch-h">Em qual servidor está a Bia?</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Arquitetura. O celular da Ana tem uma conexão aberta com o servidor de conexão A. A grava a mensagem no armazenamento com uma sequência por conversa, consulta o registro de sessões (bia está no servidor B) e publica no canal do servidor B via pub/sub. B entrega pela conexão da Bia e reenvia até o ack. Se a Bia não está em nenhum servidor, o serviço de push avisa o aparelho.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="110" width="110" height="60" rx="14"/><text class="t-title" x="75" y="136" text-anchor="middle">Ana</text><text class="t-small" x="75" y="154" text-anchor="middle">celular</text>
+<line class="edge-acc" x1="130" y1="140" x2="198" y2="140" marker-end="url(#a2)"/><text class="t-mono" x="164" y="132" text-anchor="middle">WebSocket</text>
+<rect class="sbox-acc" x="200" y="105" width="150" height="70" rx="10"/><text class="t-title" x="275" y="132" text-anchor="middle">servidor A</text><text class="t-small" x="275" y="150" text-anchor="middle">conexão da Ana</text><text class="t-small" x="275" y="165" text-anchor="middle">numera e grava</text>
+<rect class="sbox" x="200" y="220" width="150" height="56" rx="10"/><text class="t-title" x="275" y="244" text-anchor="middle">mensagens</text><text class="t-small" x="275" y="262" text-anchor="middle">conversa → seq → texto</text>
+<line class="edge" x1="275" y1="175" x2="275" y2="218" marker-end="url(#a1)"/><text class="t-mono" x="283" y="202">1 grava</text>
+<rect class="sbox" x="400" y="20" width="160" height="56" rx="10"/><text class="t-title" x="480" y="44" text-anchor="middle">registro de sessões</text><text class="t-mono" x="480" y="62" text-anchor="middle">bia → B · ana → A</text>
+<path class="edge" d="M330 105 C 350 70, 380 50, 398 48" marker-end="url(#a1)"/><text class="t-mono" x="410" y="98">2 onde está a Bia?</text>
+<rect class="sbox" x="420" y="115" width="120" height="50" rx="10"/><text class="t-title" x="480" y="137" text-anchor="middle">pub/sub</text><text class="t-small" x="480" y="154" text-anchor="middle">canal por servidor</text>
+<line class="edge-acc" x1="350" y1="140" x2="418" y2="140" marker-end="url(#a2)"/><text class="t-mono" x="384" y="132" text-anchor="middle">3</text>
+<rect class="sbox-acc" x="590" y="105" width="150" height="70" rx="10"/><text class="t-title" x="665" y="132" text-anchor="middle">servidor B</text><text class="t-small" x="665" y="150" text-anchor="middle">conexão da Bia</text><text class="t-small" x="665" y="165" text-anchor="middle">reenvia até o ack</text>
+<line class="edge-acc" x1="540" y1="140" x2="588" y2="140" marker-end="url(#a2)"/>
+<rect class="sbox-soft" x="790" y="110" width="110" height="60" rx="14"/><text class="t-title" x="845" y="136" text-anchor="middle">Bia</text><text class="t-small" x="845" y="154" text-anchor="middle">celular</text>
+<line class="edge-acc" x1="740" y1="132" x2="788" y2="132" marker-end="url(#a2)"/><line class="edge" x1="788" y1="150" x2="742" y2="150" marker-end="url(#a1)"/><text class="t-mono" x="764" y="124" text-anchor="middle">4</text><text class="t-mono" x="764" y="168" text-anchor="middle">ack</text>
+<rect class="sbox" x="590" y="220" width="150" height="56" rx="10"/><text class="t-title" x="665" y="244" text-anchor="middle">push (APNs/FCM)</text><text class="t-small" x="665" y="262" text-anchor="middle">se a Bia está offline</text>
+<path class="edge-warn" d="M540 158 C 570 200, 580 240, 588 246" marker-end="url(#a3)"/>
+<text class="t-small" x="20" y="296">Cada servidor de conexão guarda só as suas conexões; o que é compartilhado fica no registro, no pub/sub e no armazenamento.</text>
+</svg>
+    </div>
+    <figcaption>O servidor da Ana não sabe onde a Bia está conectada. O registro de sessões (um mapa usuário → servidor, num Redis por exemplo) é atualizado a cada conexão e desconexão; com ele, a mensagem vai só para o canal do servidor certo. Sem a Bia no registro, ninguém entrega agora: a mensagem já está gravada e o push acorda o aparelho.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>2.000 usuários em 20 servidores, 10 mil mensagens 1:1</th><th>Mensagens entre servidores</th><th>Por envio</th></tr></thead>
+      <tbody>
+        <tr><td>Sem registro: avisa todos os servidores</td><td><span class="pill bad">190.000</span></td><td>19,00</td></tr>
+        <tr class="us"><td>Com registro de sessões</td><td>9.485</td><td>0,95</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="dl-h">
+  <span class="eyebrow">Saída real do ChatDemo · Cenário 4</span>
+  <h2 id="dl-h">Chegar, uma vez, em ordem</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>200 mensagens, 20% de perda (mensagens e acks), reenvio após 1 s</th><th>Envios</th><th>Reenvios</th><th>Duplicatas</th><th>Fora de ordem na tela</th><th>Atraso p50</th><th>p99</th></tr></thead>
+      <tbody>
+        <tr><td>Sem deduplicação, mostra ao chegar</td><td>292</td><td>92</td><td><span class="pill bad">52 na tela</span></td><td><span class="pill bad">105</span></td><td>102 ms</td><td>2.134 ms</td></tr>
+        <tr><td>Deduplica pelo id, mostra ao chegar</td><td>292</td><td>92</td><td>52 ignoradas</td><td><span class="pill warn">53</span></td><td>102 ms</td><td>2.134 ms</td></tr>
+        <tr class="us"><td>Deduplica + ordem por sequência</td><td>292</td><td>92</td><td>52 ignoradas</td><td><span class="pill ok">0</span></td><td><span class="pill warn">1.082 ms</span></td><td>2.134 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">ChatSystem.java · Client.receive</span>
+<pre><span class="k">boolean</span> dup = seen.contains(m.id());
+<span class="k">if</span> (dup &amp;&amp; dedupe) {  <span class="c">// ack perdido → repetida</span>
+    duplicatesIgnored++;
+    ack(<span class="k">this</span>, m);       <span class="c">// confirma, não mostra</span>
+    <span class="k">return</span>;
+}
+seen.add(m.id());
+<span class="hl">buffer.put(m.seq(), m);   <span class="c">// segura até fechar o buraco</span></span>
+<span class="k">while</span> (b.containsKey(next)) show(b.remove(next++));
+ack(<span class="k">this</span>, m);</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Pelo menos uma vez + id = uma vez na tela</h3><p>O servidor reenvia até o ack chegar. Quando o ack é que se perde, a mensagem chega duas vezes: o id (conversa + sequência) deixa o cliente ignorar a segunda. É a mesma combinação do <a href="14-exactly-once.html">exemplo 14</a>.</p></div>
+      <div class="note"><h3>Ordem custa espera</h3><p>Reenviar embaralha a ordem: a 6 chega antes da 5 reenviada. Mostrar pela sequência da conversa resolve, mas uma mensagem que chegou espera o buraco anterior. Com 20% de perda, isso leva a mediana de 102 ms para 1.082 ms: é o bloqueio de cabeça de fila. Muitos apps mostram na hora e reposicionam depois.</p></div>
+      <div class="note"><h3>Enviado, entregue, lido</h3><p>Os três estados vêm de três confirmações: o servidor gravou (✓), o aparelho confirmou (✓✓) e o app avisou que a conversa estava aberta (✓✓ colorido). No cenário, as 200 chegaram como entregues e lidas.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="off-h">
+  <span class="eyebrow">Saída real do ChatDemo · Cenários 5 e 6</span>
+  <h2 id="off-h">Offline e grupos</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 5 · Bia fica 10 minutos sem conexão</span>
+<pre>antes de cair, Bia tinha até a sequência 5
+enquanto offline: 30 pushes, 0 entregas
+ao reconectar (agora no servidor 0):
+  <span class="hl">"tudo depois da 5" → 30 mensagens, em ordem</span>
+  durante 0 … durante 29</pre>
+      <p class="hint">A mensagem fica no servidor; a conexão só acelera a entrega. Quem volta pede o que falta pela sequência de cada conversa. O push (APNs no iOS, FCM no Android) só acorda o app; o conteúdo vem na sincronização. Na prática, os pushes de uma mesma conversa são agrupados.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 6 · uma mensagem num grupo, membros em 50 servidores</span>
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Membros</th><th>Pub/sub por membro</th><th>Por servidor</th></tr></thead>
+          <tbody>
+            <tr><td>10</td><td>9</td><td>8</td></tr>
+            <tr><td>100</td><td>98</td><td>42</td></tr>
+            <tr><td>1.000</td><td>983</td><td>49</td></tr>
+            <tr class="us"><td>10.000</td><td>9.783</td><td>49</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Publicando uma vez por servidor que tem membros, o custo entre servidores para em 49; cada servidor entrega aos seus. A mensagem é gravada uma vez por conversa, e cada membro guarda só até onde leu, não uma cópia: são 9.999 cópias a menos num grupo de 10 mil.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Saída real do ChatDemo · Cenário 7</span>
+  <h2 id="pr-h">Presença: a bolinha verde é cara</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10 mil usuários, 100 contatos, 1 hora de conexões que piscam</th><th>Atualizações</th><th>Por usuário/h</th><th>Piscadas anunciadas como offline</th></tr></thead>
+      <tbody>
+        <tr><td>A) Cada mudança para todos os contatos online</td><td><span class="pill bad">7.099.793</span></td><td>710</td><td>todas</td></tr>
+        <tr><td>B) Só para quem está olhando (10%)</td><td>726.105</td><td>73</td><td>todas</td></tr>
+        <tr><td>C) B + carência de 30 s para "offline"</td><td>73.968</td><td>7</td><td>2.226 (as que passam de 30 s)</td></tr>
+        <tr class="us"><td>D) C + lotes de 5 s por inscrito</td><td><span class="pill ok">69.008</span></td><td>7</td><td>2.226</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Ninguém precisa saber de tudo</h3><p>Só quem está com a lista de contatos ou a conversa aberta precisa ver a mudança. Inscrever só esses (como uma assinatura que dura enquanto a tela está aberta) corta 90% neste cenário. O resto descobre ao abrir a tela.</p></div>
+    <div class="note"><h3>Carência contra a piscada</h3><p>A conexão do celular cai sozinha a toda hora (troca de rede, túnel, app em segundo plano) e volta em segundos. Esperar 30 s antes de anunciar "offline" elimina quase todas as piscadas: de 726 mil para 74 mil. O preço: quem sai de verdade aparece online por mais 30 s.</p></div>
+    <div class="note"><h3>Sumir sem avisar</h3><p>Quando o celular some sem fechar a conexão, só o heartbeat percebe (a mesma ideia do <a href="19-gossip.html">exemplo 19</a>). Com heartbeat a cada 30 s e timeout de 90 s, a demo nota entre 60 e 90 s, mediana 75 s.</p></div>
+    <div class="note"><h3>Lotes ajudam pouco aqui</h3><p>Agrupar a cada 5 s só tirou 7% (de 73.968 para 69.008), porque, depois da carência, as mudanças de cada inscrito são raras. Lotes pesam mais em picos, como milhares de contatos entrando de manhã.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="rc-h">
+  <span class="eyebrow">Saída real do ChatDemo · Cenário 8</span>
+  <h2 id="rc-h">Um servidor cai: 50 mil celulares reconectam juntos</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>O resto do cluster aceita 5 mil reconexões/s</th><th>Tentativas</th><th>Recusadas</th><th>Pico (por s)</th><th>99% reconectados</th><th>100%</th></tr></thead>
+      <tbody>
+        <tr><td>Tenta de novo a cada 1 s</td><td>1.275.066</td><td>1.225.066</td><td>250.660</td><td><span class="pill bad">49,1 s</span></td><td>50,1 s</td></tr>
+        <tr><td>Exponencial 1, 2, 4, 8 s… sem jitter</td><td>1.275.066</td><td>1.225.066</td><td>250.660</td><td><span class="pill bad">2.643,1 s</span></td><td>2.703,1 s</td></tr>
+        <tr class="us"><td>Exponencial com jitter total</td><td><span class="pill ok">199.979</span></td><td>149.979</td><td>103.500</td><td><span class="pill ok">18,9 s</span></td><td>45,8 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Todos percebem a queda ao mesmo tempo. Sem jitter, cada onda traz as 50 mil tentativas restantes de uma vez: o cluster aceita uma fatia e recusa o resto, que volta junto na próxima onda. O exponencial sem jitter faz exatamente as mesmas tentativas, só que espaçadas cada vez mais: leva 44 minutos. Com jitter total (o mesmo do <a href="08-retry-backoff.html">exemplo 08</a>), as tentativas se espalham e 99% reconectam em 19 s; o ideal, com a capacidade usada sem parar, seriam 10 s. Reconexão também custa caro do lado do servidor: TLS, autenticação, registrar a sessão e sincronizar as conversas.</p>
+</section>
+
+<section aria-labelledby="pc-h">
+  <span class="eyebrow">Peças do caderno</span>
+  <h2 id="pc-h">O que este desenho reaproveita</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Peça</th><th>Onde entra</th><th>Exemplo</th></tr></thead>
+      <tbody>
+        <tr><td>Pelo menos uma vez + idempotência</td><td>reenvio até o ack, deduplicação pelo id no cliente</td><td><a href="14-exactly-once.html">14</a></td></tr>
+        <tr><td>Heartbeat e detecção de falha</td><td>presença, conexões que somem sem fechar</td><td><a href="19-gossip.html">19</a></td></tr>
+        <tr><td>Backoff com jitter</td><td>reconexão em massa</td><td><a href="08-retry-backoff.html">08</a></td></tr>
+        <tr><td>Log particionado</td><td>mensagens por conversa como partição: ordem por chave, consumidores para push e busca</td><td><a href="22-partitioned-log.html">22</a></td></tr>
+        <tr><td>IDs ordenáveis</td><td>id de mensagem com tempo (Snowflake) quando não há sequência central por conversa</td><td><a href="25-url-shortener.html">25</a></td></tr>
+        <tr><td>Consistent hashing</td><td>qual shard guarda cada conversa</td><td><a href="04-consistent-hashing.html">04</a></td></tr>
+        <tr><td>Rate limiting</td><td>contra spam e robôs no envio</td><td><a href="01-rate-limiter-token-bucket.html">01</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>WhatsApp</h3><p>Construído em Erlang, com um processo leve por conexão; o time relatou em 2012 cerca de 2 milhões de conexões num único servidor. Mensagens ficam no servidor só até serem entregues.</p></div>
+    <div class="note"><h3>Discord</h3><p>Elixir (sobre a máquina virtual do Erlang) nos gateways: um processo por servidor (guild) faz o fan-out para as sessões conectadas. Presença e fan-out em servidores enormes são dos problemas de escala mais citados por eles.</p></div>
+    <div class="note"><h3>Slack</h3><p>Clientes mantêm uma conexão WebSocket com gateways; servidores de canal guardam o estado de cada canal e fazem o fan-out para os gateways onde há membros conectados, o "por servidor" do cenário 6.</p></div>
+    <div class="note"><h3>Phoenix Channels</h3><p>O framework Elixir mostrou num teste de 2015 cerca de 2 milhões de WebSockets num servidor, com pub/sub entre nós e um módulo de presença (Phoenix.Presence) que replica o estado sem coordenador central.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Polling, long polling ou WebSocket?</summary>
+      <p>Para chat, conexão persistente (WebSocket ou TCP próprio): o servidor empurra na hora e o custo por mensagem é um frame pequeno. Polling desperdiça requisições ou atrasa a mensagem; long polling entrega rápido mas paga cabeçalhos HTTP a cada mensagem e a cada timeout. Long polling continua útil como reserva quando proxies bloqueiam WebSocket.</p></details>
+    <details><summary>Como a mensagem chega ao servidor certo?</summary>
+      <p>Um registro de sessões (usuário → servidor de conexão), atualizado a cada conexão e desconexão, e um pub/sub com um canal por servidor. O servidor de origem grava a mensagem, consulta o registro e publica só no canal do servidor do destinatário. Sem registro, seria preciso avisar todos os servidores.</p></details>
+    <details><summary>Como garantir que a mensagem chega exatamente uma vez e em ordem?</summary>
+      <p>Pelo menos uma vez na rede (reenvio até o ack) e deduplicação pelo id no cliente. Para ordem, uma sequência por conversa atribuída por quem grava; o cliente mostra em ordem e pede o que falta. Ordem global entre conversas não é necessária e seria cara.</p></details>
+    <details><summary>E quando o destinatário está offline?</summary>
+      <p>A mensagem já está gravada. O servidor manda um push para acordar o app; ao reconectar, o cliente pede, por conversa, tudo depois da última sequência que tem. O push não carrega a garantia de entrega: a sincronização carrega.</p></details>
+    <details><summary>Como fazer fan-out em grupos grandes?</summary>
+      <p>Gravar a mensagem uma vez por conversa e guardar, por membro, só até onde ele leu. Publicar uma vez por servidor que tem membros conectados, não uma vez por membro. Para grupos enormes (canais com milhões), muda para leitura sob demanda: o cliente busca o canal quando abre, como no feed de notícias.</p></details>
+    <details><summary>Como escalar a presença?</summary>
+      <p>Mandar mudanças só a quem está olhando (inscrição enquanto a tela está aberta), atrasar o "offline" para absorver piscadas, agrupar atualizações e aceitar que a presença é aproximada. Heartbeats com timeout detectam aparelhos que somem sem fechar a conexão.</p></details>
+    <details><summary>O que acontece quando um servidor de conexão cai?</summary>
+      <p>Todos os seus clientes reconectam ao mesmo tempo nos outros. Sem jitter, as tentativas chegam em ondas que o cluster recusa; com backoff exponencial e jitter total, elas se espalham. O cluster precisa de folga para absorver um servidor inteiro, e a reconexão precisa ser barata (retomada de sessão TLS, sincronização incremental).</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/chat/ChatDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=34</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  // mesmo protocolo do ChatSystem.java (1:1 Ana → Bia), em tempo desacelerado
+  const RESEND = 2500, HOP = 150, GRACE = 5000;
+  let t, queue, seqN, store, unacked, bia, anaView, flights, trace, n, stats, biaOnline, viewing, dedupe, reorder, graceOn, presenceShown, offlineTimer, lastSeen;
+
+  function reset() {
+    t = 0; queue = []; seqN = 0; store = []; unacked = new Map(); flights = []; trace = []; n = 0;
+    stats = { sends: 0, resends: 0, dups: 0, ooo: 0, push: 0, pres: 0 };
+    bia = { seen: new Set(), buffer: new Map(), maxShown: 0, contiguous: 0, got: new Set(), shown: [] };
+    anaView = [];
+    biaOnline = true; presenceShown = true; offlineTimer = null; lastSeen = 0;
+    say("idle", "Mande algumas mensagens com 20% de perda e repare nas que demoram: são reenvios.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const log = (s, cls = "") => { trace.push({ t, s, cls }); };
+  const after = (d, fn) => queue.push({ at: t + d, s: n++, fn });
+  const loss = () => +$("loss").value / 100;
+  const lat = () => 400 + Math.random() * 600;
+
+  function send(text) {
+    const seq = ++seqN, m = { id: "dm#" + seq, seq, text, sentAt: t };
+    store.push(m);
+    anaView.push({ m, state: 1 });
+    log(`servidor A grava ${m.id} ("${text}") → ✓ enviado`);
+    after(HOP, () => {
+      if (!biaOnline) { stats.push++; log(`registro: bia não está conectada → push de ${m.id} para o aparelho`, "info"); return; }
+      log(`registro: bia → B · pub/sub de ${m.id} para o servidor B`);
+      deliver(m);
+    });
+  }
+  function deliver(m) { unacked.set(m.id, m); transmit(m); }
+  function transmit(m) {
+    if (!biaOnline) return;
+    stats.sends++;
+    const f = { label: `${m.id} → Bia`, cls: "" };
+    flights.push(f);
+    if (Math.random() < loss()) { f.cls = "lost"; f.label += " (perdida)"; after(600, () => flights.splice(flights.indexOf(f), 1)); }
+    else after(lat(), () => { flights.splice(flights.indexOf(f), 1); if (biaOnline) receive(m); });
+    after(RESEND, () => { if (biaOnline && unacked.has(m.id)) { stats.resends++; log(`servidor B: sem ack de ${m.id} → reenvia`, "lost"); transmit(m); } });
+  }
+  function receive(m) {
+    const dup = bia.seen.has(m.id);
+    if (dup && dedupe) { stats.dups++; log(`Bia recebe ${m.id} de novo → ignora (já tem esse id)`, "info"); ack(m); return; }
+    bia.seen.add(m.id);
+    if (!dup) { bia.got.add(m.seq); while (bia.got.has(bia.contiguous + 1)) bia.contiguous++; }
+    if (reorder) {
+      bia.buffer.set(m.seq, m);
+      if (m.seq > bia.maxShown + 1) log(`Bia recebe ${m.id}, mas falta a ${bia.maxShown + 1}: segura`, "info");
+      while (bia.buffer.has(bia.maxShown + 1)) { const x = bia.buffer.get(bia.maxShown + 1); bia.buffer.delete(x.seq); show(x, false, false); }
+    } else {
+      const ooo = m.seq < bia.maxShown;
+      if (dup) stats.dups++;
+      if (ooo) stats.ooo++;
+      show(m, dup, ooo);
+    }
+    ack(m);
+  }
+  function show(m, dup, ooo) {
+    bia.shown.push({ m, dup, ooo });
+    bia.maxShown = Math.max(bia.maxShown, m.seq);
+    if (viewing) markRead(m);
+  }
+  function markRead(m) { after(lat(), () => { const v = anaView.find(x => x.m.id === m.id); if (v) v.state = 3; }); }
+  function ack(m) {
+    const f = { label: `ack ${m.id} ← Bia`, cls: "ack" };
+    flights.push(f);
+    if (Math.random() < loss()) { f.cls = "lost"; f.label += " (perdido)"; after(600, () => flights.splice(flights.indexOf(f), 1)); return; }
+    after(lat(), () => {
+      flights.splice(flights.indexOf(f), 1);
+      unacked.delete(m.id);
+      const v = anaView.find(x => x.m.id === m.id); if (v && v.state < 2) v.state = 2;
+    });
+  }
+  function setOnline(on) {
+    biaOnline = on;
+    if (!on) {
+      log("✕ Bia perde a conexão: sai do registro", "lost");
+      lastSeen = t;
+      if (graceOn) { offlineTimer = t + GRACE; } else { presenceShown = false; stats.pres++; }
+    } else {
+      log(`↻ Bia reconecta e pede tudo depois da sequência ${bia.contiguous}`);
+      if (offlineTimer != null) { offlineTimer = null; } else if (!presenceShown) { presenceShown = true; stats.pres++; }
+      const missing = store.filter(m => m.seq > bia.contiguous);
+      missing.forEach(m => after(HOP, () => deliver(m)));
+    }
+  }
+  function tick() {
+    t += 50;
+    queue.sort((a, b) => a.at - b.at || a.s - b.s);
+    while (queue.length && queue[0].at <= t) queue.shift().fn();
+    if (offlineTimer != null && t >= offlineTimer) { offlineTimer = null; presenceShown = false; stats.pres++; log("presença: Bia offline há 5 s → anuncia \"offline\"", "info"); }
+    render();
+  }
+  function render() {
+    const tick = (s) => s === 1 ? `<span class="tick">✓</span>` : s === 2 ? `<span class="tick">✓✓</span>` : `<span class="tick read">✓✓ lida</span>`;
+    $("anaB").innerHTML = anaView.slice(-12).map(v => `<li class="me">${esc(v.m.text)}${tick(v.state)}</li>`).join("");
+    $("biaB").innerHTML = bia.shown.slice(-12).map(x => `<li class="${x.dup ? "dup" : x.ooo ? "ooo" : ""}">${esc(x.m.text)}${x.dup ? " (repetida)" : x.ooo ? " (fora de ordem)" : ""}</li>`).join("");
+    $("bPresence").className = "presence" + (presenceShown ? " on" : "");
+    $("bPresence").textContent = presenceShown ? "Bia: online" : `Bia: visto por último há ${Math.round((t - lastSeen) / 1000)} s`;
+    $("biaPhone").className = "phone" + (biaOnline ? "" : " off");
+    $("biaState").textContent = biaOnline ? `conectada · tem até a sequência ${bia.contiguous}` : `sem conexão · tem até a sequência ${bia.contiguous}`;
+    $("reg").textContent = biaOnline ? "bia → B" : "bia: —";
+    $("flight").innerHTML = flights.slice(-6).map(f => `<li class="${f.cls}">${esc(f.label)}</li>`).join("") || `<li>nada</li>`;
+    $("sSends").textContent = stats.sends; $("sResends").textContent = stats.resends; $("sDups").textContent = stats.dups;
+    $("sOoo").textContent = stats.ooo; $("sPush").textContent = stats.push; $("sPres").textContent = stats.pres;
+    $("trace").innerHTML = trace.slice(-30).map(e => `<li class="${e.cls}">t=${(e.t / 1000).toFixed(1).replace(".", ",")} s  ${esc(e.s)}</li>`).join("");
+    $("trace").scrollTop = 1e6;
+  }
+  const toggle = (id, get, set, on, off) => $(id).addEventListener("click", (e) => { set(!get()); e.currentTarget.setAttribute("aria-pressed", String(get())); if (on) e.currentTarget.textContent = get() ? on : off; render(); });
+  $("send1").addEventListener("click", () => { send("oi " + (seqN + 1)); render(); });
+  $("send5").addEventListener("click", () => { for (let i = 0; i < 5; i++) after(i * 100, () => send("msg " + (seqN + 1))); });
+  $("online").addEventListener("click", (e) => { setOnline(!biaOnline); e.currentTarget.setAttribute("aria-pressed", String(biaOnline)); e.currentTarget.textContent = biaOnline ? "Bia conectada" : "Bia desconectada"; say(biaOnline ? "ok" : "warn", biaOnline ? "Bia reconectou e sincronizou pela sequência." : "Bia sem conexão: novas mensagens ficam gravadas e geram push."); render(); });
+  $("blink").addEventListener("click", () => {
+    if (!biaOnline) return;
+    setOnline(false); $("online").setAttribute("aria-pressed", "false"); $("online").textContent = "Bia desconectada";
+    after(2000, () => { setOnline(true); $("online").setAttribute("aria-pressed", "true"); $("online").textContent = "Bia conectada"; });
+    say("idle", graceOn ? "A conexão pisca por 2 s. Com a carência de 5 s, a Ana nem fica sabendo." : "A conexão pisca por 2 s. Sem carência, a Ana vê \"offline\" e \"online\" de novo: duas atualizações à toa.");
+  });
+  toggle("viewing", () => viewing, v => viewing = v, "Bia com a conversa aberta", "Bia com a conversa fechada");
+  toggle("dedupe", () => dedupe, v => dedupe = v);
+  toggle("reorder", () => reorder, v => reorder = v);
+  toggle("grace", () => graceOn, v => graceOn = v);
+  $("loss").addEventListener("input", () => { $("lossOut").textContent = $("loss").value + "%"; });
+  $("reset").addEventListener("click", () => { reset(); ["online", "viewing", "dedupe", "reorder", "grace"].forEach(id => $(id).setAttribute("aria-pressed", "true")); $("online").textContent = "Bia conectada"; $("viewing").textContent = "Bia com a conversa aberta"; viewing = dedupe = reorder = graceOn = true; });
+
+  viewing = dedupe = reorder = graceOn = true;
+  reset();
+  setInterval(tick, 50);
+  // avança o tempo simulado sem esperar (útil para testar a página pelo console)
+  window.chatSim = { advance(ms) { for (let i = 0; i < ms / 50; i++) tick(); } };
+})();
+</script>
