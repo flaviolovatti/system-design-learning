@@ -7,7 +7,7 @@ import java.util.Random;
 
 /**
  * Demo de árvores de Merkle e anti-entropy em 6 cenários.
- * Acompanhe a saída junto com docs/24-merkle-anti-entropy.html.
+ * Acompanhe a saída junto com docs/partitioning/24-merkle-anti-entropy.html.
  */
 public class MerkleDemo {
 

@@ -12,7 +12,7 @@ import java.util.function.Consumer;
 
 /**
  * Demo de fila com dead-letter queue em 6 cenários.
- * Acompanhe a saída junto com docs/13-dead-letter-queue.html.
+ * Acompanhe a saída junto com docs/messaging/13-dead-letter-queue.html.
  */
 public class DeadLetterQueueDemo {
 

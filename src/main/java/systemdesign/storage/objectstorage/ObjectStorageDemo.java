@@ -13,7 +13,7 @@ import java.util.TreeMap;
 
 /**
  * Demo de object storage (estilo S3) em 8 cenários.
- * Acompanhe a saída junto com docs/58-object-storage.html.
+ * Acompanhe a saída junto com docs/storage/58-object-storage.html.
  */
 public class ObjectStorageDemo {
 

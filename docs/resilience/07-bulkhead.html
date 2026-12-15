@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bulkhead Isolation</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento violeta do tema resiliência (mesmo do exemplo 06).
+   Simulador de pool de threads no topo; depois compartimentos → resultados → semáforo × pool → dimensionamento → outros bulkheads → produção → entrevista. */
+:root {
+  --bg: #F3F2F8;
+  --surface: #FFFFFF;
+  --fg: #1B1830;
+  --muted: #5E5A78;
+  --line: #DAD6E8;
+  --accent: #7A3FB5;
+  --accent-soft: #EEE4F8;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --code-bg: #ECEAF3;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45;
+    --accent: #C29BF2; --accent-soft: #2B1F42; --ok: #3EC085; --ok-soft: #12301F;
+    --warn: #E8B04A; --warn-soft: #3A2C10; --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #141221;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45;
+  --accent: #C29BF2; --accent-soft: #2B1F42; --ok: #3EC085; --ok-soft: #12301F;
+  --warn: #E8B04A; --warn-soft: #3A2C10; --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #141221;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: flex-end; }
+.group-label { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; display: block; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button.dep-ok[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
+button.dep-slow[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.control { flex: 1 1 220px; min-width: 0; max-width: 360px; }
+.control label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+input[type="range"]:disabled { opacity: 0.4; }
+
+.board { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 820px) { .board { grid-template-columns: minmax(0, 1fr); } }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.card h3 span { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); font-weight: 400; }
+.pool { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; }
+.pool i { height: 26px; border-radius: 5px; border: 1.5px solid var(--line); }
+.pool i.pay { background: var(--warn); border-color: var(--warn); }
+.pool i.cat { background: var(--ok); border-color: var(--ok); }
+.pool i.oth { background: var(--accent); border-color: var(--accent); }
+.meter { display: flex; flex-direction: column; gap: 4px; }
+.meter .kv { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.meter .kv b { color: var(--fg); }
+.bar { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; position: relative; }
+.bar i { display: block; height: 100%; border-radius: 5px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.78rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.stat { display: flex; flex-direction: column; font-variant-numeric: tabular-nums; min-width: 0; }
+.stat span { font-size: 0.75rem; color: var(--muted); }
+.stat strong { font-family: var(--font-mono); font-size: 1.35rem; font-weight: 600; }
+.stat small { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); }
+.good { color: var(--ok); } .badv { color: var(--bad); }
+.state-pill { font-family: var(--font-mono); font-size: 0.78rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); }
+.state-pill.closed { background: var(--ok-soft); color: var(--ok); }
+.state-pill.open { background: var(--bad-soft); color: var(--bad); }
+.state-pill.half { background: var(--warn-soft); color: var(--warn); }
+canvas { width: 100%; height: 110px; display: block; background: var(--bg); border-radius: 8px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .wall { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 6 3; }
+svg .slot-pay { fill: var(--warn); }
+svg .slot-cat { fill: var(--ok); }
+svg .slot-free { fill: none; stroke: var(--line); stroke-width: 1.5; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.6; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 2; }
+svg .edge-faint { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 4 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-bad { fill: var(--bad); } svg .mk-faint { fill: var(--muted); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; }
+.formula strong { font-family: var(--font-mono); font-size: 1.15rem; }
+.formula span { color: var(--muted); font-size: 0.92rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html" aria-current="page">07 · Bulkhead</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 07 · resiliência</span>
+  <h1>Bulkhead Isolation</h1>
+  <p class="lede">Navios são divididos em compartimentos estanques: se o casco fura, a água enche um compartimento e o navio continua flutuando. Num serviço, o bulkhead faz o mesmo com recursos (threads, conexões, memória): cada dependência só pode ocupar a sua parte, e se ela travar, trava sozinha. O circuit breaker (<a href="06-circuit-breaker.html">exemplo 06</a>) <em>detecta</em> a falha e para de chamar; o bulkhead <em>limita o estrago</em> enquanto ela ainda não foi detectada.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Simulador</h2>
+  <p>O serviço Checkout tem <strong>20 threads</strong> e uma fila de 50. O <code>/catalog</code> (40 req/s) não depende de ninguém; o <code>/pay</code> (20 req/s) chama o Payments, com timeout de 2 s. Trave o Payments e veja de quem são as threads.</p>
+
+  <div class="sim">
+    <div class="toolbar">
+      <div>
+        <span class="group-label">Payments</span>
+        <div class="seg" role="group" aria-label="Estado do Payments">
+          <button type="button" class="dep-ok" data-dep="ok" aria-pressed="true">Saudável</button>
+          <button type="button" class="dep-slow" data-dep="slow" aria-pressed="false">Travado (timeout 2 s)</button>
+        </div>
+      </div>
+      <div>
+        <span class="group-label">Proteções</span>
+        <div class="seg">
+          <button type="button" id="bhToggle" aria-pressed="true">Bulkhead</button>
+          <button type="button" id="cbToggle" aria-pressed="false">Circuit breaker</button>
+        </div>
+      </div>
+      <div class="control">
+        <label for="limit">Vagas do compartimento Payments <output id="limitOut">5</output></label>
+        <input type="range" id="limit" min="1" max="15" step="1" value="5">
+      </div>
+    </div>
+
+    <div class="board">
+      <div class="card">
+        <h3>Pool de threads do Checkout <span id="poolTxt">0/20</span></h3>
+        <div class="pool" id="pool"></div>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--warn)"></i>esperando o Payments</span>
+          <span><i class="sw" style="background:var(--ok)"></i>atendendo /catalog</span>
+          <span><i class="sw" style="background:var(--accent)"></i>/pay rápido (recusa ou fallback)</span>
+        </div>
+        <div class="meter">
+          <div class="kv"><span>compartimento Payments</span><b id="bhTxt">0/5</b></div>
+          <div class="bar"><i id="bhBar" style="background:var(--warn);width:0"></i></div>
+        </div>
+        <div class="meter">
+          <div class="kv"><span>fila do Checkout</span><b id="qTxt">0/50</b></div>
+          <div class="bar"><i id="qBar" style="background:var(--bad);width:0"></i></div>
+        </div>
+        <div class="meter" id="cbRow" hidden>
+          <div class="kv"><span>disjuntor</span><span id="cbState" class="state-pill closed">CLOSED</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Últimos 10 s</h3>
+        <div class="stats">
+          <div class="stat"><span>/catalog atendido em até 1 s</span><strong id="catOk">–</strong><small id="catP99">p99 –</small></div>
+          <div class="stat"><span>chamadas ao Payments</span><strong id="calls">0</strong><small>por 10 s</small></div>
+          <div class="stat"><span>/pay sucesso</span><strong id="payOk" class="good">0</strong></div>
+          <div class="stat"><span>/pay erro (timeout ou 503)</span><strong id="payErr" class="badv">0</strong></div>
+          <div class="stat"><span>/pay recusado pelo bulkhead</span><strong id="payRej">0</strong></div>
+          <div class="stat"><span>/pay fallback do disjuntor</span><strong id="payFb">0</strong></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <canvas id="chart" aria-label="Threads presas no Payments e /catalog atendido nos últimos 30 segundos"></canvas>
+      <div class="legend" style="margin-top:8px">
+        <span><i class="sw" style="background:var(--warn)"></i>threads esperando o Payments (de 0 a 20)</span>
+        <span><i class="sw" style="background:var(--ok)"></i>/catalog atendido em até 1 s (de 0 a 100%)</span>
+        <span>últimos 30 s</span>
+      </div>
+    </div>
+    <div class="seg"><button type="button" class="solid" id="reset">Reiniciar</button></div>
+  </div>
+  <p class="hint">Roteiro: (1) desligue o bulkhead e trave o Payments. Em ~1 s as 20 threads ficam âmbar, a fila enche e o <code>/catalog</code> despenca. (2) Ligue o bulkhead: no máximo 5 ficam âmbar, e o <code>/catalog</code> volta a 100%. (3) Ligue também o circuit breaker: depois de alguns segundos ele abre, e até essas 5 threads ficam livres. Experimente aumentar as vagas: a partir de ~15, o compartimento fica grande demais para proteger alguma coisa.</p>
+</section>
+
+<section aria-labelledby="comp-h">
+  <span class="eyebrow">O mecanismo</span>
+  <h2 id="comp-h">Um compartimento por dependência</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 300" role="img" aria-label="Sem bulkhead, o Payments travado ocupa as 20 threads do pool compartilhado e não sobra nenhuma para o catálogo. Com bulkhead, o Payments tem um compartimento de 5 vagas, todas presas, e as outras 15 threads continuam atendendo o catálogo.">
+        <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+        <text class="t-accent" x="20" y="24">SEM BULKHEAD · UM POOL PARA TUDO</text>
+        <text class="t-accent" x="490" y="24">COM BULKHEAD · PAYMENTS LIMITADO A 5</text>
+        <line class="divider" x1="460" y1="10" x2="460" y2="290"/>
+        <rect class="box" x="20" y="40" width="300" height="208" rx="10"/>
+        <text class="t-title" x="170" y="62" text-anchor="middle">Checkout · 20 threads</text>
+        <rect class="slot-pay" x="44" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="96" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="148" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="200" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="252" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="44" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="96" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="148" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="200" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="252" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="44" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="96" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="148" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="200" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="252" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="44" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="96" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="148" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="200" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="252" y="200" width="44" height="28" rx="5"/>
+        <rect class="box-bad" x="360" y="112" width="90" height="58" rx="8"/>
+        <text class="t-title" x="405" y="137" text-anchor="middle">Payments</text>
+        <text class="t-bad" x="405" y="155" text-anchor="middle">travado</text>
+        <line class="edge-bad" x1="320" y1="141" x2="358" y2="141" marker-end="url(#m1)"/>
+        <text class="t-bad" x="340" y="128" text-anchor="middle">20</text>
+        <text class="t-bad" x="170" y="272" text-anchor="middle">/catalog: nenhuma thread livre → fila e 503</text>
+        <text class="t-small" x="170" y="290" text-anchor="middle">o Payments afunda o serviço inteiro</text>
+        <rect class="box" x="490" y="40" width="300" height="208" rx="10"/>
+        <text class="t-title" x="640" y="62" text-anchor="middle">Checkout · 20 threads</text>
+        <text class="t-accent" x="514" y="80">COMPARTIMENTO PAYMENTS: 5 VAGAS</text>
+        <rect class="wall" x="506" y="86" width="268" height="40" rx="6"/>
+        <rect class="slot-pay" x="514" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="566" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="618" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="670" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-pay" x="722" y="92" width="44" height="28" rx="5"/>
+        <rect class="slot-cat" x="514" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-cat" x="566" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-cat" x="618" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="670" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="722" y="128" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="514" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="566" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="618" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="670" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="722" y="164" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="514" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="566" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="618" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="670" y="200" width="44" height="28" rx="5"/>
+        <rect class="slot-free" x="722" y="200" width="44" height="28" rx="5"/>
+        <rect class="box-bad" x="830" y="112" width="90" height="58" rx="8"/>
+        <text class="t-title" x="875" y="137" text-anchor="middle">Payments</text>
+        <text class="t-bad" x="875" y="155" text-anchor="middle">travado</text>
+        <path class="edge-bad" d="M774 106 H802 V141 H828" marker-end="url(#m1)"/>
+        <text class="t-bad" x="810" y="98" text-anchor="middle">5 presas</text>
+        <text class="t-ok" x="640" y="272" text-anchor="middle">/catalog: 15 threads livres → normal</text>
+        <text class="t-small" x="640" y="290" text-anchor="middle">a água fica num compartimento só</text>
+      </svg>
+    </div>
+    <figcaption>O bulkhead não deixa o Payments mais rápido nem evita os erros do <code>/pay</code>. Ele garante que o Payments só consiga prender as threads <em>dele</em>. A água entra, mas fica num compartimento só.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="res-h">
+  <span class="eyebrow">Saída real do BulkheadDemo · Cenário 2</span>
+  <h2 id="res-h">O mesmo desastre do exemplo 06, três configurações</h2>
+  <p>Payments travado entre 10 s e 40 s. Os números abaixo contam as requisições que chegaram durante a falha.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Configuração</th><th>/catalog ok</th><th>/catalog p99</th><th>/pay erro</th><th>/pay recusado</th><th>/pay fallback</th><th>Chamadas ao Payments</th><th>Threads presas (máx)</th></tr></thead>
+      <tbody>
+        <tr><td>Pool compartilhado</td><td><span class="pill bad">13,6%</span></td><td>2,4 s</td><td>300</td><td>240 (503)</td><td>0</td><td>313</td><td><span class="pill bad">20 de 20</span></td></tr>
+        <tr><td>Bulkhead (5 vagas)</td><td><span class="pill ok">100%</span></td><td>49 ms</td><td>74</td><td>566</td><td>0</td><td>74</td><td><span class="pill warn">5 de 20</span></td></tr>
+        <tr class="us"><td>Bulkhead + circuit breaker</td><td><span class="pill ok">100%</span></td><td>49 ms</td><td>0</td><td>77</td><td>563</td><td>21</td><td><span class="pill warn">5 de 20</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Só bulkhead</h3><p>O <code>/catalog</code> nem percebe a falha. O <code>/pay</code> continua ruim: quem entra no compartimento espera 2 s pelo timeout, e os outros são recusados na hora.</p></div>
+    <div class="note"><h3>Bulkhead + breaker</h3><p>O disjuntor transforma o <code>/pay</code> em fallback instantâneo e corta as chamadas ao Payments de 74 para 21, o que dá folga para ele se recuperar.</p></div>
+    <div class="note"><h3>Por que os dois</h3><p>Com bulkhead, o disjuntor abriu em t=14,2 s (no exemplo 06, sem bulkhead, foi em 12,4 s), porque passam menos chamadas para ele medir. Nesses 4 s antes de abrir, é o bulkhead que segura o estrago.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="impl-h">
+  <span class="eyebrow">Duas implementações</span>
+  <h2 id="impl-h">Semáforo ou pool de threads dedicado</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 250" role="img" aria-label="Semáforo: a própria thread do chamador passa por um semáforo de 5 vagas e chama a dependência; ela fica presa enquanto a dependência não responde. Pool dedicado: a thread do chamador entrega a tarefa a uma fila e a um pool de 4 threads e espera no máximo o timeout; quem fica presa é a thread do pool.">
+        <defs><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+        <text class="t-accent" x="20" y="24">SEMAPHOREBULKHEAD</text>
+        <rect class="box" x="20" y="50" width="150" height="56" rx="8"/>
+        <text class="t-title" x="95" y="74" text-anchor="middle">thread do</text>
+        <text class="t-title" x="95" y="92" text-anchor="middle">chamador</text>
+        <line class="edge" x1="170" y1="78" x2="248" y2="78" marker-end="url(#m2)"/>
+        <text class="t-small" x="209" y="70" text-anchor="middle">tryAcquire</text>
+        <rect class="box-accent" x="250" y="50" width="170" height="56" rx="8"/>
+        <text class="t-title" x="335" y="74" text-anchor="middle">semáforo</text>
+        <text class="t-mono" x="335" y="92" text-anchor="middle">5 vagas</text>
+        <line class="edge" x1="420" y1="78" x2="508" y2="78" marker-end="url(#m2)"/>
+        <text class="t-small" x="464" y="70" text-anchor="middle">mesma thread</text>
+        <rect class="box" x="510" y="50" width="150" height="56" rx="8"/>
+        <text class="t-title" x="585" y="83" text-anchor="middle">dependência</text>
+        <text class="t-small" x="690" y="72">sem vaga → recusa (ou espera maxWait)</text>
+        <text class="t-bad" x="690" y="92">trava → a thread do chamador trava junto</text>
+
+        <text class="t-accent" x="20" y="146">THREADPOOLBULKHEAD</text>
+        <rect class="box" x="20" y="170" width="150" height="56" rx="8"/>
+        <text class="t-title" x="95" y="194" text-anchor="middle">thread do</text>
+        <text class="t-title" x="95" y="212" text-anchor="middle">chamador</text>
+        <line class="edge" x1="170" y1="198" x2="248" y2="198" marker-end="url(#m2)"/>
+        <text class="t-small" x="209" y="190" text-anchor="middle">submit</text>
+        <rect class="box-accent" x="250" y="170" width="70" height="56" rx="8"/>
+        <text class="t-title" x="285" y="194" text-anchor="middle">fila</text>
+        <text class="t-mono" x="285" y="212" text-anchor="middle">2</text>
+        <rect class="box-accent" x="330" y="170" width="90" height="56" rx="8"/>
+        <text class="t-title" x="375" y="194" text-anchor="middle">pool</text>
+        <text class="t-mono" x="375" y="212" text-anchor="middle">4 threads</text>
+        <line class="edge" x1="420" y1="198" x2="508" y2="198" marker-end="url(#m2)"/>
+        <text class="t-small" x="464" y="190" text-anchor="middle">thread do pool</text>
+        <rect class="box" x="510" y="170" width="150" height="56" rx="8"/>
+        <text class="t-title" x="585" y="203" text-anchor="middle">dependência</text>
+        <path class="edge-faint" d="M95 226 V242 H585 V228"/>
+        <text class="t-small" x="340" y="238" text-anchor="middle">o chamador espera no máximo o timeout: get(300 ms)</text>
+        <text class="t-small" x="690" y="192">pool e fila cheios → recusa</text>
+        <text class="t-ok" x="690" y="212">trava → só a thread do pool trava</text>
+      </svg>
+    </div>
+    <figcaption>O semáforo é só um contador na porta: barato, mas quem fica presa é a thread de quem chamou. O pool dedicado põe uma fronteira de threads entre o chamador e a dependência, e o chamador pode desistir no timeout mesmo que a biblioteca da dependência não tenha timeout nenhum.</figcaption>
+  </figure>
+
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">SemaphoreBulkhead.java</span>
+<pre><span class="k">boolean</span> acquired = maxWaitMillis == 0
+        ? permits.tryAcquire()
+        : permits.tryAcquire(maxWaitMillis, TimeUnit.MILLISECONDS);
+<span class="k">if</span> (!acquired) {
+    rejected.incrementAndGet();
+    <span class="hl"><span class="k">throw new</span> BulkheadFullException(name, maxConcurrent);</span>
+}
+<span class="k">try</span> {
+    <span class="k">return</span> call.call();        <span class="c">// na thread do chamador</span>
+} <span class="k">finally</span> {
+    permits.release();         <span class="c">// sempre devolve, até com exceção</span>
+}</pre>
+      <p class="hint"><strong>Cenário 3</strong> (30 chamadas simultâneas, 5 vagas, dependência de 200 ms): sem espera, 5 OK e 25 recusadas na hora. Com até 500 ms de espera, 15 OK e 15 recusadas, mas o chamador mais lento levou 607 ms. Esperar por vaga troca recusa por latência, como a fila do leaky bucket (<a href="../ratelimiting/03-rate-limiter-leaky-bucket.html">exemplo 03</a>).</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">ThreadPoolBulkhead.java</span>
+<pre>Future&lt;T&gt; future;
+<span class="k">try</span> {
+    future = pool.submit(task);   <span class="c">// fila LIMITADA (ArrayBlockingQueue)</span>
+} <span class="k">catch</span> (RejectedExecutionException e) {
+    <span class="k">throw new</span> BulkheadFullException(name, threads);
+}
+<span class="k">try</span> {
+    <span class="k">return</span> future.get(timeout.toMillis(), MILLISECONDS);
+} <span class="k">catch</span> (TimeoutException e) {
+    <span class="hl">future.cancel(interruptOnTimeout);  <span class="c">// só para se a tarefa colaborar</span></span>
+    <span class="k">throw</span> e;
+}</pre>
+      <p class="hint"><strong>Cenário 4</strong> (4 threads + fila de 2, dependência trava 2 s, timeout de 300 ms, 12 chamadas): nos dois casos o chamador nunca esperou mais que ~309 ms. Mas, se a tarefa <em>ignora</em> interrupção, as 4 threads do pool ficam presas 2 s: <strong>6 timeouts e 6 recusas</strong>. Se a tarefa responde à interrupção, o <code>cancel(true)</code> libera a thread: <strong>12 timeouts e 0 recusas</strong>.</p>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Semáforo</th><th>Pool de threads dedicado</th></tr></thead>
+      <tbody>
+        <tr><td>Onde a chamada roda</td><td>Na thread de quem chamou</td><td>Numa thread do pool do compartimento</td></tr>
+        <tr><td>Timeout imposto pelo chamador</td><td>Não; depende do timeout da própria dependência</td><td>Sim, via <code>Future.get(timeout)</code></td></tr>
+        <tr><td>Custo</td><td>Quase zero</td><td>Threads extras por dependência e troca de contexto</td></tr>
+        <tr><td>Contexto (ThreadLocal, MDC, transação)</td><td>Preservado</td><td>Precisa ser propagado manualmente</td></tr>
+        <tr><td>Quando usar</td><td>Padrão: clientes com timeout, I/O assíncrono, virtual threads</td><td>Bibliotecas bloqueantes sem timeout confiável</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="size-h">
+  <span class="eyebrow">Saída real do BulkheadDemo · Cenário 1</span>
+  <h2 id="size-h">Quantas vagas? A Lei de Little</h2>
+  <div class="formula">
+    <strong>concorrência = vazão × latência</strong>
+    <span>20 req/s × 0,150 s = 3 chamadas em andamento, em média, no p99</span>
+  </div>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Dependência</th><th>Vazão</th><th>p99</th><th>Concorrência no p99</th><th>Limite (2× folga)</th><th>Se travar até o timeout</th></tr></thead>
+      <tbody>
+        <tr><td>Payments</td><td>20 req/s</td><td>150 ms</td><td>3</td><td><span class="pill ok">6</span></td><td>40 threads presas (timeout 2 s)</td></tr>
+        <tr><td>Frete</td><td>50 req/s</td><td>80 ms</td><td>4</td><td><span class="pill ok">8</span></td><td>50 threads presas (timeout 1 s)</td></tr>
+        <tr><td>Recomendações</td><td>200 req/s</td><td>300 ms</td><td>60</td><td><span class="pill warn">120</span></td><td>200 threads presas (timeout 1 s)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O limite é a concorrência normal mais uma folga. Pequeno demais, e o compartimento recusa tráfego saudável nos picos; grande demais, e ele não protege nada (com 15 vagas em 20 threads, o simulador volta a sofrer). A última coluna é o que acontece sem bulkhead: vazão × timeout threads presas. Um limite que precisa ser muito alto, como o das Recomendações, é sinal de que o timeout está generoso demais ou de que a chamada deveria ser assíncrona.</p>
+</section>
+
+<section aria-labelledby="other-h">
+  <span class="eyebrow">Outros compartimentos</span>
+  <h2 id="other-h">Bulkhead não é só por dependência</h2>
+  <div class="notes">
+    <div class="note"><h3>Por cliente (noisy neighbor)</h3><p>Num serviço multi-tenant, um cliente grande fazendo uma importação pode ocupar todos os workers. Um limite de concorrência por tenant garante que os outros continuem sendo atendidos. É o primo do rate limiting: o rate limiter limita quantas requisições <em>por segundo</em>; o bulkhead, quantas <em>ao mesmo tempo</em>.</p></div>
+    <div class="note"><h3>Por prioridade</h3><p>Checkout e painel administrativo, ou tráfego interativo e jobs em lote, ganham pools separados. Um relatório pesado nunca disputa thread com um pagamento.</p></div>
+    <div class="note"><h3>Pools de conexão</h3><p>Um pool de conexões por banco ou serviço (HikariCP, clientes HTTP) já é um bulkhead. Compartilhar o mesmo pool entre o banco principal e o de relatórios recria a cascata.</p></div>
+    <div class="note"><h3>Na infraestrutura</h3><p>Deployments separados por função, limites de CPU e memória por container, e arquiteturas por células: cada célula atende um subconjunto de clientes com infraestrutura própria. Uma célula com problema afeta só os clientes dela. A AWS chama a versão combinatória disso de <em>shuffle sharding</em>.</p></div>
+    <div class="note"><h3>Virtual threads mudam o recurso</h3><p>Com virtual threads (Java 21+), criar threads é barato e o pool de threads deixa de ser o gargalo. Mas conexões, memória e a capacidade da própria dependência continuam finitas. O bulkhead por semáforo continua necessário; ele só passa a proteger outro recurso.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Bulkhead em produção</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Resilience4j · application.yml</span>
+<pre><span class="c"># semáforo</span>
+<span class="k">resilience4j.bulkhead</span>:
+  <span class="k">instances</span>:
+    <span class="k">payments</span>:
+      <span class="hl"><span class="k">maxConcurrentCalls</span>: 5</span>
+      <span class="k">maxWaitDuration</span>: 0      <span class="c"># recusa na hora</span>
+
+<span class="c"># pool de threads dedicado</span>
+<span class="k">resilience4j.thread-pool-bulkhead</span>:
+  <span class="k">instances</span>:
+    <span class="k">legacyErp</span>:
+      <span class="k">coreThreadPoolSize</span>: 4
+      <span class="k">maxThreadPoolSize</span>: 4
+      <span class="k">queueCapacity</span>: 2</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">ordem dos decoradores (padrão do Resilience4j)</span>
+<pre>Retry(
+  CircuitBreaker(
+    RateLimiter(
+      TimeLimiter(
+        <span class="hl">Bulkhead(</span>
+          <span class="hl">chamada ao Payments</span>
+        <span class="hl">)</span>
+      )
+    )
+  )
+)
+
+<span class="c">// O bulkhead fica mais perto da chamada: ele limita</span>
+<span class="c">// a concorrência real. O disjuntor fica por fora e,</span>
+<span class="c">// aberto, nem chega a pedir vaga ao bulkhead.</span></pre>
+      <p class="hint">No Resilience4j, por padrão, uma <code>BulkheadFullException</code> conta como falha para o disjuntor de fora. A simulação deste exemplo não conta, porque a recusa diz mais sobre o tamanho do compartimento que sobre a saúde do Payments. As duas escolhas são defensáveis; o importante é ser uma decisão consciente.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é o padrão bulkhead?</summary>
+      <p>Isolar recursos em compartimentos, para que a falha ou a sobrecarga de uma parte não consuma os recursos das outras. Na prática: um limite de concorrência (ou um pool de threads ou de conexões) por dependência, por cliente ou por tipo de tráfego.</p></details>
+    <details><summary>Qual a diferença entre bulkhead e circuit breaker?</summary>
+      <p>O circuit breaker observa falhas e, a partir de um ponto, para de chamar a dependência. O bulkhead não observa nada: ele só limita quanto recurso a dependência pode ocupar. O bulkhead protege desde o primeiro segundo, inclusive antes de o disjuntor ter dados para abrir; o disjuntor reduz a carga sobre a dependência e transforma erros lentos em fallbacks rápidos. Os dois juntos são o padrão.</p></details>
+    <details><summary>Semáforo ou pool de threads?</summary>
+      <p>Semáforo por padrão: é barato e preserva o contexto da thread. Pool dedicado quando a dependência é bloqueante e não tem timeout confiável, porque só assim o chamador consegue desistir. Mas o pool não faz mágica: se a tarefa ignora interrupção, as threads do pool continuam presas.</p></details>
+    <details><summary>Como dimensionar o bulkhead?</summary>
+      <p>Pela Lei de Little: concorrência = vazão × latência. Use a latência do p99, aplique uma folga (por exemplo, 2×) e acompanhe a métrica de recusas. Recusas no tráfego normal indicam um limite pequeno demais; um limite perto do tamanho total do pool não protege nada.</p></details>
+    <details><summary>O que fazer quando o bulkhead recusa?</summary>
+      <p>O mesmo que no disjuntor aberto: fallback (cache, resposta degradada, enfileirar para depois) ou um erro rápido e claro, como 503 com <code>Retry-After</code>. Não faça retry imediato: se o compartimento está cheio, ele vai continuar cheio daqui a 1 ms.</p></details>
+    <details><summary>Como evitar que um cliente grande prejudique os outros?</summary>
+      <p>Com bulkheads por tenant: um limite de concorrência e uma fila por cliente (ou por faixa de clientes), somados a rate limiting por cliente. Em escala maior, células ou shuffle sharding, para que a infraestrutura de um cliente problemático seja compartilhada com o menor número possível de outros clientes.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/bulkhead/BulkheadDemo.java</code> e clique em Run. No terminal (o exemplo reusa o <code>CircuitBreaker</code> do exemplo 06): <code>./mvnw -q compile exec:java -Dexec.args=07</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const THREADS = 20, QUEUE = 50, TIMEOUT = 2000, PATIENCE = 1000, CAT_RATE = 40, PAY_RATE = 20;
+  const S = { dep: "ok", bh: true, cb: false, limit: 5 };
+  let t0, busyCat, busyPay, busyOth, payInFlight, queue, events, nextCat, nextPay, rec, calls, hist, cb, lastHist;
+  const now = () => performance.now() - t0;
+  const expo = (m) => -m * Math.log(1 - Math.random());
+
+  // Disjuntor: mesma lógica do exemplo 06 (janela 20, mínimo 10, 50%, lenta ≥ 1 s, 5 s em OPEN, 3 testes)
+  function newCb() { return { state: "CLOSED", gen: 0, win: [], openedAt: 0, inFlight: 0, succ: 0 }; }
+  function cbTo(to) { cb.state = to; cb.gen++; if (to === "CLOSED") cb.win = []; if (to === "OPEN") cb.openedAt = now(); if (to === "HALF_OPEN") { cb.inFlight = 0; cb.succ = 0; } }
+  function cbAcquire() {
+    if (cb.state === "OPEN") { if (now() - cb.openedAt < 5000) return null; cbTo("HALF_OPEN"); }
+    if (cb.state === "HALF_OPEN") { if (cb.inFlight + cb.succ >= 3) return null; cb.inFlight++; }
+    return { gen: cb.gen };
+  }
+  function cbReport(p, ok, dur) {
+    if (p.gen !== cb.gen) return;
+    const fail = !ok || dur >= 1000;
+    if (cb.state === "CLOSED") {
+      cb.win.push(fail); if (cb.win.length > 20) cb.win.shift();
+      if (cb.win.length >= 10 && cb.win.filter(Boolean).length / cb.win.length >= 0.5) cbTo("OPEN");
+    } else if (cb.state === "HALF_OPEN") {
+      cb.inFlight--;
+      if (fail) cbTo("OPEN"); else if (++cb.succ >= 3) cbTo("CLOSED");
+    }
+  }
+
+  function reset() {
+    t0 = performance.now();
+    busyCat = busyPay = busyOth = payInFlight = 0; queue = []; events = []; rec = []; calls = []; hist = []; lastHist = 0;
+    nextCat = expo(1000 / CAT_RATE); nextPay = expo(1000 / PAY_RATE); cb = newCb();
+  }
+  const busy = () => busyCat + busyPay + busyOth;
+  function schedule(t, fn) { events.push({ t, fn }); }
+
+  function startWork(req) {
+    const t = now();
+    if (req.kind === "cat") {
+      busyCat++;
+      schedule(t + expo(10), () => { busyCat--; rec.push({ t: now(), kind: "cat", lat: now() - req.at }); freed(); });
+      return;
+    }
+    // /pay: 1) bulkhead  2) disjuntor  3) Payments
+    if (S.bh && payInFlight >= S.limit) {
+      busyOth++; schedule(t + 2, () => { busyOth--; rec.push({ t: now(), kind: "rej" }); freed(); }); return;
+    }
+    let permit = null;
+    if (S.cb) {
+      permit = cbAcquire();
+      if (!permit) { busyOth++; schedule(t + 5, () => { busyOth--; rec.push({ t: now(), kind: "fb" }); freed(); }); return; }
+    }
+    payInFlight++; busyPay++; calls.push(t);
+    const hung = S.dep === "slow";
+    const dur = hung ? TIMEOUT : Math.min(TIMEOUT, expo(50));
+    schedule(t + 5 + dur, () => {
+      payInFlight--; busyPay--;
+      if (permit) cbReport(permit, !hung, dur);
+      rec.push({ t: now(), kind: hung ? (S.cb ? "fb" : "err") : "ok" });
+      freed();
+    });
+  }
+  function freed() { if (queue.length && busy() < THREADS) startWork(queue.shift()); }
+  function arrive(kind) {
+    const req = { kind, at: now() };
+    if (busy() < THREADS) startWork(req);
+    else if (queue.length < QUEUE) queue.push(req);
+    else rec.push({ t: now(), kind: kind === "cat" ? "cat503" : "err" });
+  }
+
+  // UI
+  $("pool").innerHTML = Array.from({ length: THREADS }, () => "<i></i>").join("");
+  function render() {
+    const cells = $("pool").children;
+    for (let i = 0; i < THREADS; i++) cells[i].className = i < busyPay ? "pay" : i < busyPay + busyCat ? "cat" : i < busy() ? "oth" : "";
+    $("poolTxt").textContent = `${busy()}/${THREADS} ocupadas`;
+    $("bhTxt").textContent = S.bh ? `${payInFlight}/${S.limit}` : `${payInFlight} (sem limite)`;
+    $("bhBar").style.width = Math.min(100, payInFlight / (S.bh ? S.limit : THREADS) * 100) + "%";
+    $("qTxt").textContent = `${queue.length}/${QUEUE}`;
+    $("qBar").style.width = (queue.length / QUEUE * 100) + "%";
+    $("cbRow").hidden = !S.cb;
+    const sp = $("cbState"); sp.textContent = cb.state;
+    sp.className = "state-pill " + (cb.state === "CLOSED" ? "closed" : cb.state === "OPEN" ? "open" : "half");
+
+    const cut = now() - 10000, r = rec.filter(x => x.t >= cut);
+    const cat = r.filter(x => x.kind === "cat"), cat503 = r.filter(x => x.kind === "cat503").length;
+    const okCat = cat.filter(x => x.lat <= PATIENCE).length, totCat = cat.length + cat503;
+    $("catOk").textContent = totCat ? Math.round(okCat / totCat * 100) + "%" : "–";
+    $("catOk").className = totCat && okCat / totCat < 0.95 ? "badv" : "good";
+    const lats = cat.map(x => x.lat).sort((a, b) => a - b);
+    const p99 = lats.length ? lats[Math.min(lats.length - 1, Math.floor(lats.length * 0.99))] : null;
+    $("catP99").textContent = "p99 " + (p99 == null ? "–" : p99 >= 1000 ? (p99 / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " s" : Math.round(p99) + " ms");
+    const n = (k) => r.filter(x => x.kind === k).length;
+    $("payOk").textContent = n("ok"); $("payErr").textContent = n("err"); $("payRej").textContent = n("rej"); $("payFb").textContent = n("fb");
+    $("calls").textContent = calls.filter(c => c >= cut).length;
+  }
+
+  const cv = $("chart"), ctx = cv.getContext("2d");
+  function draw() {
+    const t = now(), span = 30000;
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    if (hist.length < 2) return;
+    const cs = getComputedStyle(document.documentElement), col = (v) => cs.getPropertyValue(v).trim();
+    const x = (v) => w - 4 - ((t - v) / span) * (w - 8), top = 6, bot = h - 6, y = (f) => bot - f * (bot - top);
+    ctx.beginPath(); hist.forEach((p, i) => i ? ctx.lineTo(x(p.t), y(p.pay / THREADS)) : ctx.moveTo(x(p.t), y(p.pay / THREADS)));
+    ctx.lineTo(x(hist[hist.length - 1].t), bot); ctx.lineTo(x(hist[0].t), bot); ctx.closePath();
+    ctx.fillStyle = col("--warn"); ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.beginPath(); hist.forEach((p, i) => i ? ctx.lineTo(x(p.t), y(p.cat)) : ctx.moveTo(x(p.t), y(p.cat)));
+    ctx.strokeStyle = col("--ok"); ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  let last = performance.now(), lastUi = 0;
+  function frame(pt) {
+    const gap = pt - last; last = pt;
+    if (gap > 250) t0 += gap;          // aba oculta: pausa a simulação
+    const t = now();
+    while (nextCat <= t) { arrive("cat"); nextCat += expo(1000 / CAT_RATE); }
+    while (nextPay <= t) { arrive("pay"); nextPay += expo(1000 / PAY_RATE); }
+    events.sort((a, b) => a.t - b.t);
+    while (events.length && events[0].t <= t) events.shift().fn();
+    while (rec.length && rec[0].t < t - 30000) rec.shift();
+    while (calls.length && calls[0] < t - 30000) calls.shift();
+    if (t - lastHist >= 250) {
+      const recent = rec.filter(x => x.t >= t - 2000 && (x.kind === "cat" || x.kind === "cat503"));
+      const ok = recent.filter(x => x.kind === "cat" && x.lat <= PATIENCE).length;
+      hist.push({ t, pay: busyPay, cat: recent.length ? ok / recent.length : 1 });
+      while (hist.length && hist[0].t < t - 30000) hist.shift();
+      lastHist = t;
+    }
+    if (pt - lastUi > 100) { render(); draw(); lastUi = pt; }
+    requestAnimationFrame(frame);
+  }
+
+  document.querySelectorAll("[data-dep]").forEach(b => b.addEventListener("click", () => {
+    S.dep = b.dataset.dep;
+    document.querySelectorAll("[data-dep]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+  $("bhToggle").addEventListener("click", (e) => { S.bh = !S.bh; e.currentTarget.setAttribute("aria-pressed", String(S.bh)); $("limit").disabled = !S.bh; });
+  $("cbToggle").addEventListener("click", (e) => { S.cb = !S.cb; e.currentTarget.setAttribute("aria-pressed", String(S.cb)); cb = newCb(); });
+  $("limit").addEventListener("input", (e) => { S.limit = +e.target.value; $("limitOut").textContent = S.limit; });
+  $("reset").addEventListener("click", reset);
+
+  reset(); render();
+  requestAnimationFrame(frame);
+})();
+</script>

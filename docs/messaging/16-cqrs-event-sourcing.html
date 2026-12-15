@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CQRS e Event Sourcing</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–15).
+   Conta ao vivo (store + escrita + leitura) no topo; depois CRUD × eventos → agregado → tempo → concorrência → snapshots → CQRS → schema → quando usar → produção → entrevista. */
+:root {
+  --bg: #F3F4EF;
+  --surface: #FFFFFF;
+  --fg: #1C2114;
+  --muted: #5F6652;
+  --line: #DADDCF;
+  --accent: #5E7A16;
+  --accent-soft: #E6EED3;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEEE5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+    --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+  --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.col { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.col h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.col h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.col.write { border-color: var(--accent); }
+.events { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 3px; max-height: 17em; overflow-y: auto; }
+.events li { padding: 3px 6px; border-radius: 5px; background: var(--bg); display: flex; justify-content: space-between; gap: 8px; }
+.events li.future { opacity: 0.35; }
+.events li.unread { box-shadow: inset 3px 0 0 var(--warn); }
+.events li .v { color: var(--muted); }
+.big { font-family: var(--font-mono); font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.big.bad { color: var(--bad); }
+.small { font-family: var(--font-mono); font-size: 0.76rem; color: var(--muted); }
+.stmt { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; max-height: 9em; overflow-y: auto; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.8; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="15-saga.html">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html" aria-current="page">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 16 · mensageria</span>
+  <h1>CQRS e Event Sourcing</h1>
+  <p class="lede">Num banco tradicional, cada mudança sobrescreve a anterior: <code>UPDATE contas SET saldo = 50</code> apaga o 200 que estava lá e o motivo da mudança. No <strong>event sourcing</strong>, o que se grava são os fatos (<em>depositou 2.000, sacou 1.500</em>), num log que só cresce, e o estado atual é calculado a partir deles. O <strong>CQRS</strong> separa quem escreve de quem lê: os comandos passam por um modelo que valida regras e gera eventos, e as consultas leem <em>projeções</em> montadas a partir desses eventos, cada uma pronta para uma tela.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma conta, três visões</h2>
+  <p>Mande comandos para a conta e acompanhe as três colunas: o event store (o que é gravado de fato), o lado de escrita (o estado reconstruído a partir dos eventos) e o lado de leitura (a projeção que alimenta o app, que atualiza com atraso).</p>
+
+  <div class="sim">
+    <div>
+      <span class="group-label">Comandos</span>
+      <div class="row">
+        <button type="button" class="solid" data-cmd="dep:10000:depósito">Depositar R$ 100</button>
+        <button type="button" class="solid" data-cmd="dep:5000:pix">Depositar R$ 50</button>
+        <button type="button" class="solid" data-cmd="wd:8000:saque">Sacar R$ 80</button>
+        <button type="button" class="solid" data-cmd="wd:990:tarifa mensal">Tarifa R$ 9,90</button>
+        <button type="button" id="race">2 saques de R$ 80 ao mesmo tempo</button>
+      </div>
+    </div>
+    <div>
+      <span class="group-label">Projeção</span>
+      <div class="row">
+        <button type="button" id="auto" aria-pressed="false">Atualização manual</button>
+        <button type="button" id="catch">Processar a projeção</button>
+        <button type="button" id="bug" aria-pressed="false">Projeção v1 (com bug: ignora tarifas)</button>
+        <button type="button" id="rebuild">Reconstruir a projeção do zero</button>
+        <button type="button" id="reset">Recomeçar</button>
+      </div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">A conta já foi aberta. Mande um comando.</div>
+    <div class="cols">
+      <div class="col">
+        <h3>Event store <span id="storeInfo"></span></h3>
+        <ul class="events" id="events"></ul>
+        <div>
+          <label for="tt" class="small">voltar no tempo: estado na versão <b id="ttOut">—</b></label>
+          <input type="range" id="tt" min="0" max="1" value="1">
+        </div>
+      </div>
+      <div class="col write">
+        <h3>Lado de escrita <span>agregado</span></h3>
+        <div class="small">saldo reconstruído dos eventos</div>
+        <div class="big" id="wBal">R$ 0,00</div>
+        <div class="small" id="wVer"></div>
+        <div class="small" id="ttBal"></div>
+      </div>
+      <div class="col">
+        <h3>Lado de leitura <span id="projInfo"></span></h3>
+        <div class="small">o que o app mostra (projeção de saldos)</div>
+        <div class="big" id="rBal">R$ 0,00</div>
+        <div class="small" id="rLag"></div>
+        <ul class="stmt" id="stmt"></ul>
+      </div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) deposite com a atualização manual: o lado de escrita já mostra o valor novo, a leitura não, até você processar a projeção (é o "cadê meu pix?"). (2) Arraste "voltar no tempo" para ver o saldo em qualquer versão. (3) Ligue a projeção com bug, cobre uma tarifa e veja os saldos divergirem; desligue o bug e reconstrua do zero. (4) "2 saques ao mesmo tempo": o segundo esbarra na versão esperada e é recusado.</p>
+</section>
+
+<section aria-labelledby="crud-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="crud-h">Guardar o que aconteceu, não só como ficou</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="À esquerda, CRUD: a linha da conta passa de saldo 2.000 para 500, 100, 200 e 50, e cada UPDATE apaga o valor anterior. À direita, event sourcing: um log com ContaAberta, Depositado 2.000, Sacado 1.500, Sacado 400, Depositado 100 e Sacado 150; o saldo 50 é a soma.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">CRUD · TABELA CONTAS</text><text class="t-accent" x="480" y="22">EVENT SOURCING · STREAM CONTA-2</text><line class="divider" x1="460" y1="10" x2="460" y2="240"/>
+<rect class="sbox-soft" x="20" y="40" width="220" height="30" rx="5" style="opacity:.55"/>
+<text class="t-mono" x="32" y="60" style="text-decoration:line-through;opacity:.6">conta-2 · saldo = 2.000,00</text>
+<text class="t-small" x="252" y="60">UPDATE apaga este valor</text>
+<rect class="sbox-soft" x="20" y="78" width="220" height="30" rx="5" style="opacity:.55"/>
+<text class="t-mono" x="32" y="98" style="text-decoration:line-through;opacity:.6">conta-2 · saldo = 500,00</text>
+<text class="t-small" x="252" y="98">UPDATE apaga este valor</text>
+<rect class="sbox-soft" x="20" y="116" width="220" height="30" rx="5" style="opacity:.55"/>
+<text class="t-mono" x="32" y="136" style="text-decoration:line-through;opacity:.6">conta-2 · saldo = 100,00</text>
+<text class="t-small" x="252" y="136">UPDATE apaga este valor</text>
+<rect class="sbox-soft" x="20" y="154" width="220" height="30" rx="5" style="opacity:.55"/>
+<text class="t-mono" x="32" y="174" style="text-decoration:line-through;opacity:.6">conta-2 · saldo = 200,00</text>
+<text class="t-small" x="252" y="174">UPDATE apaga este valor</text>
+<rect class="sbox-acc" x="20" y="192" width="220" height="30" rx="5" style=""/>
+<text class="t-mono" x="32" y="212" style="">conta-2 · saldo = 50,00</text>
+<text class="t-bad" x="20" y="238">sobra só o último valor, e nenhum motivo</text>
+<rect class="sbox" x="480" y="36" width="300" height="24" rx="5"/><text class="t-mono" x="490" y="52">v1  ContaAberta  </text>
+<rect class="sbox" x="480" y="66" width="300" height="24" rx="5"/><text class="t-mono" x="490" y="82">v2  Depositado  +2.000 salário</text>
+<rect class="sbox" x="480" y="96" width="300" height="24" rx="5"/><text class="t-mono" x="490" y="112">v3  Sacado  −1.500 aluguel</text>
+<rect class="sbox" x="480" y="126" width="300" height="24" rx="5"/><text class="t-mono" x="490" y="142">v4  Sacado  −400 cartão</text>
+<rect class="sbox" x="480" y="156" width="300" height="24" rx="5"/><text class="t-mono" x="490" y="172">v5  Depositado  +100 estorno</text>
+<rect class="sbox" x="480" y="186" width="300" height="24" rx="5"/><text class="t-mono" x="490" y="202">v6  Sacado  −150 mercado</text>
+<line class="edge" x1="800" y1="40" x2="800" y2="206" marker-end="url(#m1)"/><text class="t-small" x="808" y="120">só</text><text class="t-small" x="808" y="136">cresce</text>
+<text class="t-title" x="480" y="230">saldo = soma dos eventos = R$ 50,00</text>
+</svg>
+    </div>
+    <figcaption>No CRUD, a linha guarda só o último valor: o histórico e o motivo de cada mudança somem a cada UPDATE. No event sourcing, cada mudança é um evento novo no fim do log, e o saldo é a soma deles. O log é a fonte da verdade; o saldo é uma consequência que pode ser recalculada a qualquer momento.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="agg-h">
+  <span class="eyebrow">Saída real do EventSourcingDemo · Cenário 1</span>
+  <h2 id="agg-h">O agregado: decidir e aplicar</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Account.java</span>
+<pre><span class="c">// DECIDIR: valida com o estado atual, devolve eventos.</span>
+<span class="c">// Não muda nada. Pode recusar.</span>
+List&lt;Event&gt; withdraw(<span class="k">long</span> centavos, String descricao) {
+    <span class="k">if</span> (!open) <span class="k">throw new</span> DomainException(<span class="k">"conta não existe"</span>);
+    <span class="hl"><span class="k">if</span> (centavos &gt; balance) <span class="k">throw new</span> DomainException(<span class="k">"saldo insuficiente"</span>);</span>
+    <span class="k">return</span> List.of(<span class="k">new</span> Sacado(centavos, descricao));
+}
+
+<span class="c">// APLICAR: muda o estado. Nunca valida, nunca falha:</span>
+<span class="c">// o evento já aconteceu.</span>
+<span class="k">void</span> apply(Event e) {
+    <span class="k">switch</span> (Events.Upcaster.upcast(e)) {
+        <span class="k">case</span> ContaAberta a -&gt; { holder = a.titular(); open = <span class="k">true</span>; }
+        <span class="k">case</span> Depositado d -&gt; balance += d.centavos();
+        <span class="k">case</span> Sacado s -&gt; balance -= s.centavos();
+    }
+    version++;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do EventSourcingDemo</span>
+<pre>comando "sacar R$ 1.000,00" RECUSADO: saldo insuficiente
+  (saldo R$ 410,00) → nenhum evento gravado
+
+stream conta-1 (é TUDO o que é gravado):
+  v1  ContaAberta[titular=Ana]
+  v2  Depositado[centavos=50000, descricao=salário]
+  v3  Sacado[centavos=12000, descricao=aluguel]
+  v4  Depositado[centavos=3000, descricao=pix da Bia]
+
+estado reconstruído: saldo R$ 410,00, versão 4</pre>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+        <div class="note"><h3>Comando × evento</h3><p>Um comando é uma intenção ("sacar"), no imperativo, e pode ser recusado. Um evento é um fato ("Sacado"), no passado, e nunca é desfeito: para corrigir, grava-se um evento novo (um estorno).</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="tt-h">
+  <span class="eyebrow">Saída real do EventSourcingDemo · Cenário 2</span>
+  <h2 id="tt-h">Viagem no tempo e auditoria, de graça</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Saldo da conta-2 no dia</th><th>Reaplicando os eventos até lá</th></tr></thead>
+        <tbody>
+          <tr><td>01/03 (conta aberta)</td><td>R$ 0,00</td></tr>
+          <tr><td>05/03 (salário)</td><td>R$ 2.000,00</td></tr>
+          <tr><td>10/03 (aluguel)</td><td>R$ 500,00</td></tr>
+          <tr><td>15/03 (cartão)</td><td>R$ 100,00</td></tr>
+          <tr><td>20/03 (estorno da loja)</td><td>R$ 200,00</td></tr>
+          <tr class="us"><td>28/03 (mercado)</td><td>R$ 50,00</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Com CRUD</h3><p>A tabela teria uma linha: <code>saldo = 50,00</code>. Os outros cinco valores, e o porquê de cada mudança, foram sobrescritos. Uma tabela de auditoria ajuda, mas é uma segunda fonte que pode divergir da primeira.</p></div>
+      <div class="note"><h3>Com eventos</h3><p>"Qual era o saldo em 10 de março?" é reaplicar os eventos até essa data. Isso serve para auditoria, para responder "por que esse saldo?" e para depurar um bug reproduzindo o estado exato daquele dia.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cc-h">
+  <span class="eyebrow">Saída real do EventSourcingDemo · Cenário 3</span>
+  <h2 id="cc-h">Concorrência otimista: a versão esperada</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">dois saques de R$ 80 numa conta com R$ 100</span>
+<pre><span class="c">CRUD (ler, conferir, gravar):</span>
+A lê 100 · B lê 100
+A confere (100 ≥ 80) e grava 20
+B confere (100 ≥ 80) e grava 20   <span class="hl">← R$ 160 saíram</span>
+
+<span class="c">event store (append com versão esperada):</span>
+A e B carregam: versão 2, saldo 100
+A grava "Sacado 80" esperando a 2 → OK (versão 3)
+B grava esperando a 2 → <span class="hl">CONFLITO: está na 3</span>
+B recarrega (saldo 20), decide de novo → RECUSADO
+
+8 threads, 100 saques de R$ 10 numa conta com R$ 500:
+50 aceitos · 50 recusados · 131 conflitos · saldo R$ 0,00</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">o event store numa tabela SQL</span>
+<pre><span class="k">CREATE TABLE</span> eventos (
+  posicao    <span class="k">BIGSERIAL PRIMARY KEY</span>,   <span class="c">-- ordem global (projeções)</span>
+  stream     <span class="k">TEXT NOT NULL</span>,
+  versao     <span class="k">INT NOT NULL</span>,
+  tipo       <span class="k">TEXT NOT NULL</span>,
+  dados      <span class="k">JSONB NOT NULL</span>,
+  criado_em  <span class="k">TIMESTAMPTZ NOT NULL DEFAULT</span> now(),
+  <span class="hl"><span class="k">UNIQUE</span> (stream, versao)              <span class="c">-- a concorrência otimista</span></span>
+);
+
+<span class="c">-- B tenta gravar a versão 3, que A já gravou:</span>
+<span class="k">INSERT INTO</span> eventos (stream, versao, tipo, dados)
+<span class="k">VALUES</span> ('conta-3', 3, 'Sacado', '{"centavos": 8000}');
+<span class="c">-- ERRO: viola UNIQUE (stream, versao) → recarregar e decidir de novo</span></pre>
+    </div>
+  </div>
+  <p>A regra "não sacar mais que o saldo" só é segura se ninguém mudar a conta entre a leitura e a gravação. Sem lock, quem garante isso é a versão: cada gravação diz "estou partindo da versão N", e o store recusa se a conta já estiver em outra. Quem perde recarrega, revalida a regra com o estado novo e, aqui, descobre que não há mais saldo.</p>
+</section>
+
+<section aria-labelledby="sn-h">
+  <span class="eyebrow">Saída real do EventSourcingDemo · Cenário 4</span>
+  <h2 id="sn-h">Snapshots: não reler 100 mil eventos a cada comando</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Conta com 100.502 eventos</th><th>Eventos aplicados ao carregar</th><th>Tempo (memória)</th></tr></thead>
+      <tbody>
+        <tr><td>Sem snapshot</td><td>100.502</td><td>0,378 ms</td></tr>
+        <tr class="us"><td>Snapshot a cada 1.000 eventos</td><td>500</td><td>0,019 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Um snapshot é o estado gravado numa versão (saldo e versão). Para carregar, pega-se o snapshot mais recente e aplicam-se só os eventos depois dele. Na memória, 100 mil eventos ainda são rápidos; num store real, cada evento vem do disco ou da rede e precisa ser desserializado, e esse é o custo que o snapshot evita. Ele é só um cache: pode ser apagado e refeito dos eventos a qualquer momento. Muitos agregados nunca precisam de snapshot; se um stream cresce sem parar, às vezes o certo é repensar o agregado.</p>
+</section>
+
+<section aria-labelledby="cqrs-h">
+  <span class="eyebrow">Saída real do EventSourcingDemo · Cenários 5 e 6</span>
+  <h2 id="cqrs-h">CQRS: escrita e leitura separadas</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 280" role="img" aria-label="CQRS: comandos chegam ao agregado, que valida e grava eventos no event store com versão esperada. Projetores leem os eventos em ordem e mantêm três modelos de leitura: saldos, extrato e depósitos por dia. As consultas leem só dos modelos de leitura.">
+<defs><marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">ESCRITA</text><text class="t-accent" x="640" y="22">LEITURA</text>
+<rect class="sbox-soft" x="20" y="60" width="120" height="50" rx="8"/><text class="t-title" x="80" y="84" text-anchor="middle">comandos</text><text class="t-small" x="80" y="101" text-anchor="middle">"sacar R$ 80"</text>
+<line class="edge" x1="140" y1="85" x2="178" y2="85" marker-end="url(#c1)"/>
+<rect class="sbox-acc" x="180" y="55" width="150" height="60" rx="10"/><text class="t-title" x="255" y="80" text-anchor="middle">agregado</text><text class="t-small" x="255" y="98" text-anchor="middle">valida, gera eventos</text>
+<line class="edge" x1="330" y1="85" x2="378" y2="85" marker-end="url(#c1)"/><text class="t-small" x="354" y="76" text-anchor="middle">append</text><text class="t-small" x="354" y="104" text-anchor="middle">(versão)</text>
+<rect class="sbox" x="380" y="40" width="160" height="90" rx="10"/><text class="t-title" x="460" y="62" text-anchor="middle">event store</text>
+<rect class="sbox-soft" x="394" y="78" width="28" height="22" rx="4"/><text class="t-mono" x="408" y="93" text-anchor="middle">1</text>
+<rect class="sbox-soft" x="428" y="78" width="28" height="22" rx="4"/><text class="t-mono" x="442" y="93" text-anchor="middle">2</text>
+<rect class="sbox-soft" x="462" y="78" width="28" height="22" rx="4"/><text class="t-mono" x="476" y="93" text-anchor="middle">3</text>
+<rect class="sbox-soft" x="496" y="78" width="28" height="22" rx="4"/><text class="t-mono" x="510" y="93" text-anchor="middle">4</text>
+<text class="t-small" x="460" y="120" text-anchor="middle">a fonte da verdade</text>
+<path class="edge" d="M380 115 C 330 160, 270 150, 255 117" marker-end="url(#c1)"/><text class="t-small" x="300" y="164" text-anchor="middle">carregar = reaplicar</text>
+<rect class="sbox" x="390" y="180" width="140" height="44" rx="8"/><text class="t-title" x="460" y="200" text-anchor="middle">projetores</text><text class="t-small" x="460" y="216" text-anchor="middle">checkpoint por posição</text>
+<line class="edge-acc" x1="460" y1="130" x2="460" y2="178" marker-end="url(#c2)"/><text class="t-small" x="468" y="158">lê em ordem</text>
+<rect class="sbox" x="640" y="50" width="150" height="50" rx="8"/><text class="t-title" x="715" y="72" text-anchor="middle">saldos</text><text class="t-small" x="715" y="89" text-anchor="middle">conta → saldo</text>
+<path class="edge-acc" d="M530 202 C 590 202, 590 75, 638 75" marker-end="url(#c2)"/>
+<line class="edge" x1="862" y1="75" x2="792" y2="75" marker-end="url(#c1)"/>
+<rect class="sbox" x="640" y="118" width="150" height="50" rx="8"/><text class="t-title" x="715" y="140" text-anchor="middle">extrato</text><text class="t-small" x="715" y="157" text-anchor="middle">conta → linhas</text>
+<path class="edge-acc" d="M530 202 C 590 202, 590 143, 638 143" marker-end="url(#c2)"/>
+<line class="edge" x1="862" y1="143" x2="792" y2="143" marker-end="url(#c1)"/>
+<rect class="sbox" x="640" y="186" width="150" height="50" rx="8"/><text class="t-title" x="715" y="208" text-anchor="middle">depósitos/dia</text><text class="t-small" x="715" y="225" text-anchor="middle">relatório</text>
+<path class="edge-acc" d="M530 202 C 590 202, 590 211, 638 211" marker-end="url(#c2)"/>
+<line class="edge" x1="862" y1="211" x2="792" y2="211" marker-end="url(#c1)"/>
+<text class="t-title" x="868" y="125">consultas</text><text class="t-small" x="868" y="141">leem só</text><text class="t-small" x="868" y="157">daqui</text>
+<text class="t-warn" x="460" y="250" text-anchor="middle">entre o append e o projetor: leitura atrasada (consistência eventual)</text>
+</svg>
+    </div>
+    <figcaption>Comandos vão para o agregado, que valida e grava eventos. Projetores leem os eventos em ordem e mantêm modelos de leitura, cada um no formato de uma consulta: o saldo da tela inicial, o extrato, um relatório. As consultas nunca tocam o lado de escrita. O preço é o atraso: entre gravar o evento e a projeção processá-lo, a leitura está desatualizada.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 5 · o atraso da projeção</span>
+<pre>tela inicial (projeção): R$ 100,00
+Gabi faz um pix de R$ 50; o evento vai para a posição 3
+o app recarrega na hora → projeção em 2 → <span class="hl">R$ 100,00</span>
+                                ← "cadê meu pix?"
+o comando devolve a posição; a consulta espera
+projeção alcançou a 3 → R$ 150,00</pre>
+      <p class="hint">Saídas para o "ler o que acabei de escrever": o comando devolve a posição do evento e a consulta espera a projeção chegar nela; a interface mostra o valor otimista que ela mesma já conhece; ou aquela tela específica lê do lado de escrita.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 6 · projeções descartáveis</span>
+<pre>100 contas, 20.019 eventos
+projeção de saldos v1 (ignora tarifas):
+  <span class="hl">100 de 100 contas divergem</span>
+bug corrigido → apaga e reprocessa tudo em 2,3 ms
+  → 0 contas divergem
+
+projeção NOVA "depósitos por dia" (pedida hoje)
+  já nasce com os 20 dias de histórico</pre>
+      <p class="hint">Como tudo nas projeções veio dos eventos, uma projeção com bug se corrige apagando e reprocessando desde o evento 1. Uma projeção nova nasce com todo o passado; num banco CRUD, um relatório novo só começaria a contar a partir de hoje.</p>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Cada leitura, seu modelo</h3><p>A tela inicial quer um número; o extrato quer linhas formatadas; o time de fraude quer agregados por hora. Cada projeção pode até morar num banco diferente (Redis, Elasticsearch, uma tabela desnormalizada), escolhido para aquela consulta.</p></div>
+    <div class="note"><h3>Checkpoint</h3><p>Cada projetor guarda a última posição processada. Se ele cai, volta dali. Como pode reprocessar alguns eventos, a projeção precisa ser idempotente, a mesma lição do <a href="14-exactly-once.html">exemplo 14</a>.</p></div>
+    <div class="note"><h3>CQRS sem event sourcing</h3><p>São ideias independentes. Dá para ter CQRS com um banco comum e réplicas ou views para leitura, e event sourcing com uma única projeção. Juntas, elas se encaixam bem: os eventos são o elo natural entre escrita e leitura.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="sch-h">
+  <span class="eyebrow">Saída real do EventSourcingDemo · Cenário 7</span>
+  <h2 id="sch-h">Eventos para sempre: evoluir o schema</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">stream gravado, com eventos de 2019</span>
+<pre>v1  ContaAberta[titular=Hugo]
+v2  DepositadoV1[reais=123.45]      <span class="c">← formato antigo (double)</span>
+v3  DepositadoV1[reais=0.1]
+v4  Depositado[centavos=1000, descricao=depósito novo]
+
+carregado com upcasting: saldo R$ 133,55</pre>
+      <span class="file-tag">Events.java · Upcaster</span>
+<pre><span class="k">static</span> Event upcast(Event e) {
+    <span class="k">if</span> (e <span class="k">instanceof</span> DepositadoV1 v1)
+        <span class="hl"><span class="k">return new</span> Depositado(Math.round(v1.reais() * 100), <span class="k">"(migrado da v1)"</span>);</span>
+    <span class="k">return</span> e;
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Nunca editar o passado</h3><p>Um evento gravado é um fato; reescrevê-lo destrói a garantia de auditoria. O formato antigo é convertido para o atual na leitura (upcasting), e o resto do código só conhece a versão nova.</p></div>
+      <div class="note"><h3>Outras estratégias</h3><p>Adicionar só campos opcionais (eventos antigos simplesmente não têm o campo), criar um tipo de evento novo em vez de mudar o antigo, ou, em último caso, copiar o stream inteiro para um formato novo (com o antigo preservado).</p></div>
+      <div class="note"><h3>E a LGPD?</h3><p>"Nunca apagar" esbarra no direito ao esquecimento. A técnica usual é <em>crypto-shredding</em>: dados pessoais vão criptografados com uma chave por pessoa; apagar a chave torna aqueles campos ilegíveis para sempre, sem mexer no log.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="when-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="when-h">Quando vale a pena</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Event sourcing ajuda</th><th>Event sourcing atrapalha</th></tr></thead>
+      <tbody>
+        <tr><td>Domínio</td><td>dinheiro, estoque, logística, reservas: o histórico importa e é auditado</td><td>cadastros simples (CRUD de verdade): o histórico não interessa</td></tr>
+        <tr><td>Consultas</td><td>muitas visões diferentes dos mesmos fatos</td><td>consultas ad hoc no estado atual, sem projeção pronta</td></tr>
+        <tr><td>Integração</td><td>outros sistemas reagem aos eventos (outbox embutida)</td><td>ninguém consome os eventos</td></tr>
+        <tr><td>Time</td><td>acostumado com consistência eventual e modelagem de eventos</td><td>primeiro contato com sistemas distribuídos</td></tr>
+        <tr><td>Custo</td><td colspan="2">mais peças (store, projetores, checkpoints, upcasters), eventos difíceis de mudar depois, leitura eventualmente consistente e depuração que passa por reprocessar o log</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Event sourcing raramente é a escolha para o sistema inteiro. O comum é aplicá-lo nos agregados onde o histórico tem valor de negócio (conta, pedido, reserva) e deixar o resto em CRUD.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>EventStoreDB (KurrentDB)</h3><p>Banco feito para isso: streams por agregado, append com versão esperada, assinaturas para projeções e projeções no próprio servidor.</p></div>
+    <div class="note"><h3>PostgreSQL</h3><p>Uma tabela como a acima resolve muitos casos. Bibliotecas como Marten (.NET) e Axon (Java, com o Axon Server) cuidam de streams, snapshots e projeções.</p></div>
+    <div class="note"><h3>Kafka não é event store</h3><p>É um ótimo transporte para os eventos, mas não tem concorrência otimista por stream (não dá para dizer "grave só se esta conta estiver na versão 7"), nem leitura eficiente de um agregado só. O padrão é gravar no store e publicar no Kafka via outbox ou CDC.</p></div>
+    <div class="note"><h3>DynamoDB</h3><p>Chave de partição = stream, chave de ordenação = versão, e escrita condicional (<code>attribute_not_exists</code>) para a versão esperada. O DynamoDB Streams alimenta as projeções.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é event sourcing?</summary>
+      <p>Persistir as mudanças como uma sequência imutável de eventos, em vez de guardar só o estado atual. O estado é reconstruído aplicando os eventos em ordem. Ganha-se histórico completo, auditoria, consultas no passado e a possibilidade de criar visões novas sobre fatos antigos.</p></details>
+    <details><summary>O que é CQRS e como ele se relaciona com event sourcing?</summary>
+      <p>Command Query Responsibility Segregation: separar o modelo que processa escritas (validação, regras) do modelo usado para leituras (otimizado para consultas). Com event sourcing, as leituras vêm de projeções montadas a partir dos eventos. São independentes, mas combinam: o log de eventos é o elo natural entre os dois lados.</p></details>
+    <details><summary>Como lidar com concorrência no event store?</summary>
+      <p>Concorrência otimista: o append informa a versão em que o agregado foi lido, e o store recusa se a versão mudou. Quem perde recarrega, revalida e tenta de novo. Num banco relacional, isso é uma constraint <code>UNIQUE (stream, versão)</code>.</p></details>
+    <details><summary>Reconstruir o estado a cada comando não é lento?</summary>
+      <p>Para streams curtos (a maioria), não. Para longos, snapshots: o estado salvo numa versão, e só os eventos depois dele são reaplicados. O snapshot é cache e pode ser refeito. Um stream que cresce sem limite costuma indicar um agregado grande demais.</p></details>
+    <details><summary>E a consistência eventual das leituras?</summary>
+      <p>As projeções atualizam depois do evento, então uma leitura logo após o comando pode não refletir a escrita. Saídas: o comando devolve a posição e a consulta espera a projeção alcançar; a interface mostra o resultado otimista; ou aquela leitura específica vai ao modelo de escrita.</p></details>
+    <details><summary>Como mudar o formato de um evento já gravado?</summary>
+      <p>Não se muda: eventos são imutáveis. Usa-se upcasting (converter o formato antigo na leitura), adicionar campos opcionais, ou criar um tipo novo de evento. Em casos extremos, copia-se o stream para um formato novo, preservando o original.</p></details>
+    <details><summary>Quando não usar event sourcing?</summary>
+      <p>Quando o domínio é CRUD de verdade e o histórico não tem valor, quando as consultas são ad hoc e mudam o tempo todo, ou quando o time não está pronto para consistência eventual e modelagem de eventos. A complexidade extra só se paga onde o histórico importa.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/eventsourcing/EventSourcingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=16</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (c) => (c / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  let store, proj, auto, timer, bug, ttVersion, follow;
+
+  function reset() {
+    store = [{ v: 1, type: "ContaAberta", amt: 0, desc: "Ana" }, { v: 2, type: "Depositado", amt: 20000, desc: "salário" }];
+    bug = false; auto = false; follow = true;
+    proj = { checkpoint: 0, balance: 0, lines: [] };
+    catchUpAll();
+    $("bug").setAttribute("aria-pressed", "false"); $("auto").setAttribute("aria-pressed", "false"); $("auto").textContent = "Atualização manual";
+    if (timer) clearInterval(timer); timer = null;
+    say("idle", "A conta já foi aberta. Mande um comando.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  // lado de escrita: reconstrói aplicando os eventos (até uma versão)
+  function rehydrate(upTo) {
+    let bal = 0, open = false;
+    for (const e of store) { if (e.v > upTo) break; if (e.type === "ContaAberta") open = true; if (e.type === "Depositado") bal += e.amt; if (e.type === "Sacado") bal -= e.amt; }
+    return { bal, open, version: Math.min(upTo, store.length) };
+  }
+  function append(expected, ev) {
+    if (store.length !== expected) return false;
+    store.push({ v: store.length + 1, ...ev });
+    return true;
+  }
+  function command(kind, amt, desc) {
+    const s = rehydrate(store.length);
+    if (kind === "wd" && amt > s.bal) { say("bad", `Comando <b>sacar R$ ${fmt(amt)}</b> recusado: saldo R$ ${fmt(s.bal)}. Nenhum evento gravado.`); return; }
+    append(s.version, { type: kind === "dep" ? "Depositado" : "Sacado", amt, desc });
+    say("ok", `Comando aceito → evento <b>${kind === "dep" ? "Depositado" : "Sacado"} R$ ${fmt(amt)}</b> gravado como versão ${store.length}.${auto ? "" : " A projeção ainda não sabe."}`);
+    follow = true; render();
+  }
+  function race() {
+    const a = rehydrate(store.length), b = rehydrate(store.length);
+    if (a.bal < 8000) { say("bad", `Saldo R$ ${fmt(a.bal)}: deposite antes para ver o conflito.`); return; }
+    const okA = append(a.version, { type: "Sacado", amt: 8000, desc: "saque A" });
+    const okB = append(b.version, { type: "Sacado", amt: 8000, desc: "saque B" });
+    const b2 = rehydrate(store.length);
+    let html = `A e B leram a versão ${a.version} (saldo R$ ${fmt(a.bal)}). A gravou esperando a ${a.version} → ${okA ? "OK" : "conflito"}. B gravou esperando a ${b.version} → <b>${okB ? "OK" : "CONFLITO"}</b>.`;
+    if (!okB) {
+      if (b2.bal >= 8000) { append(b2.version, { type: "Sacado", amt: 8000, desc: "saque B" }); html += ` B recarregou (saldo R$ ${fmt(b2.bal)}) e sacou.`; }
+      else html += ` B recarregou (saldo R$ ${fmt(b2.bal)}) e foi <b>recusado</b>: saldo insuficiente.`;
+    }
+    say(okB ? "bad" : "ok", html);
+    follow = true; render();
+  }
+
+  // lado de leitura
+  function handle(e) {
+    if (e.type === "Depositado") { proj.balance += e.amt; proj.lines.push(`v${e.v} + R$ ${fmt(e.amt)} ${e.desc}`); }
+    if (e.type === "Sacado") {
+      proj.lines.push(`v${e.v} − R$ ${fmt(e.amt)} ${e.desc}`);
+      if (!(bug && e.desc.startsWith("tarifa"))) proj.balance -= e.amt;
+    }
+    if (e.type === "ContaAberta") proj.lines.push(`v${e.v} conta aberta para ${e.desc}`);
+    proj.checkpoint = e.v;
+  }
+  function catchUpOne() { const e = store[proj.checkpoint]; if (e) handle(e); }
+  function catchUpAll() { while (proj.checkpoint < store.length) catchUpOne(); }
+
+  function render() {
+    const N = store.length;
+    const tt = $("tt"); tt.max = N;
+    if (follow) { tt.value = N; ttVersion = N; }
+    ttVersion = +tt.value;
+    $("events").innerHTML = store.map(e => `<li class="${e.v > ttVersion ? "future" : ""} ${e.v > proj.checkpoint ? "unread" : ""}"><span><span class="v">v${e.v}</span> ${e.type}${e.type === "ContaAberta" ? "" : " R$ " + fmt(e.amt)}</span><span class="v">${e.type === "ContaAberta" ? e.desc : e.desc}</span></li>`).join("");
+    $("events").scrollTop = 1e6;
+    $("storeInfo").textContent = `${N} eventos, só cresce`;
+    const w = rehydrate(N), past = rehydrate(ttVersion);
+    $("wBal").textContent = "R$ " + fmt(w.bal);
+    $("wVer").textContent = `versão ${w.version} · ${N} eventos aplicados`;
+    $("ttOut").textContent = ttVersion;
+    $("ttBal").innerHTML = ttVersion < N ? `na versão ${ttVersion}: <b>R$ ${fmt(past.bal)}</b>` : "";
+    $("rBal").textContent = "R$ " + fmt(proj.balance);
+    $("rBal").className = "big" + (proj.balance !== rehydrate(proj.checkpoint).bal ? " bad" : "");
+    const lag = N - proj.checkpoint;
+    $("projInfo").textContent = bug ? "v1, com bug" : "v2";
+    $("rLag").innerHTML = lag ? `<span style="color:var(--warn)">atrasada: processou até a posição ${proj.checkpoint} de ${N} (${lag} pendente${lag > 1 ? "s" : ""})</span>` :
+      (proj.balance !== w.bal ? `<span style="color:var(--bad)">em dia, mas diverge do lado de escrita: bug na projeção</span>` : "em dia com o event store");
+    $("stmt").innerHTML = proj.lines.slice(-8).map(l => `<li>${l}</li>`).join("");
+  }
+
+  document.querySelectorAll("[data-cmd]").forEach(b => b.addEventListener("click", () => { const [k, a, d] = b.dataset.cmd.split(":"); command(k, +a, d); }));
+  $("race").addEventListener("click", race);
+  $("catch").addEventListener("click", () => { catchUpAll(); render(); });
+  $("auto").addEventListener("click", (e) => {
+    auto = !auto; e.currentTarget.setAttribute("aria-pressed", String(auto));
+    e.currentTarget.textContent = auto ? "Atualização automática (1 evento/s)" : "Atualização manual";
+    if (auto) timer = setInterval(() => { if (proj.checkpoint < store.length) { catchUpOne(); render(); } }, 1000); else { clearInterval(timer); timer = null; }
+  });
+  $("bug").addEventListener("click", (e) => { bug = !bug; e.currentTarget.setAttribute("aria-pressed", String(bug)); say(bug ? "warn" : "idle", bug ? "Projeção v1 ativa: ela esquece de descontar tarifas. Cobre uma tarifa e processe a projeção." : "Bug corrigido no código. A projeção continua errada até ser reconstruída."); render(); });
+  $("rebuild").addEventListener("click", () => { proj = { checkpoint: 0, balance: 0, lines: [] }; catchUpAll(); say("ok", `Projeção apagada e reconstruída a partir dos ${store.length} eventos.`); render(); });
+  $("tt").addEventListener("input", () => { follow = +$("tt").value === store.length; render(); });
+  $("reset").addEventListener("click", reset);
+  reset();
+})();
+</script>

@@ -11,7 +11,7 @@ import java.util.Random;
 
 /**
  * Demo de erasure coding × replicação em 9 cenários.
- * Acompanhe a saída junto com docs/40-erasure-coding.html.
+ * Acompanhe a saída junto com docs/storage/40-erasure-coding.html.
  */
 public class ErasureCodingDemo {
 

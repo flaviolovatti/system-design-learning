@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Matching de Corridas</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso".
+   Cidade ao vivo no topo (motoristas, pedidos, rio com pontes, preço por zona); depois estimativas → arquitetura → índice
+   → linha reta × malha → guloso × lote → oferta e reserva → preço dinâmico → máquina de estados → rastreamento e shards → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --river: #9CC3E6;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --river: #2C4F6E; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --river: #2C4F6E; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stage { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.map svg { display: block; width: 100%; max-width: 460px; margin: 0 auto; height: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); cursor: crosshair; }
+.map .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.78rem; color: var(--muted); justify-content: center; margin-top: 8px; }
+.map .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.15rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 5 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html" aria-current="page">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 73 · estudo de caso</span>
+  <h1>Matching de corridas</h1>
+  <p class="lede">Alguém pede um carro. Em poucos segundos, o sistema precisa achar os motoristas livres por perto entre centenas de milhares que se movem, escolher o que chega antes (não o mais perto em linha reta), oferecer a corrida, garantir que dois pedidos não peguem o mesmo motorista, cobrar um preço que equilibre oferta e procura e acompanhar a viagem até o fim. Tudo isso roda aqui numa cidade sintética de 20 × 20 km, com um rio no meio e só três pontes.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma cidade, ao vivo</h2>
+  <p>300 motoristas e uma hora que se repete, com um pico de 3× no centro entre os minutos 20 e 40. Clique no mapa para pedir uma corrida num ponto específico. O simulador é uma versão menor da demo em Java (que roda com 900 motoristas).</p>
+  <div class="sim">
+    <div class="row">
+      <button type="button" class="solid" id="play">Pausar</button>
+      <select id="speed" aria-label="Velocidade"><option value="10">10 s por segundo</option><option value="30" selected>30 s por segundo</option><option value="90">90 s por segundo</option></select>
+      <select id="mode" aria-label="Despacho">
+        <option value="reta">guloso: mais perto em linha reta</option>
+        <option value="malha" selected>guloso: menor tempo pela malha</option>
+        <option value="lote">em lote (janela de 10 s)</option>
+      </select>
+      <button type="button" id="surge" aria-pressed="false">Preço dinâmico</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Clique no mapa perto do rio, do lado direito, para ver a escolha entre um motorista do outro lado e um do mesmo lado.</div>
+    <div class="stage">
+      <div class="map">
+        <svg id="map" viewBox="0 0 400 400" role="img" aria-label="Mapa da cidade com o rio vertical no meio e três pontes; pontos são motoristas, quadrados são pedidos esperando."></svg>
+        <div class="legend"><span><i style="background:var(--accent)"></i>livre</span><span><i style="background:var(--muted)"></i>ocupado</span><span><i style="background:var(--warn);border-radius:2px"></i>pedido esperando</span><span><i style="background:var(--accent-soft);border:1px solid var(--accent);border-radius:2px"></i>zona com preço alto</span></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+        <div class="stats">
+          <div class="stat"><span class="l">relógio da cidade</span><span class="n" id="sT">0:00</span></div>
+          <div class="stat"><span class="l">motoristas livres</span><span class="n" id="sIdle">—</span></div>
+          <div class="stat"><span class="l">pedidos / atendidos</span><span class="n" id="sReq">0</span></div>
+          <div class="stat"><span class="l">desistiram (espera · preço)</span><span class="n" id="sLost">0</span></div>
+          <div class="stat"><span class="l">chegada do motorista (média)</span><span class="n" id="sPick">—</span></div>
+          <div class="stat"><span class="l">espera total p90</span><span class="n" id="sWait">—</span></div>
+        </div>
+        <p class="hint" id="sNote" style="font-size:.85rem">Métricas da última hora completa (ou da atual, até completar).</p>
+      </div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) deixe chegar ao pico (minuto 20) e veja os pedidos se acumularem no centro. (2) Troque o despacho para "em lote" e compare a chegada média na hora seguinte. (3) Ligue o preço dinâmico no pico: as zonas mais caras acendem, motoristas livres vão para lá e parte dos passageiros desiste do preço. (4) Com "linha reta", clique perto do rio: às vezes o escolhido está do outro lado. Na média da hora, linha reta e malha ficam parecidas (aqui e na demo em Java); a diferença aparece nos pedidos perto do rio.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenário 1</span>
+  <h2 id="est-h">Estimativas: o sistema é dominado por posições</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Premissas declaradas</th><th>Valor</th></tr></thead>
+        <tbody>
+          <tr><td>Viagens por dia</td><td>5.000.000</td></tr>
+          <tr><td>Motoristas online no pico</td><td>1.000.000</td></tr>
+          <tr><td>Posição enviada a cada</td><td>4 s · 60 bytes</td></tr>
+          <tr><td>Pedidos por segundo</td><td>58 (174 no pico)</td></tr>
+          <tr class="us"><td>Atualizações de posição por segundo</td><td>250.000 (15,0 MB/s)</td></tr>
+          <tr><td>Posições por pedido, no pico</td><td>1.440</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Escrita efêmera</h3><p>Uma posição vale por segundos e é logo substituída. Guardar cada uma num banco com fsync seria pagar durabilidade por um dado que ninguém vai ler depois. Ela fica na memória do serviço de localização da região; o histórico, se for preciso, vai por um log assíncrono (<a href="../messaging/22-partitioned-log.html">exemplo 22</a>).</p></div>
+      <div class="note"><h3>Leitura localizada</h3><p>Ninguém pergunta "onde estão todos os motoristas". A pergunta é sempre "quem está livre perto deste ponto", e isso pede um índice geográfico, não uma varredura.</p></div>
+    </div>
+  </div>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Arquitetura: o app do motorista manda a posição a cada 4 s para o serviço de localização da região, que mantém um índice em memória. O app do passageiro pede a corrida ao serviço de viagens; o despachante consulta a localização, estima o tempo pela malha, oferece ao motorista e reserva. O serviço de preço calcula o multiplicador por zona. A viagem é uma máquina de estados num log de eventos, e o rastreamento empurra a posição do motorista ao passageiro.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="40" width="150" height="50" rx="8"/><text class="t-title" x="95" y="62" text-anchor="middle">app do motorista</text><text class="t-small" x="95" y="80" text-anchor="middle">posição a cada 4 s</text>
+<rect class="sbox-soft" x="20" y="200" width="150" height="50" rx="8"/><text class="t-title" x="95" y="222" text-anchor="middle">app do passageiro</text><text class="t-small" x="95" y="240" text-anchor="middle">pede · acompanha</text>
+<rect class="sbox-acc" x="260" y="30" width="190" height="70" rx="10"/><text class="t-title" x="355" y="56" text-anchor="middle">localização (por região)</text><text class="t-small" x="355" y="74" text-anchor="middle">grade em memória</text><text class="t-small" x="355" y="90" text-anchor="middle">livre/ocupado por motorista</text>
+<line class="edge-acc" x1="170" y1="65" x2="258" y2="65" marker-end="url(#a2)"/>
+<rect class="sbox" x="260" y="190" width="190" height="70" rx="10"/><text class="t-title" x="355" y="216" text-anchor="middle">viagens</text><text class="t-small" x="355" y="234" text-anchor="middle">máquina de estados</text><text class="t-small" x="355" y="250" text-anchor="middle">log de eventos por viagem</text>
+<line class="edge" x1="170" y1="225" x2="258" y2="225" marker-end="url(#a1)"/>
+<rect class="sbox" x="530" y="110" width="170" height="70" rx="10"/><text class="t-title" x="615" y="136" text-anchor="middle">despachante</text><text class="t-small" x="615" y="154" text-anchor="middle">candidatos → ETA → lote</text><text class="t-small" x="615" y="170" text-anchor="middle">oferta · reserva atômica</text>
+<path class="edge" d="M450 210 C 490 200, 500 170, 528 155" marker-end="url(#a1)"/><text class="t-small" x="505" y="214">novo pedido</text>
+<path class="edge" d="M528 130 C 500 110, 480 90, 452 78" marker-end="url(#a1)"/><text class="t-small" x="440" y="140" text-anchor="end">quem está livre perto?</text>
+<rect class="sbox-soft" x="760" y="40" width="140" height="50" rx="8"/><text class="t-title" x="830" y="62" text-anchor="middle">preço</text><text class="t-small" x="830" y="80" text-anchor="middle">multiplicador por zona</text>
+<line class="edge-dash" x1="700" y1="130" x2="770" y2="92" marker-end="url(#a1)"/>
+<rect class="sbox-soft" x="760" y="200" width="140" height="50" rx="8"/><text class="t-title" x="830" y="222" text-anchor="middle">rastreamento</text><text class="t-small" x="830" y="240" text-anchor="middle">push ao passageiro</text>
+<line class="edge" x1="450" y1="245" x2="758" y2="232" marker-end="url(#a1)"/>
+<path class="edge-dash" d="M760 238 C 600 300, 300 300, 172 240" marker-end="url(#a1)"/><text class="t-small" x="470" y="292">posição do motorista da viagem (exemplo 34)</text>
+<path class="edge" d="M615 110 C 600 20, 200 10, 150 40" marker-end="url(#a1)"/><text class="t-small" x="380" y="20">oferta ao motorista</text>
+</svg>
+    </div>
+    <figcaption>O caminho quente é o das posições: muitas escritas pequenas que só precisam viver na memória da região. O caminho do pedido é raro, mas tem que ser correto: um motorista não pode ir para dois pedidos, e a viagem não pode terminar num estado impossível.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="idx-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenário 2</span>
+  <h2 id="idx-h">O índice geográfico que muda o tempo todo</h2>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>50 mil motoristas, 10 mais próximos</th><th>Examinados por busca</th><th>Busca*</th><th>Trocam de célula</th><th>Update*</th></tr></thead>
+        <tbody>
+          <tr><td>Varrer todos</td><td>50.000</td><td>690 µs</td><td>—</td><td>—</td></tr>
+          <tr><td>Grade de 250 m</td><td>265</td><td>43 µs</td><td>16,3%</td><td>0,14 µs</td></tr>
+          <tr class="us"><td>Grade de 500 m</td><td>995</td><td>123 µs</td><td>8,2%</td><td>0,11 µs</td></tr>
+          <tr><td>Grade de 1 km</td><td>3.387</td><td>430 µs</td><td>4,1%</td><td>0,07 µs</td></tr>
+          <tr><td>Grade de 2 km</td><td>8.671</td><td>1.153 µs</td><td>2,0%</td><td>0,07 µs</td></tr>
+        </tbody>
+      </table>
+      <p class="hint" style="padding:8px 12px">* medidos nesta máquina; variam de uma execução para outra. Cada atualização move o motorista ~33 m (4 s a 30 km/h).</p>
+    </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">GridIndex.java · update</span>
+<pre><span class="k">void</span> update(<span class="k">int</span> id, <span class="k">double</span> x, <span class="k">double</span> y) {
+    <span class="k">int</span> k = key(x, y);
+    Integer old = where.get(id);
+    <span class="hl"><span class="k">if</span> (old == <span class="k">null</span> || old != k) {   <span class="c">// só mexe no índice</span></span>
+        <span class="k">if</span> (old != <span class="k">null</span>) cells.get(old).remove(id);
+        cells.computeIfAbsent(k, ...).add(id);
+        where.put(id, k);
+    }
+    pos.put(id, <span class="k">new double</span>[]{x, y});  <span class="c">// sempre: sobrescreve</span>
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Busca em anéis</h3><p>A busca anda em anéis de células em volta do ponto e para quando o próximo anel não pode ter ninguém mais perto do que os k que já achou. A mesma ideia do geohash e da quadtree do <a href="35-proximity-search.html">exemplo 35</a>, só que com pontos que se movem.</p></div>
+    </div>
+  </div>
+  <p>A grade de 500 m examina 50 vezes menos motoristas que a varredura, e só 8% das atualizações mexem no índice: as outras 92% só sobrescrevem a posição. Célula menor deixa a busca mais barata e a atualização mais cara; o ponto certo depende de quantas buscas há por atualização, e aqui há 1.440 atualizações por pedido.</p>
+</section>
+
+<section aria-labelledby="eta-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenário 3</span>
+  <h2 id="eta-h">Mais perto em linha reta não é quem chega antes</h2>
+  <div class="split">
+    <figure>
+      <div class="diagram">
+<svg viewBox="0 0 420 300" role="img" aria-label="Recorte do mapa: o rio vertical em x igual a 10 km, pontes em y 3 e 10. O passageiro está logo à direita do rio. O motorista A está a 0,8 km em linha reta, do outro lado; precisa ir até a ponte e voltar, 7,8 km. O motorista B está a 1,9 km do mesmo lado, 2,7 km pela malha." style="min-width:0">
+<rect x="0" y="0" width="420" height="300" fill="var(--bg)"/>
+<rect x="196" y="0" width="16" height="300" fill="var(--river)"/>
+<rect x="190" y="40" width="28" height="8" fill="var(--muted)"/><text class="t-small" x="224" y="48">ponte (y = 3)</text>
+<rect x="190" y="262" width="28" height="8" fill="var(--muted)"/><text class="t-small" x="224" y="270">ponte (y = 10)</text>
+<circle cx="225" cy="150" r="7" fill="var(--warn)"/><text class="t-title" x="238" y="136">passageiro</text>
+<circle cx="180" cy="150" r="6" fill="var(--accent)"/><text class="t-mono" x="164" y="172">A</text>
+<path d="M180 150 L180 44 L232 44 L232 150" fill="none" stroke="var(--bad)" stroke-width="2" stroke-dasharray="5 4"/>
+<line x1="180" y1="150" x2="222" y2="150" stroke="var(--muted)" stroke-width="1"/>
+<text class="t-bad" x="16" y="96">A: 0,8 km em linha reta</text><text class="t-bad" x="16" y="112">7,8 km pela ponte = 15,6 min</text>
+<circle cx="300" cy="185" r="6" fill="var(--accent)"/><text class="t-mono" x="308" y="200">B</text>
+<path d="M300 185 L300 150 L228 150" fill="none" stroke="var(--ok)" stroke-width="2"/>
+<text class="t-ok" x="250" y="226">B: 1,9 km em linha reta</text><text class="t-ok" x="250" y="242">2,7 km pela malha = 5,4 min</text>
+</svg>
+      </div>
+    </figure>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1 hora, 1.753 pedidos</th><th>Chegada média</th><th>p90</th><th>p99</th></tr></thead>
+        <tbody>
+          <tr><td>Escolher pela linha reta</td><td>6,3 min</td><td>18,8 min</td><td>25,3 min</td></tr>
+          <tr class="us"><td>Escolher pelo tempo na malha</td><td>6,0 min</td><td>18,8 min</td><td>24,9 min</td></tr>
+        </tbody>
+      </table>
+      <p class="hint" style="padding:8px 12px">Na média a diferença é pequena: só os pedidos perto do rio caem nessa armadilha. Para eles, é a diferença entre 5 e 15 minutos. O índice acha candidatos pela linha reta (barato); a escolha usa o ETA pela malha (caro, só para poucos candidatos).</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="batch-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenário 4</span>
+  <h2 id="batch-h">Despacho guloso × em lote</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1 h, 900 motoristas, pico de 3× no centro</th><th>Chegada (média)</th><th>Chegada p90</th><th>Espera até ter motorista</th><th>Espera total (média)</th><th>No pico, p50</th><th>No pico, p90</th></tr></thead>
+      <tbody>
+        <tr><td>Guloso pela malha</td><td>6,0 min</td><td>18,8 min</td><td>16,2 s</td><td>6,3 min</td><td>4,8 min</td><td>20,9 min</td></tr>
+        <tr><td>Lote de 2 s</td><td>5,4 min</td><td>17,5 min</td><td>17,8 s</td><td>5,7 min</td><td>3,8 min</td><td>20,1 min</td></tr>
+        <tr><td>Lote de 5 s</td><td>5,4 min</td><td>17,8 min</td><td>21,9 s</td><td>5,7 min</td><td>3,5 min</td><td>20,2 min</td></tr>
+        <tr class="us"><td>Lote de 10 s</td><td>5,2 min</td><td>17,4 min</td><td>21,2 s</td><td>5,6 min</td><td>3,3 min</td><td>20,1 min</td></tr>
+        <tr><td>Lote de 20 s</td><td>5,0 min</td><td>17,1 min</td><td>22,4 s</td><td>5,4 min</td><td>3,1 min</td><td>19,6 min</td></tr>
+        <tr><td>Lote de 30 s</td><td>5,0 min</td><td>17,0 min</td><td>29,1 s</td><td>5,5 min</td><td>3,1 min</td><td>20,1 min</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">DispatchSim.java · batch</span>
+<pre><span class="c">// candidatos: os 10 livres mais próximos de cada pedido da janela</span>
+<span class="k">for</span> (Request q : pending) drivers.addAll(idx.nearest(q.x, q.y, 10, 8, livre));
+<span class="c">// custo = tempo de chegada pela malha</span>
+cost[i][j] = City.roadSeconds(x[d], y[d], q.x, q.y);
+<span class="hl"><span class="k">int</span>[] a = Hungarian.solve(cost);   <span class="c">// minimiza a soma</span></span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que o lote ganha</h3><p>O guloso dá a cada pedido o melhor motorista naquele instante. Às vezes esse motorista era o único bom para um pedido que chega 1 s depois, que fica com alguém a 15 minutos. O lote olha os pedidos juntos e escolhe os pares que somam menos: no pico, a mediana cai de 4,8 para 3,3 minutos com janela de 10 s.</p></div>
+      <div class="note"><h3>O preço da janela</h3><p>Cada pedido espera a janela fechar antes de ter motorista. Até 20 s, o ganho na chegada compensa; com 30 s, a espera total já piora. O p90 no pico fica em ~20 minutos em todas as linhas: lá o problema é falta de motorista, e nenhuma atribuição resolve falta de oferta.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="off-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenários 5 e 6</span>
+  <h2 id="off-h">Oferecer, esperar a resposta e reservar</h2>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Aceite 70%, recusa 20%, sem resposta 10% (premissas)</th><th>Média</th><th>p90</th><th>p99</th><th>Ofertas/corrida</th><th>Aceites jogados fora</th></tr></thead>
+        <tbody>
+          <tr><td>Um por vez, expira em 30 s</td><td>10,5 s</td><td>34,5 s</td><td>66,9 s</td><td>1,44</td><td>0,00</td></tr>
+          <tr><td>Um por vez, expira em 15 s</td><td>8,2 s</td><td>19,6 s</td><td>37,0 s</td><td>1,44</td><td>0,00</td></tr>
+          <tr class="us"><td>Um por vez, expira em 10 s</td><td>7,5 s</td><td>15,0 s</td><td>27,4 s</td><td>1,44</td><td>0,00</td></tr>
+          <tr><td>3 ao mesmo tempo, expira em 15 s</td><td>4,4 s</td><td>6,6 s</td><td>18,8 s</td><td>3,09</td><td><span class="pill warn">1,16</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes">
+      <div class="note"><h3>O timeout manda na cauda</h3><p>Quem ignora a oferta segura o passageiro até ela expirar. Baixar o timeout de 30 para 10 s corta o p99 de 67 para 27 s, ao custo de o motorista ter menos tempo para decidir.</p></div>
+      <div class="note"><h3>Oferecer a vários</h3><p>Três ofertas de uma vez cortam o p90 para 6,6 s, mas em média 1,16 motorista por corrida aceita e ouve "a corrida já foi". Isso desgasta a relação com quem trabalha na plataforma.</p></div>
+    </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">a reserva do motorista (10 mil pares de pedidos quase simultâneos)</span>
+<pre><span class="c">-- ler, escolher e gravar:</span>
+<span class="c">-- 1.677 motoristas com dois passageiros</span>
+UPDATE motorista SET pedido = 'p-81'
+ WHERE id = 42;
+
+<span class="c">-- troca atômica: 0 com dois passageiros,</span>
+<span class="c">-- 1.677 retentativas com o próximo candidato</span>
+UPDATE motorista SET pedido = 'p-81'
+<span class="hl"> WHERE id = 42 AND pedido IS NULL;</span>
+<span class="c">-- 0 linhas? outro pedido levou: tenta o próximo</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Dois despachantes, um motorista</h3><p>Pedidos que chegam juntos perto da fronteira entre regiões podem ser atendidos por servidores diferentes que leem os mesmos motoristas livres. Sem uma troca atômica do estado do motorista (livre → reservado), os dois gravam. É o mesmo problema do assento do <a href="42-ticket-booking.html">exemplo 42</a> e do lost update do <a href="../storage/21-mvcc-isolation.html">exemplo 21</a>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="surge-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenário 7</span>
+  <h2 id="surge-h">Preço dinâmico: racionar ou trazer oferta?</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Zonas de 2 km</th><th>Pediram</th><th>Desistiram</th><th>Atendidos</th><th>Espera p50</th><th>Espera p90</th><th>Pico p90</th><th>Novos</th></tr></thead>
+      <tbody>
+        <tr><td>Sem preço dinâmico</td><td>1.753</td><td>0</td><td>1.753</td><td>2,4 min</td><td><span class="pill bad">19,5 min</span></td><td>20,9 min</td><td>0</td></tr>
+        <tr><td>Só racionar</td><td>1.753</td><td><span class="pill bad">343</span></td><td>1.410</td><td>1,0 min</td><td>3,9 min</td><td>5,7 min</td><td>0</td></tr>
+        <tr><td>Racionar + reposicionar</td><td>1.753</td><td>249</td><td>1.504</td><td>1,0 min</td><td>2,9 min</td><td>3,3 min</td><td>0</td></tr>
+        <tr class="us"><td>+ atrair motoristas</td><td>1.753</td><td>125</td><td>1.628</td><td>0,8 min</td><td>2,3 min</td><td>2,4 min</td><td>162</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Guloso pela malha, 1 hora, mesma sequência de pedidos nas quatro linhas. "Desistiram": viram o preço e não pediram. "Novos": motoristas que estavam offline e entraram por causa do preço.</p>
+  <div class="notes">
+    <div class="note"><h3>O modelo (declarado)</h3><p>Multiplicador = 1 + 0,5 × (pedidos ÷ motoristas livres − 1,5), entre 1 e 3, recalculado a cada minuto. O passageiro aceita com probabilidade e<sup>−0,7 × (m − 1)</sup>. Motoristas livres a até duas zonas vão para a mais cara; atrair = (m − 1) × 4 motoristas por minuto na zona. Não é o algoritmo de nenhuma empresa.</p></div>
+    <div class="note"><h3>Racionar engana</h3><p>Só com o preço, a espera p90 cai de 19,5 para 3,9 minutos, mas porque 343 passageiros (1 em cada 5) desistiram. A fila encurtou tirando gente dela.</p></div>
+    <div class="note"><h3>O que justifica o preço</h3><p>Mover motoristas para onde falta e trazer quem estava offline. Com os dois, só 125 desistem, 1.628 são atendidos e o p90 no pico cai de 20,9 para 2,4 minutos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="fsm-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenário 8</span>
+  <h2 id="fsm-h">A viagem como máquina de estados</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 170" role="img" aria-label="Estados: solicitada, atribuída, motorista chegou, em viagem, concluída. De solicitada, atribuída e motorista chegou, pode ir para cancelada. De em viagem, só para concluída.">
+<defs><marker id="f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="40" width="130" height="44" rx="8"/><text class="t-title" x="85" y="67" text-anchor="middle">SOLICITADA</text>
+<rect class="sbox" x="200" y="40" width="130" height="44" rx="8"/><text class="t-title" x="265" y="67" text-anchor="middle">ATRIBUIDA</text>
+<rect class="sbox" x="380" y="40" width="160" height="44" rx="8"/><text class="t-title" x="460" y="67" text-anchor="middle">MOTORISTA_CHEGOU</text>
+<rect class="sbox-acc" x="590" y="40" width="130" height="44" rx="8"/><text class="t-title" x="655" y="67" text-anchor="middle">EM_VIAGEM</text>
+<rect class="sbox" x="770" y="40" width="130" height="44" rx="8"/><text class="t-title" x="835" y="67" text-anchor="middle">CONCLUIDA</text>
+<line class="edge" x1="150" y1="62" x2="198" y2="62" marker-end="url(#f1)"/><line class="edge" x1="330" y1="62" x2="378" y2="62" marker-end="url(#f1)"/>
+<line class="edge" x1="540" y1="62" x2="588" y2="62" marker-end="url(#f1)"/><line class="edge" x1="720" y1="62" x2="768" y2="62" marker-end="url(#f1)"/>
+<rect class="sbox-soft" x="250" y="120" width="160" height="40" rx="8"/><text class="t-title" x="330" y="145" text-anchor="middle">CANCELADA</text>
+<path class="edge-dash" d="M85 84 C 85 130, 200 140, 248 140" marker-end="url(#f1)"/>
+<line class="edge-dash" x1="265" y1="84" x2="300" y2="118" marker-end="url(#f1)"/>
+<path class="edge-dash" d="M460 84 C 460 120, 440 140, 412 140" marker-end="url(#f1)"/>
+<text class="t-bad" x="600" y="120">EM_VIAGEM → CANCELADA: recusado</text><text class="t-small" x="600" y="138">a viagem começou; o app do passageiro é corrigido</text>
+</svg>
+    </div>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>10 mil viagens, 10% dos eventos trocados de lugar, 5% duplicados</th><th>Resultado</th></tr></thead>
+        <tbody>
+          <tr><td>Ingênuo: o último evento que chega ganha</td><td><span class="pill bad">1.416</span> em estado errado ou impossível</td></tr>
+          <tr class="us"><td>Guardado: dono único, dedup por id, segura o adiantado, recusa o impossível</td><td><span class="pill ok">0</span> em estado impossível</td></tr>
+          <tr><td>…cancelamentos no mesmo instante do início</td><td>289; em 30, o cancelamento chegou primeiro e venceu</td></tr>
+          <tr><td>…eventos recusados</td><td>322</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Um dono por viagem</h3><p>Todos os eventos de uma viagem passam pelo mesmo lugar, em ordem (como uma partição por chave do <a href="../messaging/22-partitioned-log.html">exemplo 22</a>). Lá eles viram um log, e o estado é a soma do log (<a href="../messaging/16-cqrs-event-sourcing.html">exemplo 16</a>), como o pagamento do <a href="41-payment-system.html">exemplo 41</a>.</p></div>
+      <div class="note"><h3>Disputas têm um vencedor</h3><p>Se o passageiro cancela no mesmo segundo em que o motorista inicia, quem chega primeiro ao dono da viagem vence, e o outro recebe "recusado". O importante não é qual vence: é que os dois apps fiquem sabendo do mesmo resultado.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="trk-h">
+  <span class="eyebrow">Saída real do RideMatchingDemo · Cenário 9</span>
+  <h2 id="trk-h">Rastreamento ao vivo e particionamento por região</h2>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Só quando a previsão erra</h3><p>Em 500 viagens, mandar a posição a cada 4 s dá 130.064 mensagens. O app do passageiro pode prever o movimento (mesma direção, mesma velocidade) e o servidor só manda quando a previsão erra mais de 50 m: 6.547 mensagens, 19,9× menos, com erro máximo de 50 m na tela. Cada posição vai para um único passageiro, pela conexão aberta do <a href="34-chat-presence.html">exemplo 34</a>.</p></div>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Shards na cidade de 20 × 20 km</th><th>Maior ÷ média</th><th>Buscas de 2 km que cruzam</th></tr></thead>
+        <tbody>
+          <tr><td>4 quadrados fixos de 10 km</td><td>1,27</td><td>45,3%</td></tr>
+          <tr><td>16 quadrados fixos de 5 km</td><td><span class="pill bad">3,05</span></td><td>93,2%</td></tr>
+          <tr><td>16 cortados na mediana da carga</td><td><span class="pill ok">1,00</span></td><td><span class="pill bad">92,7%</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  <p>O centro concentra a demanda: com 16 quadrados fixos, um shard leva 3× a média. Cortar na mediana equilibra a carga, mas as regiões do centro ficam pequenas e quase toda busca precisa olhar o shard vizinho. Na prática, o shard natural é grande (uma cidade, uma região metropolitana), e só o que esquenta é dividido (<a href="../partitioning/29-sharding.html">exemplo 29</a>).</p>
+</section>
+
+<section aria-labelledby="parts-h">
+  <span class="eyebrow">Peças do caderno</span>
+  <h2 id="parts-h">O que este caso reaproveita</h2>
+  <div class="notes">
+    <div class="note"><h3>Busca por proximidade</h3><p>A grade em memória é o índice do <a href="35-proximity-search.html">exemplo 35</a> com pontos em movimento.</p></div>
+    <div class="note"><h3>Reserva atômica</h3><p>O motorista é o assento do <a href="42-ticket-booking.html">exemplo 42</a>: UPDATE condicional, não ler e depois gravar.</p></div>
+    <div class="note"><h3>Eventos e estado</h3><p>A viagem é um log por chave (<a href="../messaging/22-partitioned-log.html">22</a>) com estado derivado (<a href="../messaging/16-cqrs-event-sourcing.html">16</a>), e o pagamento segue o <a href="41-payment-system.html">41</a>.</p></div>
+    <div class="note"><h3>Conexão aberta</h3><p>Oferta ao motorista e posição ao passageiro usam a mesma infraestrutura de push do <a href="34-chat-presence.html">exemplo 34</a>.</p></div>
+    <div class="note"><h3>Shards por região</h3><p>O hot spot do centro é a chave quente do <a href="../partitioning/29-sharding.html">exemplo 29</a>.</p></div>
+    <div class="note"><h3>Timeouts</h3><p>A oferta que expira é um timer; com milhões deles, a roda do <a href="../messaging/31-timing-wheel.html">exemplo 31</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção (em nível conceitual)</h2>
+  <div class="notes">
+    <div class="note"><h3>Hexágonos em vez de quadrados</h3><p>O Uber publicou como software livre o H3, um índice geográfico de hexágonos em vários níveis de resolução. Hexágonos têm todos os vizinhos à mesma distância, o que simplifica anéis de busca e agregações por zona, como a de preço.</p></div>
+    <div class="note"><h3>Despacho em lote</h3><p>Uber, Lyft e 99 descrevem publicamente o despacho como um problema de atribuição sobre janelas curtas, com ETA estimado pela malha viária e não por linha reta. Os detalhes, pesos e janelas reais não são públicos.</p></div>
+    <div class="note"><h3>Preço dinâmico</h3><p>Todas as grandes plataformas usam multiplicadores por zona e tempo. O modelo desta página é só ilustrativo; os reais combinam previsão de demanda, incentivos a motoristas e limites regulatórios.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Como guardar e consultar a posição de um milhão de motoristas?</summary>
+      <p>Em memória, por região, num índice geográfico (grade, geohash, H3 ou quadtree), atualizado a cada poucos segundos. A posição é efêmera: não vale fsync por escrita. A busca anda em anéis de células em volta do passageiro até achar candidatos suficientes. O tamanho da célula troca custo de busca por custo de atualização.</p></details>
+    <details><summary>Por que não escolher simplesmente o motorista mais próximo?</summary>
+      <p>Porque proximidade em linha reta não é tempo de chegada: rios, pontes, mão única e trânsito mudam tudo. O índice acha candidatos pela linha reta, que é barata, e a escolha usa o ETA pela malha só para esses poucos. Além disso, escolher pedido a pedido (guloso) pode roubar o motorista ideal do próximo pedido; o lote resolve uma atribuição conjunta.</p></details>
+    <details><summary>Como garantir que dois pedidos não peguem o mesmo motorista?</summary>
+      <p>Uma troca atômica do estado do motorista: <code>UPDATE ... WHERE id = ? AND pedido IS NULL</code>, um compare-and-set no serviço de localização ou um dono único por motorista. Se a troca falha, tenta o próximo candidato. Ler, escolher e gravar sem condição gera reservas duplas sob concorrência.</p></details>
+    <details><summary>O que fazer quando o motorista não responde à oferta?</summary>
+      <p>A oferta expira (timeout) e vai para o próximo candidato. O timeout manda na cauda da espera. Oferecer a vários ao mesmo tempo reduz a espera, mas faz muitos motoristas aceitarem à toa. Muitas plataformas misturam: uma oferta por vez, timeout curto e lote para escolher a ordem.</p></details>
+    <details><summary>Como o preço dinâmico ajuda?</summary>
+      <p>Racionando a demanda (parte dos passageiros desiste do preço) e, principalmente, aumentando e movendo a oferta (motoristas vão para a zona cara e quem estava offline entra). Só racionar encurta a fila tirando gente dela; o ganho real vem da oferta.</p></details>
+    <details><summary>Como manter o estado da viagem correto com eventos de vários apps?</summary>
+      <p>Uma máquina de estados com transições permitidas, um dono único por viagem que aplica os eventos em ordem, deduplicação pelo id do evento e um log como fonte da verdade. Eventos adiantados esperam; transições impossíveis (cancelar depois de iniciar) são recusadas e os apps são avisados.</p></details>
+    <details><summary>Como particionar o sistema?</summary>
+      <p>Por região geográfica, porque quase toda consulta é local. Shards grandes (uma cidade) cruzam pouco a fronteira; regiões quentes como o centro podem ser divididas, ao custo de buscas que consultam o vizinho. Viagens que cruzam regiões trocam de dono ou ficam com a região de origem.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/ridematching/RideMatchingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=73</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  // ---------- mesma cidade do City.java ----------
+  const SIZE = 20, RIVER = 10, BRIDGES = [3, 10, 17], KMMIN = 0.5;
+  const HOT = [[7, 10, 1.2, 0.40], [13.5, 6, 1.5, 0.15], [14, 15, 1.5, 0.15], [4, 4, 1.8, 0.10], [4, 16, 1.8, 0.10]];
+  const straight = (a, b, c, d) => Math.hypot(a - c, b - d);
+  function roadKm(x1, y1, x2, y2) {
+    if ((x1 < RIVER) === (x2 < RIVER)) return Math.abs(x1 - x2) + Math.abs(y1 - y2);
+    let best = 1e9;
+    for (const by of BRIDGES) best = Math.min(best, Math.abs(x1 - x2) + Math.abs(y1 - by) + Math.abs(by - y2));
+    return best;
+  }
+  const roadSec = (a, b, c, d) => roadKm(a, b, c, d) / KMMIN * 60;
+  const clamp = (x, y) => [Math.max(0.01, Math.min(SIZE - 0.01, x)), Math.max(0.01, Math.min(SIZE - 0.01, y))];
+  // três geradores separados, como no Java: demanda, movimento dos livres e aceite do preço.
+  // Assim, todos os modos recebem exatamente a mesma sequência de pedidos.
+  const makeRng = (s) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  let rD, rM, rP;
+  const gauss = (r) => { let u = 0, v = 0; while (u === 0) u = r(); while (v === 0) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  function demandPoint(r) {
+    if (r() < 0.2) return [r() * SIZE, r() * SIZE];
+    const u = r() * 0.9; let acc = 0;
+    for (const h of HOT) { acc += h[3]; if (u <= acc) return clamp(h[0] + gauss(r) * h[2], h[1] + gauss(r) * h[2]); }
+    return clamp(HOT[0][0] + gauss(r) * 1.2, HOT[0][1] + gauss(r) * 1.2);
+  }
+  function poisson(r, l) { if (l <= 0) return 0; const L = Math.exp(-l); let k = 0, p = 1; do { k++; p *= r(); } while (p > L); return k - 1; }
+
+  // ---------- algoritmo húngaro (mesmo do Hungarian.java) ----------
+  function hungarian(cost) {
+    const n = cost.length, m = cost[0].length, u = new Array(n + 1).fill(0), v = new Array(m + 1).fill(0), p = new Array(m + 1).fill(0), way = new Array(m + 1).fill(0);
+    for (let i = 1; i <= n; i++) {
+      p[0] = i; let j0 = 0; const minv = new Array(m + 1).fill(Infinity), used = new Array(m + 1).fill(false);
+      do {
+        used[j0] = true; const i0 = p[j0]; let delta = Infinity, j1 = 0;
+        for (let j = 1; j <= m; j++) if (!used[j]) { const cur = cost[i0 - 1][j - 1] - u[i0] - v[j]; if (cur < minv[j]) { minv[j] = cur; way[j] = j0; } if (minv[j] < delta) { delta = minv[j]; j1 = j; } }
+        for (let j = 0; j <= m; j++) { if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta; }
+        j0 = j1;
+      } while (p[j0] !== 0);
+      do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0);
+    }
+    const ans = new Array(n); for (let j = 1; j <= m; j++) if (p[j]) ans[p[j] - 1] = j - 1; return ans;
+  }
+
+  // ---------- simulação (versão menor do DispatchSim.java) ----------
+  const N = 300, BASE = 6, PEAK = 3, HOUR = 3600, ZONES = 10;
+  let t, drivers, pending, surge, recentDemand, hour, prevHour, lines, running, speed, mode, surgeOn, reqId, flash;
+  const newStats = () => ({ req: 0, served: 0, cancelled: 0, declined: 0, pick: [], wait: [] });
+  function reset() {
+    rD = makeRng(7); rM = makeRng(8); rP = makeRng(9); t = 0; reqId = 0; pending = []; lines = []; flash = null;
+    drivers = []; for (let i = 0; i < N; i++) { const p = demandPoint(rD);drivers.push({ x: p[0], y: p[1], idle: true, until: 0, ex: 0, ey: 0 }); }
+    surge = Array.from({ length: ZONES }, () => new Array(ZONES).fill(1));
+    recentDemand = Array.from({ length: ZONES }, () => new Array(ZONES).fill(0));
+    hour = newStats(); prevHour = null;
+    say("idle", "Clique no mapa perto do rio, do lado direito, para ver a escolha entre um motorista do outro lado e um do mesmo lado.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const zone = (v) => Math.min(ZONES - 1, Math.floor(v / (SIZE / ZONES)));
+  const idleNear = (q, k) => drivers.map((d, i) => [d, i]).filter(([d]) => d.idle && straight(d.x, d.y, q.x, q.y) <= 8)
+    .sort((a, b) => straight(a[0].x, a[0].y, q.x, q.y) - straight(b[0].x, b[0].y, q.x, q.y)).slice(0, k).map(([, i]) => i);
+
+  function assign(i, q) {
+    const d = drivers[i], pick = roadSec(d.x, d.y, q.x, q.y), trip = roadSec(q.x, q.y, q.dx, q.dy);
+    lines.push({ x1: d.x, y1: d.y, x2: q.x, y2: q.y, at: t });
+    d.idle = false; d.until = t + pick + trip; d.ex = q.dx; d.ey = q.dy;
+    hour.served++; hour.pick.push(pick); hour.wait.push(t - q.at + pick);
+    if (q.manual) {
+      const other = idleNear(q, 15).filter(j => j !== i)[0];
+      let extra = "";
+      if (mode === "reta" && other !== undefined) {
+        const alt = roadSec(drivers[other].x, drivers[other].y, q.x, q.y);
+        if (alt < pick - 60) extra = ` Havia um motorista que chegaria em <b>${(alt / 60).toFixed(1).replace(".", ",")} min</b> pela malha: o escolhido estava mais perto só em linha reta.`;
+      }
+      const cross = (d.x < RIVER) !== (q.x < RIVER);
+      say(cross && mode === "reta" ? "warn" : "ok", `Seu pedido: motorista a ${straight(d.x, d.y, q.x, q.y).toFixed(1).replace(".", ",")} km em linha reta, <b>${(pick / 60).toFixed(1).replace(".", ",")} min</b> pela malha${cross ? " (atravessa o rio pela ponte)" : ""}.${extra}`);
+    }
+  }
+  function dispatch() {
+    if (!pending.length || !drivers.some(d => d.idle)) return;
+    if (mode === "lote") {
+      if (t % 10 !== 9) return;
+      const set = new Set(); pending.forEach(q => idleNear(q, 10).forEach(i => set.add(i)));
+      const ds = [...set]; if (!ds.length) return;
+      const qs = pending.slice(0, Math.min(pending.length, ds.length));
+      const cost = qs.map(q => ds.map(i => straight(drivers[i].x, drivers[i].y, q.x, q.y) > 8 ? 1e7 : roadSec(drivers[i].x, drivers[i].y, q.x, q.y)));
+      const a = hungarian(cost);
+      qs.forEach((q, k) => { if (cost[k][a[k]] < 1e7) { assign(ds[a[k]], q); pending.splice(pending.indexOf(q), 1); } });
+      return;
+    }
+    for (const q of [...pending]) {
+      const cand = idleNear(q, mode === "reta" ? 1 : 15); if (!cand.length) continue;
+      let best = cand[0];
+      if (mode === "malha") { let bt = Infinity; for (const i of cand) { const s = roadSec(drivers[i].x, drivers[i].y, q.x, q.y); if (s < bt) { bt = s; best = i; } } }
+      assign(best, q); pending.splice(pending.indexOf(q), 1);
+      if (!drivers.some(d => d.idle)) return;
+    }
+  }
+  function newRequest(x, y, manual) {
+    const z = [zone(x), zone(y)]; recentDemand[z[1]][z[0]]++;
+    const m = surge[z[1]][z[0]];
+    const d = demandPoint(rD);
+    if (surgeOn && m > 1 && rP() > Math.exp(-0.7 * (m - 1)) && !manual) { hour.declined++; return; }
+    hour.req++; pending.push({ id: reqId++, x, y, dx: d[0], dy: d[1], at: t, manual });
+  }
+  function step() {
+    t++;
+    const sec = t % HOUR;
+    if (sec === 0) { prevHour = hour; hour = newStats(); }
+    for (const d of drivers) if (!d.idle && d.until <= t) { d.idle = true; d.x = d.ex; d.y = d.ey; }
+    if (t % 4 === 0) for (const d of drivers) {
+      if (!d.idle) continue;
+      const stepKm = KMMIN / 60 * 4;
+      let target = null;
+      if (surgeOn) {
+        const zx = zone(d.x), zy = zone(d.y); let best = surge[zy][zx] + 0.3;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const ax = zx + dx, ay = zy + dy; if (ax < 0 || ay < 0 || ax >= ZONES || ay >= ZONES) continue; if (surge[ay][ax] > best) { best = surge[ay][ax]; target = [ax * 2 + 1, ay * 2 + 1]; } }
+      }
+      if (target) { const dd = straight(d.x, d.y, target[0], target[1]); if (dd > stepKm) { d.x += (target[0] - d.x) / dd * stepKm; d.y += (target[1] - d.y) / dd * stepKm; } }
+      else { const a = rM() * 2 * Math.PI; [d.x, d.y] = clamp(d.x + Math.cos(a) * stepKm * 0.3, d.y + Math.sin(a) * stepKm * 0.3); }
+    }
+    const peak = sec >= 1200 && sec < 2400;
+    const arrivals = poisson(rD, BASE / 60), extra = peak ? poisson(rD, BASE * (PEAK - 1) / 60) : 0;
+    for (let a = 0; a < arrivals + extra; a++) { const p = a < arrivals ? demandPoint(rD) : clamp(7 + gauss(rD), 10 + gauss(rD)); newRequest(p[0], p[1], false); }
+    for (let k = pending.length - 1; k >= 0; k--) if (t - pending[k].at >= 600) { if (pending[k].manual) say("bad", "Seu pedido esperou 10 minutos sem motorista e foi cancelado."); pending.splice(k, 1); hour.cancelled++; }
+    dispatch();
+    if (t % 60 === 59) {
+      const idleZ = Array.from({ length: ZONES }, () => new Array(ZONES).fill(0)), pend = Array.from({ length: ZONES }, () => new Array(ZONES).fill(0));
+      drivers.forEach(d => { if (d.idle) idleZ[zone(d.y)][zone(d.x)]++; });
+      pending.forEach(q => pend[zone(q.y)][zone(q.x)]++);
+      for (let zy = 0; zy < ZONES; zy++) for (let zx = 0; zx < ZONES; zx++) {
+        const ratio = (recentDemand[zy][zx] + pend[zy][zx]) / Math.max(1, idleZ[zy][zx]);
+        surge[zy][zx] = surgeOn ? Math.max(1, Math.min(3, 1 + 0.5 * (ratio - 1.5))) : 1; recentDemand[zy][zx] = 0;
+      }
+    }
+    lines = lines.filter(l => t - l.at < 20);
+  }
+
+  // ---------- desenho ----------
+  const S = 400 / SIZE, px = (v) => v * S;
+  const fmtMin = (s) => (s / 60).toFixed(1).replace(".", ",") + " min";
+  const pct = (a, p) => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.ceil(p * b.length) - 1)]; };
+  function render() {
+    let s = "";
+    for (let zy = 0; zy < ZONES; zy++) for (let zx = 0; zx < ZONES; zx++) {
+      const m = surge[zy][zx]; if (m > 1.05) s += `<rect x="${zx * 40}" y="${zy * 40}" width="40" height="40" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="0.6" opacity="${Math.min(1, 0.25 + (m - 1) * 0.4)}"/><text x="${zx * 40 + 3}" y="${zy * 40 + 11}" style="font-family:var(--font-mono);font-size:8px;fill:var(--fg)">${m.toFixed(1).replace(".", ",")}×</text>`;
+    }
+    s += `<rect x="${px(RIVER) - 4}" y="0" width="8" height="400" fill="var(--river)"/>`;
+    for (const by of BRIDGES) s += `<rect x="${px(RIVER) - 7}" y="${px(by) - 2.5}" width="14" height="5" fill="var(--muted)"/>`;
+    for (const l of lines) s += `<line x1="${px(l.x1)}" y1="${px(l.y1)}" x2="${px(l.x2)}" y2="${px(l.y2)}" stroke="var(--accent)" stroke-width="1.2" opacity="${1 - (t - l.at) / 20}"/>`;
+    for (const d of drivers) s += `<circle cx="${px(d.x).toFixed(1)}" cy="${px(d.y).toFixed(1)}" r="2.6" fill="${d.idle ? "var(--accent)" : "var(--muted)"}" opacity="${d.idle ? 1 : 0.55}"/>`;
+    for (const q of pending) s += `<rect x="${px(q.x) - 3}" y="${px(q.y) - 3}" width="6" height="6" fill="var(--warn)" ${q.manual ? 'stroke="var(--fg)" stroke-width="1.5"' : ""}/>`;
+    if (flash) s += `<circle cx="${px(flash[0])}" cy="${px(flash[1])}" r="9" fill="none" stroke="var(--fg)" stroke-width="1.5"/>`;
+    $("map").innerHTML = s;
+    const sec = t % HOUR;
+    $("sT").textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}${sec >= 1200 && sec < 2400 ? " · pico" : ""}`;
+    $("sIdle").textContent = `${drivers.filter(d => d.idle).length} de ${N}`;
+    const h = prevHour || hour;
+    $("sReq").textContent = `${h.req} / ${h.served}`;
+    $("sLost").textContent = `${h.cancelled} · ${h.declined}`;
+    $("sPick").textContent = h.pick.length ? fmtMin(h.pick.reduce((a, b) => a + b, 0) / h.pick.length) : "—";
+    $("sWait").textContent = h.wait.length ? fmtMin(pct(h.wait, 0.9)) : "—";
+    $("sNote").textContent = prevHour ? "Métricas da última hora completa." : "Métricas da hora atual (ainda incompleta).";
+  }
+
+  let acc = 0, last = null;
+  function loop(ts) {
+    if (running && last != null) { acc += Math.min(0.25, (ts - last) / 1000) * speed; while (acc >= 1) { step(); acc -= 1; } render(); }
+    last = ts; requestAnimationFrame(loop);
+  }
+  $("map").addEventListener("click", (e) => {
+    const r = $("map").getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * SIZE, y = (e.clientY - r.top) / r.height * SIZE;
+    flash = [x, y]; newRequest(x, y, true); say("idle", "Pedido feito. Esperando o despacho…"); render();
+  });
+  $("play").addEventListener("click", () => { running = !running; $("play").textContent = running ? "Pausar" : "Continuar"; last = null; });
+  $("speed").addEventListener("change", () => { speed = +$("speed").value; });
+  $("mode").addEventListener("change", () => { mode = $("mode").value; say("idle", mode === "lote" ? "Despacho em lote: a cada 10 s, os pedidos da janela são atribuídos juntos, minimizando a soma das chegadas." : mode === "reta" ? "Guloso pela linha reta: o motorista livre mais perto, sem olhar o rio." : "Guloso pela malha: entre os 15 mais perto, o que chega antes pelas ruas e pontes."); });
+  $("surge").addEventListener("click", (e) => { surgeOn = !surgeOn; e.currentTarget.setAttribute("aria-pressed", String(surgeOn)); say(surgeOn ? "warn" : "idle", surgeOn ? "Preço dinâmico ligado: a cada minuto, zonas com falta de motoristas ficam mais caras, parte dos passageiros desiste e motoristas livres vão para lá." : "Preço dinâmico desligado."); });
+  $("reset").addEventListener("click", reset);
+  running = true; speed = 30; mode = "malha"; surgeOn = false;
+  reset();
+  requestAnimationFrame(loop);
+  // avança o tempo simulado sem animação (para testar a página)
+  window.rideSim = {
+    advance(sec) { for (let i = 0; i < sec; i++) step(); render(); },
+    request(x, y) { flash = [x, y]; newRequest(x, y, true); render(); },
+    stats() { const h = prevHour || hour; return { t, idle: drivers.filter(d => d.idle).length, pending: pending.length, ...h, pickMean: h.pick.length ? h.pick.reduce((a, b) => a + b, 0) / h.pick.length : 0, waitP90: pct(h.wait, 0.9), msg: $("msg").innerText }; },
+    set(o) { if (o.mode) { mode = o.mode; $("mode").value = o.mode; } if ("surge" in o) { surgeOn = o.surge; $("surge").setAttribute("aria-pressed", String(surgeOn)); } }
+  };
+})();
+</script>

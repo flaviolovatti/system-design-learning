@@ -13,7 +13,7 @@ import java.util.TreeMap;
 
 /**
  * Demo de stream processing com janelas e watermarks em 7 cenários.
- * Acompanhe a saída junto com docs/37-stream-windows-watermarks.html.
+ * Acompanhe a saída junto com docs/dataprocessing/37-stream-windows-watermarks.html.
  */
 public class StreamingDemo {
 

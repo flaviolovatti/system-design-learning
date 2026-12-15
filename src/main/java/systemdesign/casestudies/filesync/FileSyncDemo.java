@@ -12,7 +12,7 @@ import java.util.Set;
 
 /**
  * Estudo de caso: sincronização de arquivos (estilo Dropbox) em 7 cenários.
- * Acompanhe a saída junto com docs/59-file-sync.html.
+ * Acompanhe a saída junto com docs/casestudies/59-file-sync.html.
  */
 public class FileSyncDemo {
 

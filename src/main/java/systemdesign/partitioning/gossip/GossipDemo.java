@@ -11,7 +11,7 @@ import java.util.TreeMap;
 
 /**
  * Demo de gossip e detecção de falhas em 6 cenários.
- * Acompanhe a saída junto com docs/19-gossip.html.
+ * Acompanhe a saída junto com docs/partitioning/19-gossip.html.
  */
 public class GossipDemo {
 

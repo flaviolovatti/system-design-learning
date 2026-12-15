@@ -13,7 +13,7 @@ import java.util.Random;
 
 /**
  * Demo de relógios físicos, Lamport, vector clocks e HLC em 6 cenários.
- * Acompanhe a saída junto com docs/28-logical-clocks.html.
+ * Acompanhe a saída junto com docs/partitioning/28-logical-clocks.html.
  */
 public class ClocksDemo {
 

@@ -10,7 +10,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: feed de notícias (timeline de uma rede social) em 7 cenários.
- * Acompanhe a saída junto com docs/33-news-feed.html.
+ * Acompanhe a saída junto com docs/casestudies/33-news-feed.html.
  */
 public class NewsFeedDemo {
 

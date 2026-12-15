@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Demo do rate limiter Token Bucket em 4 cenários.
- * Rode este main e acompanhe a saída junto com o diagrama em docs/01-rate-limiter-token-bucket.html.
+ * Rode este main e acompanhe a saída junto com o diagrama em docs/ratelimiting/01-rate-limiter-token-bucket.html.
  */
 public class TokenBucketDemo {
 

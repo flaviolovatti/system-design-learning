@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Demo de consistent hashing em 6 cenários.
- * Acompanhe a saída junto com docs/04-consistent-hashing.html.
+ * Acompanhe a saída junto com docs/partitioning/04-consistent-hashing.html.
  */
 public class ConsistentHashingDemo {
 

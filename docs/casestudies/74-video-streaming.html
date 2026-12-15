@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Streaming de Vídeo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom dos estudos de caso (exemplo 25 e seguintes).
+   Simulador no topo (o player ABR numa rede que oscila); depois estimativas → caminho de ponta a ponta → upload → transcodificação → HLS/DASH → ABR → tamanho do segmento → CDN → armazenamento → visualizações → produção → entrevista.
+   Gráfico: par azul/laranja validado pelo validador do dataviz nos dois temas (o acento não é cor de série). */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (max-width: 520px) { .sim { padding: 16px; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-t { font-size: 0.8rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.key-box { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; z-index: 2;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-mut { fill: var(--muted); }
+svg .cell { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html" aria-current="page">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 74 · estudo de caso</span>
+  <h1>Streaming de vídeo</h1>
+  <p class="lede">Um serviço de vídeo sob demanda tem duas metades com problemas diferentes. Na <strong>entrada</strong>, um arquivo de gigabytes chega por uma conexão instável e precisa virar várias versões: cada qualidade, cortada em segmentos de poucos segundos. Na <strong>saída</strong>, cada hora enviada é assistida milhares de vezes, por redes que oscilam a cada segundo. Por isso o player escolhe a qualidade segmento por segmento, e quase todos os bytes saem de um cache perto do usuário, não da origem. Esta página junta peças de vários exemplos do caderno: upload em partes, DAG de jobs, CDN e contagem aproximada.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Assista numa rede que oscila</h2>
+  <div class="sim">
+    <div>
+      <span class="group-label">como o player escolhe a qualidade do próximo segmento</span>
+      <div class="row">
+        <button type="button" data-pol="fixed1080" aria-pressed="false">fixo 1080p</button>
+        <button type="button" data-pol="fixed480" aria-pressed="false">fixo 480p</button>
+        <button type="button" data-pol="throughput" aria-pressed="true">pela vazão</button>
+        <button type="button" data-pol="buffer" aria-pressed="false">pelo buffer</button>
+        <button type="button" data-pol="hybrid" aria-pressed="false">híbrido</button>
+      </div>
+    </div>
+    <div class="row">
+      <label class="group-label" for="sNet" style="margin:0">rede</label>
+      <select id="sNet">
+        <option value="1042" selected>rede 42: a do cenário 5 (3,2 Mbps em média)</option>
+        <option value="1003">rede 3: boa (6,5 Mbps em média)</option>
+        <option value="1007">rede 7: um túnel no meio (4,3 Mbps)</option>
+        <option value="1123">rede 123: fraca (1,1 Mbps em média)</option>
+      </select>
+      <label class="group-label" for="sSeg" style="margin:0 0 0 8px">segmento</label>
+      <select id="sSeg">
+        <option value="2">2 s</option>
+        <option value="4" selected>4 s</option>
+        <option value="6">6 s</option>
+        <option value="10">10 s</option>
+      </select>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">começou a tocar em</span><span class="n" id="oStart">—</span></div>
+      <div class="stat"><span class="l">tempo travado</span><span class="n" id="oStall">—</span></div>
+      <div class="stat"><span class="l">travadas</span><span class="n" id="oStalls">—</span></div>
+      <div class="stat"><span class="l">qualidade média</span><span class="n" id="oRate">—</span></div>
+      <div class="stat"><span class="l">trocas de qualidade</span><span class="n" id="oSw">—</span></div>
+    </div>
+    <div class="chart" id="vChart">
+      <span class="chart-t">Banda da rede × bitrate do segmento pedido (Mbps)</span>
+      <div class="legend" aria-hidden="true"><span><i class="key-line" style="background:var(--s1)"></i>banda da rede</span><span><i class="key-line" style="background:var(--s2);height:3px"></i>bitrate pedido</span></div>
+      <svg id="aSvg" viewBox="0 0 720 220" tabindex="0" role="img" aria-label="Banda da rede e bitrate do segmento pedido ao longo da sessão. Use as setas para percorrer."></svg>
+      <span class="chart-t">Buffer do player (segundos de vídeo já baixados)</span>
+      <div class="legend" aria-hidden="true"><span><i class="key-line" style="background:var(--fg)"></i>buffer</span><span><i class="key-box" style="background:var(--bad-soft);border:1px solid var(--bad)"></i>travado (buffer vazio)</span></div>
+      <svg id="bSvg" viewBox="0 0 720 150" role="img" aria-label="Buffer do player ao longo da sessão, com os trechos travados marcados."></svg>
+      <div class="tip" id="vTip"></div>
+    </div>
+    <div class="msg idle" id="sMsg" aria-live="polite"></div>
+    <div class="row">
+      <button type="button" class="solid" id="bBatch">Rodar as 200 redes da demo com este segmento</button>
+      <span class="hint" id="batchNote"></span>
+    </div>
+    <div class="table-wrap" id="batchWrap" hidden>
+      <table class="num">
+        <thead><tr><th>política</th><th>início</th><th>travado/sessão</th><th>sessões com travada</th><th>qualidade</th><th>trocas</th></tr></thead>
+        <tbody id="batchBody"></tbody>
+      </table>
+    </div>
+  </div>
+  <p class="hint">O mesmo laço do <code>Abr.run</code>, em passos de 0,1 s: 10 minutos de vídeo, RTT de 50 ms por segmento, buffer máximo de 30 s, a reprodução começa com 1 segmento no buffer. As redes são as mesmas da demo, geradas pelo mesmo <code>java.util.Random</code> (a rede n usa a semente 1000 + n). Com a rede 42 e segmentos de 4 s, o simulador dá os números do cenário 5. Com 4 s, o botão das 200 redes reproduz a tabela do cenário 4. Com outros tamanhos, a linha “pela vazão” reproduz o cenário 6; as outras políticas com segmentos diferentes de 4 s não estão na demo. Tente: (1) na rede 42, compare pela vazão e pelo buffer: o buffer dá mais qualidade (2,88 contra 1,92 Mbps) e trava 4,7 s perto do fim, quando a rede fica abaixo de 1 Mbps e ele ainda pede 480p. (2) Na rede 7, pela vazão trava no túnel; o híbrido não. (3) Na rede 123, fixo 480p trava mais de 3 minutos.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Cenário 1</span>
+  <h2 id="est-h">Estimativas: a saída manda</h2>
+  <p>As premissas são declaradas, não medidas de nenhuma empresa. Servem para ver a ordem de grandeza e onde está o custo.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>grandeza</th><th>valor</th><th>de onde vem</th></tr></thead>
+      <tbody>
+        <tr><td>uploads por dia</td><td>200.000 × 8 min</td><td>premissa</td></tr>
+        <tr><td>horas assistidas por dia</td><td>1 bilhão</td><td>premissa</td></tr>
+        <tr><td>bitrate médio assistido</td><td>2,5 Mbps</td><td>premissa</td></tr>
+        <tr><td>escada de bitrates</td><td>0,4 · 0,8 · 1,4 · 2,8 · 5,0 Mbps</td><td>240p a 1080p, soma 10,4 Mbps</td></tr>
+        <tr><td>vídeo novo por dia</td><td>26.667 h</td><td>200 mil × 8 min</td></tr>
+        <tr><td>armazenamento novo</td><td>125 TB/dia · 46 PB/ano</td><td>as 5 versões de cada segundo</td></tr>
+        <tr class="us"><td>banda de saída</td><td>104 Tbps média · 208 Tbps pico</td><td>pico = 2× a média (premissa)</td></tr>
+        <tr><td>assistido ÷ enviado</td><td>37.500×</td><td>horas assistidas ÷ horas enviadas</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Guardar 46 PB por ano é caro, mas é um custo que cresce devagar e se resolve com object storage em camadas. Já 208 Tbps de pico não sai de nenhum datacenter sozinho. Por isso o desenho gira em torno de duas coisas: quase todo byte tem de sair de um cache perto do usuário, e cada byte enviado precisa ser o menor possível para a rede daquele usuário.</p>
+</section>
+
+<section aria-labelledby="flow-h">
+  <h2 id="flow-h">O caminho de ponta a ponta</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 320" role="img" aria-label="Fluxo: o criador envia o vídeo em partes para a API de upload, que grava o original no object storage. Um agendador monta um DAG de tarefas que os workers transcodificam por segmento e qualidade; o empacotador gera os manifestos e grava as versões na origem. A entrega volta da origem pelo origin shield até os PoPs da CDN e o player, que manda eventos de visualização para a contagem.">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker>
+          <marker id="arm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-mut"/></marker>
+        </defs>
+        <text x="20" y="22" class="t-accent">ENTRADA · UMA VEZ POR VÍDEO</text>
+        <rect x="20" y="40" width="150" height="66" rx="10" class="sbox"/>
+        <text x="95" y="66" text-anchor="middle" class="t-title">Criador</text>
+        <text x="95" y="86" text-anchor="middle" class="t-small">arquivo de 2 GB</text>
+        <rect x="205" y="40" width="150" height="66" rx="10" class="sbox"/>
+        <text x="280" y="66" text-anchor="middle" class="t-title">API de upload</text>
+        <text x="280" y="86" text-anchor="middle" class="t-small">partes de 8 MB (59)</text>
+        <rect x="390" y="40" width="150" height="66" rx="10" class="sbox"/>
+        <text x="465" y="66" text-anchor="middle" class="t-title">Original bruto</text>
+        <text x="465" y="86" text-anchor="middle" class="t-small">object storage (58)</text>
+        <rect x="575" y="40" width="150" height="66" rx="10" class="sbox"/>
+        <text x="650" y="66" text-anchor="middle" class="t-title">Agendador</text>
+        <text x="650" y="86" text-anchor="middle" class="t-small">DAG de tarefas (50)</text>
+        <rect x="760" y="40" width="140" height="66" rx="10" class="sbox-acc"/>
+        <text x="830" y="66" text-anchor="middle" class="t-title">Workers</text>
+        <text x="830" y="86" text-anchor="middle" class="t-small">segmento × qualidade</text>
+        <path d="M170,73 H203" class="edge" marker-end="url(#ar)"/>
+        <path d="M355,73 H388" class="edge" marker-end="url(#ar)"/>
+        <path d="M540,73 H573" class="edge" marker-end="url(#ar)"/>
+        <path d="M725,73 H758" class="edge" marker-end="url(#ar)"/>
+        <path d="M830,106 V170" class="edge" marker-end="url(#ar)"/>
+
+        <text x="20" y="152" class="t-accent">SAÍDA · MILHARES DE VEZES POR VÍDEO</text>
+        <rect x="760" y="172" width="140" height="66" rx="10" class="sbox"/>
+        <text x="830" y="198" text-anchor="middle" class="t-title">Empacotador</text>
+        <text x="830" y="218" text-anchor="middle" class="t-small">manifesto HLS/DASH</text>
+        <rect x="575" y="172" width="150" height="66" rx="10" class="sbox"/>
+        <text x="650" y="198" text-anchor="middle" class="t-title">Origem</text>
+        <text x="650" y="218" text-anchor="middle" class="t-small">segmentos + manifestos</text>
+        <rect x="390" y="172" width="150" height="66" rx="10" class="sbox"/>
+        <text x="465" y="198" text-anchor="middle" class="t-title">Origin shield</text>
+        <text x="465" y="218" text-anchor="middle" class="t-small">camada regional</text>
+        <rect x="205" y="172" width="150" height="66" rx="10" class="sbox-acc"/>
+        <text x="280" y="198" text-anchor="middle" class="t-title">PoPs da CDN</text>
+        <text x="280" y="218" text-anchor="middle" class="t-small">perto do usuário (45)</text>
+        <rect x="20" y="172" width="150" height="66" rx="10" class="sbox-acc"/>
+        <text x="95" y="198" text-anchor="middle" class="t-title">Player ABR</text>
+        <text x="95" y="218" text-anchor="middle" class="t-small">escolhe a qualidade</text>
+        <path d="M760,205 H727" class="edge" marker-end="url(#ar)"/>
+        <path d="M575,205 H542" class="edge-acc" marker-end="url(#ara)"/>
+        <path d="M390,205 H357" class="edge-acc" marker-end="url(#ara)"/>
+        <path d="M205,205 H172" class="edge-acc" marker-end="url(#ara)"/>
+        <path d="M95,238 V270 H205" class="edge-dash" marker-end="url(#arm)"/>
+        <rect x="207" y="252" width="190" height="40" rx="8" class="sbox-soft"/>
+        <text x="302" y="277" text-anchor="middle" class="t-small">eventos → contagem (23)</text>
+        <text x="420" y="270" class="t-small">a seta marrom é o caminho que custa: 104 Tbps em média</text>
+        <text x="420" y="288" class="t-small">um miss só sobe se o PoP e o shield não tiverem o segmento</text>
+      </svg>
+    </div>
+    <figcaption>Cada caixa é um exemplo do caderno que já existe sozinho: o upload em partes é o do <a href="59-file-sync.html">59</a>, o original e as versões ficam num <a href="../storage/58-object-storage.html">object storage</a>, as tarefas de transcodificação rodam num <a href="50-distributed-scheduler.html">agendador de jobs</a> como um lote (<a href="../dataprocessing/43-mapreduce.html">43</a>), a entrega é uma <a href="../traffic/45-cdn-edge-cache.html">CDN</a> e as visualizações são contadas como no <a href="../storage/23-hyperloglog-count-min.html">23</a>.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="up-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="up-h">Upload: 2 GB numa conexão que cai</h2>
+  <p>Premissa: a conexão cai em média a cada 300 MB (quedas com distribuição exponencial) e sobe a 20 Mbps. A chance de 2 GB passarem de uma vez sem queda é de cerca de 0,1%. Recomeçar do zero a cada queda é refazer quase sempre o arquivo inteiro. Retomar do último pedaço confirmado é o protocolo do <a href="59-file-sync.html">exemplo 59</a> e do multipart upload do <a href="../storage/58-object-storage.html">58</a>.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>estratégia (média de 2.000 uploads)</th><th>enviado</th><th>tentativas</th><th>tempo a 20 Mbps</th></tr></thead>
+      <tbody>
+        <tr><td>recomeçar do zero a cada queda</td><td>266.166 MB</td><td>888,7</td><td><span class="pill bad">1.774,4 min</span></td></tr>
+        <tr class="us"><td>retomar em partes de 8 MB</td><td>2.076 MB</td><td>7,9</td><td><span class="pill ok">13,8 min</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Retomando, o desperdício é só o pedaço que estava a caminho em cada queda: 28 MB a mais que os 2.048 do arquivo. A média de quem recomeça é puxada por poucos uploads azarados que levam milhares de tentativas, e é justamente isso que o usuário vê como “o upload nunca termina”. O cliente guarda o identificador do upload, pergunta ao servidor qual foi a última parte confirmada e continua dali, mesmo depois de fechar o app.</p>
+</section>
+
+<section aria-labelledby="tc-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="tc-h">Transcodificação: um DAG de tarefas curtas</h2>
+  <p>Premissa de custo: segundos de CPU por segundo de vídeo, proporcionais aos pixels (240p 0,25 · 360p 0,5 · 480p 1 · 720p 2 · 1080p 4,5). Dividir o original leva 20 s e empacotar os manifestos leva 10 s. Para um vídeo de 10 minutos, são 4.950 s de CPU em qualquer arranjo. O que muda é quanto disso roda em paralelo.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 800 260" role="img" aria-label="DAG de transcodificação: dividir em 150 segmentos de 4 s, depois 750 tarefas independentes de segmento por qualidade, com custo de 1 s em 240p a 18 s em 1080p, e por fim empacotar.">
+        <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker></defs>
+        <rect x="10" y="121" width="100" height="62" rx="10" class="sbox"/>
+        <text x="60" y="147" text-anchor="middle" class="t-title">dividir</text>
+        <text x="60" y="167" text-anchor="middle" class="t-small">20 s</text>
+        <path d="M110,152 H204" class="edge" marker-end="url(#ar2)"/>
+        <text x="248" y="26" text-anchor="middle" class="t-small">seg. 0</text>
+        <text x="338" y="26" text-anchor="middle" class="t-small">seg. 1</text>
+        <text x="428" y="26" text-anchor="middle" class="t-small">seg. 2</text>
+        <text x="500" y="26" text-anchor="middle" class="t-small">…</text>
+        <text x="560" y="26" text-anchor="middle" class="t-small">seg. 149</text>
+        <g id="dagCells"></g>
+        <path d="M604,152 H648" class="edge" marker-end="url(#ar2)"/>
+        <rect x="650" y="121" width="140" height="62" rx="10" class="sbox"/>
+        <text x="720" y="147" text-anchor="middle" class="t-title">empacotar</text>
+        <text x="720" y="167" text-anchor="middle" class="t-small">10 s · manifestos</text>
+        <text x="400" y="250" text-anchor="middle" class="t-small">750 tarefas independentes · a largura da barra é o custo em CPU · qualquer worker livre pega a próxima</text>
+      </svg>
+    </div>
+    <figcaption>Sem dividir, a 1080p de 10 minutos é uma única tarefa de 45 minutos, e nenhum número de workers a encurta. Dividida, a maior tarefa é um segmento de 4 s em 1080p: 18 s. Se um worker cai, refaz-se só a tarefa dele, como num job de lote do <a href="../dataprocessing/43-mapreduce.html">exemplo 43</a>.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>arranjo (10 min de vídeo)</th><th>as 5 prontas</th><th>assistível (240p + 360p)</th><th>CPU</th></tr></thead>
+      <tbody>
+        <tr><td>arquivo inteiro, 1 worker</td><td>1,4 h</td><td>7,7 min</td><td>4.950 s</td></tr>
+        <tr><td>arquivo inteiro, 1 worker por qualidade (5)</td><td>45,2 min</td><td>5,2 min</td><td>4.950 s</td></tr>
+        <tr><td>segmentos de 4 s, 8 workers</td><td>11,0 min</td><td>10,7 min</td><td>4.950 s</td></tr>
+        <tr><td>segmentos de 4 s, 64 workers</td><td>2,0 min</td><td>1,7 min</td><td>4.950 s</td></tr>
+        <tr><td>segmentos de 4 s, 512 workers</td><td>51 s</td><td>35 s</td><td>4.950 s</td></tr>
+        <tr class="us"><td>segmentos de 4 s, 64 workers, qualidades baixas antes</td><td>2,0 min</td><td><span class="pill ok">38 s</span></td><td>4.950 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Duas lições saem da tabela. Primeiro, com 8 workers e fila na ordem natural, o vídeo só fica assistível quase no fim (10,7 de 11 min), porque a 360p do último segmento entra na fila depois da 1080p dos primeiros. Segundo, a ordem importa tanto quanto o número de workers: com os mesmos 64, pôr todas as tarefas de 240p e 360p na frente publica o vídeo em 38 s em vez de 1,7 min, e as qualidades altas chegam depois sem que ninguém espere por elas. O tempo total (2,0 min) não muda.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Transcode.java · segmented</span>
+<pre><span class="k">for</span> (<span class="k">int</span> s = 0; s &lt; n; s++)
+  <span class="k">for</span> (<span class="k">int</span> q = 0; q &lt; COST.length; q++)
+    jobs.add(<span class="k">new</span> Job(s, q, segSec * COST[q]));
+<span class="hl"><span class="k">if</span> (lowFirst) jobs.sort(comparingInt(Job::quality)</span>
+<span class="hl">    .thenComparingInt(Job::segment));</span>
+<span class="c">// todos os workers ficam livres quando a divisão termina</span>
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; workers; i++) free.add(<span class="k">new double</span>[]{SPLIT});
+<span class="k">for</span> (Job j : jobs) {
+  <span class="k">double</span>[] w = free.poll();   <span class="c">// o worker que fica livre primeiro</span>
+  w[0] += j.cost();
+  lastOfQuality[j.quality()] = max(lastOfQuality[j.quality()], w[0]);
+  free.add(w);
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que não cortar em segmentos menores ainda</h3><p>Cada segmento começa com um quadro-chave, que custa muito mais bits que os outros. Segmentos curtos demais comprimem pior e multiplicam as tarefas e os arquivos. Por isso 2 a 6 s é a faixa comum.</p></div>
+      <div class="note"><h3>Idempotência</h3><p>A saída de cada tarefa tem um nome determinístico (vídeo, qualidade, segmento). Uma tarefa refeita depois de um timeout grava o mesmo arquivo de novo, sem duplicar nada, como nos jobs do <a href="50-distributed-scheduler.html">exemplo 50</a>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="hls-h">
+  <h2 id="hls-h">HLS e DASH: o vídeo vira arquivos pequenos e um índice</h2>
+  <p>O player não recebe um vídeo. Recebe um <strong>manifesto</strong> que lista as qualidades disponíveis e, para cada uma, a lista de segmentos. Cada segmento é um arquivo comum, servido por HTTP como qualquer imagem, e por isso qualquer CDN consegue cacheá-lo. HLS (da Apple) usa playlists <code>.m3u8</code>. DASH (padrão MPEG) usa um XML <code>.mpd</code>. A ideia é a mesma, e o formato CMAF permite que os dois apontem para os mesmos segmentos.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">master.m3u8 · as qualidades (ilustrativo)</span>
+<pre>#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=426x240
+240p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+360p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=854x480
+480p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720
+720p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080
+1080p/index.m3u8</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">720p/index.m3u8 · os segmentos (ilustrativo)</span>
+<pre>#EXTM3U
+#EXT-X-TARGETDURATION:4
+#EXT-X-MEDIA-SEQUENCE:0
+#EXTINF:4.0,
+seg-000.ts
+#EXTINF:4.0,
+seg-001.ts
+<span class="c">… 150 segmentos …</span>
+<span class="hl">#EXT-X-ENDLIST</span></pre>
+    </div>
+  </div>
+  <p><code>#EXT-X-ENDLIST</code> diz que a lista está completa: é sob demanda. No ao vivo, essa linha não existe. A playlist é uma janela que desliza: o player a baixa de novo a cada poucos segundos para descobrir os segmentos novos.</p>
+</section>
+
+<section aria-labelledby="abr-h">
+  <span class="eyebrow">Cenários 4 e 5</span>
+  <h2 id="abr-h">Bitrate adaptativo: medir a rede ou olhar o buffer</h2>
+  <p>Antes de cada segmento, o player escolhe uma qualidade. Pedir alto demais esvazia o buffer e trava. Pedir baixo demais desperdiça a rede. A tabela é a média de 200 sessões de 10 minutos, com segmentos de 4 s, sobre redes que mudam de nível de vez em quando e às vezes passam por um “túnel” de 5 a 20 s quase sem sinal (premissas no <code>Abr.java</code>).</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>política</th><th>início</th><th>travado/sessão</th><th>sessões com travada</th><th>qualidade</th><th>trocas</th></tr></thead>
+      <tbody>
+        <tr><td>fixo 1080p</td><td>6,52 s</td><td><span class="pill bad">209,0 s</span></td><td>97%</td><td>5,00 Mbps</td><td>0,0</td></tr>
+        <tr><td>fixo 480p</td><td>1,74 s</td><td><span class="pill bad">14,0 s</span></td><td>51%</td><td>1,40 Mbps</td><td>0,0</td></tr>
+        <tr><td>pela vazão</td><td>0,49 s</td><td>0,8 s</td><td>21%</td><td>2,52 Mbps</td><td>20,9</td></tr>
+        <tr><td>pelo buffer</td><td>0,49 s</td><td><span class="pill warn">2,3 s</span></td><td>49%</td><td>3,39 Mbps</td><td>39,0</td></tr>
+        <tr class="us"><td>híbrido</td><td>0,49 s</td><td><span class="pill ok">0,2 s</span></td><td>6%</td><td>2,49 Mbps</td><td>21,7</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Qualidade fixa perde dos dois lados</h3><p>Fixo em 1080p trava em 97% das sessões, mais de 3 minutos por sessão. Fixo em 480p ainda trava em metade delas, nos túneis, e entrega 1,40 Mbps onde a política pela vazão tira 2,52 Mbps da mesma rede.</p></div>
+    <div class="note"><h3>Pela vazão</h3><p>Média harmônica dos últimos 5 downloads, com 20% de margem. Começa em 240p (não há medida ainda) e por isso toca em meio segundo. Reage depois que a rede cai: o segmento pedido antes da queda pode travar.</p></div>
+    <div class="note"><h3>Pelo buffer (estilo BBA)</h3><p>Abaixo de 5 s de buffer, a menor; acima de 25 s, a maior; no meio, linear. Dá a maior qualidade média (3,39 Mbps), mas ignora a rede: enquanto há buffer, pede qualidades que a rede do momento não sustenta, e quando ela cai o segmento caro demora tanto que o buffer esvazia. Também troca o dobro, porque o buffer sobe e desce 4 s a cada segmento.</p></div>
+    <div class="note"><h3>Híbrido</h3><p>Segue a vazão e, com menos de 10 s de buffer, fica com a menor das duas escolhas. Perde só 0,03 Mbps de qualidade, e as sessões com travada caem de 21% para 6%. Players reais combinam os dois sinais de formas mais elaboradas.</p></div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Abr.java · Hybrid</span>
+<pre><span class="k">record</span> Hybrid() <span class="k">implements</span> Policy {
+  <span class="k">public int</span> choose(Player p) {
+    <span class="k">int</span> byThroughput = <span class="k">new</span> Throughput().choose(p);
+    <span class="k">if</span> (p.buffer &gt;= 10) <span class="k">return</span> byThroughput;
+<span class="hl">    <span class="k">return</span> Math.min(byThroughput, <span class="k">new</span> Buffer().choose(p));</span>
+  }
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Abr.java · run (trecho)</span>
+<pre><span class="k">while</span> (bits &gt; 0) {                <span class="c">// baixando o segmento</span>
+  <span class="k">double</span> rate = bw[(<span class="k">int</span>) p.t];
+  <span class="k">double</span> step = Math.min(0.1, bits / rate);
+  bits = step &lt; 0.1 ? 0 : bits - rate * step;
+  advance(p, step, playing);        <span class="c">// o buffer esvazia enquanto toca</span>
+<span class="hl">  <span class="k">if</span> (playing &amp;&amp; p.buffer &lt;= 0) p.stall += …;</span>
+}
+p.buffer = Math.max(0, p.buffer) + segmentSec;</pre>
+    </div>
+  </div>
+  <p>Uma sessão em detalhe (a rede 42 do simulador, cenário 5 da demo): na queda dos 420 s, as duas adaptativas têm buffer de sobra e passam sem travar. Nos últimos dois minutos, a rede fica quase o tempo todo abaixo de 1,5 Mbps. Pela vazão, o player desce para 240p e não trava. Pelo buffer, ainda com 7 a 15 s guardados, ele continua pedindo 360p e 480p, e trava 4,7 s a partir dos 568 s. Fixo em 1080p, a mesma sessão fica 338,3 s travada.</p>
+</section>
+
+<section aria-labelledby="seg-h">
+  <span class="eyebrow">Cenário 6</span>
+  <h2 id="seg-h">Tamanho do segmento e ao vivo</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>segmento (pela vazão, 200 sessões)</th><th>início</th><th>travado/sessão</th><th>requisições em 10 min</th><th>atraso no ao vivo*</th></tr></thead>
+      <tbody>
+        <tr><td>2 s</td><td>0,27 s</td><td>0,6 s</td><td>300</td><td>8 s</td></tr>
+        <tr class="us"><td>4 s</td><td>0,49 s</td><td>0,8 s</td><td>150</td><td>16 s</td></tr>
+        <tr><td>6 s</td><td>0,71 s</td><td>1,4 s</td><td>100</td><td>24 s</td></tr>
+        <tr><td>10 s</td><td>1,22 s</td><td>5,7 s</td><td>60</td><td>40 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">* Premissa, não simulação: o player ao vivo fica 3 segmentos atrás da borda, mais 1 segmento para codificar e publicar.</p>
+  <p>Segmento curto começa mais rápido e reage mais cedo a uma queda: cada decisão compromete menos segundos de vídeo. Com 10 s, um segmento em 720p pedido logo antes de um túnel leva quase 2 minutos para chegar, e o travado médio sobe para 5,7 s. O preço do curto está do outro lado: o dobro de requisições, de arquivos na CDN e de quadros-chave.</p>
+  <div class="notes">
+    <div class="note"><h3>Sob demanda</h3><p>Todo o vídeo existe antes do primeiro play. Dá para usar várias passadas de codificação, escadas sob medida para cada título e segmentos maiores. O atraso não importa; o que importa é começar rápido e não travar.</p></div>
+    <div class="note"><h3>Ao vivo</h3><p>O segmento só existe alguns segundos depois do evento. O codificador roda em tempo real, numa passada só, e o atraso entre o evento e a tela é dominado pelo tamanho do segmento vezes quantos o player guarda. As versões de baixa latência (LL-HLS, CMAF em pedaços) publicam partes de um segmento antes de ele terminar.</p></div>
+    <div class="note"><h3>O que se mantém</h3><p>Manifesto, escada de bitrates, ABR e CDN são os mesmos. No ao vivo, todo mundo pede o mesmo segmento ao mesmo tempo, e juntar as requisições iguais no shield (como no <a href="../traffic/45-cdn-edge-cache.html">exemplo 45</a>) evita que a origem receba milhares de pedidos idênticos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cdn-h">
+  <span class="eyebrow">Cenário 7</span>
+  <h2 id="cdn-h">CDN: a cauda longa e o que entra no cache</h2>
+  <p>Premissas: 100 mil vídeos com popularidade Zipf (expoente 0,9), 2 milhões de reproduções divididas igualmente entre 10 PoPs, o cache conta vídeos e não bytes. O top 1% dos vídeos recebe 47% das reproduções e o top 10%, 71%. Os 50% menos vistos somam 9,5%: pouco por vídeo, muito no total.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>cache por PoP</th><th>acerto</th><th>pedidos à origem</th></tr></thead>
+      <tbody>
+        <tr><td>LRU, 1.000 vídeos (1% do catálogo)</td><td>34,2%</td><td>1.315.923</td></tr>
+        <tr><td>+ origin shield regional (5.000 vídeos)</td><td></td><td>978.018</td></tr>
+        <tr><td>1 PoP, LRU pré-posicionado com os 1.000 mais vistos</td><td>34,4%</td><td></td></tr>
+        <tr class="us"><td>1 PoP, estático com os 1.000 (a cauda não entra)</td><td>47,5%</td><td></td></tr>
+        <tr><td>LRU, 5.000 vídeos (5% do catálogo)</td><td>51,2%</td><td>976.858</td></tr>
+        <tr><td>+ origin shield regional (25.000 vídeos)</td><td></td><td>526.714</td></tr>
+        <tr><td>1 PoP, LRU pré-posicionado com os 5.000 mais vistos</td><td>51,9%</td><td></td></tr>
+        <tr class="us"><td>1 PoP, estático com os 5.000 (a cauda não entra)</td><td>63,0%</td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O número que surpreende é o do pré-posicionamento: encher o LRU com os populares quase não muda o acerto em regime (34,4% contra 34,2%), porque ele esquenta sozinho em poucos minutos. Nos primeiros 5.000 pedidos a diferença aparece: 61,4% contra 36,7% com 5.000 vídeos por PoP. O ganho grande vem de outra decisão. No LRU, cada vídeo da cauda que alguém vê uma vez entra no cache e expulsa um popular. Um cache que só guarda os mais vistos e deixa a cauda passar direto acerta 47,5% com o mesmo espaço. É a ideia do Open Connect da Netflix: os servidores dentro dos provedores são preenchidos fora do horário de pico com o que se espera que seja assistido.</p>
+  <p>O shield atende outro problema. Cada PoP vê só um décimo do tráfego, então um vídeo morno é miss em quase todos. Uma camada regional na frente da origem junta esses misses: com 5.000 vídeos por PoP, a origem recebe 526.714 pedidos em vez de 976.858.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">VideoStreamingDemo.java · cenário 7 (trecho)</span>
+<pre><span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; perPop; i++) {
+  <span class="k">int</span> v = c2.next();              <span class="c">// 0 = o mais popular</span>
+  <span class="k">boolean</span> a = cold.get(v), b = pre.get(v);
+<span class="hl">  <span class="k">if</span> (v &lt; cap) staticHits++;       <span class="c">// estático: a cauda não entra</span></span>
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Onde a premissa é simplificada</h3><p>Aqui o cache conta vídeos inteiros. Uma CDN real guarda segmentos, e as primeiras dezenas de segundos de um vídeo são muito mais pedidas que o fim, porque muita gente desiste no começo. Cachear os primeiros segmentos de muitos vídeos é outra forma de lidar com a cauda.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Cenário 8</span>
+  <h2 id="st-h">Guardar todas as versões ou transcodificar sob demanda</h2>
+  <p>Os mesmos 100 mil vídeos de 10 minutos, com 200 mil reproduções por dia durante 30 dias, sorteadas pela mesma Zipf.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>política</th><th>armazenamento</th><th>diferença</th></tr></thead>
+      <tbody>
+        <tr><td>as 5 versões de todos os vídeos</td><td>78,0 TB</td><td>—</td></tr>
+        <tr class="us"><td>5 versões para quem teve 10 ou mais reproduções, só 480p para os outros</td><td>66,6 TB</td><td>15% a menos</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Em 30 dias, 16.881 vídeos (16,9%) tiveram menos de 10 reproduções, e só 1 não teve nenhuma: com expoente 0,9 a cauda ainda recebe visitas. A economia é modesta porque a 480p que fica já é 13% da escada, e o 1080p sozinho é quase metade. O custo vem do outro lado: 16.880 vídeos frios foram assistidos e precisariam de transcodificação sob demanda (ou começariam em 480p até as outras versões ficarem prontas). É uma troca de disco por CPU e por um início pior para quem assiste algo raro. Num catálogo em que muitos vídeos nunca são vistos, a conta fica bem mais favorável; aqui a premissa de popularidade não favorece.</p>
+</section>
+
+<section aria-labelledby="vw-h">
+  <h2 id="vw-h">Contar visualizações</h2>
+  <p>Cada player manda eventos (“começou”, “30 s assistidos”, “terminou”) para uma fila, não para o banco do vídeo. Um contador por vídeo atualizado a cada evento seria a chave quente de um vídeo que viraliza. O comum é agregar em janelas de alguns segundos e somar ao total em lote, aceitando que o número na tela atrase um pouco. Para “quantas pessoas diferentes viram”, guardar todos os IDs custa memória proporcional à audiência; o HyperLogLog do <a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a> estima com alguns KB por vídeo. Os mesmos eventos alimentam o que o pré-posicionamento da CDN e a política de armazenamento precisam saber: o que está sendo visto, e onde.</p>
+</section>
+
+<section aria-labelledby="pr-h">
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>YouTube</h3><p>Transcodifica cada upload numa escada de resoluções e entrega por DASH (e HLS em dispositivos Apple), com codecs como H.264, VP9 e AV1. Os vídeos mais vistos recebem as codificações mais caras e eficientes.</p></div>
+    <div class="note"><h3>Netflix Open Connect</h3><p>Servidores próprios instalados dentro dos provedores de internet e em pontos de troca de tráfego, preenchidos fora do horário de pico com o que deve ser assistido. Também popularizou a escada por título (per-title encoding): um desenho animado precisa de menos bits que um filme de ação.</p></div>
+    <div class="note"><h3>Twitch</h3><p>Ao vivo: o streamer envia por RTMP a um ponto de ingestão, o vídeo é transcodificado em tempo real e entregue em HLS. O atraso entre streamer e espectador é uma escolha de produto, ajustada pelo tamanho dos segmentos e do buffer.</p></div>
+    <div class="note"><h3>HLS, DASH e CMAF</h3><p>HLS (Apple) e MPEG-DASH são os dois protocolos de entrega por HTTP. O CMAF define um contêiner comum para que os dois usem os mesmos segmentos, e é a base das variantes de baixa latência.</p></div>
+    <div class="note"><h3>FFmpeg</h3><p>A ferramenta de código aberto que está por trás de muitos pipelines: decodifica, redimensiona, codifica e corta em segmentos. Os pipelines grandes a orquestram, como no DAG acima.</p></div>
+    <div class="note"><h3>DRM e URLs assinadas</h3><p>Conteúdo pago é cifrado por segmento (Widevine, FairPlay, PlayReady), e a CDN só entrega com um token que expira. O cache continua funcionando porque o segmento cifrado é o mesmo para todos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Por que dividir o vídeo em segmentos de poucos segundos?</summary><p>Por três motivos. Na transcodificação, viram centenas de tarefas paralelas: 10 minutos ficam prontos em 51 s com 512 workers, contra 45 minutos para a 1080p como arquivo único. Na entrega, cada segmento é um arquivo HTTP comum, cacheável por qualquer CDN. No player, a qualidade pode mudar a cada segmento, sem reiniciar nada.</p></details>
+    <details><summary>Como o player escolhe a qualidade?</summary><p>Estimando a banda pelos últimos downloads, olhando quanto vídeo tem no buffer, ou combinando os dois. Nas 200 sessões da demo, só vazão trava em 21% delas, só buffer dá mais qualidade mas trava em 49%, e o híbrido trava em 6% com quase a mesma qualidade da vazão. Qualidade fixa é pior que todas.</p></details>
+    <details><summary>Por que não servir direto do object storage?</summary><p>Pela banda e pela latência. Com as premissas da página, a saída é de 104 Tbps em média, e cada byte que vem de longe chega mais devagar. Um PoP perto do usuário serve os vídeos populares, e o shield junta os misses: com 5.000 vídeos por PoP, a origem recebe 526.714 pedidos em vez de 2 milhões.</p></details>
+    <details><summary>Como reduzir o custo de armazenamento?</summary><p>Guardando as versões caras só para o que é visto e transcodificando sob demanda o resto, movendo o original para uma classe fria do object storage e usando codecs mais eficientes nos mais vistos. Na demo, a primeira medida economiza 15%, e cobra transcodificação sob demanda para 16.880 vídeos.</p></details>
+    <details><summary>O upload caiu no meio. E agora?</summary><p>O cliente pergunta ao servidor qual foi a última parte confirmada e continua dali. Com quedas a cada 300 MB em média, 2 GB levam 13,8 min retomando, contra mais de 29 horas recomeçando do zero.</p></details>
+    <details><summary>E o ao vivo?</summary><p>O manifesto é uma janela que desliza, o codificador roda em tempo real e o atraso é aproximadamente o tamanho do segmento vezes os que o player guarda: 16 s com segmentos de 4 s na premissa da página. Baixa latência pede partes menores que um segmento. Na CDN, milhares de pedidos do mesmo segmento chegam juntos, e juntá-los no shield protege a origem.</p></details>
+    <details><summary>Um vídeo viralizou. O que quebra?</summary><p>O primeiro pedido de cada segmento em cada PoP vira miss ao mesmo tempo. O shield com coalescência de requisições faz com que só um pedido por segmento chegue à origem. O contador de visualizações não pode ser uma linha atualizada a cada play; agrega-se em janelas, como na seção acima.</p></details>
+  </div>
+</section>
+
+<footer>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/videostreaming/VideoStreamingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=74</code>.</p>
+</footer>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const f1 = (x) => x.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const f2 = (x) => x.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // java.util.Random, bit a bit (BigInt), para gerar exatamente as mesmas redes da demo.
+  const MUL = 0x5DEECE66Dn, ADD = 0xBn, MASK = (1n << 48n) - 1n;
+  function JRandom(seed) {
+    let s = (BigInt(seed) ^ MUL) & MASK;
+    const next = (bits) => { s = (s * MUL + ADD) & MASK; return Number(s >> BigInt(48 - bits)); };
+    return {
+      nextDouble: () => (next(26) * 134217728 + next(27)) / 9007199254740992,
+      nextInt(bound) {
+        if ((bound & -bound) === bound) return Number((BigInt(bound) * BigInt(next(31))) >> 31n);
+        let u, r;
+        do { u = next(31); r = u % bound; } while (((u - r + bound - 1) | 0) < 0);
+        return r;
+      }
+    };
+  }
+
+  // Abr.java: escada, rede e player.
+  const LADDER = [400, 800, 1400, 2800, 5000], NAMES = ["240p", "360p", "480p", "720p", "1080p"];
+  const RTT = 0.05, MAX_BUFFER = 30;
+  function trace(seed, seconds) {
+    const r = JRandom(seed), levels = [600, 1200, 2500, 4000, 6000, 9000];
+    let s = 2 + r.nextInt(3), drop = 0;
+    const bw = new Array(seconds);
+    for (let t = 0; t < seconds; t++) {
+      if (drop > 0) { drop--; bw[t] = 250 * (0.8 + 0.4 * r.nextDouble()); continue; }
+      const p = r.nextDouble();
+      if (p < 0.006) drop = 5 + r.nextInt(16);
+      else if (p < 0.04 && s > 0) s--;
+      else if (p < 0.08 && s < levels.length - 1) s++;
+      bw[t] = levels[s] * (0.8 + 0.4 * r.nextDouble());
+    }
+    return bw;
+  }
+  const highestBelow = (kbps) => { let q = 0; for (let i = 0; i < LADDER.length; i++) if (LADDER[i] <= kbps) q = i; return q; };
+  const byThroughput = (p) => {
+    if (!p.history.length) return 0;
+    let inv = 0; for (const x of p.history) inv += 1 / x;
+    return highestBelow(p.history.length / inv * 0.8);
+  };
+  const byBuffer = (p) => {
+    const b = p.buffer;
+    if (b < 5) return 0;
+    if (b > 25) return LADDER.length - 1;
+    return highestBelow(LADDER[0] + (b - 5) / 20 * (LADDER[LADDER.length - 1] - LADDER[0]));
+  };
+  const POLICIES = {
+    fixed1080: { name: "fixo 1080p", choose: () => 4 },
+    fixed480: { name: "fixo 480p", choose: () => 2 },
+    throughput: { name: "pela vazão", choose: byThroughput },
+    buffer: { name: "pelo buffer", choose: byBuffer },
+    hybrid: { name: "híbrido", choose: (p) => { const a = byThroughput(p); return p.buffer >= 10 ? a : Math.min(a, byBuffer(p)); } }
+  };
+
+  // O mesmo laço do Abr.run; samples guarda (t, buffer, tocando) para o gráfico.
+  function play(policy, bw, videoSec, segmentSec, samples) {
+    const p = { history: [], buffer: 0, t: 0, startup: -1, stall: 0, stalls: 0, switches: 0, last: -1, bitrateSum: 0, segments: 0, log: [] };
+    const n = Math.ceil(videoSec / segmentSec);
+    let playing = false, stalled = false;
+    const advance = (dt, pl) => { p.t += dt; if (pl) p.buffer -= dt; if (samples) samples.push([p.t, Math.max(0, p.buffer), pl && p.buffer <= 0]); };
+    for (let i = 0; i < n; i++) {
+      const q = policy.choose(p);
+      if (p.last >= 0 && q !== p.last) p.switches++;
+      p.last = q;
+      p.log.push([p.t, q]);
+      let bits = LADDER[q] * segmentSec;
+      const start = p.t;
+      advance(RTT, playing);
+      if (playing && p.buffer <= 0 && !stalled) { stalled = true; p.stalls++; }
+      while (bits > 0) {
+        const sec = Math.trunc(Math.min(bw.length - 1, p.t));
+        const rate = bw[sec];
+        const step = Math.min(0.1, bits / rate);
+        bits = step < 0.1 ? 0 : bits - rate * step;
+        const before = p.buffer;
+        advance(step, playing);
+        if (playing && p.buffer <= 0) {
+          p.stall += step - Math.max(0, before);
+          if (!stalled) { stalled = true; p.stalls++; }
+        }
+      }
+      p.history.push(LADDER[q] * segmentSec / (p.t - start));
+      if (p.history.length > 5) p.history.shift();
+      p.buffer = Math.max(0, p.buffer) + segmentSec;
+      stalled = false;
+      p.bitrateSum += LADDER[q];
+      p.segments++;
+      if (!playing) { playing = true; p.startup = p.t; }
+      if (samples) samples.push([p.t, p.buffer, false]);
+      if (p.buffer > MAX_BUFFER) advance(p.buffer - MAX_BUFFER, true);
+    }
+    return p;
+  }
+
+  // Cenários 4 e 6 da demo: 200 redes (sementes 1000..1199) de 10 min.
+  function batch(key, segmentSec, sessions = 200) {
+    let start = 0, stall = 0, rate = 0, sw = 0, withStall = 0;
+    for (let s = 0; s < sessions; s++) {
+      const p = play(POLICIES[key], traceCache(1000 + s), 600, segmentSec);
+      start += p.startup; stall += p.stall; rate += p.bitrateSum / p.segments; sw += p.switches;
+      if (p.stall > 0) withStall++;
+    }
+    return { start: start / sessions, stall: stall / sessions, withStall: 100 * withStall / sessions, mbps: rate / sessions / 1000, switches: sw / sessions };
+  }
+  const traces = new Map();
+  const traceCache = (seed) => { if (!traces.has(seed)) traces.set(seed, trace(seed, 2400)); return traces.get(seed); };
+
+
+  // ---------- DAG: células proporcionais ao custo ----------
+  (function dag() {
+    const g = $("dagCells"), NS = "http://www.w3.org/2000/svg", COST4 = [1, 2, 4, 8, 18];
+    const add = (tag, a, text) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (text) e.textContent = text; g.appendChild(e); };
+    COST4.forEach((c, q) => {
+      const y = 40 + q * 40;
+      add("text", { x: 196, y: y + 16, "text-anchor": "end", class: "t-small" }, NAMES[q] + " · " + c + " s");
+      for (const x0 of [208, 298, 388, 520]) add("rect", { x: x0, y, width: 6 + c * 4, height: 24, rx: 4, class: "cell" });
+      add("text", { x: 500, y: y + 16, "text-anchor": "middle", class: "t-small" }, "…");
+    });
+  })();
+
+  // ---------- simulador ----------
+  const VIDEO = 600;
+  const state = { policy: "throughput", net: 1042, seg: 4, p: null, samples: null, bw: null };
+  const NS = "http://www.w3.org/2000/svg";
+  let W = 720; const L = 44, R = 12, T = 10;
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.appendChild(e); return e; };
+  const fmtT = (t) => `${Math.floor(t / 60)} min ${String(Math.floor(t % 60)).padStart(2, "0")} s`;
+
+  function qualityAt(p, t) { let q = p.log[0][1]; for (const e of p.log) { if (e[0] <= t) q = e[1]; else break; } return q; }
+  function bufferAt(samples, t) { let lo = 0, hi = samples.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (samples[m][0] <= t) lo = m; else hi = m - 1; } return samples[lo][1]; }
+
+  function draw() {
+    const { p, samples, bw } = state, end = p.t;
+    W = Math.max(300, Math.round($("aSvg").getBoundingClientRect().width)) || 720;   // 1 unidade = 1 px: o texto não encolhe no celular
+    $("aSvg").setAttribute("viewBox", `0 0 ${W} 220`); $("bSvg").setAttribute("viewBox", `0 0 ${W} 150`);
+    const x = (t) => L + (W - L - R) * t / end;
+    const ticks = []; const stepMin = end > 900 ? 5 : end > 400 ? (W < 520 ? 2 : 1) * 2 : 1; for (let m = 0; m * 60 <= end; m += stepMin) ticks.push(m);
+
+    // A: banda × bitrate
+    const a = $("aSvg"), HA = 220, BA = 26; a.innerHTML = "";
+    let maxBw = 0; for (let s = 0; s <= Math.min(bw.length - 1, end); s++) maxBw = Math.max(maxBw, bw[s]);
+    const maxA = Math.ceil(maxBw / 2000) * 2;
+    const ya = (kbps) => T + (HA - T - BA) * (1 - kbps / 1000 / maxA);
+    for (let v = 0; v <= maxA; v += maxA > 8 ? 4 : 2) {
+      el("line", { class: "grid", x1: L, x2: W - R, y1: ya(v * 1000), y2: ya(v * 1000) }, a);
+      el("text", { class: "axis-t", x: L - 6, y: ya(v * 1000) + 4, "text-anchor": "end" }, a).textContent = v;
+    }
+    for (const m of ticks) el("text", { class: "axis-t", x: x(m * 60), y: HA - 8, "text-anchor": "middle" }, a).textContent = m + " min";
+    let d = ""; for (let s = 0; s < Math.ceil(end); s++) d += (s ? "L" : "M") + x(s).toFixed(1) + "," + ya(bw[s]).toFixed(1) + "H" + x(Math.min(end, s + 1)).toFixed(1);
+    el("path", { d, fill: "none", stroke: "var(--s1)", "stroke-width": 1.5, "stroke-linejoin": "round" }, a);
+    d = ""; p.log.forEach(([t, q], i) => { const nx = i + 1 < p.log.length ? p.log[i + 1][0] : end; d += (i ? "V" : "M" + x(t).toFixed(1) + ",") + ya(LADDER[q]).toFixed(1) + "H" + x(nx).toFixed(1); });
+    el("path", { d, fill: "none", stroke: "var(--s2)", "stroke-width": 2.5, "stroke-linejoin": "round" }, a);
+
+    // B: buffer e trechos travados
+    const b = $("bSvg"), HB = 150, BB = 26; b.innerHTML = "";
+    const yb = (s) => T + (HB - T - BB) * (1 - s / 30);
+    let st = -1;
+    for (let i = 0; i <= samples.length; i++) {
+      const on = i < samples.length && samples[i][2];
+      if (on && st < 0) st = i ? samples[i - 1][0] : 0;
+      if (!on && st >= 0) {
+        const t1 = samples[i - 1][0];
+        el("rect", { x: x(st), y: T, width: Math.max(2, x(t1) - x(st)), height: HB - T - BB, fill: "var(--bad-soft)", stroke: "var(--bad)", "stroke-width": 1 }, b);
+        st = -1;
+      }
+    }
+    for (const v of [0, 10, 20, 30]) {
+      el("line", { class: "grid", x1: L, x2: W - R, y1: yb(v), y2: yb(v) }, b);
+      el("text", { class: "axis-t", x: L - 6, y: yb(v) + 4, "text-anchor": "end" }, b).textContent = v + " s";
+    }
+    for (const m of ticks) el("text", { class: "axis-t", x: x(m * 60), y: HB - 8, "text-anchor": "middle" }, b).textContent = m + " min";
+    d = ""; let lastX = -1;
+    samples.forEach(([t, v], i) => { const px = x(t); if (i && px - lastX < 0.5 && i < samples.length - 1) return; lastX = px; d += (d ? "L" : "M") + px.toFixed(1) + "," + yb(Math.min(30, v)).toFixed(1); });
+    el("path", { d, fill: "none", stroke: "var(--fg)", "stroke-width": 1.5, "stroke-linejoin": "round" }, b);
+
+    // cursor e tooltip, sincronizados nos dois gráficos
+    const ca = el("line", { x1: 0, x2: 0, y1: T, y2: HA - BA, stroke: "var(--muted)", "stroke-width": 1, opacity: 0 }, a);
+    const cb = el("line", { x1: 0, x2: 0, y1: T, y2: HB - BB, stroke: "var(--muted)", "stroke-width": 1, opacity: 0 }, b);
+    const tip = $("vTip"), wrap = $("vChart");
+    const move = (t) => {
+      t = Math.max(0, Math.min(end, t));
+      for (const c of [ca, cb]) { c.setAttribute("x1", x(t)); c.setAttribute("x2", x(t)); c.setAttribute("opacity", 1); }
+      const q = qualityAt(p, t), bv = bufferAt(samples, t);
+      tip.innerHTML = `${fmtT(t)}<br><i style="background:var(--s1)"></i>rede: ${f1(bw[Math.min(bw.length - 1, Math.floor(t))] / 1000)} Mbps<br><i style="background:var(--s2)"></i>pedido: ${NAMES[q]} (${f1(LADDER[q] / 1000)} Mbps)<br>buffer: ${f1(bv)} s`;
+      const box = a.getBoundingClientRect(), wb = wrap.getBoundingClientRect(), px = x(t) / W * box.width;
+      tip.style.left = Math.max(0, Math.min(px + 12, wb.width - 200)) + "px"; tip.style.top = (box.top - wb.top + 20) + "px"; tip.style.opacity = 1;
+    };
+    const fromEvent = (e, svg) => { const box = svg.getBoundingClientRect(); return ((e.clientX - box.left) / box.width * W - L) / (W - L - R) * end; };
+    const hide = () => { tip.style.opacity = 0; ca.setAttribute("opacity", 0); cb.setAttribute("opacity", 0); };
+    a.onpointermove = (e) => move(fromEvent(e, a)); b.onpointermove = (e) => move(fromEvent(e, b));
+    a.onpointerleave = b.onpointerleave = hide;
+    let kt = 0;
+    a.onkeydown = (e) => { if (e.key === "ArrowRight") kt += 10; else if (e.key === "ArrowLeft") kt -= 10; else return; e.preventDefault(); kt = Math.max(0, Math.min(end, kt)); move(kt); };
+    a.onblur = hide;
+  }
+
+  function update() {
+    state.bw = traceCache(state.net);
+    state.samples = [];
+    const p = state.p = play(POLICIES[state.policy], state.bw, VIDEO, state.seg, state.samples);
+    const mbps = p.bitrateSum / p.segments / 1000;
+    $("oStart").textContent = f2(p.startup) + " s";
+    $("oStall").textContent = f1(p.stall) + " s";
+    $("oStalls").textContent = p.stalls;
+    $("oRate").textContent = f2(mbps) + " Mbps";
+    $("oSw").textContent = p.switches;
+    const m = $("sMsg"), name = POLICIES[state.policy].name;
+    if (p.stall === 0 && state.policy === "fixed480") {
+      m.className = "msg warn"; m.textContent = `Não travou, mas ficou em 1,40 Mbps o tempo todo, mesmo quando a rede passava de 4 Mbps.`;
+    } else if (p.stall === 0) {
+      m.className = "msg ok"; m.textContent = `Nenhuma travada (${name}): qualidade média de ${f2(mbps)} Mbps, com ${p.switches} trocas de qualidade.`;
+    } else {
+      m.className = "msg bad";
+      let why = "";
+      if (state.policy === "fixed1080") why = " Pedir 5 Mbps sempre não cabe numa rede que passa boa parte do tempo abaixo disso.";
+      else if (state.policy === "fixed480") why = " Nem 1,4 Mbps cabe nos trechos ruins, e sem mudar de qualidade não há saída.";
+      else if (state.policy === "buffer") why = " Ele escolhe pela quantidade de buffer, sem olhar a rede; quando a rede cai, o segmento que o buffer “autorizou” não chega a tempo.";
+      else if (state.policy === "throughput") why = " A estimativa é dos downloads anteriores: o segmento pedido logo antes da queda é que trava.";
+      else why = " O freio do buffer só age abaixo de 10 s; uma queda longa com o buffer alto ainda pega um segmento caro.";
+      m.textContent = `Travou ${p.stalls} ${p.stalls === 1 ? "vez" : "vezes"}, ${f1(p.stall)} s no total (${name}).` + why;
+    }
+    $("batchNote").textContent = "";
+    $("batchWrap").hidden = true;
+    draw();
+  }
+
+  let lastBatch = null;
+  function runBatch() {
+    const rows = Object.keys(POLICIES).map((k) => ({ key: k, name: POLICIES[k].name, ...batch(k, state.seg) }));
+    $("batchBody").innerHTML = rows.map((r) => `<tr${r.key === state.policy ? ' class="us"' : ""}><td>${r.name}</td><td>${f2(r.start)} s</td><td>${f1(r.stall)} s</td><td>${Math.round(r.withStall)}%</td><td>${f2(r.mbps)} Mbps</td><td>${f1(r.switches)}</td></tr>`).join("");
+    $("batchWrap").hidden = false;
+    $("batchNote").textContent = state.seg === 4 ? "Igual ao cenário 4 da demo." : `Com ${state.seg} s, só a linha “pela vazão” está na demo (cenário 6).`;
+    return (lastBatch = rows);
+  }
+
+  document.querySelectorAll("[data-pol]").forEach((b) => b.addEventListener("click", () => {
+    state.policy = b.dataset.pol;
+    document.querySelectorAll("[data-pol]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    update();
+  }));
+  $("sNet").addEventListener("change", (e) => { state.net = +e.target.value; update(); });
+  $("sSeg").addEventListener("change", (e) => { state.seg = +e.target.value; update(); });
+  let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(draw, 100); });
+  $("bBatch").addEventListener("click", () => { $("batchNote").textContent = "rodando…"; setTimeout(runBatch, 20); });
+
+  window.videoSim = {
+    core: { trace, play, batch, POLICIES, LADDER },
+    setPolicy(k) { document.querySelector(`[data-pol="${k}"]`).click(); },
+    set(o) {
+      if (o.net != null) { $("sNet").value = String(o.net); $("sNet").dispatchEvent(new Event("change")); }
+      if (o.seg != null) { $("sSeg").value = String(o.seg); $("sSeg").dispatchEvent(new Event("change")); }
+    },
+    runBatch,
+    lastBatch: () => lastBatch,
+    state: () => ({ policy: state.policy, net: state.net, seg: state.seg, startup: +state.p.startup.toFixed(2), stall: +state.p.stall.toFixed(1),
+      stalls: state.p.stalls, mbps: +(state.p.bitrateSum / state.p.segments / 1000).toFixed(2), switches: state.p.switches, msg: $("sMsg").textContent })
+  };
+  update();
+})();
+</script>
+</html>

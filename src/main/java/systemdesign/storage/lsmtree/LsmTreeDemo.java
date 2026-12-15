@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
 
 /**
  * Demo da LSM tree em 6 cenários.
- * Acompanhe a saída junto com docs/18-lsm-tree.html.
+ * Acompanhe a saída junto com docs/storage/18-lsm-tree.html.
  */
 public class LsmTreeDemo {
 

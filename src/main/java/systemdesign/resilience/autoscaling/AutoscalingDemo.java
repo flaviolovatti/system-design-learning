@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Demo de autoscaling em 10 cenários. Acompanhe junto com docs/70-autoscaling.html.
+ * Demo de autoscaling em 10 cenários. Acompanhe junto com docs/resilience/70-autoscaling.html.
  * Premissas do modelo em {@link Fleet}: 100 req/s por instância, boot de 3 min + aquecimento de 2 min a 50%,
  * decisão a cada minuto, fora do SLO acima de 85% de utilização.
  */

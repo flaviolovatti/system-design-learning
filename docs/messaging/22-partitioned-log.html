@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Log Particionado</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–16, 20, 22).
+   Tópico ao vivo no topo (partições, consumer group, offsets, lag); depois a ideia → ordem por chave → paralelismo → crash e commit → chave quente → grupos e replay → retenção e compaction → log × fila → produção → entrevista. */
+:root {
+  --bg: #F3F4EF;
+  --surface: #FFFFFF;
+  --fg: #1C2114;
+  --muted: #5F6652;
+  --line: #DADDCF;
+  --accent: #5E7A16;
+  --accent-soft: #E6EED3;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEEE5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+    --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+  --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 20px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.parts { display: flex; flex-direction: column; gap: 10px; }
+.prow { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); gap: 10px; align-items: center; }
+@media (max-width: 560px) { .prow { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.plabel { font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; line-height: 1.35; }
+.plabel b { font-size: 0.82rem; }
+.plabel .lag { color: var(--muted); }
+.plabel .lag.hot { color: var(--bad); font-weight: 600; }
+.cells { display: flex; gap: 3px; overflow: hidden; min-width: 0; }
+.cell { flex: 0 0 auto; width: 34px; height: 40px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-mono); position: relative; }
+.cell .o { font-size: 0.6rem; color: var(--muted); line-height: 1.2; }
+.cell .k { font-size: 0.68rem; font-weight: 600; line-height: 1.2; }
+.cell.done { background: var(--accent-soft); border-color: transparent; }
+.cell.done .k { color: var(--muted); font-weight: 400; }
+.cell.fetched { border-color: var(--accent); border-style: dashed; }
+.cell.cur { border: 2px solid var(--accent); }
+.cell.hotkey .k { color: var(--warn); }
+.cell.commit::before { content: ""; position: absolute; left: -3px; top: -5px; bottom: -5px; width: 2px; background: var(--ok); border-radius: 1px; }
+.cell.gone { opacity: 0.35; }
+.members { display: flex; flex-wrap: wrap; gap: 8px; }
+.mem { font-family: var(--font-mono); font-size: 0.76rem; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+.mem.down { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+.mem.idle { color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.78rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); background: var(--bg); display: inline-block; }
+.sw.done { background: var(--accent-soft); border-color: transparent; }
+.sw.fetched { border: 1px dashed var(--accent); }
+.sw.cur { border: 2px solid var(--accent); }
+.sw.commit { width: 3px; background: var(--ok); border: 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .c0 { fill: var(--bg); stroke: var(--line); stroke-width: 1; }
+svg .c1 { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+svg .cw { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1; }
+svg .cb { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 2; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-ok { fill: var(--ok); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html" aria-current="page">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 22 · mensageria</span>
+  <h1>Log particionado e consumer groups</h1>
+  <p class="lede">Uma fila entrega cada mensagem a um consumidor e a apaga. Um <strong>log</strong>, como o do Kafka, só anexa: ninguém apaga ao ler, e cada leitor guarda apenas até onde leu, o <strong>offset</strong>. Para escalar, o tópico é dividido em <strong>partições</strong>, cada uma um log independente. Um <strong>consumer group</strong> divide as partições entre seus membros. Daí vêm as regras que todo mundo esbarra: ordem só dentro de uma partição, paralelismo limitado ao número de partições, reprocessamento depois de um crash e uma chave quente que trava uma partição inteira.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um tópico, ao vivo</h2>
+  <p>O produtor grava vendas com a loja como chave. O grupo <code>estoque</code> divide as partições entre os consumidores, e cada um processa 4 registros por segundo. A barra verde marca o offset commitado de cada partição: é dali que um novo dono recomeça.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="parts">partições <b id="partsOut">4</b></label><select id="parts" aria-label="Partições"><option>2</option><option>3</option><option selected>4</option><option>6</option></select></div>
+      <div><label for="rate">produção <b id="rateOut">6/s</b></label><input type="range" id="rate" min="2" max="30" step="1" value="6"></div>
+      <div><label for="policy">commit</label><select id="policy"><option value="after" selected>depois de processar o lote</option><option value="before">antes de processar o lote</option></select></div>
+      <div><label for="mode">rebalance</label><select id="mode"><option value="eager" selected>eager (todos param)</option><option value="coop">cooperative (só o que muda)</option></select></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="add">+ consumidor</button>
+      <button type="button" id="leave">Um consumidor sai (gracioso)</button>
+      <button type="button" id="crash">Um consumidor cai</button>
+      <button type="button" id="hot" aria-pressed="false">Chave quente: 50% loja-mega</button>
+      <button type="button" id="replay">Voltar o grupo para o offset 0</button>
+      <button type="button" id="play">Pausar</button>
+      <select id="speed" aria-label="Velocidade"><option value="1">1×</option><option value="3" selected>3×</option><option value="10">10×</option></select>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Dois consumidores dividem 4 partições. Adicione consumidores até passar do número de partições.</div>
+    <div class="members" id="members"></div>
+    <div class="parts" id="partsView"></div>
+    <div class="legend" aria-hidden="true"><span><i class="sw done"></i>processado</span><span><i class="sw fetched"></i>buscado, no lote</span><span><i class="sw cur"></i>processando</span><span><i class="sw commit"></i>offset commitado</span><span><i class="sw"></i>esperando</span></div>
+    <div class="stats">
+      <div class="stat"><span class="l">tempo simulado</span><span class="n" id="sT">0 s</span></div>
+      <div class="stat"><span class="l">processados</span><span class="n" id="sP">0</span></div>
+      <div class="stat"><span class="l">processados de novo</span><span class="n" id="sD">0</span></div>
+      <div class="stat"><span class="l">pulados (nunca processados)</span><span class="n" id="sL">0</span></div>
+      <div class="stat"><span class="l">lag total</span><span class="n" id="sG">0</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) adicione consumidores até 6 com 4 partições: os dois a mais ficam ociosos. (2) Derrube um: as partições dele ficam paradas até o grupo notar (3 s) e o rebalance terminar; com commit depois, parte do lote dele é processada de novo; com commit antes, parte é pulada. (3) Ligue a chave quente: uma partição acumula lag enquanto as outras ficam em dia. (4) Volte o grupo para o offset 0: ele relê tudo, porque nada foi apagado.</p>
+</section>
+
+<section aria-labelledby="idea-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="idea-h">Partições, offsets e grupos</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="Um produtor grava registros com chave; o hash da chave escolhe uma de três partições. Cada partição é um log com offsets 0, 1, 2 e assim por diante. O grupo estoque tem dois consumidores: c1 lê as partições 0 e 1, c2 lê a partição 2. O grupo analytics, com um consumidor, lê as três partições em offsets diferentes. Ler não apaga.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-soft" x="16" y="128" width="120" height="70" rx="8"/><text class="t-title" x="76" y="152" text-anchor="middle">produtor</text><text class="t-small" x="76" y="170" text-anchor="middle">chave = pedido</text><text class="t-small" x="76" y="186" text-anchor="middle">hash(chave) mod 3</text>
+<path class="edge" d="M136 150 C 160 150, 160 70, 186 70" marker-end="url(#a1)"/><path class="edge" d="M136 163 L 186 163" marker-end="url(#a1)"/><path class="edge" d="M136 176 C 160 176, 160 256, 186 256" marker-end="url(#a1)"/>
+<g id="logs"></g>
+<text class="t-accent" x="190" y="30">TÓPICO "PEDIDOS" · 3 PARTIÇÕES · SÓ APPEND</text>
+<rect class="sbox-acc" x="690" y="40" width="210" height="150" rx="10"/><text class="t-title" x="795" y="62" text-anchor="middle">grupo estoque</text>
+<rect class="sbox" x="708" y="76" width="80" height="30" rx="6"/><text class="t-mono" x="748" y="95" text-anchor="middle">c1</text>
+<rect class="sbox" x="802" y="76" width="80" height="30" rx="6"/><text class="t-mono" x="842" y="95" text-anchor="middle">c2</text>
+<text class="t-small" x="708" y="126">c1 ← P0, P1 · c2 ← P2</text><text class="t-small" x="708" y="144">offsets commitados:</text><text class="t-mono" x="708" y="162">P0=7  P1=6  P2=8</text><text class="t-small" x="708" y="180">uma partição, um dono</text>
+<rect class="sbox" x="690" y="210" width="210" height="100" rx="10"/><text class="t-title" x="795" y="232" text-anchor="middle">grupo analytics</text>
+<text class="t-small" x="708" y="254">um consumidor, todas as partições</text><text class="t-mono" x="708" y="274">P0=3  P1=2  P2=4</text><text class="t-small" x="708" y="294">atrasado, e tudo bem</text>
+</svg>
+    </div>
+    <figcaption>O hash da chave decide a partição, então todos os eventos de um pedido ficam juntos e em ordem. Cada partição é um log só de append: o offset é a posição, e não muda nunca. Um grupo é só um conjunto de offsets commitados, um por partição. Dois grupos leem o mesmo tópico sem se atrapalhar, cada um no seu ritmo, porque ler não apaga nada.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Topic.java · para onde vai um registro</span>
+<pre><span class="k">int</span> partitionFor(String key) {
+    <span class="k">if</span> (key == <span class="k">null</span>)                 <span class="c">// sem chave: espalha</span>
+        <span class="k">return</span> Math.floorMod(roundRobin++, n);
+    <span class="hl"><span class="k">return</span> toPositive(murmur2(bytes(key))) % n;</span>
+}</pre>
+      <p class="hint">Com outro <code>n</code>, a mesma chave cai em outra partição. Por isso aumentar o número de partições de um tópico quebra a ordem por chave: os eventos antigos ficam na partição velha.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Partition.java · ler não apaga</span>
+<pre><span class="c">// qualquer número de leitores, cada um no seu offset</span>
+List&lt;Record&gt; read(<span class="k">long</span> fromOffset, <span class="k">int</span> max) {
+    <span class="k">for</span> (Record r : log.tailMap(fromOffset, <span class="k">true</span>).values()) {
+        <span class="k">if</span> (out.size() &gt;= max) <span class="k">break</span>;
+        out.add(r);
+    }
+    <span class="k">return</span> out;
+}</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ord-h">
+  <span class="eyebrow">Saída real do PartitionedLogDemo · Cenário 1</span>
+  <h2 id="ord-h">Ordem existe só dentro de uma partição</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>300 pedidos × (criado, pago, enviado), 3 partições, 3 consumidores</th><th>Pedidos processados fora de ordem</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>Com chave (pedido-N)</td><td><span class="pill ok">0 de 300</span></td></tr>
+          <tr><td>Sem chave (round-robin)</td><td><span class="pill bad">177 de 300</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Com chave</h3><p>pedido-0 vai sempre para a partição 0; pedido-1 e pedido-2, para a 2. Um só consumidor lê cada partição, em ordem de offset: "criado", "pago" e "enviado" chegam na sequência certa.</p></div>
+      <div class="note"><h3>Sem chave</h3><p>Os três eventos de um pedido caem em partições diferentes, lidas por consumidores diferentes, cada um na sua velocidade (1 a 9 ms por registro). Em 59% dos pedidos, "enviado" ou "pago" foi processado antes da hora.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="par-h">
+  <span class="eyebrow">Saída real do PartitionedLogDemo · Cenário 2</span>
+  <h2 id="par-h">O paralelismo para no número de partições</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>6 partições, 4.500 registros/s, 1.000/s por consumidor, 30 s</th><th>Partições de cada um</th><th>Processados/s</th><th>Lag no fim</th><th>Ociosos</th></tr></thead>
+      <tbody>
+        <tr><td>1 consumidor</td><td>6</td><td>999</td><td><span class="pill bad">105.001</span></td><td>0</td></tr>
+        <tr><td>2 consumidores</td><td>3 3</td><td>1.999</td><td><span class="pill bad">75.002</span></td><td>0</td></tr>
+        <tr><td>3 consumidores</td><td>2 2 2</td><td>2.999</td><td><span class="pill bad">45.005</span></td><td>0</td></tr>
+        <tr><td>4 consumidores</td><td>2 2 1 1</td><td>3.505</td><td><span class="pill warn">29.842</span></td><td>0</td></tr>
+        <tr><td>5 consumidores</td><td>2 1 1 1 1</td><td>3.981</td><td><span class="pill warn">15.550</span></td><td>0</td></tr>
+        <tr class="us"><td>6 consumidores</td><td>1 1 1 1 1 1</td><td>4.499</td><td><span class="pill ok">15</span></td><td>0</td></tr>
+        <tr><td>8 consumidores</td><td>1 1 1 1 1 1 0 0</td><td>4.499</td><td><span class="pill ok">15</span></td><td><span class="pill warn">2</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cada partição tem no máximo um dono no grupo, para preservar a ordem. Até 6 consumidores, cada um a mais soma vazão; o 7º e o 8º não recebem partição e ficam ociosos. Com 4 ou 5, a divisão é desigual: quem ficou com 2 partições recebe 1.500/s e só processa 1.000/s, e o lag cresce mesmo com capacidade total sobrando. Por isso o número de partições se escolhe pensando no maior paralelismo que o consumidor vai precisar, e em múltiplos que dividam bem.</p>
+</section>
+
+<section aria-labelledby="cr-h">
+  <span class="eyebrow">Saída real do PartitionedLogDemo · Cenário 3</span>
+  <h2 id="cr-h">Crash no meio de um lote: commit antes ou depois?</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 230" role="img" aria-label="Um lote com os offsets 100 a 149 numa partição de c2. c2 processou até o 125 e caiu. Com commit depois de processar, o offset commitado era 100: o novo dono reprocessa de 100 a 125, duplicados. Com commit antes, o offset commitado já era 150: os registros 126 a 149 nunca são processados.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">LOTE BUSCADO POR C2: OFFSETS 100..149 · C2 PROCESSOU ATÉ O 125 E CAIU</text>
+<text class="t-title" x="20" y="64">commit DEPOIS</text><text class="t-small" x="20" y="80">at-least-once</text>
+<g id="lotA"></g>
+<line class="edge-ok" x1="180" y1="44" x2="180" y2="96"/><text class="t-ok" x="186" y="42">commitado = 100</text>
+<text class="t-warn" x="180" y="114">o novo dono recomeça no 100: 100..125 processados DE NOVO (26 duplicados)</text>
+<text class="t-title" x="20" y="164">commit ANTES</text><text class="t-small" x="20" y="180">at-most-once</text>
+<g id="lotB"></g>
+<line class="edge-ok" x1="880" y1="144" x2="880" y2="196"/><text class="t-ok" x="770" y="142">commitado = 150</text>
+<text class="t-bad" x="180" y="214">o novo dono recomeça no 150: 126..149 NUNCA processados (24 perdidos)</text>
+</svg>
+    </div>
+    <figcaption>O offset commitado é a única coisa que o próximo dono da partição sabe. Commitar depois de processar garante que nada se perde, e o que foi feito depois do último commit é feito de novo: o consumidor precisa ser idempotente (o <a href="14-exactly-once.html">exemplo 14</a> mostra como). Commitar antes nunca repete, e o resto do lote se perde.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>6 partições × 200, lotes de 50, 5 ms por registro, c2 cai em t = 1.130 ms</th><th>Processados de novo</th><th>Nunca processados</th><th>Terminou em</th><th>c1 + c3 parados</th></tr></thead>
+      <tbody>
+        <tr><td>Commit antes · eager</td><td>0</td><td><span class="pill bad">24</span></td><td>5,4 s</td><td>998 ms</td></tr>
+        <tr class="us"><td>Commit depois · eager</td><td><span class="pill warn">26</span></td><td><span class="pill ok">0</span></td><td>5,4 s</td><td>998 ms</td></tr>
+        <tr><td>Commit antes · cooperative</td><td>0</td><td><span class="pill bad">24</span></td><td>5,4 s</td><td><span class="pill ok">0 ms</span></td></tr>
+        <tr><td>Commit depois · cooperative</td><td><span class="pill warn">26</span></td><td><span class="pill ok">0</span></td><td>5,4 s</td><td><span class="pill ok">0 ms</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>26 + 24 = 50</h3><p>É o lote inteiro que c2 tinha em mãos: 26 registros já processados e 24 por processar. Commit depois repete os 26; commit antes perde os 24.</p></div>
+    <div class="note"><h3>O grupo demora a notar</h3><p>Só depois de 3 s sem heartbeat (o <code>session.timeout.ms</code>; 45 s por padrão no Kafka atual) o grupo rebalanceia. Mais 0,5 s de rebalance: as partições de c2 ficam 3,5 s sem ninguém, nos dois modos. Por isso o fim é igual, 5,4 s.</p></div>
+    <div class="note"><h3>Eager × cooperative</h3><p>No eager, todos devolvem todas as partições, e c1 e c3 também param 0,5 s cada. No cooperative (incremental, Kafka 2.4+), só as partições órfãs mudam de dono; c1 e c3 nem param. Num grupo com dezenas de consumidores, é a diferença entre um soluço e uma parada geral a cada deploy.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="hot-h">
+  <span class="eyebrow">Saída real do PartitionedLogDemo · Cenário 4</span>
+  <h2 id="hot-h">Chave quente: uma partição trava, as outras sobram</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>5.000 registros/s, 40% da loja-mega, 6 × 1.000/s, 60 s</th><th>P0</th><th>P1</th><th>P2</th><th>P3</th><th>P4</th><th>P5</th><th>Lag total</th></tr></thead>
+      <tbody>
+        <tr><td>chave = loja: recebido por s</td><td>498</td><td>485</td><td>507</td><td><span class="pill bad">2.482</span></td><td>511</td><td>513</td><td></td></tr>
+        <tr><td>chave = loja: lag no fim</td><td>0</td><td>0</td><td>0</td><td><span class="pill bad">88.973</span></td><td>0</td><td>2</td><td><span class="pill bad">88.975</span></td></tr>
+        <tr class="us"><td>loja-mega#0..59: recebido por s</td><td>632</td><td>851</td><td>909</td><td>810</td><td>950</td><td>845</td><td></td></tr>
+        <tr class="us"><td>loja-mega#0..59: lag no fim</td><td>0</td><td>2</td><td>9</td><td>1</td><td>10</td><td>4</td><td><span class="pill ok">26</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A capacidade total do grupo (6.000/s) sobra, mas a partição P3 recebe 2.500/s e só um consumidor pode lê-la. O lag dela cresce 1.500 por segundo, sem limite, enquanto os outros cinco ficam ociosos boa parte do tempo. Somar consumidores não ajuda. Espalhar a chave quente com um sufixo (<code>loja-mega#0..59</code>) equilibra a carga, mas as vendas da loja-mega deixam de ter ordem entre si. A pergunta certa é qual ordem o negócio precisa: por loja, por pedido ou por produto.</p>
+</section>
+
+<section aria-labelledby="grp-h">
+  <span class="eyebrow">Saída real do PartitionedLogDemo · Cenário 5</span>
+  <h2 id="grp-h">Cada grupo tem o seu offset, e o passado continua lá</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">1.000 pagamentos já gravados num tópico de 3 partições</span>
+<pre>grupo cobranca (do começo):           processou 1.000
+grupo analytics, criado DEPOIS,
+  auto.offset.reset=earliest:         processou 1.000
+grupo notificacoes, criado depois,
+  auto.offset.reset=latest:           processou 0
+
+chegam 200 pagamentos novos
+  → cobranca +200 · analytics +200 · notificacoes +200
+
+<span class="hl">bug corrigido: cobranca volta 100 offsets por partição</span>
+  → reprocessa 300</pre>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th></th><th>Fila (<a href="13-dead-letter-queue.html">exemplo 13</a>)</th><th>Log particionado</th></tr></thead>
+        <tbody>
+          <tr><td>Ao confirmar</td><td>a mensagem é apagada</td><td>nada muda; o grupo só avança o offset</td></tr>
+          <tr><td>Leitor novo</td><td>só vê o que chegar depois</td><td>pode ler o histórico inteiro</td></tr>
+          <tr><td>Reprocessar</td><td>exige ter guardado cópia</td><td>volta o offset</td></tr>
+          <tr><td>Ordem</td><td>nenhuma, ou FIFO com bloqueio</td><td>por partição (por chave)</td></tr>
+          <tr><td>Paralelismo</td><td>qualquer número de consumidores</td><td>até o número de partições</td></tr>
+          <tr><td>Mensagem venenosa</td><td>vai para a DLQ depois de N tentativas</td><td>trava a partição; DLQ é por conta do consumidor</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ret-h">
+  <span class="eyebrow">Saída real do PartitionedLogDemo · Cenário 6</span>
+  <h2 id="ret-h">Retenção e compaction: o log não cresce para sempre</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">retenção: máx. 500 registros, segmentos de 100</span>
+<pre>apagou 500 · o log agora vai de 500 a 999
+o grupo relatorio volta com offset 200 &lt; 500
+  → OffsetOutOfRange
+<span class="hl">  earliest: recomeça em 500  → 300 registros perdidos</span>
+  latest:   recomeça em 1000 → 800 registros perdidos</pre>
+      <p class="hint">A retenção apaga segmentos inteiros do começo, por idade (<code>retention.ms</code>, 7 dias por padrão) ou tamanho. Um consumidor parado por mais tempo que a retenção perde dados sem erro nenhum, só um reset de offset no log.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">compaction de "perfis": 10.000 atualizações de 1.000 usuários + 100 deletes</span>
+<pre>10.100 → 1.000 registros (removeu 9.100)
+  900 valores atuais + 100 tombstones
+  (ainda no segmento ativo, que nunca é compactado)
+estado lido do zero: 900 usuários antes e depois
+<span class="hl">idêntico: sim</span>
+primeiros offsets: [3593, 4186, 4373, 4735, 4795]
+  (os offsets não mudam; o log fica com buracos)</pre>
+      <p class="hint">Com <code>cleanup.policy=compact</code>, fica só o último valor de cada chave; um valor nulo (tombstone) apaga a chave. Serve para estado: o tópico <code>__consumer_offsets</code> e os changelogs do Kafka Streams funcionam assim.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Kafka</h3><p>Cada partição é replicada em vários brokers (líder e seguidores); o produtor com <code>acks=all</code> só recebe confirmação quando as réplicas em sincronia gravaram. Os offsets dos grupos ficam no próprio Kafka, num tópico compactado.</p></div>
+    <div class="note"><h3>Redpanda, Pulsar, Kinesis</h3><p>O Redpanda fala o protocolo do Kafka. O Pulsar separa servir (brokers) de guardar (BookKeeper). No Kinesis, partição se chama shard, com limites de vazão por shard: o mesmo problema da chave quente.</p></div>
+    <div class="note"><h3>Exactly-once</h3><p>As transações do Kafka gravam a saída e o offset consumido numa só transação (um 2PC interno, como no <a href="20-two-phase-commit.html">exemplo 20</a>). Isso resolve o caso Kafka para Kafka; efeitos externos ainda pedem idempotência (<a href="14-exactly-once.html">exemplo 14</a>).</p></div>
+    <div class="note"><h3>Monitorar o lag</h3><p>O sinal principal de saúde de um consumidor é o lag por partição. Lag crescendo em todas: falta consumidor (ou partição). Em uma só: chave quente ou mensagem que trava o processamento.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Qual a diferença entre um log como o Kafka e uma fila?</summary>
+      <p>Na fila, a mensagem é entregue e apagada quando confirmada. No log, os registros ficam pelo tempo de retenção; cada consumer group guarda só o seu offset. Por isso vários grupos leem o mesmo tópico independentemente, um grupo novo pode ler o histórico, e reprocessar é voltar o offset.</p></details>
+    <details><summary>Como o Kafka garante ordem?</summary>
+      <p>Só dentro de uma partição. Registros com a mesma chave vão para a mesma partição (hash da chave mod número de partições), e cada partição é lida por um único consumidor do grupo, em ordem de offset. Entre partições não há ordem.</p></details>
+    <details><summary>Quantos consumidores posso ter num grupo?</summary>
+      <p>Úteis, no máximo um por partição. Os que passarem disso ficam ociosos (servem de reserva). O paralelismo é decidido ao escolher o número de partições, que é difícil de aumentar depois sem quebrar a ordem por chave.</p></details>
+    <details><summary>O que acontece quando um consumidor cai?</summary>
+      <p>Depois do session timeout sem heartbeat, o grupo rebalanceia e as partições dele vão para outros membros, que começam no último offset commitado. O que ele processou depois do último commit é processado de novo (at-least-once), por isso o consumidor deve ser idempotente. Se commitava antes de processar, o que faltava se perde (at-most-once).</p></details>
+    <details><summary>O que é uma partição quente e como resolver?</summary>
+      <p>Uma chave (um cliente, uma loja) com muito mais tráfego que as outras sobrecarrega a partição dela, e só um consumidor pode lê-la. Opções: escolher uma chave mais fina, adicionar um sufixo à chave quente (perdendo a ordem entre seus eventos), ou tratá-la num tópico próprio.</p></details>
+    <details><summary>Retenção ou compaction?</summary>
+      <p>Retenção (por tempo ou tamanho) para eventos, em que o histórico recente importa. Compaction para estado, em que só o último valor de cada chave importa e o tópico serve para reconstruir uma tabela; tombstones apagam chaves.</p></details>
+    <details><summary>Como ter exactly-once com Kafka?</summary>
+      <p>Produtor idempotente (o broker descarta reenvios pelo número de sequência) e transações que gravam a saída e o commit do offset atomicamente, com consumidores em <code>read_committed</code>. Vale para ler e escrever no Kafka; para efeitos externos, o consumidor ainda precisa ser idempotente.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/partitionedlog/PartitionedLogDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=22</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- diagramas: células dos logs ----------
+  (function drawLogs() {
+    let s = "";
+    const lens = [9, 8, 10], committed = [7, 6, 8], analytics = [3, 2, 4];
+    for (let p = 0; p < 3; p++) {
+      const y = 52 + p * 93;
+      s += `<text class="t-mono" x="190" y="${y - 6}">P${p}</text>`;
+      for (let o = 0; o < lens[p]; o++) {
+        const x = 214 + o * 44;
+        s += `<rect class="${o < committed[p] ? "c1" : "c0"}" x="${x}" y="${y}" width="40" height="34" rx="4"/><text class="t-mono" x="${x + 20}" y="${y + 21}" text-anchor="middle">${o}</text>`;
+      }
+      const cx = 214 + committed[p] * 44 - 2, ax = 214 + analytics[p] * 44 - 2;
+      s += `<line class="edge-ok" x1="${cx}" y1="${y - 4}" x2="${cx}" y2="${y + 38}"/><text class="t-ok" x="${cx + 4}" y="${y + 52}" style="font-size:10.5px">estoque</text>`;
+      s += `<line class="edge-acc" x1="${ax}" y1="${y - 4}" x2="${ax}" y2="${y + 38}" style="stroke-dasharray:4 3"/><text class="t-small" x="${ax + 4}" y="${y + 52}" style="font-size:10.5px">analytics</text>`;
+      s += `<line class="edge" x1="${214 + lens[p] * 44 + 4}" y1="${y + 17}" x2="${214 + lens[p] * 44 + 26}" y2="${y + 17}" marker-end="url(#a1)"/>`;
+    }
+    $("logs").innerHTML = s;
+    const lot = (gid, y, upTo, lostFrom) => {
+      let h = "";
+      for (let i = 0; i < 50; i++) {
+        const x = 180 + i * 14, off = 100 + i;
+        const cls = off <= upTo ? (lostFrom ? "c1" : "cw") : (lostFrom ? "cb" : "c0");
+        h += `<rect class="${cls}" x="${x}" y="${y}" width="12" height="30" rx="2"/>`;
+        if (off % 10 === 0 || off === 149) h += `<text class="t-small" x="${x + 6}" y="${y - 4}" text-anchor="middle" style="font-size:9.5px">${off}</text>`;
+      }
+      $(gid).innerHTML = h;
+    };
+    lot("lotA", 58, 125, false);
+    lot("lotB", 158, 125, true);
+  })();
+
+  // ---------- murmur2 (mesmo do Topic.java) ----------
+  const enc = new TextEncoder();
+  function murmur2(str) {
+    const d = enc.encode(str), len = d.length, m = 0x5bd1e995;
+    let h = (0x9747b28c ^ len) | 0;
+    let i = 0;
+    for (; i + 4 <= len; i += 4) {
+      let k = (d[i] | (d[i + 1] << 8) | (d[i + 2] << 16) | (d[i + 3] << 24)) | 0;
+      k = Math.imul(k, m); k ^= k >>> 24; k = Math.imul(k, m);
+      h = Math.imul(h, m); h ^= k;
+    }
+    switch (len & 3) {
+      case 3: h ^= d[i + 2] << 16;
+      case 2: h ^= d[i + 1] << 8;
+      case 1: h ^= d[i]; h = Math.imul(h, m);
+    }
+    h ^= h >>> 13; h = Math.imul(h, m); h ^= h >>> 15;
+    return h & 0x7fffffff;
+  }
+
+  // ---------- simulador: mesmas regras do ConsumerGroup.java, em tempo desacelerado ----------
+  const PROC = 250, BATCH = 5, SESSION = 3000, REBAL = 1000, SHOW = 18;
+  let P, logs, members, committed, availableAt, processedTimes, t, running, speed, hot, produceAcc, nextId, rebalances;
+  const policy = () => $("policy").value, mode = () => $("mode").value;
+  const STORES = Array.from({ length: 40 }, (_, i) => "loja-" + String(i + 1).padStart(2, "0"));
+
+  function reset() {
+    P = +$("parts").value; logs = Array.from({ length: P }, () => []); members = []; committed = new Array(P).fill(0);
+    availableAt = new Array(P).fill(0); processedTimes = new Map(); t = 0; produceAcc = 0; nextId = 1; rebalances = 0;
+    join(); join();
+    say("idle", `Dois consumidores dividem ${P} partições. Adicione consumidores até passar do número de partições.`);
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const alive = () => members.filter(m => m.alive);
+  function newMember() { return { id: "c" + nextId++, alive: true, crashedAt: -1, parts: [], pos: {}, done: {}, batch: [], cur: null, busyUntil: 0, hadBatch: false, rr: 0 }; }
+
+  function assign(m, p) { m.parts.push(p); m.pos[p] = committed[p]; m.done[p] = committed[p]; }
+  function drop(m, ps) { m.batch = m.batch.filter(r => !ps.includes(r.p)); if (m.cur && ps.includes(m.cur.p)) m.cur = null; if (!m.batch.length && !m.cur) m.hadBatch = false; }
+  function rebalance(reason) {
+    rebalances++;
+    const al = alive();
+    if (mode() === "eager" || rebalances === 1) {
+      al.forEach(m => { m.parts.forEach(p => committed[p] = m.done[p] ?? committed[p]); drop(m, m.parts); m.parts = []; });
+      members.filter(m => !m.alive).forEach(m => m.parts = []);
+      const sorted = [...al].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+      for (let i = 0, p = 0; i < sorted.length; i++) { const c = Math.floor(P / sorted.length) + (i < P % sorted.length ? 1 : 0); for (let j = 0; j < c; j++, p++) assign(sorted[i], p); }
+      for (let p = 0; p < P; p++) availableAt[p] = t + REBAL;
+    } else {
+      const orphans = [];
+      members.filter(m => !m.alive).forEach(m => { orphans.push(...m.parts); m.parts = []; });
+      const target = Math.ceil(P / al.length), floor = Math.floor(P / al.length);
+      let deficit = al.reduce((s, m) => s + Math.max(0, floor - m.parts.length), 0) - orphans.length;
+      for (const m of [...al].sort((a, b) => b.parts.length - a.parts.length)) {
+        while (m.parts.length > target || (deficit > 0 && m.parts.length > floor)) { deficit--; const p = m.parts.pop(); committed[p] = m.done[p] ?? committed[p]; drop(m, [p]); orphans.push(p); }
+      }
+      for (const p of orphans) { const least = [...al].sort((a, b) => a.parts.length - b.parts.length)[0]; assign(least, p); availableAt[p] = t + REBAL; }
+    }
+    return reason;
+  }
+  function join() { const m = newMember(); members.push(m); rebalance("entra " + m.id); return m; }
+
+  function produce(n) {
+    for (let i = 0; i < n; i++) {
+      const key = hot && Math.random() < 0.5 ? "loja-mega" : STORES[Math.floor(Math.random() * STORES.length)];
+      const p = murmur2(key) % P, log = logs[p];
+      log.push({ p, o: log.length, key });
+    }
+  }
+  function consume(m) {
+    if (m.cur && t >= m.busyUntil) {
+      const r = m.cur, id = r.p + ":" + r.o;
+      processedTimes.set(id, (processedTimes.get(id) || 0) + 1);
+      m.done[r.p] = r.o + 1; m.cur = null;
+    }
+    if (m.cur) return;
+    if (!m.batch.length) {
+      if (policy() === "after" && m.hadBatch) { m.parts.forEach(p => committed[p] = m.done[p]); m.hadBatch = false; }
+      const n = m.parts.length;
+      for (let i = 0; i < n && m.batch.length < BATCH; i++) {
+        const p = m.parts[(m.rr + i) % n];
+        if (availableAt[p] > t) continue;
+        const got = logs[p].slice(m.pos[p], m.pos[p] + BATCH - m.batch.length);
+        if (got.length) m.pos[p] = got[got.length - 1].o + 1;
+        m.batch.push(...got);
+      }
+      m.rr++;
+      m.hadBatch = m.batch.length > 0;
+      if (policy() === "before" && m.hadBatch) m.parts.forEach(p => committed[p] = m.pos[p]);
+    }
+    if (m.batch.length) { m.cur = m.batch.shift(); m.busyUntil = t + PROC; }
+  }
+  function step(dt) {
+    const end = t + dt;
+    while (t < end) {
+      t += 50;
+      produceAcc += +$("rate").value * 0.05;
+      const n = Math.floor(produceAcc); produceAcc -= n; produce(n);
+      alive().forEach(m => { if (m.crashedAt < 0) consume(m); });
+      members.forEach(m => {
+        if (!m.alive && m.crashedAt >= 0 && t - m.crashedAt >= SESSION) {
+          m.crashedAt = -Infinity;
+          rebalance(m.id + " sem heartbeat");
+          say("warn", `O grupo notou que ${m.id} caiu (${SESSION / 1000} s sem heartbeat) e rebalanceou (${mode() === "eager" ? "eager: todos param" : "cooperative: só as partições órfãs param"}). O novo dono recomeça no offset commitado.`);
+        }
+      });
+    }
+  }
+
+  // ---------- desenho ----------
+  const lagOf = (p) => { const owner = alive().find(m => m.parts.includes(p)); const done = owner ? owner.done[p] : committed[p]; return logs[p].length - done; };
+  function render() {
+    $("partsOut").textContent = P; $("rateOut").textContent = $("rate").value + "/s";
+    $("members").innerHTML = members.map(m => `<span class="mem ${!m.alive ? (m.left ? "idle" : "down") : m.parts.length ? "" : "idle"}">${m.id}${!m.alive ? (m.left ? " saiu" : " ✕ caiu") : m.parts.length ? " ← " + m.parts.map(p => "P" + p).join(", ") : " ocioso"}</span>`).join("");
+    const lags = Array.from({ length: P }, (_, p) => lagOf(p)), maxLag = Math.max(...lags);
+    $("partsView").innerHTML = logs.map((log, p) => {
+      const owner = members.find(m => m.parts.includes(p));
+      const done = owner && owner.alive ? owner.done[p] : committed[p];
+      const fetched = new Set(owner ? owner.batch.filter(r => r.p === p).map(r => r.o) : []), cur = owner && owner.cur && owner.cur.p === p ? owner.cur.o : -1;
+      const from = Math.max(0, Math.min(done - 4, log.length - SHOW)), cells = [];
+      for (let o = from; o < Math.min(log.length, from + SHOW); o++) {
+        const r = log[o];
+        const cls = ["cell", o < done ? "done" : "", fetched.has(o) ? "fetched" : "", o === cur ? "cur" : "", r.key === "loja-mega" ? "hotkey" : "", o === committed[p] ? "commit" : ""].join(" ");
+        cells.push(`<div class="${cls}" title="P${p} offset ${o} · ${esc(r.key)}"><span class="o">${o}</span><span class="k">${esc(r.key.replace("loja-", ""))}</span></div>`);
+      }
+      if (committed[p] >= log.length) cells.push(`<div class="cell commit" style="border-style:dotted;opacity:.5"><span class="o">${log.length}</span><span class="k">…</span></div>`);
+      const lag = lags[p], wait = availableAt[p] > t ? " · rebalance" : "";
+      return `<div class="prow"><div class="plabel"><b>P${p}</b><span>${owner ? (owner.alive ? "dono " + owner.id : owner.id + " (caiu)") : "sem dono"}${wait}</span><span class="lag ${lag > 10 && lag === maxLag ? "hot" : ""}">lag ${lag} · commit ${committed[p]}</span></div><div class="cells">${cells.join("")}</div></div>`;
+    }).join("");
+    const total = [...processedTimes.values()].length, dup = [...processedTimes.values()].reduce((s, c) => s + c - 1, 0);
+    let skipped = 0;
+    for (let p = 0; p < P; p++) { const owner = alive().find(m => m.parts.includes(p)); const done = owner ? owner.done[p] : committed[p]; for (let o = 0; o < Math.min(done, logs[p].length); o++) if (!processedTimes.has(p + ":" + o)) skipped++; }
+    $("sT").textContent = Math.floor(t / 1000) + " s";
+    $("sP").textContent = total.toLocaleString("pt-BR");
+    $("sD").textContent = dup.toLocaleString("pt-BR");
+    $("sL").textContent = skipped.toLocaleString("pt-BR");
+    $("sG").textContent = lags.reduce((a, b) => a + b, 0).toLocaleString("pt-BR");
+  }
+
+  let last = null;
+  function loop(ts) { if (running && last != null) step(Math.min(250, ts - last) * speed); last = ts; if (running) render(); requestAnimationFrame(loop); }
+
+  // ---------- controles ----------
+  $("add").addEventListener("click", () => {
+    const m = join(); const idle = alive().filter(x => !x.parts.length).length;
+    say(idle ? "warn" : "ok", idle ? `${m.id} entrou, mas há ${P} partições e ${alive().length} consumidores: ${idle} ficam ociosos. Cada partição tem um dono só.` : `${m.id} entrou: rebalance (${mode() === "eager" ? "eager, todos param" : "cooperative, só as partições que mudam param"}).`);
+    render();
+  });
+  $("leave").addEventListener("click", () => {
+    const al = alive(); if (al.length < 2) return say("idle", "Deixe pelo menos um consumidor.");
+    const m = [...al].reverse().find(x => x.parts.length) || al[al.length - 1];
+    m.parts.forEach(p => committed[p] = m.done[p]);   // saída graciosa: commita o que processou
+    m.alive = false; m.left = true; m.crashedAt = -Infinity; drop(m, m.parts);
+    rebalance(m.id + " saiu");
+    say("ok", `${m.id} saiu de forma graciosa: commitou o que já tinha processado e avisou o grupo. Rebalance na hora, sem esperar timeout e sem reprocessar nada.`);
+    render();
+  });
+  $("crash").addEventListener("click", () => {
+    const al = alive(); if (al.length < 2) return say("idle", "Deixe pelo menos um consumidor vivo.");
+    const m = [...al].reverse().find(x => x.parts.length) || al[al.length - 1]; m.alive = false; m.crashedAt = t;
+    say("bad", `${m.id} caiu com ${m.batch.length + (m.cur ? 1 : 0)} registros buscados e não processados. O grupo só vai perceber em ${SESSION / 1000} s; até lá, ${m.parts.map(p => "P" + p).join(", ")} ${m.parts.length === 1 ? "fica parada" : "ficam paradas"}.`);
+    render();
+  });
+  $("hot").addEventListener("click", (e) => {
+    hot = !hot; e.currentTarget.setAttribute("aria-pressed", String(hot));
+    const raised = hot && +$("rate").value < 12; if (raised) $("rate").value = 12;
+    say(hot ? "warn" : "idle", hot ? `Metade das vendas agora é da loja-mega, que cai sempre na partição P${murmur2("loja-mega") % P}${raised ? " (produção subiu para 12/s)" : ""}. Ela recebe mais que os 4/s que um consumidor processa: veja o lag dela crescer enquanto as outras ficam em dia.` : "Tráfego distribuído de novo.");
+    render();
+  });
+  $("replay").addEventListener("click", () => {
+    committed.fill(0);
+    alive().forEach(m => { m.parts.forEach(p => { m.pos[p] = 0; m.done[p] = 0; }); m.batch = []; m.cur = null; m.hadBatch = false; });
+    say("ok", "Offsets do grupo voltaram para 0: o grupo relê tudo desde o começo. Nada tinha sido apagado; só quem lê muda de posição.");
+    render();
+  });
+  $("play").addEventListener("click", () => { running = !running; $("play").textContent = running ? "Pausar" : "Continuar"; last = null; });
+  $("speed").addEventListener("change", () => { speed = +$("speed").value; });
+  $("parts").addEventListener("change", reset);
+  $("rate").addEventListener("input", () => { $("rateOut").textContent = $("rate").value + "/s"; });
+  $("reset").addEventListener("click", reset);
+
+  running = true; speed = 3; hot = false;
+  reset();
+  requestAnimationFrame(loop);
+  // avança o tempo simulado sem animação (para testar a página ou pular para frente pelo console)
+  window.logSim = { advance(ms) { step(ms); render(); } };
+})();
+</script>

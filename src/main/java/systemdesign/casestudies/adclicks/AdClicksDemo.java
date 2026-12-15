@@ -12,7 +12,7 @@ import java.util.Set;
 /**
  * Estudo de caso: agregação de cliques de anúncios, de ponta a ponta, em 8 cenários.
  * Todos usam a mesma carga sintética de 10 minutos (veja {@link Workload}).
- * Acompanhe a saída junto com docs/75-ad-click-aggregation.html.
+ * Acompanhe a saída junto com docs/casestudies/75-ad-click-aggregation.html.
  */
 public class AdClicksDemo {
 

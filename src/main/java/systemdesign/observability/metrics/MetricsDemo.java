@@ -16,7 +16,7 @@ import java.util.TreeMap;
 
 /**
  * Demo de um sistema de métricas e banco de séries temporais em 7 cenários.
- * Acompanhe a saída junto com docs/55-metrics-timeseries.html.
+ * Acompanhe a saída junto com docs/observability/55-metrics-timeseries.html.
  */
 public class MetricsDemo {
 

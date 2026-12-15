@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tracing Distribuído</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento verde-floresta do tema observabilidade (exemplos 55–56).
+   Trace ao vivo no topo (cascata, caminho crítico, propagação, clock skew, fila, amostragem); depois
+   spans e traceparent → propagação quebrada → caminho crítico → amostragem → custo → filas → clock skew → exemplars → produção → entrevista. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1B5E20;
+  --accent-soft: #DCEFDD;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --bar: #9AA8B8;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #7CC48A; --accent-soft: #16301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F; --bar: #4A5868;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #7CC48A; --accent-soft: #16301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F; --bar: #4A5868;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg); max-width: 100%;
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, summary:focus-visible, .wrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wf { display: flex; flex-direction: column; gap: 3px; }
+.wrow { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr) 5.2em; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 0.74rem; cursor: pointer; border-radius: 6px; padding: 2px 4px; }
+@media (max-width: 560px) { .wrow { grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) 4.6em; font-size: 0.68rem; } }
+.wrow:hover, .wrow.sel { background: var(--bg); }
+.wrow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow .track { position: relative; height: 14px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.wrow .track i { position: absolute; top: 2px; bottom: 2px; background: var(--bar); border-radius: 3px; min-width: 2px; }
+.wrow.crit .track i { background: var(--accent); }
+.wrow.err .track i { background: var(--bad); }
+.wrow.skew .nm::after { content: " ⚠"; color: var(--warn); }
+.wrow .ms { text-align: right; color: var(--muted); }
+.wf-title { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 8px; border-radius: 2px; display: inline-block; }
+.detail { font-family: var(--font-mono); font-size: 0.74rem; background: var(--bg); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.15rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.wide1 td:first-child { min-width: 13em; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="55-metrics-timeseries.html">55 · Métricas e séries temporais</a>
+    <a href="56-distributed-tracing.html" aria-current="page">56 · Tracing distribuído</a>
+    <a href="72-log-pipeline.html">72 · Pipeline de logs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 56 · observabilidade</span>
+  <h1>Tracing distribuído</h1>
+  <p class="lede">Um clique em "finalizar compra" passa pelo gateway, pelo serviço de pedidos, por estoque, preços, pagamento e frete, e ainda dispara uma mensagem numa fila. Quando ele demora 700 ms, de quem é a culpa? Métricas dizem que algo está lento; logs de cada serviço contam pedaços soltos. Um <strong>trace</strong> junta tudo: cada serviço registra um <strong>span</strong> com início e fim, e um identificador comum, passado de serviço em serviço num cabeçalho, costura os spans numa árvore. O difícil não é desenhar a árvore, é o resto: o serviço que esquece de repassar o cabeçalho, decidir quais traces guardar entre milhões e relógios que discordam.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um trace, ao vivo</h2>
+  <p>Cada clique em "Novo pedido" gera um <code>/checkout</code> com o mesmo modelo da demo em Java (o primeiro pedido é exatamente o do Cenário 1). As barras verdes são o caminho crítico. Clique numa linha para ver o span.</p>
+  <div class="sim">
+    <div class="row">
+      <button type="button" class="solid" id="next">Novo pedido</button>
+      <button type="button" id="slow" aria-pressed="false">Pagamento lento neste</button>
+      <button type="button" id="noprop" aria-pressed="false">Preços não propaga o contexto</button>
+      <button type="button" id="skew" aria-pressed="false">Cache com relógio +25 ms</button>
+      <button type="button" id="fix" aria-pressed="false">Ajustar clock skew</button>
+      <button type="button" id="child" aria-pressed="false">Consumidor da fila como filho</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Gere um pedido.</div>
+    <div class="legend" aria-hidden="true"><span><i style="background:var(--accent)"></i>caminho crítico</span><span><i style="background:var(--bar)"></i>fora do caminho crítico</span><span><i style="background:var(--bad)"></i>erro</span><span>⚠ fora da janela do pai</span></div>
+    <div>
+      <div class="wf-title"><span id="wfTitle">—</span><span id="wfDur"></span></div>
+      <div class="wf" id="wf" role="list" aria-label="Cascata do trace"></div>
+    </div>
+    <div id="orph"></div>
+    <div class="detail" id="detail">Clique num span da cascata.</div>
+    <div>
+      <span class="group-label">Amostragem: 20 mil requisições do mesmo modelo (90% /home, 9,9% /checkout, 0,1% /admin), simuladas aqui na página</span>
+      <div class="row"><button type="button" id="sample">Simular amostragem</button></div>
+    </div>
+    <div class="stats" id="sampStats"></div>
+  </div>
+  <p class="hint">Tente: (1) marque "pagamento lento" e veja o caminho crítico inteiro ir para o pagamento, com estoque e preços em cinza. (2) "Preços não propaga": a chamada ao cache some do trace e aparece embaixo como um trace órfão. (3) Cache com relógio +25 ms: o cache aparece depois do fim do pai; ligue o ajuste. (4) Consumidor como filho: o trace passa a durar segundos. (5) Simule a amostragem e compare quantos lentos cada estratégia guarda.</p>
+</section>
+
+<section aria-labelledby="c1-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 1</span>
+  <h2 id="c1-h">Trace, span e o cabeçalho que os costura</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="O gateway recebe a requisição, cria o traceId e o span raiz, e chama pedidos mandando o cabeçalho traceparent com o traceId e o próprio spanId. Pedidos cria um span filho com o mesmo traceId e chama estoque, preços, pagamento e frete do mesmo jeito. Cada serviço envia seus spans a um coletor, que monta a árvore pelo traceId e pelo parentId.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox" x="20" y="40" width="130" height="50" rx="8"/><text class="t-title" x="85" y="62" text-anchor="middle">gateway</text><text class="t-small" x="85" y="80" text-anchor="middle">cria o traceId</text>
+<line class="edge" x1="150" y1="65" x2="298" y2="65" marker-end="url(#a1)"/>
+<text class="t-mono" x="158" y="56">traceparent:</text><text class="t-mono" x="158" y="84">00-bb26…-112e…-01</text>
+<rect class="sbox" x="300" y="40" width="130" height="50" rx="8"/><text class="t-title" x="365" y="62" text-anchor="middle">pedidos</text><text class="t-small" x="365" y="80" text-anchor="middle">pai = 112e…</text>
+<line class="edge" x1="430" y1="52" x2="528" y2="24" marker-end="url(#a1)"/><line class="edge" x1="430" y1="60" x2="528" y2="58" marker-end="url(#a1)"/><line class="edge" x1="430" y1="70" x2="528" y2="92" marker-end="url(#a1)"/><line class="edge" x1="430" y1="80" x2="528" y2="126" marker-end="url(#a1)"/>
+<text class="t-small" x="660" y="110">para os quatro: traceparent</text><text class="t-mono" x="660" y="128">00-bb26…-c4a5…-01</text>
+<rect class="sbox" x="530" y="10" width="110" height="28" rx="6"/><text class="t-mono" x="585" y="29" text-anchor="middle">estoque</text>
+<rect class="sbox" x="530" y="44" width="110" height="28" rx="6"/><text class="t-mono" x="585" y="63" text-anchor="middle">preços</text>
+<rect class="sbox" x="530" y="78" width="110" height="28" rx="6"/><text class="t-mono" x="585" y="97" text-anchor="middle">pagamento</text>
+<rect class="sbox" x="530" y="112" width="110" height="28" rx="6"/><text class="t-mono" x="585" y="131" text-anchor="middle">frete</text>
+<line class="edge" x1="640" y1="58" x2="688" y2="58" marker-end="url(#a1)"/><rect class="sbox" x="690" y="44" width="80" height="28" rx="6"/><text class="t-mono" x="730" y="63" text-anchor="middle">cache</text>
+<rect class="sbox-acc" x="300" y="180" width="320" height="50" rx="10"/><text class="t-title" x="460" y="202" text-anchor="middle">coletor</text><text class="t-small" x="460" y="220" text-anchor="middle">agrupa por traceId, monta a árvore pelo parentId</text>
+<path class="edge-acc" d="M85 90 C 85 160, 200 200, 298 205" marker-end="url(#a2)"/><path class="edge-acc" d="M365 90 C 365 130, 380 150, 400 178" marker-end="url(#a2)"/><path class="edge-acc" d="M585 140 C 585 160, 560 170, 540 178" marker-end="url(#a2)"/>
+<text class="t-small" x="660" y="200">cada serviço manda os seus spans,</text><text class="t-small" x="660" y="216">em lote, fora do caminho da resposta</text>
+</svg>
+    </div>
+    <figcaption>O primeiro serviço cria o traceId. Toda chamada leva o cabeçalho <code>traceparent</code> (W3C Trace Context): versão, traceId, o spanId de quem chama e flags (01 = este trace está sendo amostrado). Quem recebe cria um span com o mesmo traceId e com esse spanId como pai. Cada serviço exporta os seus spans separadamente; é o coletor que junta a árvore.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Span.java</span>
+<pre><span class="c">// o cabeçalho que este span manda para quem ele chama</span>
+<span class="k">String</span> traceparent(<span class="k">boolean</span> sampled) {
+    <span class="hl"><span class="k">return</span> <span class="k">"00-"</span> + traceId + <span class="k">"-"</span> + spanId</span>
+    <span class="hl">     + <span class="k">"-"</span> + (sampled ? <span class="k">"01"</span> : <span class="k">"00"</span>);</span>
+}</pre>
+      <span class="file-tag">TraceGenerator.java · call</span>
+<pre><span class="c">// sem o contexto, o chamado abre um trace novo</span>
+<span class="k">boolean</span> propagates = !nonPropagating.contains(caller.service);
+Span s = propagates
+    ? open(caller, caller.traceId, service, op, startUs)
+    : <span class="hl">open(<span class="k">null</span>, newTraceId(), service, op, startUs);</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do TracingDemo</span>
+<pre>traceId bb26934b8ffa0598122c8884ce24e7ea · 7 spans · 51,9 ms
+gateway → pedidos: 00-bb26…e7ea-112ec6ef94f52784-01
+pedidos → estoque: 00-bb26…e7ea-c4a5ef89933cc428-01
+
+gateway POST /checkout   |████████████████████| 51,9 ms
+  pedidos criarPedido    | ███████████████████| 50,1 ms
+    precos calcular      |  ██                |  3,9 ms
+      cache GET preco    |   █                |  0,7 ms
+    pagamento cobrar     |  ██████████████    | 35,2 ms
+    estoque reservar     |  ███               |  8,1 ms
+    frete cotar          |               ████ | 10,3 ms</pre>
+      <p class="hint">Estoque, preços e pagamento rodam em paralelo; o frete só começa depois que os três terminam. A cascata mostra isso de relance, coisa que nenhum log isolado mostra.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c2-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 2</span>
+  <h2 id="c2-h">Um serviço que não repassa o cabeçalho parte o trace</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10 mil /checkout</th><th>Traces por pedido</th><th>Spans no trace raiz</th><th>Spans órfãos</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>Todos propagam</td><td>1,0</td><td>100,0%</td><td>0,0%</td></tr>
+        <tr><td>Preços não propaga</td><td>2,0</td><td>85,7%</td><td><span class="pill warn">14,3%</span></td></tr>
+        <tr><td>Pedidos não propaga</td><td>5,0</td><td>28,6%</td><td><span class="pill bad">71,4%</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O culpado de sempre</h3><p>Uma biblioteca HTTP sem instrumentação, um cliente feito à mão, um pool de threads que perde o contexto, uma fila que não copia o cabeçalho para a mensagem. O serviço funciona, mas tudo o que ele chama vira trace solto.</p></div>
+    <div class="note"><h3>Quanto mais no meio, pior</h3><p>Se só o serviço de preços falha, perde-se o cache. Se o de pedidos falha, o trace do gateway mostra só gateway e pedidos: estoque, preços, pagamento e frete viram 4 traces sem pai, e ninguém sabe a qual compra pertencem.</p></div>
+    <div class="note"><h3>Por isso a instrumentação automática</h3><p>Agentes como o do OpenTelemetry para Java instrumentam clientes e servidores HTTP, gRPC e de filas sem mudar o código. A propagação é um contrato de todos os serviços: basta um quebrar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 3</span>
+  <h2 id="c3-h">Caminho crítico: quem realmente decide a latência</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Serviço (10 mil /checkout)</th><th>% do caminho crítico</th><th>Duração média do span</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>pagamento</td><td>69,2%</td><td>39,9 ms</td></tr>
+          <tr><td>frete</td><td>18,5%</td><td>10,7 ms</td></tr>
+          <tr><td>pedidos (próprio)</td><td>8,6%</td><td>55,5 ms</td></tr>
+          <tr><td>gateway (próprio)</td><td>3,4%</td><td>57,5 ms</td></tr>
+          <tr><td>estoque</td><td>0,3%</td><td>8,5 ms</td></tr>
+          <tr><td>precos</td><td>0,0%</td><td>4,6 ms</td></tr>
+          <tr><td>cache</td><td>0,0%</td><td>0,6 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Experimento</th><th>p50</th><th>p99</th></tr></thead>
+        <tbody>
+          <tr><td>Como está</td><td>43,0 ms</td><td>712,9 ms</td></tr>
+          <tr><td>Estoque 2× mais rápido</td><td><span class="pill warn">43,0 ms</span></td><td>712,9 ms</td></tr>
+          <tr class="us"><td>Pagamento 2× mais rápido</td><td><span class="pill ok">30,8 ms</span></td><td>699,3 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Analysis.java · criticalPath</span>
+<pre><span class="c">// do fim do span para trás: o filho que terminou por último</span>
+<span class="c">// antes do cursor está no caminho; o intervalo até o cursor</span>
+<span class="c">// é trabalho do próprio span</span>
+<span class="k">while</span> (<span class="k">true</span>) {
+    Span pick = <span class="c">/* filho com maior fim ≤ cursor */</span>;
+    <span class="k">if</span> (pick == <span class="k">null</span>) <span class="k">break</span>;
+    acc.merge(s.service, cursor - pick.endUs, Long::sum);
+    walk(pick, pick.endUs, acc);
+    <span class="hl">cursor = pick.startUs;   <span class="c">// paralelos que acabaram antes ficam de fora</span></span>
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>A soma das durações engana</h3><p>O estoque leva 8,5 ms em média, mas roda em paralelo com o pagamento e quase sempre termina antes. Acelerá-lo pela metade não muda nem o p50 nem o p99. O frete, menor, está em série: entra inteiro no caminho.</p></div>
+      <div class="note"><h3>A cauda tem outra causa</h3><p>Pagamento 2× mais rápido baixa o p50 de 43 para 31 ms, mas o p99 quase não se mexe: a cauda vem dos 2% de cobranças lentas (+400 a 900 ms), que não dependem da mediana. É o caso de abrir os traces lentos, não os médios.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 4</span>
+  <h2 id="c4-h">Amostragem: decidir no começo ou no fim</h2>
+  <p>100 mil requisições: 89.959 em /home, 9.948 em /checkout, 93 em /admin/relatorio. 184 foram lentas (&gt; 500 ms) e 115 deram erro.</p>
+  <div class="table-wrap">
+    <table class="num wide1">
+      <thead><tr><th>Estratégia</th><th>Traces guardados</th><th>Lentos guardados</th><th>Com erro guardados</th><th>De /admin</th><th>Spans enviados ao coletor</th></tr></thead>
+      <tbody>
+        <tr><td>Head 1% (decide no gateway)</td><td>1.049</td><td><span class="pill bad">4 de 184</span></td><td><span class="pill bad">3 de 115</span></td><td>0 de 93</td><td>4.544</td></tr>
+        <tr class="us"><td>Tail: erros + lentos + 1% do resto</td><td>1.305</td><td><span class="pill ok">184 de 184</span></td><td><span class="pill ok">115 de 115</span></td><td>1 de 93</td><td><span class="pill warn">429.751</span></td></tr>
+        <tr><td>Adaptativa: mesmo orçamento por endpoint</td><td>768</td><td>5 de 184</td><td>6 de 115</td><td><span class="pill ok">93 de 93</span></td><td>3.978</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Head-based</h3><p>O gateway decide antes de saber como a requisição vai terminar e manda a decisão adiante na flag do <code>traceparent</code>. É barato (só 1% dos spans sai de cada serviço), mas guarda 1 em cada 100 traces lentos ou com erro, justamente os que alguém vai querer abrir.</p></div>
+    <div class="note"><h3>Tail-based</h3><p>Todo span vai a um coletor, que espera o trace terminar e decide olhando o resultado: guarda todos os erros e lentos e uma amostra do resto. Acerta tudo, ao custo de transportar e segurar 100% dos spans por alguns segundos (cenário 5).</p></div>
+    <div class="note"><h3>Adaptativa por endpoint</h3><p>A mesma fração para todos faz o /home, que é 90% do tráfego, consumir o orçamento. Dividindo por endpoint (aqui: /home 0,37%, /checkout 3,35%, /admin 100%), os raros aparecem. Guarda menos que o head (768) porque o /admin não tem tráfego para gastar a parte dele.</p></div>
+  </div>
+  <p class="hint">A decisão do head usa um hash do traceId, como o <code>TraceIdRatioBased</code> do OpenTelemetry: todos os serviços tomam a mesma decisão sozinhos, sem combinar.</p>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 5</span>
+  <h2 id="c5-h">O custo: bytes, spans e a memória do coletor</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Endpoint</th><th>Spans/req</th><th>Bytes/span</th><th>Bytes/req</th></tr></thead>
+        <tbody>
+          <tr><td>/home</td><td>4,0</td><td>277</td><td>1.107</td></tr>
+          <tr><td>/checkout (com a fila)</td><td>9,0</td><td>281</td><td>2.526</td></tr>
+          <tr><td>/admin/relatorio</td><td>3,0</td><td>278</td><td>833</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>A 2.000 requisições/s</h3><p>9.004 spans/s e 2,5 MB/s, ou 0,2 TB por dia guardando tudo; com head 1%, cerca de 2 GB/dia. Os bytes são do JSON desta demo; o OTLP em protobuf é menor, e atributos reais (URLs, SQL, ids) são maiores.</p></div>
+      <div class="note"><h3>O preço do tail-based</h3><p>Com janela de 10 s para esperar o trace completar, o coletor segura ~90 mil spans (25 MB) só para decidir, e todos os spans precisam cair no mesmo coletor por traceId: é um sistema distribuído à parte, com balanceamento por traceId.</p></div>
+      <div class="note"><h3>Spans atrasados</h3><p>36 de 5.031 consumidores da fila (0,72%) chegam mais de 10 s depois da resposta: o coletor já decidiu sem eles.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c6-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 6</span>
+  <h2 id="c6-h">Filas: filho ou link?</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Consumidor da fila (5 mil /checkout)</th><th>Duração p50</th><th>Duração p99</th><th>Traces &gt; SLO de 1 s</th></tr></thead>
+        <tbody>
+          <tr><td>Filho do publicador (mesmo trace)</td><td><span class="pill bad">1.413,9 ms</span></td><td>9.660,3 ms</td><td><span class="pill bad">62,4%</span></td></tr>
+          <tr class="us"><td>Link (trace próprio)</td><td>44,0 ms</td><td>652,5 ms</td><td><span class="pill ok">0,0%</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>A fila não é parte da resposta</h3><p>A notificação é consumida segundos depois de o cliente já ter recebido o "pedido criado". Como filho, ela estica o trace do pedido pelo tempo que a mensagem esperou na fila, e qualquer alerta sobre a duração dos traces dispara à toa.</p></div>
+      <div class="note"><h3>Span links</h3><p>Com link, o consumidor abre o próprio trace e guarda uma referência ao span que publicou (o contexto vai nos cabeçalhos da mensagem). Um consumidor que processa um lote de mensagens pode ter links para vários traces, o que um pai único não permite. Ver a fila do <a href="../messaging/22-partitioned-log.html">exemplo 22</a>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c7-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 7</span>
+  <h2 id="c7-h">Clock skew: o filho que começa antes do pai</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">relógios: pagamento −15 ms, estoque +8 ms, cache +25 ms, frete −3 ms</span>
+<pre>traces com filho fora do pai: 10.000 de 10.000
+                              (20.014 spans fora)
+
+ajuste (centralizar o filho dentro do pai):
+  20.014 spans deslocados, 0 fora
+  <span class="hl">erro médio do início: 2,34 ms</span></pre>
+      <span class="file-tag">Analysis.java · fixSkew</span>
+<pre><span class="k">if</span> (c.startUs &lt; p.startUs || c.endUs &gt; p.endUs) {
+    <span class="k">long</span> delta = p.startUs
+        + (p.durationUs() - c.durationUs()) / 2 - c.startUs;
+    shift(c, delta);  <span class="c">// e toda a subárvore</span>
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Cada span usa o relógio da sua máquina</h3><p>O cache, com o relógio 25 ms adiantado, aparece terminando depois do fim do pai (preços), que dura ~4,6 ms. O pagamento, atrasado, parece começar antes do pedido. A cascata mente sobre a ordem; os ids de pai e filho, não.</p></div>
+      <div class="note"><h3>O ajuste é uma estimativa</h3><p>Ferramentas como o Jaeger reposicionam o filho dentro da janela do pai, supondo ida e volta de rede iguais. Fica legível e sem violações, mas a posição continua errada em ~2,3 ms em média. Durações dentro de uma mesma máquina são confiáveis; comparações entre máquinas, não (<a href="../partitioning/28-logical-clocks.html">exemplo 28</a>).</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c8-h">
+  <span class="eyebrow">Saída real do TracingDemo · Cenário 8</span>
+  <h2 id="c8-h">Exemplars: do gráfico ao trace</h2>
+  <p>20 mil /checkout agrupados por faixa de latência; para cada faixa, o serviço que ocupa a maior parte do caminho crítico do trace exemplar.</p>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Faixa</th><th>Pedidos</th><th>Exemplar: crítico</th></tr></thead>
+        <tbody>
+          <tr><td>≤ 25 ms</td><td>80</td><td>pagamento 42%</td></tr>
+          <tr><td>≤ 50 ms</td><td>14.792</td><td>pagamento 64%</td></tr>
+          <tr><td>≤ 100 ms</td><td>4.729</td><td>pagamento 50%</td></tr>
+          <tr><td>≤ 250 ms</td><td>9</td><td>pagamento 84%</td></tr>
+          <tr><td>≤ 500 ms</td><td>45</td><td>pagamento 97%</td></tr>
+          <tr class="us"><td>≤ 1 s</td><td>345</td><td>pagamento 98%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Os três sinais juntos</h3><p>A métrica (um histograma de latência) diz que existe uma cauda acima de 500 ms. Cada faixa guarda um exemplar: o traceId de uma requisição que caiu ali. O trace dela mostra que 98% do tempo foi pagamento. E o mesmo traceId vai nos logs da requisição.</p></div>
+      <div class="note"><h3>Onde isso vive</h3><p>Prometheus e OpenMetrics guardam exemplars ao lado dos buckets; o Grafana leva do ponto no gráfico ao trace no Tempo ou no Jaeger. Ver as métricas no <a href="55-metrics-timeseries.html">exemplo 55</a>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>OpenTelemetry</h3><p>O padrão aberto: APIs e SDKs por linguagem, instrumentação automática, o protocolo OTLP e o Collector, que recebe, processa (inclusive tail sampling) e exporta para qualquer backend. O <code>traceparent</code> é o W3C Trace Context.</p></div>
+    <div class="note"><h3>Dapper</h3><p>O sistema do Google descrito em 2010 popularizou o modelo de spans com pai e filho, a amostragem baixa e a instrumentação nas bibliotecas comuns de RPC, para que as equipes não precisassem fazer nada.</p></div>
+    <div class="note"><h3>Jaeger, Zipkin, Tempo</h3><p>Backends abertos para guardar e consultar traces. O Zipkin nasceu no Twitter, inspirado no Dapper; o Jaeger, na Uber; o Grafana Tempo guarda traces em object storage e busca por traceId.</p></div>
+    <div class="note"><h3>Nuvem e APM</h3><p>AWS X-Ray, Google Cloud Trace, Datadog, New Relic e Honeycomb oferecem o mesmo modelo com coleta gerenciada, e a maioria já aceita OpenTelemetry na entrada.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é um trace e um span?</summary>
+      <p>Um span é uma operação com nome, serviço, início, fim, status e atributos. Um trace é o conjunto de spans de uma requisição, ligados pelo mesmo traceId e organizados em árvore pelo parentId. A raiz é o primeiro serviço que recebeu a requisição.</p></details>
+    <details><summary>Como o contexto passa de um serviço para outro?</summary>
+      <p>Num cabeçalho da chamada, como o <code>traceparent</code> do W3C (versão, traceId, spanId do chamador e flags). Em filas, vai nos cabeçalhos da mensagem. Quem recebe cria o seu span como filho. Se um serviço não repassa, tudo abaixo dele vira traces separados.</p></details>
+    <details><summary>Head-based ou tail-based sampling?</summary>
+      <p>Head decide no início, é barato e consistente, mas perde quase todos os traces lentos e com erro (aqui, 4 de 184). Tail decide no fim, com o trace completo, e guarda todos os interessantes, ao custo de mandar 100% dos spans a um coletor que os segura até decidir e que precisa receber todos os spans de um trace no mesmo lugar.</p></details>
+    <details><summary>Como achar o que deixou uma requisição lenta?</summary>
+      <p>Pelo caminho crítico: andando do fim do trace para trás, a sequência de spans que de fato segurou a resposta. Spans paralelos que terminaram antes não importam. Para a cauda, olhar os traces lentos (via tail sampling ou exemplars), não a média.</p></details>
+    <details><summary>Como representar trabalho assíncrono numa fila?</summary>
+      <p>Com span links: o consumidor abre um trace próprio que referencia o span do publicador. Como filho, o tempo de espera na fila infla a duração do trace original (aqui, de 44 ms para 1,4 s no p50).</p></details>
+    <details><summary>Por que um span filho aparece antes do pai?</summary>
+      <p>Clock skew: cada span é medido no relógio da sua máquina. As ferramentas ajustam o filho para dentro da janela do pai, supondo latência de rede simétrica, mas é uma estimativa. Durações medidas numa mesma máquina são confiáveis.</p></details>
+    <details><summary>Quanto custa o tracing?</summary>
+      <p>Spans por requisição × bytes por span × requisições por segundo, mais o overhead de CPU para criar e exportar. Aqui, ~0,2 TB/dia a 2.000 req/s guardando tudo. Por isso amostrar, exportar em lote e assíncrono, e limitar atributos.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/observability/tracing/TracingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=56</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const fmt = (x, d = 1) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  // ---------- java.util.Random, para reproduzir os traces do Java ----------
+  const MASK48 = (1n << 48n) - 1n, MUL = 0x5DEECE66Dn;
+  class JRandom {
+    constructor(seed) { this.s = (BigInt(seed) ^ MUL) & MASK48; this.haveG = false; }
+    next(bits) { this.s = (this.s * MUL + 0xBn) & MASK48; let r = Number(this.s >> BigInt(48 - bits)); if (bits === 32 && r >= 2 ** 31) r -= 2 ** 32; return r; }
+    nextDouble() { return (this.next(26) * 134217728 + this.next(27)) / 9007199254740992; }
+    nextLong() { const hi = BigInt(this.next(32)), lo = BigInt(this.next(32)); return BigInt.asIntN(64, (hi << 32n) + lo); }
+    nextGaussian() {
+      if (this.haveG) { this.haveG = false; return this.nextG; }
+      let v1, v2, s;
+      do { v1 = 2 * this.nextDouble() - 1; v2 = 2 * this.nextDouble() - 1; s = v1 * v1 + v2 * v2; } while (s >= 1 || s === 0);
+      const m = Math.sqrt(-2 * Math.log(s) / s);
+      this.nextG = v2 * m; this.haveG = true; return v1 * m;
+    }
+  }
+  const hex16 = (b) => BigInt.asUintN(64, b).toString(16).padStart(16, "0");
+
+  // ---------- o mesmo TraceGenerator.checkout() do Java, na mesma ordem de sorteios ----------
+  function makeGen(seed) {
+    const g = { rng: new JRandom(seed), clock: 0, noProp: new Set(), offsets: {}, asyncChild: false, includeAsync: true, slowRate: 0.02, errRate: 0.01 };
+    return g;
+  }
+  const us = (ms) => Math.round(ms * 1000);
+  function run(g, endpoint, body) {
+    g.sink = []; g.anyError = false; g.clock += 100000;
+    const start = g.clock, end = body(start), spans = g.sink;
+    for (const s of spans) { const off = g.offsets[s.host] || 0; s.start += off; s.end += off; }
+    for (const s of spans) { s.children = spans.filter(c => c.parent === s.id); }
+    return { endpoint, root: spans[0], spans, dur: end - start, slow: end - start > 500000, error: g.anyError };
+  }
+  const newTrace = (g) => hex16(g.rng.nextLong()) + hex16(g.rng.nextLong());
+  function open(g, parent, traceId, service, op, start) {
+    const s = { trace: traceId, id: hex16(g.rng.nextLong()), parent: parent ? parent.id : null, service, op, host: service + "-1", start, end: 0, error: false, links: [] };
+    g.sink.push(s); return s;
+  }
+  function call(g, caller, service, op, start) {
+    return !g.noProp.has(caller.service) ? open(g, caller, caller.trace, service, op, start) : open(g, null, newTrace(g), service, op, start);
+  }
+  const net = (g) => us(0.3 + g.rng.nextDouble() * 0.7);
+  const jitter = (g) => 0.7 + g.rng.nextDouble() * 0.6;
+  const lognormal = (g, m) => m * Math.exp(0.35 * g.rng.nextGaussian());
+  const leaf = (g, s, m) => (s.end = s.start + us(lognormal(g, m)));
+  function checkout(g, forceSlow) {
+    return run(g, "/checkout", (start) => {
+      const tid = newTrace(g);
+      const gw = open(g, null, tid, "gateway", "POST /checkout", start);
+      const t = start + us(0.8);
+      const orders = call(g, gw, "pedidos", "criarPedido", t);
+      const o = orders.start + us(2.0 * jitter(g));
+      const invStart = o + net(g); const inv = call(g, orders, "estoque", "reservar", invStart);
+      const e0 = leaf(g, inv, 8);
+      const priStart = o + net(g); const pri = call(g, orders, "precos", "calcular", priStart);
+      const pc = pri.start + us(1.5 * jitter(g));
+      const cStart = pc + net(g); const cache = call(g, pri, "cache", "GET preco:sku", cStart);
+      const ce = leaf(g, cache, 0.6);
+      const n1 = net(g); pri.end = ce + n1 + us(1.2 * jitter(g)); const e1 = pri.end;
+      const payStart = o + net(g); const pay = call(g, orders, "pagamento", "cobrar", payStart);
+      let payMs = lognormal(g, 25);
+      if (g.rng.nextDouble() < g.slowRate || forceSlow) payMs += 400 + g.rng.nextDouble() * 500;
+      if (g.rng.nextDouble() < g.errRate) { pay.error = true; g.anyError = true; }
+      pay.end = pay.start + us(payMs); const e2 = pay.end;
+      const after = Math.max(e0, e1, e2) + net(g);
+      const ship = call(g, orders, "frete", "cotar", after);
+      const se = leaf(g, ship, 10);
+      const n2 = net(g); let oe = se + n2 + us(1.0 * jitter(g));
+      let pub = null;
+      if (g.includeAsync) { pub = call(g, orders, "pedidos", "publicar pedido.criado", oe); oe = pub.end = oe + us(0.7); }
+      orders.end = oe; orders.error = pay.error;
+      const ge = gw.end = oe + net(g) + us(0.5); gw.error = pay.error;
+      if (pub) {
+        const consume = pub.end + Math.trunc(-Math.log(1 - g.rng.nextDouble()) * 2000000);
+        const cons = g.asyncChild ? call(g, pub, "notificacoes", "consumir pedido.criado", consume) : open(g, null, newTrace(g), "notificacoes", "consumir pedido.criado", consume);
+        if (!g.asyncChild) cons.links.push(pub.trace + ":" + pub.id);
+        leaf(g, cons, 15);
+      }
+      return ge;
+    });
+  }
+  function home(g) {
+    return run(g, "/home", (start) => {
+      const gw = open(g, null, newTrace(g), "gateway", "GET /home", start);
+      const cat = call(g, gw, "catalogo", "vitrine", start + us(0.8));
+      const c0 = cat.start + us(2.5 * jitter(g));
+      const cache = call(g, cat, "cache", "GET vitrine", c0 + net(g)); const e1 = leaf(g, cache, 0.6);
+      const rec = call(g, cat, "recomendacoes", "paraVoce", c0 + net(g)); const e2 = leaf(g, rec, 12);
+      cat.end = Math.max(e1, e2) + net(g);
+      return (gw.end = cat.end + net(g));
+    });
+  }
+  function admin(g) {
+    return run(g, "/admin/relatorio", (start) => {
+      const gw = open(g, null, newTrace(g), "gateway", "GET /admin/relatorio", start);
+      const rep = call(g, gw, "relatorios", "mensal", start + us(0.8));
+      const db = call(g, rep, "banco", "SELECT agregado", rep.start + us(1.0) + net(g)); const de = leaf(g, db, 150);
+      rep.end = de + net(g) + us(3 * jitter(g));
+      return (gw.end = rep.end + net(g));
+    });
+  }
+  function nextReq(g) { const x = g.rng.nextDouble(); return x < 0.9 ? home(g) : x < 0.999 ? checkout(g) : admin(g); }
+
+  // ---------- análise (a mesma do Analysis.java) ----------
+  const syncKids = (s) => s.children.filter(c => !c.op.startsWith("consumir"));
+  function critical(root) {
+    const set = new Set();
+    (function walk(s, end) {
+      set.add(s.id);
+      let cursor = Math.min(end, s.end); const kids = syncKids(s).slice();
+      for (;;) {
+        let pick = null;
+        for (const c of kids) if (c.end <= cursor && (!pick || c.end > pick.end)) pick = c;
+        if (!pick) break;
+        kids.splice(kids.indexOf(pick), 1); walk(pick, pick.end); cursor = pick.start;
+      }
+    })(root, root.end);
+    return set;
+  }
+  const outside = (p, c) => c.start < p.start || c.end > p.end;
+  function fixSkew(p) {
+    for (const c of syncKids(p)) {
+      if (outside(p, c)) { const d = p.start + Math.trunc((p.end - p.start - (c.end - c.start)) / 2) - c.start; (function sh(s) { s.start += d; s.end += d; s.children.forEach(sh); })(c); }
+      fixSkew(c);
+    }
+  }
+  const hashFraction = (trace) => Number(BigInt("0x" + trace.slice(16)) >> 11n) / 9007199254740992;
+
+  // ---------- estado e desenho ----------
+  let gen, req, sel, count = 0;
+  const opts = { slow: false, noprop: false, skew: false, fix: false, child: false };
+  function generate() {
+    count++;
+    gen = makeGen(count === 1 ? 3 : 1000 + count);
+    if (count === 1) gen.includeAsync = false;            // o pedido do Cenário 1 foi gerado sem a fila
+    if (opts.noprop) gen.noProp.add("precos");
+    if (opts.skew) gen.offsets["cache-1"] = 25000;
+    gen.asyncChild = opts.child;
+    req = checkout(gen, opts.slow);
+    if (opts.fix) fixSkew(req.root);
+    sel = req.root;
+    render();
+    const crit = critical(req.root);
+    const bad = req.spans.filter(s => s.parent && req.spans.find(p => p.id === s.parent) && !s.op.startsWith("consumir") && outside(req.spans.find(p => p.id === s.parent), s));
+    let m = `${req.root.trace === "bb26934b8ffa0598122c8884ce24e7ea" ? "Este é o pedido do Cenário 1 do Java. " : ""}`;
+    const cpServ = req.spans.filter(s => crit.has(s.id) && s.parent).map(s => s.service);
+    m += `Caminho crítico passa por: <b>${[...new Set(cpServ)].join(" → ")}</b>.`;
+    if (opts.noprop) m += " A chamada ao cache abriu um trace próprio, sem pai.";
+    if (bad.length) m += ` <b>${bad.length} span(s) fora da janela do pai</b> (relógio da máquina).`;
+    say(req.error ? "bad" : req.slow ? "warn" : opts.noprop || bad.length ? "warn" : "ok", m);
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function render() {
+    const root = req.root, rootSpans = req.spans.filter(s => s.trace === root.trace);
+    let t0 = Math.min(...rootSpans.map(s => s.start)), t1 = Math.max(...rootSpans.map(s => s.end));
+    const total = Math.max(1, t1 - t0), crit = critical(root);
+    const rows = [];
+    (function dfs(s, depth) {
+      rows.push([s, depth]);
+      s.children.slice().sort((a, b) => a.start - b.start).forEach(c => dfs(c, depth + 1));
+    })(root, 0);
+    $("wfTitle").textContent = `traceId ${root.trace.slice(0, 16)}… · ${rootSpans.length} spans`;
+    $("wfDur").textContent = `${fmt(total / 1000)} ms de ponta a ponta`;
+    $("wf").innerHTML = rows.map(([s, d]) => {
+      const p = req.spans.find(x => x.id === s.parent);
+      const sk = p && !s.op.startsWith("consumir") && outside(p, s);
+      const left = (s.start - t0) / total * 100, width = Math.max(0.4, (s.end - s.start) / total * 100);
+      const cls = ["wrow", crit.has(s.id) ? "crit" : "", s.error ? "err" : "", sk ? "skew" : "", sel && sel.id === s.id ? "sel" : ""].join(" ");
+      return `<div class="${cls}" role="listitem" tabindex="0" data-id="${s.id}" aria-label="${esc(s.service + " " + s.op + ", " + fmt((s.end - s.start) / 1000) + " ms")}"><span class="nm" style="padding-left:${d * 0.9}em">${esc(s.service)} <span style="color:var(--muted)">${esc(s.op)}</span></span><span class="track"><i style="left:${Math.max(0, Math.min(99.6, left))}%;width:${Math.min(width, 100 - Math.max(0, left))}%"></i></span><span class="ms">${fmt((s.end - s.start) / 1000)} ms</span></div>`;
+    }).join("");
+    const others = req.spans.filter(s => s.trace !== root.trace);
+    $("orph").innerHTML = others.length ? `<div class="wf-title"><span>Outros traces gerados por este pedido</span></div>` + others.map(s => `<div class="wrow ${s.links.length ? "" : "err"}" role="listitem" tabindex="0" data-id="${s.id}"><span class="nm">${esc(s.service)} <span style="color:var(--muted)">${esc(s.op)}</span></span><span class="track" style="background:transparent;font-size:.68rem;color:var(--muted);height:auto">${s.links.length ? "trace próprio, com link para o publicador" : "órfão: sem pai, traceId " + s.trace.slice(0, 8) + "…"}</span><span class="ms">${fmt((s.end - s.start) / 1000)} ms</span></div>`).join("") : "";
+    renderDetail();
+  }
+  function renderDetail() {
+    if (!sel) return;
+    const s = sel;
+    $("detail").innerHTML = `<b>${esc(s.service)}</b> · ${esc(s.op)}<br>traceId ${s.trace}<br>spanId ${s.id} · parentId ${s.parent || "— (raiz)"}${s.links.length ? "<br>link → " + esc(s.links[0]) : ""}<br>início ${fmt((s.start - req.root.start) / 1000, 2)} ms · duração ${fmt((s.end - s.start) / 1000, 2)} ms · status ${s.error ? "ERROR" : "OK"} · host ${esc(s.host)}<br>manda adiante: traceparent: 00-${s.trace}-${s.id}-01`;
+  }
+  function pick(e) {
+    const r = e.target.closest(".wrow"); if (!r) return;
+    sel = req.spans.find(s => s.id === r.dataset.id); render();
+  }
+  $("wf").addEventListener("click", pick); $("orph").addEventListener("click", pick);
+  [$("wf"), $("orph")].forEach(el => el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(e); } }));
+
+  function sample() {
+    const g = makeGen(77); g.includeAsync = false;
+    const reqs = []; for (let i = 0; i < 20000; i++) reqs.push(nextReq(g));
+    const slow = reqs.filter(r => r.slow).length, err = reqs.filter(r => r.error).length;
+    const per = {}; reqs.forEach(r => per[r.endpoint] = (per[r.endpoint] || 0) + 1);
+    const budget = 0.01 * reqs.length / Object.keys(per).length;
+    const rnd = new JRandom(5);
+    const strat = {
+      head: (r) => hashFraction(r.root.trace) < 0.01,
+      tail: (r) => r.error || r.slow || rnd.nextDouble() < 0.01,
+      adapt: (r) => hashFraction(r.root.trace) < Math.min(1, budget / per[r.endpoint]),
+    };
+    const out = {};
+    for (const k in strat) {
+      const kept = reqs.filter(strat[k]);
+      out[k] = { kept: kept.length, slow: kept.filter(r => r.slow).length, err: kept.filter(r => r.error).length, admin: kept.filter(r => r.endpoint === "/admin/relatorio").length,
+        spans: k === "tail" ? reqs.reduce((a, r) => a + r.spans.length, 0) : kept.reduce((a, r) => a + r.spans.length, 0) };
+    }
+    const card = (t, o) => `<div class="stat"><span class="l">${t}</span><span class="n">${o.slow} de ${slow} lentos</span><span class="l">${o.err} de ${err} com erro · ${o.admin} de ${per["/admin/relatorio"] || 0} de /admin · ${o.kept.toLocaleString("pt-BR")} guardados · ${o.spans.toLocaleString("pt-BR")} spans ao coletor</span></div>`;
+    $("sampStats").innerHTML = card("head 1%", out.head) + card("tail: erros + lentos + 1%", out.tail) + card("adaptativa por endpoint", out.adapt);
+    window.traceSim.lastSample = out;
+    return out;
+  }
+
+  const toggle = (id, key, after) => $(id).addEventListener("click", (e) => { opts[key] = !opts[key]; e.currentTarget.setAttribute("aria-pressed", String(opts[key])); count = Math.max(count, 1); if (after) after(); generate(); });
+  $("next").addEventListener("click", generate);
+  toggle("slow", "slow"); toggle("noprop", "noprop"); toggle("skew", "skew"); toggle("fix", "fix"); toggle("child", "child");
+  $("sample").addEventListener("click", sample);
+
+  window.traceSim = {
+    generate, sample, opts,
+    state: () => ({ trace: req.root.trace, spans: req.spans.length, traces: new Set(req.spans.map(s => s.trace)).size, durMs: req.dur / 1000,
+      critical: [...critical(req.root)].map(id => req.spans.find(s => s.id === id).service),
+      skewed: req.spans.filter(s => { const p = req.spans.find(x => x.id === s.parent); return p && !s.op.startsWith("consumir") && outside(p, s); }).length,
+      rootTraceMs: (Math.max(...req.spans.filter(s => s.trace === req.root.trace).map(s => s.end)) - req.root.start) / 1000 }),
+  };
+  generate();
+})();
+</script>

@@ -23,7 +23,7 @@ import static systemdesign.messaging.eventsourcing.Account.money;
 
 /**
  * Demo de CQRS e event sourcing em 7 cenários.
- * Acompanhe a saída junto com docs/16-cqrs-event-sourcing.html.
+ * Acompanhe a saída junto com docs/messaging/16-cqrs-event-sourcing.html.
  */
 public class EventSourcingDemo {
 

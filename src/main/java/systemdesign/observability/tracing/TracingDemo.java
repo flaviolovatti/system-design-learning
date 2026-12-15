@@ -12,7 +12,7 @@ import java.util.Random;
 
 /**
  * Demo de tracing distribuído em 8 cenários.
- * Acompanhe a saída junto com docs/56-distributed-tracing.html.
+ * Acompanhe a saída junto com docs/observability/56-distributed-tracing.html.
  */
 public class TracingDemo {
 

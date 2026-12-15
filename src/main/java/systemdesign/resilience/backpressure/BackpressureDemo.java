@@ -8,7 +8,7 @@ import java.util.function.Supplier;
 
 /**
  * Demo de backpressure e load shedding em 6 cenários.
- * Acompanhe a saída junto com docs/32-backpressure-load-shedding.html.
+ * Acompanhe a saída junto com docs/resilience/32-backpressure-load-shedding.html.
  *
  * O servidor: 4 workers, 10 ms por requisição em média → capacidade de 400 requisições/s.
  * O cliente desiste depois de 500 ms.

@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Multi-região ativo-ativo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
+   Três regiões ao vivo no topo (quatro desenhos, queda e partição); depois latência → conflitos → queda → partição → unicidade → leituras velhas → tráfego → escolha → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.map svg { display: block; width: 100%; max-width: 440px; margin: 0 auto; height: auto; color: var(--fg); }
+.map .edge { stroke: var(--line); stroke-width: 2; }
+.map .edge.used { stroke: var(--accent); stroke-width: 4; }
+.map .edge.cut { stroke: var(--bad); stroke-dasharray: 6 5; }
+.map .reg circle { fill: var(--surface); stroke: var(--fg); stroke-width: 1.5; }
+.map .reg.lead circle { stroke: var(--accent); stroke-width: 3.5; }
+.map .reg.down circle { fill: var(--bad-soft); stroke: var(--bad); }
+.map .reg.here circle { fill: var(--accent-soft); }
+.map text { font-family: var(--font-mono); font-size: 13px; fill: currentColor; text-anchor: middle; }
+.map .lat { font-size: 11px; fill: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+.sub { border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.sub h3 { font-size: 1rem; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 5 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-muted { fill: var(--muted); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html" aria-current="page">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 62 · particionamento e replicação</span>
+  <h1>Multi-região ativo-ativo</h1>
+  <p class="lede">Usuários em São Paulo, na Virgínia e em Frankfurt. A luz leva tempo: uma ida e volta entre SP e Frankfurt passa de 200 ms. Pôr o sistema em várias regiões traz duas promessas, escrever perto do usuário e sobreviver à queda de uma região inteira, e elas puxam para lados opostos. Este exemplo compara quatro desenhos (<strong>ativo-passivo</strong>, <strong>multi-líder</strong>, <strong>dono por região</strong> e <strong>consenso entre regiões</strong>) em latência, conflitos, queda, partição e regras globais como "nome de usuário único".</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Três regiões, quatro desenhos</h2>
+  <p>Escolha um desenho e escreva a partir de cada região. Derrube VA ou isole FR e escreva de novo. Os RTTs são premissas típicas de nuvem, os mesmos da demo em Java.</p>
+  <div class="sim">
+    <div class="row">
+      <select id="design" aria-label="Desenho">
+        <option value="AP">Ativo-passivo (primária VA)</option>
+        <option value="ML">Multi-líder (ativo-ativo)</option>
+        <option value="HOME">Dono por região</option>
+        <option value="CONS">Consenso entre regiões (líder VA)</option>
+      </select>
+      <select id="row" aria-label="Linha escrita">
+        <option value="own">escrever a própria linha (casa = onde o usuário mora: SP)</option>
+        <option value="shared">escrever uma linha compartilhada (dona: VA)</option>
+      </select>
+    </div>
+    <div class="row">
+      <span class="group-label" style="margin:0">usuário em:</span>
+      <button type="button" class="solid" data-at="0">SP</button>
+      <button type="button" class="solid" data-at="1">VA</button>
+      <button type="button" class="solid" data-at="2">FR</button>
+      <button type="button" id="down" aria-pressed="false">VA fora do ar</button>
+      <button type="button" id="iso" aria-pressed="false">FR isolada</button>
+      <button type="button" id="promote">Promover réplica / eleger líder</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Escreva a partir de SP com cada desenho e compare a latência.</div>
+    <div class="stage">
+      <div class="map"><svg id="map" viewBox="0 0 440 300" role="img" aria-label="Mapa com as três regiões SP, VA e FR ligadas pelos RTTs; o caminho da última escrita fica destacado."></svg></div>
+      <div class="stats">
+        <div class="stat"><span class="l">última escrita</span><span class="n" id="sL">—</span></div>
+        <div class="stat"><span class="l">aceitas</span><span class="n" id="sA">0</span></div>
+        <div class="stat"><span class="l">recusadas</span><span class="n" id="sR">0</span></div>
+        <div class="stat"><span class="l">linhas divergentes</span><span class="n" id="sD">0</span></div>
+      </div>
+    </div>
+    <div class="sub">
+      <h3>Curtidas concorrentes no multi-líder (60 s)</h3>
+      <div class="params"><label for="rate">curtidas por segundo em cada região <b id="rateOut">10</b></label><input type="range" id="rate" min="1" max="100" step="1" value="10"></div>
+      <div class="row"><button type="button" id="likes">Rodar 60 s de curtidas</button></div>
+      <div class="msg idle" id="likesMsg">LWW grava o valor; o G-Counter grava a parcela de cada região.</div>
+    </div>
+    <div class="sub">
+      <h3>Mesmo nome de usuário em duas regiões</h3>
+      <div class="params"><label for="gap">intervalo máximo entre as duas tentativas <b id="gapOut">1.000 ms</b></label><input type="range" id="gap" min="0" max="4" step="1" value="2"></div>
+      <div class="row"><button type="button" id="dup">Simular 10.000 disputas</button></div>
+      <div class="msg idle" id="dupMsg">Com checagem só local, o segundo cadastro passa se a cópia do primeiro ainda não chegou.</div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) escreva de SP em cada desenho: 122 ms no ativo-passivo, 2 ms no multi-líder, ~212 ms no consenso. (2) Multi-líder com "FR isolada": tudo é aceito, e as linhas escritas dos dois lados ficam divergentes. (3) Consenso com "VA fora do ar": recusa até eleger um líder novo e depois volta a aceitar, sem perder nada. (4) Dono por região, linha compartilhada, VA fora do ar: recusada até VA voltar. (5) No consenso com VA fora, eleja FR e escreva de SP: 402 ms, porque a maioria agora exige SP e FR. O simulador repete as regras da demo; os números das contagens são da demo em Java.</p>
+</section>
+
+<section aria-labelledby="des-h">
+  <span class="eyebrow">Saída real do MultiRegionDemo · Cenário 1</span>
+  <h2 id="des-h">Para onde vai cada escrita</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Quatro desenhos lado a lado. Ativo-passivo: todas as escritas vão para VA, que copia para SP e FR. Multi-líder: cada região escreve local e copia para as outras. Dono por região: a escrita vai para a região dona da linha. Consenso: a escrita vai ao líder em VA, que espera a confirmação da réplica mais próxima antes de responder.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-muted" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<g transform="translate(10,0)">
+<text class="t-accent" x="0" y="20">ATIVO-PASSIVO</text>
+<rect class="sbox-acc" x="70" y="60" width="64" height="34" rx="8"/><text class="t-title" x="102" y="82" text-anchor="middle">VA</text>
+<rect class="sbox" x="0" y="170" width="64" height="34" rx="8"/><text class="t-title" x="32" y="192" text-anchor="middle">SP</text>
+<rect class="sbox" x="140" y="170" width="64" height="34" rx="8"/><text class="t-title" x="172" y="192" text-anchor="middle">FR</text>
+<path class="edge-acc" d="M40 168 L 86 98" marker-end="url(#a1)"/><path class="edge-acc" d="M164 168 L 118 98" marker-end="url(#a1)"/>
+<path class="edge-dash" d="M90 96 L 48 166" marker-end="url(#a2)"/><path class="edge-dash" d="M114 96 L 156 166" marker-end="url(#a2)"/>
+<text class="t-small" x="0" y="236">escreve em VA</text><text class="t-small" x="0" y="252">SP 122 · VA 2 · FR 92 ms</text>
+</g>
+<g transform="translate(240,0)">
+<text class="t-accent" x="0" y="20">MULTI-LÍDER</text>
+<rect class="sbox-acc" x="70" y="60" width="64" height="34" rx="8"/><text class="t-title" x="102" y="82" text-anchor="middle">VA</text>
+<rect class="sbox-acc" x="0" y="170" width="64" height="34" rx="8"/><text class="t-title" x="32" y="192" text-anchor="middle">SP</text>
+<rect class="sbox-acc" x="140" y="170" width="64" height="34" rx="8"/><text class="t-title" x="172" y="192" text-anchor="middle">FR</text>
+<path class="edge-dash" d="M44 168 L 88 98" marker-end="url(#a2)"/><path class="edge-dash" d="M160 168 L 116 98" marker-end="url(#a2)"/><path class="edge-dash" d="M66 187 L 138 187" marker-end="url(#a2)"/>
+<text class="t-small" x="0" y="236">escreve na própria região</text><text class="t-small" x="0" y="252">2 ms · conflitos depois</text>
+</g>
+<g transform="translate(470,0)">
+<text class="t-accent" x="0" y="20">DONO POR REGIÃO</text>
+<rect class="sbox" x="70" y="60" width="64" height="34" rx="8"/><text class="t-title" x="102" y="82" text-anchor="middle">VA</text>
+<rect class="sbox-acc" x="0" y="170" width="64" height="34" rx="8"/><text class="t-title" x="32" y="192" text-anchor="middle">SP</text>
+<rect class="sbox" x="140" y="170" width="64" height="34" rx="8"/><text class="t-title" x="172" y="192" text-anchor="middle">FR</text>
+<path class="edge-acc" d="M140 182 C 100 160, 90 175, 66 182" marker-end="url(#a1)"/>
+<text class="t-small" x="0" y="236">a linha da Ana mora em SP</text><text class="t-small" x="0" y="252">em casa 2 ms · de FR 202 ms</text>
+</g>
+<g transform="translate(700,0)">
+<text class="t-accent" x="0" y="20">CONSENSO</text>
+<rect class="sbox-acc" x="70" y="60" width="64" height="34" rx="8"/><text class="t-title" x="102" y="82" text-anchor="middle">VA ★</text>
+<rect class="sbox" x="0" y="170" width="64" height="34" rx="8"/><text class="t-title" x="32" y="192" text-anchor="middle">SP</text>
+<rect class="sbox" x="140" y="170" width="64" height="34" rx="8"/><text class="t-title" x="172" y="192" text-anchor="middle">FR</text>
+<path class="edge-acc" d="M40 168 L 86 98" marker-end="url(#a1)"/><path class="edge-acc" d="M116 96 L 158 166" marker-end="url(#a1)"/><path class="edge-acc" d="M150 168 L 112 100" marker-end="url(#a1)"/>
+<text class="t-small" x="0" y="236">líder + maioria (VA e FR)</text><text class="t-small" x="0" y="252">SP 212 · VA 92 · FR 182 ms</text>
+</g>
+<text class="t-small" x="10" y="288">setas cheias: o caminho até a escrita ser confirmada · tracejadas: cópia assíncrona depois da confirmação</text>
+</svg>
+    </div>
+    <figcaption>Só o multi-líder confirma a escrita sem sair da região. O ativo-passivo cobra a ida até a primária. O dono por região é rápido para quem está em casa e lento para quem viaja. O consenso cobra a ida ao líder e mais uma ida e volta até a réplica mais próxima, porque só confirma com maioria.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Escrita confirmada em (p50)</th><th>Usuário em SP</th><th>Usuário em VA</th><th>Usuário em FR</th></tr></thead>
+      <tbody>
+        <tr><td>Ativo-passivo (primária VA)</td><td>122 ms</td><td>2 ms</td><td>92 ms</td></tr>
+        <tr><td>Multi-líder</td><td><span class="pill ok">2 ms</span></td><td><span class="pill ok">2 ms</span></td><td><span class="pill ok">2 ms</span></td></tr>
+        <tr><td>Dono por região (na própria linha)</td><td>2 ms</td><td>2 ms</td><td>2 ms</td></tr>
+        <tr><td>Dono por região, usuário de SP viajando</td><td>2 ms (em casa)</td><td>122 ms</td><td>202 ms</td></tr>
+        <tr><td>Consenso (líder VA)</td><td><span class="pill bad">212 ms</span></td><td>92 ms</td><td>182 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">RTTs de premissa: SP–VA 120 ms, VA–FR 90 ms, SP–FR 200 ms, dentro da região 2 ms. Com outro mapa os números mudam, mas a ordem entre os desenhos se mantém.</p>
+</section>
+
+<section aria-labelledby="cf-h">
+  <span class="eyebrow">Saída real do MultiRegionDemo · Cenário 2</span>
+  <h2 id="cf-h">Multi-líder: escrever local é fácil; juntar depois, não</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Curtidas/s por região (60 s)</th><th>Reais</th><th>LWW no fim</th><th>Perdidas</th><th>G-Counter</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>178</td><td>155</td><td><span class="pill warn">12,9%</span></td><td>178 ✓</td></tr>
+          <tr><td>10</td><td>1.785</td><td>812</td><td><span class="pill bad">54,5%</span></td><td>1.785 ✓</td></tr>
+          <tr><td>100</td><td>17.847</td><td>5.958</td><td><span class="pill bad">66,6%</span></td><td>17.847 ✓</td></tr>
+          <tr><td>10, relógio de FR 100 ms atrasado</td><td>1.785</td><td>762</td><td><span class="pill bad">57,3%</span></td><td>1.785 ✓</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">MultiLeader.java · as duas formas de guardar o contador</span>
+<pre><span class="c">// LWW: grava o VALOR com o relógio local</span>
+val[r] = val[r] + 1;  ts[r] = agora + skew[r];
+<span class="c">// na chegada, fica o de maior carimbo</span>
+<span class="k">if</span> (e.ts &gt; ts[r]) val[r] = e.value;
+<span class="hl"><span class="c">// → incremento que não viu o outro apaga uma curtida</span></span>
+
+<span class="c">// G-Counter (exemplo 26): cada região, a sua parcela</span>
+g[r][r]++;
+<span class="c">// merge: máximo por região; total = soma das parcelas</span>
+g[r][s] = Math.max(g[r][s], recebido[s]);</pre>
+    </div>
+  </div>
+  <p>Com replicação assíncrona, duas regiões escrevem a mesma chave sem saber uma da outra. "Last write wins" resolve escolhendo o maior carimbo de tempo, e o outro valor some sem aviso. Num contador, isso apaga incrementos: com 10 curtidas por segundo em cada região, mais da metade se perde. Se o relógio de uma região estiver atrasado (<a href="28-logical-clocks.html">exemplo 28</a>), ela perde mais vezes, mesmo escrevendo depois. Um CRDT (<a href="26-crdts.html">exemplo 26</a>) troca o valor pela parcela de cada região e chega ao número exato em qualquer ordem de chegada.</p>
+</section>
+
+<section aria-labelledby="dn-h">
+  <span class="eyebrow">Saída real do MultiRegionDemo · Cenário 3</span>
+  <h2 id="dn-h">Uma região inteira cai</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>VA fora de t=60 s a t=180 s</th><th>Tentadas (SP e FR)</th><th>Aceitas</th><th>Recusadas</th><th>Confirmadas e perdidas</th></tr></thead>
+      <tbody>
+        <tr><td>Ativo-passivo (primária VA)</td><td>24.104</td><td>16.091</td><td><span class="pill bad">8.013</span></td><td><span class="pill bad">22</span></td></tr>
+        <tr><td>Multi-líder</td><td>24.104</td><td><span class="pill ok">24.104</span></td><td>0</td><td><span class="pill warn">5</span></td></tr>
+        <tr><td>Dono por região</td><td>24.104</td><td>23.264</td><td><span class="pill warn">840</span></td><td><span class="pill warn">5</span></td></tr>
+        <tr class="us"><td>Consenso (líder VA)</td><td>24.104</td><td>23.080</td><td>1.024</td><td><span class="pill ok">0</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Ativo-passivo: RPO e RTO</h3><p>Até detectar a queda e promover a réplica (premissa: 30 s + 10 s), ninguém escreve: 8.013 recusadas. E as 22 escritas que VA confirmou e ainda não tinha copiado se perdem, porque a réplica promovida já aceita escritas novas por cima delas.</p></div>
+    <div class="note"><h3>Multi-líder e dono por região</h3><p>SP e FR continuam escrevendo. As 5 "perdidas" são escritas feitas em VA logo antes da queda: voltam se o disco de VA voltar. No dono por região, as linhas cuja dona é VA ficam travadas (840 recusadas), porque a posse não muda sozinha.</p></div>
+    <div class="note"><h3>Consenso</h3><p>Só os 5 s da eleição de um líder novo (premissa) ficam sem escrita. Nada se perde: toda escrita confirmada já estava numa maioria, ou seja, em SP ou em FR (<a href="11-raft-consensus.html">Raft</a>, <a href="47-paxos.html">Paxos</a>). O preço aparece depois: com só SP e FR de pé, toda escrita precisa das duas, e de SP ela passa a levar ~400 ms (pela mesma conta do cenário 1).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="pt-h">
+  <span class="eyebrow">Saída real do MultiRegionDemo · Cenário 4</span>
+  <h2 id="pt-h">Partição: as regiões estão de pé, mas não se falam</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>FR isolada por 120 s</th><th>Aceitas</th><th>Recusadas</th><th>Linhas escritas dos 2 lados</th></tr></thead>
+        <tbody>
+          <tr><td>Ativo-passivo</td><td>24.000</td><td>11.746</td><td>0</td></tr>
+          <tr><td>Multi-líder</td><td><span class="pill ok">35.746</span></td><td>0</td><td><span class="pill bad">624</span></td></tr>
+          <tr><td>Dono por região</td><td>34.139</td><td>1.607</td><td>0</td></tr>
+          <tr><td>Consenso</td><td>24.000</td><td>11.746</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O CAP na prática</h3><p>O multi-líder aceita as 35.746 escritas, e 624 das 1.000 linhas compartilhadas são escritas dos dois lados: quando a rede volta, LWW descarta um dos lados. Os outros três recusam quem está do lado errado. Disponível ou consistente, durante a partição não dá para ser os dois.</p></div>
+      <div class="note"><h3>Dono por região recusa pouco</h3><p>Só as escritas que precisam atravessar a partição (FR escrevendo linhas de outra região, e vice-versa): 1.607 de 35.746. Por isso é o meio-termo mais usado para dados de usuário.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="un-h">
+  <span class="eyebrow">Saída real do MultiRegionDemo · Cenário 5</span>
+  <h2 id="un-h">Regras globais: "esse nome já existe?"</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>10.000 disputas pelo mesmo nome</th><th>Nomes com dois donos</th><th>Cadastro p50 / p99</th></tr></thead>
+        <tbody>
+          <tr><td>Multi-líder, tentativas até 100 ms uma da outra</td><td><span class="pill bad">8.983</span></td><td>2 ms</td></tr>
+          <tr><td>Multi-líder, até 1 s</td><td><span class="pill bad">1.020</span></td><td>2 ms</td></tr>
+          <tr><td>Multi-líder, até 10 s</td><td><span class="pill warn">104</span></td><td>2 ms</td></tr>
+          <tr class="us"><td>Dona do nome = hash(nome) % 3</td><td><span class="pill ok">0</span></td><td>96 / 220 ms</td></tr>
+          <tr><td>Consenso</td><td><span class="pill ok">0</span></td><td>182 / 228 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Checar localmente não basta</h3><p>Cada região olha a própria cópia. Se o cadastro da outra ainda não chegou, os dois passam. O mesmo vale para "saldo nunca negativo" ou "um assento, um comprador" (<a href="../casestudies/42-ticket-booking.html">exemplo 42</a>).</p></div>
+      <div class="note"><h3>Dê um dono à regra</h3><p>Rotear a decisão para a região dona do nome (por hash) zera os duplos e custa uma ida e volta em 2/3 dos casos. O consenso também zera, com latência maior para todos. O resto do perfil pode continuar multi-líder.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Saída real do MultiRegionDemo · Cenário 6</span>
+  <h2 id="st-h">Ler na região local: rápido e, às vezes, velho</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Leitura X ms depois da escrita, em outra região</th><th>VA → FR</th><th>VA → SP</th><th>SP → FR</th></tr></thead>
+      <tbody>
+        <tr><td>10 ms</td><td>100,0%</td><td>100,0%</td><td>100,0%</td></tr>
+        <tr><td>50 ms</td><td>97,9%</td><td>100,0%</td><td>100,0%</td></tr>
+        <tr><td>100 ms</td><td>12,3%</td><td>39,5%</td><td>100,0%</td></tr>
+        <tr><td>150 ms</td><td>0,1%</td><td>0,3%</td><td>20,4%</td></tr>
+        <tr><td>250 ms</td><td>0,0%</td><td>0,0%</td><td>0,0%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Percentual de leituras que ainda veem o valor antigo. Com replicação assíncrona, a cópia em outra região chega depois de meio RTT mais o lote. O caso que dói é o próprio usuário: posta em SP e, por roaming ou failover de DNS, é atendido em FR 50 ms depois, e o post não está lá. Fixar o usuário na região de casa resolve (o "ler o que escrevi" do <a href="27-leader-follower-replication.html">exemplo 27</a>). Os modelos de consistência envolvidos estão no <a href="54-consistency-models.html">exemplo 54</a>.</p>
+</section>
+
+<section aria-labelledby="tr-h">
+  <span class="eyebrow">Saída real do MultiRegionDemo · Cenário 7</span>
+  <h2 id="tr-h">Tráfego entre regiões (modelo)</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Escrita de 1 KB, usuários igualmente distribuídos</th><th>KB entre regiões por escrita</th><th>1 bilhão de escritas/mês</th></tr></thead>
+      <tbody>
+        <tr><td>Ativo-passivo</td><td>2,67</td><td>2,48 TB</td></tr>
+        <tr><td>Multi-líder</td><td>2,00</td><td>1,86 TB</td></tr>
+        <tr><td>Dono por região</td><td>2,10</td><td>1,96 TB</td></tr>
+        <tr><td>Consenso</td><td>2,77</td><td>2,58 TB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>É uma conta, não uma medição: 2/3 dos clientes mandam a escrita para outra região quando precisam, e toda escrita é copiada para as outras duas. A cópia domina em todos os desenhos. Provedores de nuvem costumam cobrar a transferência entre regiões por GB; consulte a tabela do seu.</p>
+</section>
+
+<section aria-labelledby="ch-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="ch-h">Qual desenho, para qual dado</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Escrita</th><th>Queda de região</th><th>Partição</th><th>Bom para</th></tr></thead>
+      <tbody>
+        <tr><td>Ativo-passivo</td><td>rápida só perto da primária</td><td>sem escrita até promover; perde o não copiado</td><td>quem está longe da primária não escreve</td><td>começar simples; DR com RPO de segundos aceito</td></tr>
+        <tr><td>Multi-líder</td><td>local para todos</td><td>continua; o não copiado fica preso</td><td>aceita tudo e diverge</td><td>dados que se mesclam: contadores (CRDT), carrinho, preferências</td></tr>
+        <tr><td>Dono por região</td><td>local em casa, lenta viajando</td><td>linhas da região caída travam</td><td>só o que atravessa é recusado</td><td>dados de usuário, conformidade (dado mora num país)</td></tr>
+        <tr><td>Consenso</td><td>uma ida e volta entre regiões, sempre</td><td>5 s de eleição, nada perdido</td><td>a minoria não escreve</td><td>dinheiro, estoque, unicidade, metadados críticos</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Na prática, um sistema mistura desenhos por tabela: perfil por região, contadores em CRDT, saldo e nome único com dono ou consenso. A pergunta útil não é "ativo-ativo ou não", mas "o que acontece com este dado se duas regiões o escreverem ao mesmo tempo?".</p>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="pr-h">Em produção (fatos conhecidos)</h2>
+  <div class="notes">
+    <div class="note"><h3>DynamoDB Global Tables</h3><p>No modo padrão, multi-líder entre regiões com replicação assíncrona e "last writer wins" para conflitos. Contadores concorrentes perdem incrementos, exatamente como no cenário 2.</p></div>
+    <div class="note"><h3>Azure Cosmos DB</h3><p>Escritas em várias regiões com políticas de conflito configuráveis (LWW por uma propriedade ou resolução customizada) e níveis de consistência que vão de forte a eventual.</p></div>
+    <div class="note"><h3>Spanner e CockroachDB</h3><p>Consenso (Paxos/Raft) entre réplicas em regiões diferentes. O CockroachDB oferece tabelas <code>REGIONAL BY ROW</code>, em que cada linha mora numa região: o "dono por região" com consenso dentro dela.</p></div>
+    <div class="note"><h3>Aurora Global Database</h3><p>Ativo-passivo: uma região primária que escreve e regiões secundárias que leem, com replicação de armazenamento e promoção da secundária num desastre.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Por que ir para multi-região?</summary>
+      <p>Duas razões diferentes: latência (escrever e ler perto do usuário) e disponibilidade (sobreviver à queda de uma região). Elas pedem desenhos diferentes: latência baixa de escrita pede multi-líder ou dono por região; disponibilidade sem perda pede consenso ou replicação síncrona, que cobram latência.</p></details>
+    <details><summary>Quais os riscos de ativo-ativo multi-líder?</summary>
+      <p>Conflitos de escrita concorrente na mesma chave, resolvidos com LWW (perde atualizações, depende de relógios) ou com CRDTs e lógica de merge. Regras globais (unicidade, saldo) deixam de valer, porque cada região checa só a própria cópia. Durante uma partição os dois lados divergem.</p></details>
+    <details><summary>O que é RPO e RTO num failover entre regiões?</summary>
+      <p>RPO é quanto dado confirmado se perde (no ativo-passivo assíncrono, o que a primária não tinha copiado). RTO é quanto tempo fica sem servir (detectar, promover, redirecionar). Replicação síncrona ou consenso zeram o RPO, ao custo de latência em toda escrita.</p></details>
+    <details><summary>Como garantir nome de usuário único em várias regiões?</summary>
+      <p>Não dá com checagem local. Dê um dono à decisão (a região dona do nome, por hash, ou uma região central para essa tabela) ou use consenso entre regiões. Aceite a latência extra só nessa operação; o resto do cadastro pode ser local.</p></details>
+    <details><summary>O que fazer com o usuário que viaja?</summary>
+      <p>No dono por região, ele escreve na região de casa e paga a latência. Se a viagem é longa, migre a posse da linha para a região nova (com cuidado: é uma escrita coordenada). Para leituras, sirva da região local e garanta "ler o que escrevi" com um token de versão ou fixando a região.</p></details>
+    <details><summary>Onde colocar o líder num grupo de consenso entre regiões?</summary>
+      <p>Perto de quem mais escreve, e com uma réplica próxima para formar a maioria rápido. Com líder em VA, a maioria é VA + FR (90 ms); um líder em SP precisaria de VA (120 ms). Alguns bancos movem o líder conforme a carga (leaseholder do CockroachDB).</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/multiregion/MultiRegionDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=62</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 0) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const NAME = ["SP", "VA", "FR"], RTT = [[2, 120, 200], [120, 2, 90], [200, 90, 2]], LOCAL = 2;
+  const POS = [[90, 230], [220, 70], [350, 230]];
+
+  // gerador determinístico (mulberry32), para os experimentos darem sempre o mesmo número
+  function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const repl = (a, b, r) => a === b ? 0 : RTT[a][b] / 2 + 50 * r() - 10 * Math.log(1 - r());
+
+  let st;
+  function reset() {
+    st = { down: false, iso: false, primary: 1, leader: 1, acc: 0, rej: 0, div: new Set(), sides: {}, used: [], last: null, here: -1 };
+    $("down").setAttribute("aria-pressed", "false"); $("iso").setAttribute("aria-pressed", "false");
+    say("msg", "idle", "Escreva a partir de SP com cada desenho e compare a latência.");
+    render();
+  }
+  const say = (id, cls, html) => { $(id).className = "msg " + cls; $(id).innerHTML = html; };
+  const reach = (a, b) => { if (st.down && (a === 1 || b === 1)) return false; if (st.iso && (a === 2) !== (b === 2)) return false; return true; };
+  const nearestReachable = (a) => [0, 1, 2].filter(b => b !== a && reach(a, b)).sort((x, y) => RTT[a][x] - RTT[a][y])[0];
+
+  function write(at) {
+    const d = $("design").value, shared = $("row").value === "shared", home = shared ? 1 : 0;
+    st.here = at; st.used = [];
+    if (st.down && at === 1) { st.rej++; say("msg", "bad", "VA está fora do ar: este usuário não alcança nenhuma região (na vida real, o DNS o mandaria para outra)."); return render(); }
+    let ok = true, lat = 0, why = "";
+    if (d === "AP") {
+      const p = st.primary;
+      if (st.down && p === 1) { ok = false; why = "a primária (VA) caiu e ainda não há outra. Clique em <b>Promover réplica</b> (na demo: 30 s de detecção + 10 s)."; }
+      else if (!reach(at, p)) { ok = false; why = `${NAME[at]} não alcança a primária ${NAME[p]}.`; }
+      else { lat = (at === p ? 0 : RTT[at][p]) + LOCAL; st.used = at === p ? [] : [[at, p]]; why = `escrita confirmada na primária ${NAME[p]} em ${fmt(lat)} ms; as outras regiões recebem a cópia depois.`; }
+    } else if (d === "ML") {
+      lat = LOCAL; why = `confirmada na própria região em ${lat} ms; a cópia segue assíncrona.`;
+      if (st.iso && shared) { const side = at === 2 ? "fr" : "rest"; st.sides[side] = true; if (st.sides.fr && st.sides.rest) { st.div.add("linha-compartilhada"); why += " <b>A linha compartilhada foi escrita dos dois lados da partição: vai divergir, e LWW descarta um lado quando a rede voltar.</b>"; } }
+    } else if (d === "HOME") {
+      if (st.down && home === 1) { ok = false; why = "a dona desta linha é VA, que caiu. A posse não muda sozinha: recusada até VA voltar."; }
+      else if (!reach(at, home)) { ok = false; why = `a dona da linha é ${NAME[home]}, do outro lado da partição.`; }
+      else { lat = (at === home ? 0 : RTT[at][home]) + LOCAL; st.used = at === home ? [] : [[at, home]]; why = `escrita confirmada na dona (${NAME[home]}) em ${fmt(lat)} ms${at === home ? "" : ": o usuário está fora de casa"}.`; }
+    } else {
+      const L = st.leader;
+      if (st.down && L === 1) { ok = false; why = "o líder (VA) caiu. Clique em <b>Eleger líder</b> (na demo, 5 s de eleição); nada confirmado se perde."; }
+      else if (!reach(at, L)) { ok = false; why = `${NAME[at]} está na minoria da partição: não alcança o líder ${NAME[L]}.`; }
+      else {
+        const f = nearestReachable(L);
+        if (f === undefined) { ok = false; why = "o líder não tem maioria."; }
+        else { lat = (at === L ? 0 : RTT[at][L]) + RTT[L][f] + LOCAL; st.used = (at === L ? [] : [[at, L]]).concat([[L, f]]); why = `o líder ${NAME[L]} confirmou depois que ${NAME[f]} gravou (maioria 2 de 3): ${fmt(lat)} ms.`; }
+      }
+    }
+    if (ok) { st.acc++; st.last = lat; say("msg", st.div.size ? "warn" : "ok", why); } else { st.rej++; st.last = null; say("msg", "bad", "Recusada: " + why); }
+    render();
+  }
+
+  function render() {
+    const d = $("design").value;
+    let s = "";
+    for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) {
+      const used = st.used.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+      const cut = (st.down && (a === 1 || b === 1)) || (st.iso && (a === 2) !== (b === 2));
+      const [x1, y1] = POS[a], [x2, y2] = POS[b];
+      s += `<line class="edge ${used ? "used" : ""} ${cut ? "cut" : ""}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+      const off = a === 0 && b === 1 ? [-30, 0] : a === 1 && b === 2 ? [30, 0] : [0, 20];
+      s += `<text class="lat" x="${(x1 + x2) / 2 + off[0]}" y="${(y1 + y2) / 2 + off[1]}">${RTT[a][b]} ms</text>`;
+    }
+    const lead = d === "AP" ? st.primary : d === "CONS" ? st.leader : -1;
+    for (let a = 0; a < 3; a++) {
+      const [x, y] = POS[a], cls = ["reg", st.down && a === 1 ? "down" : "", a === lead ? "lead" : "", a === st.here ? "here" : ""].join(" ");
+      s += `<g class="${cls}"><circle cx="${x}" cy="${y}" r="30"/><text x="${x}" y="${y + 5}">${NAME[a]}${a === lead ? " ★" : ""}</text></g>`;
+    }
+    s += `<text class="lat" x="220" y="290">★ = ${d === "AP" ? "primária" : d === "CONS" ? "líder" : "—"} · tracejado vermelho = enlace cortado</text>`;
+    $("map").innerHTML = s;
+    $("sL").textContent = st.last == null ? "—" : fmt(st.last) + " ms";
+    $("sA").textContent = st.acc; $("sR").textContent = st.rej; $("sD").textContent = st.div.size;
+  }
+
+  document.querySelectorAll("[data-at]").forEach(b => b.addEventListener("click", () => write(+b.dataset.at)));
+  $("down").addEventListener("click", (e) => { st.down = !st.down; e.currentTarget.setAttribute("aria-pressed", String(st.down)); if (!st.down) { st.primary = 1; st.leader = 1; } say("msg", st.down ? "warn" : "idle", st.down ? "VA caiu. Escreva de SP ou FR em cada desenho." : "VA voltou; a primária e o líder voltam para VA."); render(); });
+  $("iso").addEventListener("click", (e) => { st.iso = !st.iso; e.currentTarget.setAttribute("aria-pressed", String(st.iso)); if (!st.iso) st.sides = {}; say("msg", st.iso ? "warn" : "idle", st.iso ? "FR isolada de SP e VA. Escreva dos dois lados." : "A rede voltou. Linhas divergentes são reconciliadas (LWW descarta um lado)."); render(); });
+  $("promote").addEventListener("click", () => {
+    const d = $("design").value;
+    if (!st.down) { say("msg", "idle", "Nada a promover: VA está de pé."); return; }
+    if (d === "AP") { st.primary = 2; say("msg", "warn", "FR promovida a primária. O que VA tinha confirmado e não copiado foi perdido (RPO > 0): 22 escritas na demo."); }
+    else if (d === "CONS") { st.leader = 2; say("msg", "ok", "SP e FR elegeram FR como líder (maioria 2 de 3). Nada confirmado se perdeu."); }
+    else say("msg", "idle", "Neste desenho não há primária nem líder para trocar.");
+    render();
+  });
+  $("design").addEventListener("change", () => { st.used = []; st.last = null; render(); });
+  $("reset").addEventListener("click", reset);
+
+  // ---------- curtidas: mesma lógica do MultiLeader.java (gerador diferente: números próximos, não idênticos) ----------
+  function likes(rate) {
+    const r = rng(21), ev = [];
+    let total = 0;
+    for (let reg = 0; reg < 3; reg++) { let t = 0; for (;;) { t += -1000 / rate * Math.log(1 - r()); if (t > 60000) break; ev.push({ t, reg, kind: 0 }); total++; } }
+    const heap = ev.sort((a, b) => a.t - b.t);
+    const val = [0, 0, 0], ts = [0, 0, 0], org = [0, 0, 0], g = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    const q = heap.slice(); let i = 0;
+    const pending = [];
+    const pushSorted = (e) => { pending.push(e); };
+    while (i < q.length || pending.length) {
+      pending.sort((a, b) => a.t - b.t);
+      const e = (pending.length && (i >= q.length || pending[0].t < q[i].t)) ? pending.shift() : q[i++];
+      const reg = e.reg;
+      if (e.kind === 0) {
+        val[reg]++; ts[reg] = e.t; org[reg] = reg; g[reg][reg]++;
+        const slots = g[reg].slice();
+        for (let s = 0; s < 3; s++) if (s !== reg) pushSorted({ t: e.t + repl(reg, s, r), reg: s, kind: 1, ts: e.t, origin: reg, value: val[reg], slots });
+      } else {
+        if (e.ts > ts[reg] || (e.ts === ts[reg] && e.origin > org[reg])) { val[reg] = e.value; ts[reg] = e.ts; org[reg] = e.origin; }
+        for (let s = 0; s < 3; s++) g[reg][s] = Math.max(g[reg][s], e.slots[s]);
+      }
+    }
+    return { total, lww: val[0], crdt: g[0][0] + g[0][1] + g[0][2] };
+  }
+  $("rate").addEventListener("input", () => { $("rateOut").textContent = $("rate").value; });
+  $("likes").addEventListener("click", () => {
+    const res = likes(+$("rate").value);
+    say("likesMsg", res.lww < res.total ? "warn" : "ok", `${fmt(res.total)} curtidas reais. <b>LWW terminou com ${fmt(res.lww)}</b> (${fmt(100 * (res.total - res.lww) / res.total, 1)}% perdidas). <b>G-Counter: ${fmt(res.crdt)}</b>.`);
+  });
+
+  // ---------- nomes duplicados ----------
+  const GAPS = [100, 500, 1000, 5000, 10000];
+  const gapLabel = () => fmt(GAPS[+$("gap").value]) + " ms";
+  $("gap").addEventListener("input", () => { $("gapOut").textContent = gapLabel(); });
+  $("dup").addEventListener("click", () => {
+    const r = rng(51), gap = GAPS[+$("gap").value];
+    let dup = 0;
+    for (let k = 0; k < 10000; k++) { const a = Math.floor(r() * 3), b = (a + 1 + Math.floor(r() * 2)) % 3; if (gap * r() < repl(a, b, r)) dup++; }
+    say("dupMsg", dup ? "bad" : "ok", `Multi-líder com checagem local: <b>${fmt(dup)} nomes com dois donos</b> em 10.000 disputas com até ${gapLabel()} de diferença. Com a decisão na região dona do nome (ou por consenso): 0.`);
+  });
+
+  reset();
+  window.regionSim = {
+    design(v) { $("design").value = v; $("design").dispatchEvent(new Event("change")); },
+    row(v) { $("row").value = v; },
+    write, toggleDown() { $("down").click(); }, toggleIso() { $("iso").click(); }, promote() { $("promote").click(); },
+    likes, state() { return { acc: st.acc, rej: st.rej, div: st.div.size, last: st.last, primary: st.primary, leader: st.leader, msg: $("msg").innerText }; }
+  };
+})();
+</script>

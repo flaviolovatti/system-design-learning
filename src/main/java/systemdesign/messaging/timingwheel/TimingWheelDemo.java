@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 
 /**
  * Demo de timing wheel em 7 cenários.
- * Acompanhe a saída junto com docs/31-timing-wheel.html.
+ * Acompanhe a saída junto com docs/messaging/31-timing-wheel.html.
  */
 public class TimingWheelDemo {
 

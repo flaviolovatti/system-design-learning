@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Modelos de Consistência</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
+   Histórico ao vivo no topo (linha do tempo + verificador); depois a definição → hierarquia → seis implementações → contraexemplos → atraso → custo do verificador → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.timeline { background: var(--bg); border-radius: 12px; padding: 10px; overflow-x: auto; }
+.timeline svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--fg); }
+.verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.verdict { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.verdict .l { font-size: 0.75rem; color: var(--muted); }
+.verdict .n { font-size: 1.05rem; font-weight: 600; }
+.verdict.ok { border-color: var(--ok); }
+.verdict.ok .n { color: var(--ok); }
+.verdict.bad { border-color: var(--bad); }
+.verdict.bad .n { color: var(--bad); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 18px; height: 10px; border-radius: 3px; border: 1.5px solid var(--fg); }
+.legend i.w { background: var(--accent-soft); border-color: var(--accent); }
+.legend i.r { background: var(--surface); }
+.legend i.x { background: var(--bad-soft); border-color: var(--bad); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .opw { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg .opr { fill: var(--surface); stroke: currentColor; stroke-width: 1.3; }
+svg .opx { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .lp { fill: var(--accent); }
+svg .lane { stroke: var(--line); stroke-width: 1; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td:not(:first-child) { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html" aria-current="page">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 54 · particionamento e replicação</span>
+  <h1>Modelos de consistência na prática</h1>
+  <p class="lede">"Consistência forte", "eventual", "causal": todo banco promete uma dessas, e a diferença entre elas decide se um usuário vê o saldo antigo, se um lock funciona, se um pedido some. Este exemplo trata essas promessas como algo que se <strong>verifica</strong>: seis implementações de um registrador replicado geram históricos reais (quem fez o quê, quando começou, quando terminou, o que voltou), e um verificador de linearizabilidade, como o do Jepsen, diz qual garantia cada uma cumpre e mostra o menor pedaço de histórico que prova a violação.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um histórico, ao vivo</h2>
+  <p>Escolha uma implementação e gere históricos. Cada barra é uma operação de um cliente, do pedido à resposta. O verificador procura uma ordem que explique todos os resultados; se não existe, destaca em vermelho o contraexemplo mínimo.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="kind">implementação</label>
+        <select id="kind">
+          <option value="LEADER">líder único</option>
+          <option value="ASYNC" selected>réplica assíncrona qualquer</option>
+          <option value="QUORUM">quórum 2 de 3, sem read repair</option>
+          <option value="QUORUM_ABD">quórum 2 de 3 + write-back (ABD)</option>
+          <option value="LWW_SKEW">multi-líder, LWW, relógios ±40 ms</option>
+          <option value="STICKY">eventual, réplica fixa por cliente</option>
+        </select></div>
+      <div><label for="lag">atraso extra da replicação <b id="lagOut">20 ms</b></label><input type="range" id="lag" min="0" max="80" step="5" value="20"></div>
+      <div><label for="clients">clientes <b id="clientsOut">4</b></label><input type="range" id="clients" min="2" max="5" step="1" value="4"></div>
+      <div><label for="ops">operações por cliente <b id="opsOut">5</b></label><input type="range" id="ops" min="3" max="6" step="1" value="5"></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="gen">Novo histórico</button>
+      <button type="button" id="many">Verificar 100 históricos</button>
+      <button type="button" id="exA">Exemplo A</button>
+      <button type="button" id="exB">Exemplo B</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Gere um histórico.</div>
+    <div class="legend" aria-hidden="true"><span><i class="w"></i>escrita</span><span><i class="r"></i>leitura</span><span><i class="x"></i>contraexemplo mínimo</span><span>número = posição na ordem linearizável encontrada</span></div>
+    <div class="timeline"><svg id="tl" viewBox="0 0 720 200" role="img" aria-label="Linha do tempo das operações de cada cliente"></svg></div>
+    <div class="verdicts" id="verdicts"></div>
+  </div>
+  <p class="hint">Tente: (1) "réplica assíncrona qualquer": quase todo histórico tem uma leitura velha; veja o contraexemplo de 3 operações. (2) Troque para "eventual, réplica fixa por cliente": linearizável quase nunca, mas sequencial, causal e as garantias de sessão passam. (3) "Quórum sem read repair": a violação é rara (0,3% dos históricos na demo) e pode nem aparecer em 100; é exatamente por isso que passa nos testes. (4) Atraso 0 na réplica assíncrona: ainda há leituras velhas. Os números do simulador usam outro gerador aleatório; os da página vêm da demo em Java.</p>
+</section>
+
+<section aria-labelledby="def-h">
+  <span class="eyebrow">Saída real do ConsistencyDemo · Cenário 1</span>
+  <h2 id="def-h">Linearizável: existe um instante para cada operação</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 248" role="img" aria-label="Dois históricos lado a lado. Em A, C0 escreve 1 de 0 a 10 ms, C1 lê 1 de 2 a 4 e C2 lê 1 de 5 a 6; os pontos de linearização são a escrita em 1 ms, C1 em 3 e C2 em 5,5. Em B, C2 lê 0: depois que C1 já viu 1, nenhuma escolha de pontos explica C2 vendo o valor antigo.">
+<text class="t-accent" x="20" y="22">A · LINEARIZÁVEL</text><text class="t-accent" x="480" y="22">B · NÃO LINEARIZÁVEL</text>
+<line class="lane" x1="460" y1="10" x2="460" y2="240"/>
+<g id="dA"></g><g id="dB"></g>
+</svg>
+    </div>
+    <figcaption>Cada operação "acontece" num instante entre o pedido e a resposta (os pontos). Em A, escolhendo a escrita logo no início, as duas leituras de 1 se explicam. Em B, C1 já viu 1 e terminou; C2 começou depois e viu 0. Para C1 ver 1, a escrita aconteceu antes de 4 ms; para C2 ver 0, depois de 5 ms. Impossível. Sem a exigência de tempo real (consistência sequencial), B passa: basta pôr a leitura de C2 antes da escrita.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Checkers.java · linearizable (Wing &amp; Gong + memoização de Lowe)</span>
+<pre><span class="k">double</span> minEnd = <span class="c">/* menor fim entre as pendentes */</span>;
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; n; i++) {
+    <span class="k">if</span> (jaOrdenada(i)) <span class="k">continue</span>;
+    Op o = ops[i];
+    <span class="hl"><span class="k">if</span> (o.start() &gt; minEnd) <span class="k">continue</span>; <span class="c">// outra veio antes</span></span>
+    <span class="k">int</span> next;
+    <span class="k">if</span> (o.write()) next = o.value();
+    <span class="k">else if</span> (o.value() == value) next = value;
+    <span class="k">else continue</span>;                   <span class="c">// leitura não bate</span>
+    <span class="k">long</span> m2 = mask | (1L &lt;&lt; i);
+    <span class="hl"><span class="k">if</span> (!seen.get(m2).add(next)) <span class="k">continue</span>; <span class="c">// já visto</span></span>
+    <span class="k">if</span> (dfs(m2, next, depth + 1)) <span class="k">return true</span>;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do ConsistencyDemo</span>
+<pre>histórico A:
+  C0 w 1     [   0.0,   10.0] ms
+  C1 r→1     [   2.0,    4.0] ms
+  C2 r→1     [   5.0,    6.0] ms
+  linearizável: SIM (ordem: [C0 w1, C1 r→1, C2 r→1])
+  sequencial: SIM · causal: SIM
+
+histórico B:
+  C0 w 1     [   0.0,   10.0] ms
+  C1 r→1     [   2.0,    4.0] ms
+  C2 r→0     [   5.0,    6.0] ms
+  <span class="hl">linearizável: NÃO · sequencial: SIM · causal: SIM</span></pre>
+      <p class="hint">A busca só considera como "próxima" uma operação que começou antes de alguma pendente terminar. A memoização guarda (conjunto já ordenado, valor atual): dois caminhos que chegam ao mesmo estado não precisam ser explorados duas vezes.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="hier-h">
+  <span class="eyebrow">A hierarquia</span>
+  <h2 id="hier-h">Do mais forte ao mais fraco</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 270" role="img" aria-label="Hierarquia de modelos. Linearizável implica sequencial, que implica causal, que implica as garantias de sessão: ler o que escrevi e leituras monotônicas; abaixo, eventual. Ao lado de cada nível, as implementações deste exemplo que o cumprem: líder único e quórum com write-back são linearizáveis; réplica fixa por cliente é sequencial, causal e cumpre as sessões; réplica assíncrona qualquer e multi-líder com LWW e relógios tortos ficam no eventual.">
+<defs><marker id="h1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-acc" x="20" y="20" width="250" height="40" rx="8"/><text class="t-title" x="145" y="45" text-anchor="middle">linearizável</text>
+<rect class="sbox" x="20" y="80" width="250" height="40" rx="8"/><text class="t-title" x="145" y="105" text-anchor="middle">sequencial</text>
+<rect class="sbox" x="20" y="140" width="250" height="40" rx="8"/><text class="t-title" x="145" y="165" text-anchor="middle">causal</text>
+<rect class="sbox" x="20" y="200" width="120" height="44" rx="8"/><text class="t-title" x="80" y="220" text-anchor="middle">ler o que</text><text class="t-title" x="80" y="236" text-anchor="middle">escrevi</text>
+<rect class="sbox" x="150" y="200" width="120" height="44" rx="8"/><text class="t-title" x="210" y="220" text-anchor="middle">leituras</text><text class="t-title" x="210" y="236" text-anchor="middle">monotônicas</text>
+<line class="edge" x1="145" y1="60" x2="145" y2="78" marker-end="url(#h1)"/><line class="edge" x1="145" y1="120" x2="145" y2="138" marker-end="url(#h1)"/>
+<line class="edge" x1="110" y1="180" x2="85" y2="198" marker-end="url(#h1)"/><line class="edge" x1="180" y1="180" x2="205" y2="198" marker-end="url(#h1)"/>
+<text class="t-small" x="290" y="38">existe uma ordem total que respeita o tempo real</text><text class="t-ok" x="290" y="54">líder único · quórum + write-back (ABD)</text>
+<text class="t-small" x="290" y="98">existe uma ordem total que respeita a ordem de cada cliente</text><text class="t-ok" x="290" y="114">+ réplica fixa por cliente (em todos os históricos testados)</text>
+<text class="t-small" x="290" y="158">ninguém vê um efeito antes da sua causa</text><text class="t-ok" x="290" y="174">+ réplica fixa por cliente</text>
+<text class="t-small" x="290" y="218">cada cliente vê as próprias escritas e não volta no tempo</text>
+<text class="t-bad" x="290" y="234">réplica assíncrona qualquer e LWW com relógios tortos: nem isso</text>
+<text class="t-small" x="290" y="258">abaixo de tudo, eventual: as réplicas convergem quando as escritas param</text>
+</svg>
+    </div>
+    <figcaption>Cada nível implica os de baixo (as setas). O quórum sem read repair aparece como quase linearizável, mas não é: falha raramente, e "raramente" já basta para quebrar um lock ou um contador.</figcaption>
+  </figure>
+  <div class="notes">
+    <div class="note"><h3>Consistência ≠ isolamento</h3><p>Os níveis de isolamento do <a href="../storage/21-mvcc-isolation.html">exemplo 21</a> falam de transações com várias operações num banco. Os modelos daqui falam de uma operação sobre um objeto replicado. "Strict serializable" é a combinação dos dois: serializável e linearizável.</p></div>
+    <div class="note"><h3>Linearizabilidade é local</h3><p>Se cada chave é linearizável, o sistema todo é. Por isso dá para verificar uma chave por vez. Consistência sequencial não tem essa propriedade.</p></div>
+    <div class="note"><h3>O teorema CAP fala desta</h3><p>O "C" do CAP é linearizabilidade. Numa partição, ou o sistema recusa operações (como o Raft do <a href="11-raft-consensus.html">exemplo 11</a> no lado minoritário) ou abre mão dela.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="mx-h">
+  <span class="eyebrow">Saída real do ConsistencyDemo · Cenário 2</span>
+  <h2 id="mx-h">Seis implementações, cinco garantias</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>300 históricos de 4 clientes × 6 operações</th><th>Linearizável</th><th>Sequencial</th><th>Causal</th><th>Ler o que escrevi</th><th>Leit. monotônicas</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>Líder único</td><td><span class="pill ok">0,0%</span></td><td>0,0%</td><td>0,0%</td><td>0,0%</td><td>0,0%</td></tr>
+        <tr><td>Réplica assíncrona qualquer (<a href="27-leader-follower-replication.html">27</a>)</td><td><span class="pill bad">98,7%</span></td><td>88,7%</td><td>75,0%</td><td>70,3%</td><td>25,0%</td></tr>
+        <tr><td>Quórum 2 de 3, sem read repair (<a href="10-quorum-replication.html">10</a>)</td><td><span class="pill warn">0,3%</span></td><td>0,3%</td><td>0,0%</td><td>0,0%</td><td>0,0%</td></tr>
+        <tr class="us"><td>Quórum 2 de 3 + write-back (ABD)</td><td><span class="pill ok">0,0%</span></td><td>0,0%</td><td>0,0%</td><td>0,0%</td><td>0,0%</td></tr>
+        <tr><td>Multi-líder, LWW, relógios ±40 ms (<a href="28-logical-clocks.html">28</a>)</td><td><span class="pill bad">99,3%</span></td><td>87,0%</td><td>81,3%</td><td>77,3%</td><td>30,0%</td></tr>
+        <tr><td>Eventual, réplica fixa por cliente (<a href="26-crdts.html">26</a>)</td><td><span class="pill bad">86,3%</span></td><td><span class="pill ok">0,0%</span></td><td>0,0%</td><td>0,0%</td><td>0,0%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Porcentagem dos históricos que <strong>violam</strong> cada garantia. Em todas, há em média cerca de 3 operações em andamento ao mesmo tempo. Mensagens levam 1 ms + 2 ms em média, 5% delas mais ~40 ms; a replicação assíncrona soma em média 20 ms.</p>
+  <div class="notes">
+    <div class="note"><h3>R + W &gt; N não basta</h3><p>Com uma escrita ainda chegando às réplicas, uma leitura pode encontrar o valor novo numa delas e a leitura seguinte, de outro cliente, pegar a maioria antiga. Escrever de volta o valor lido numa maioria antes de responder (o algoritmo ABD) fecha a brecha, ao custo de mais uma ida e volta.</p></div>
+    <div class="note"><h3>Sessão fixa é barata e útil</h3><p>Prender cada cliente a uma réplica dá ler o que escrevi, leituras monotônicas e até consistência sequencial neste teste, sem nenhuma coordenação. O que não dá: um cliente ver a escrita de outro assim que ela termina.</p></div>
+    <div class="note"><h3>Relógio torto quebra tudo</h3><p>Com last-write-wins por relógio de cliente, uma escrita mais nova de um relógio atrasado perde para uma mais velha de um relógio adiantado. Nem ler o que escrevi resiste: 77% dos históricos violam.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="ce-h">
+  <span class="eyebrow">Saída real do ConsistencyDemo · Cenário 3</span>
+  <h2 id="ce-h">O núcleo de cada anomalia</h2>
+  <p>O verificador tira operações (uma escrita sai junto com as leituras do seu valor) enquanto o histórico continua não linearizável. De 24 operações sobram 3 ou 4.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">réplica assíncrona: leitura velha (24 → 3)</span>
+<pre>C0 w 1002  [  10.9,   21.0] ms
+C0 w 1003  [  32.5,   36.7] ms
+<span class="hl">C1 r→1002  [  38.0,   41.2] ms</span></pre>
+      <p class="hint">A escrita 1003 terminou antes da leitura começar, mas a réplica lida ainda tinha 1002.</p>
+      <span class="file-tag">quórum sem read repair: novo, depois velho (24 → 4)</span>
+<pre>C1 w 2002  [   7.1,   12.4] ms
+C2 w 3001  [  10.8,   25.0] ms
+C1 r→3001  [  13.0,   18.9] ms
+<span class="hl">C3 r→2002  [  21.5,   26.9] ms</span></pre>
+      <p class="hint">C1 já viu 3001 (a escrita em andamento chegou a uma réplica); C3 começou depois e pegou a maioria com 2002.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">multi-líder com LWW e relógios tortos: escrita perdida (24 → 3)</span>
+<pre>C2 w 3001  [  20.4,   26.5] ms
+C0 w 1002  [  40.4,   44.8] ms
+<span class="hl">C1 r→3001  [  81.2,   85.7] ms</span></pre>
+      <p class="hint">1002 foi escrita depois, mas com o relógio atrasado de C0; 3001, com o relógio adiantado de C2, vence para sempre.</p>
+      <span class="file-tag">réplica fixa por cliente: cada um vê o seu (24 → 4)</span>
+<pre>C1 w 2003  [  31.8,   37.5] ms
+C3 w 4002  [  34.4,   41.9] ms
+C1 r→2003  [  44.5,   47.4] ms
+<span class="hl">C3 r→4002  [  45.7,   50.0] ms</span></pre>
+      <p class="hint">As duas escritas terminaram; depois, cada cliente lê a própria. Não existe um "último valor" que explique as duas leituras, mas existe uma ordem por cliente: é sequencial.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="lag-h">
+  <span class="eyebrow">Saída real do ConsistencyDemo · Cenário 4</span>
+  <h2 id="lag-h">Quanto atraso, quanta violação</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Atraso médio extra da replicação</th><th>Réplica assíncrona: não linearizável</th><th>Réplica assíncrona: leituras voltam no tempo</th><th>Réplica fixa: não linearizável</th></tr></thead>
+      <tbody>
+        <tr><td>0 ms</td><td>28,0%</td><td>1,3%</td><td>18,0%</td></tr>
+        <tr><td>5 ms</td><td>75,0%</td><td>7,0%</td><td>58,3%</td></tr>
+        <tr class="us"><td>20 ms</td><td>96,3%</td><td>26,0%</td><td>84,3%</td></tr>
+        <tr><td>80 ms</td><td><span class="pill bad">100,0%</span></td><td>51,0%</td><td>92,7%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Mesmo sem atraso extra, 28% dos históricos têm uma leitura velha: a mensagem de replicação viaja tão rápido quanto a resposta ao cliente, e às vezes a resposta ganha. "Réplica quase em dia" não é uma garantia; é uma probabilidade que piora justamente quando o sistema está sob carga.</p>
+</section>
+
+<section aria-labelledby="cost-h">
+  <span class="eyebrow">Saída real do ConsistencyDemo · Cenário 5</span>
+  <h2 id="cost-h">O preço de verificar</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>24 operações, 20 históricos de cada tipo</th><th>Concorrência</th><th>Nós com memo</th><th>Nós sem memo (mediana)</th><th>Sem memo (pior)</th><th>Tempo com memo*</th></tr></thead>
+      <tbody>
+        <tr><td>2 clientes · linearizável</td><td>1,9</td><td>27</td><td>26</td><td>39</td><td>0,03 ms</td></tr>
+        <tr><td>2 clientes · quebrado</td><td>1,9</td><td>41</td><td>420</td><td>2.191</td><td>0,03 ms</td></tr>
+        <tr><td>4 clientes · linearizável</td><td>3,5</td><td>47</td><td>49</td><td>168</td><td>0,02 ms</td></tr>
+        <tr><td>4 clientes · quebrado</td><td>3,6</td><td>149</td><td>12.813</td><td>335.675</td><td>0,03 ms</td></tr>
+        <tr><td>8 clientes · linearizável</td><td>6,8</td><td>459</td><td>4.013</td><td>156.107</td><td>0,09 ms</td></tr>
+        <tr><td>8 clientes · quebrado</td><td>6,7</td><td>1.717</td><td><span class="pill bad">&gt; 5 milhões</span></td><td>&gt; 5 milhões (10 de 20)</td><td>0,41 ms</td></tr>
+        <tr><td>12 clientes · linearizável</td><td>9,5</td><td>4.193</td><td>221.740</td><td>&gt; 5 milhões (4 de 20)</td><td>0,86 ms</td></tr>
+        <tr class="us"><td>12 clientes · quebrado</td><td>9,7</td><td>14.030</td><td><span class="pill bad">&gt; 5 milhões</span></td><td>&gt; 5 milhões (16 de 20)</td><td>3,17 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">* Medido nesta máquina; varia. Os históricos são sintéticos: linearizáveis por construção, ou "quebrados" trocando uma leitura pelo valor inicial depois de uma escrita já terminada. Sem memo, a busca é interrompida em 5 milhões de nós.</p>
+  <div class="notes">
+    <div class="note"><h3>Provar que não existe é o caro</h3><p>Num histórico linearizável, a busca acha uma ordem logo. Num quebrado, precisa esgotar as alternativas. Sem memoização, com 8 ou mais clientes concorrentes, ela não termina em 5 milhões de passos; com memoização, termina em milhares.</p></div>
+    <div class="note"><h3>NP-completo no geral</h3><p>Verificar linearizabilidade é NP-completo (Gibbons e Korach). Na prática, o Jepsen verifica uma chave por vez (linearizabilidade é local), limita a concorrência dos testes e, no Elle, prefere objetos como listas de append, em que a ordem dos valores revela as dependências sem busca.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Jepsen, Knossos e Elle</h3><p>O Jepsen gera históricos contra bancos reais sob partições, pausas e relógios tortos, e os verifica: Knossos para linearizabilidade (a mesma busca daqui), Elle para isolamento de transações. Muitos bancos tiveram anomalias encontradas assim.</p></div>
+    <div class="note"><h3>etcd e ZooKeeper</h3><p>Escritas linearizáveis via consenso (Raft no etcd, Zab no ZooKeeper). No ZooKeeper, uma leitura num seguidor pode ser velha; <code>sync()</code> antes da leitura resolve (<a href="48-coordination-service.html">exemplo 48</a>). No etcd, a leitura padrão é linearizável e a "serializable" é mais barata e pode ser velha.</p></div>
+    <div class="note"><h3>DynamoDB e Cassandra</h3><p>DynamoDB lê com consistência eventual por padrão e oferece leitura fortemente consistente como opção. No Cassandra, QUORUM não é linearizável sozinho; as lightweight transactions (Paxos) são.</p></div>
+    <div class="note"><h3>Spanner</h3><p>"External consistency": transações serializáveis e linearizáveis no tempo real, usando relógios com incerteza limitada (TrueTime) e commit wait, como no <a href="28-logical-clocks.html">exemplo 28</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é linearizabilidade?</summary>
+      <p>Cada operação parece acontecer instantaneamente em algum ponto entre o pedido e a resposta, e a ordem desses pontos respeita o tempo real: se A terminou antes de B começar, B vê o efeito de A. Para quem usa, o sistema se comporta como uma única cópia dos dados.</p></details>
+    <details><summary>Qual a diferença entre linearizável e sequencial?</summary>
+      <p>As duas exigem uma ordem total que explique os resultados e respeite a ordem de cada cliente. Só a linearizável exige respeitar o tempo real entre clientes diferentes. Um cliente pode ler um valor velho depois que outro já viu o novo e o sistema ainda ser sequencial.</p></details>
+    <details><summary>R + W &gt; N garante consistência forte?</summary>
+      <p>Garante que uma leitura de quórum cruza com a última escrita completa, mas não é linearizável: com uma escrita em andamento, um leitor pode ver o valor novo e o leitor seguinte o velho. Fechar a brecha exige write-back na leitura (ABD) ou consenso. E com sloppy quorum e last-write-wins por relógio, nem isso.</p></details>
+    <details><summary>O que é consistência causal e por que importa?</summary>
+      <p>Ninguém vê um efeito antes da causa: se você leu uma mensagem e respondeu, quem vê a resposta também vê a mensagem. É o modelo mais forte que dá para ter sem coordenação e continuar disponível numa partição, e resolve a maioria das esquisitices que o usuário percebe.</p></details>
+    <details><summary>Quais garantias de sessão existem?</summary>
+      <p>Ler o que escrevi, leituras monotônicas (não voltar no tempo), escritas monotônicas e writes-follow-reads. Costumam ser obtidas fixando o cliente numa réplica, ou carregando no cliente a última versão vista e exigindo pelo menos ela na leitura.</p></details>
+    <details><summary>Como você testaria se um banco é linearizável?</summary>
+      <p>Como o Jepsen: vários clientes concorrentes fazendo operações com valores únicos, registrando início, fim e resultado; falhas injetadas (partições, pausas, relógios); e um verificador que procura uma ordem linearizável para cada chave. Se não existir, o histórico mínimo que falha é o relatório do bug.</p></details>
+    <details><summary>Linearizabilidade e o teorema CAP?</summary>
+      <p>O C do CAP é linearizabilidade. Numa partição, um sistema linearizável precisa recusar operações em pelo menos um lado. Modelos mais fracos (causal, sessões, eventual) continuam disponíveis dos dois lados, pagando com anomalias que a aplicação precisa tolerar.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/consistency/ConsistencyDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=54</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt1 = (x) => x.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+  // ---------- gerador aleatório com semente ----------
+  function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+  // ---------- rede simulada e as seis implementações (mesma lógica do Systems.java) ----------
+  function makeSim(seed, lagMean) {
+    const q = []; let seq = 0;
+    const sim = { now: 0, rnd: rng(seed), lagMean,
+      after(d, f) { q.push({ t: sim.now + d, s: seq++, f }); },
+      exp(m) { return m <= 0 ? 0 : -m * Math.log(1 - sim.rnd()); },
+      lat() { let l = 1 + sim.exp(2); if (sim.rnd() < 0.05) l += sim.exp(40); return l; },
+      lag() { return sim.lat() + sim.exp(sim.lagMean); },
+      run() { while (q.length) { q.sort((a, b) => a.t - b.t || a.s - b.s); const e = q.shift(); sim.now = e.t; e.f(); } } };
+    return sim;
+  }
+  const replica = () => ({ v: 0, ts: -1, tc: -1, apply(v, t, c) { if (t > this.ts || (t === this.ts && c > this.tc)) { this.v = v; this.ts = t; this.tc = c; } } });
+  function build(kind, sim, clients) {
+    const r = [replica(), replica(), replica()];
+    if (kind === "LEADER") { let reg = 0; return (c, w, v, done) => sim.after(sim.lat(), () => { const res = w ? (reg = v) : reg; sim.after(sim.lat(), () => done(res)); }); }
+    if (kind === "ASYNC") return (c, w, v, done) => {
+      if (w) sim.after(sim.lat(), () => { const ts = sim.now; r[0].apply(v, ts, c); for (let i = 1; i < 3; i++) sim.after(sim.lag(), () => r[i].apply(v, ts, c)); sim.after(sim.lat(), () => done(v)); });
+      else { const t = r[Math.floor(sim.rnd() * 3)]; sim.after(sim.lat(), () => { const x = t.v; sim.after(sim.lat(), () => done(x)); }); }
+    };
+    if (kind === "QUORUM" || kind === "QUORUM_ABD") return (c, w, v, done) => {
+      if (w) { const ts = sim.now; let acks = 0; for (const rep of r) sim.after(sim.lat(), () => { rep.apply(v, ts, c); sim.after(sim.lat(), () => { if (++acks === 2) done(v); }); }); }
+      else { const rep = []; let answered = false;
+        for (const x of r) sim.after(sim.lat(), () => { const snap = [x.v, x.ts, x.tc]; sim.after(sim.lat(), () => {
+          rep.push(snap); if (rep.length !== 2 || answered) return; answered = true;
+          const best = (rep[0][1] > rep[1][1] || (rep[0][1] === rep[1][1] && rep[0][2] >= rep[1][2])) ? rep[0] : rep[1];
+          if (kind === "QUORUM") return done(best[0]);
+          let acks = 0; for (const y of r) sim.after(sim.lat(), () => { y.apply(best[0], best[1], best[2]); sim.after(sim.lat(), () => { if (++acks === 2) done(best[0]); }); });
+        }); }); }
+    };
+    if (kind === "LWW_SKEW") { const skew = Array.from({ length: clients }, () => (sim.rnd() * 2 - 1) * 40);
+      return (c, w, v, done) => { const home = Math.floor(sim.rnd() * 3);
+        if (w) { const ts = sim.now + skew[c]; sim.after(sim.lat(), () => { r[home].apply(v, ts, c); for (let i = 0; i < 3; i++) if (i !== home) sim.after(sim.lag(), () => r[i].apply(v, ts, c)); sim.after(sim.lat(), () => done(v)); }); }
+        else sim.after(sim.lat(), () => { const x = r[home].v; sim.after(sim.lat(), () => done(x)); }); }; }
+    return (c, w, v, done) => { const home = c % 3; // STICKY
+      if (w) sim.after(sim.lat(), () => { const ts = sim.now; r[home].apply(v, ts, c); for (let i = 0; i < 3; i++) if (i !== home) sim.after(sim.lag(), () => r[i].apply(v, ts, c)); sim.after(sim.lat(), () => done(v)); });
+      else sim.after(sim.lat(), () => { const x = r[home].v; sim.after(sim.lat(), () => done(x)); }); };
+  }
+  function history(kind, clients, opsPer, seed, lagMean) {
+    const sim = makeSim(seed, lagMean), sys = build(kind, sim, clients), ops = [];
+    for (let c = 0; c < clients; c++) { let left = opsPer, n = 0;
+      const next = () => { if (left-- <= 0) return; const w = sim.rnd() < 0.5, v = w ? (c + 1) * 1000 + (++n) : 0, start = sim.now;
+        sys(c, w, v, (res) => { ops.push({ client: c, write: w, value: res, start, end: sim.now }); sim.after(sim.rnd() * 5, next); }); };
+      sim.after(sim.rnd() * 5, next); }
+    sim.run();
+    return normalize(ops);
+  }
+  const normalize = (ops) => ops.slice().sort((a, b) => a.start - b.start || a.client - b.client).map((o, i) => ({ ...o, id: i }));
+
+  // ---------- verificadores (mesma lógica do Checkers.java) ----------
+  function linearizable(h) {
+    const ops = normalize(h), n = ops.length, seen = new Set(), order = []; let nodes = 0;
+    function dfs(mask, value, depth) {
+      if (depth === n) return true; nodes++;
+      let minEnd = Infinity; for (let i = 0; i < n; i++) if (!(mask & (1 << i))) minEnd = Math.min(minEnd, ops[i].end);
+      for (let i = 0; i < n; i++) {
+        if (mask & (1 << i)) continue; const o = ops[i]; if (o.start > minEnd) continue;
+        let next; if (o.write) next = o.value; else if (o.value === value) next = value; else continue;
+        const m2 = mask | (1 << i), key = m2 + "|" + next; if (seen.has(key)) continue; seen.add(key);
+        order[depth] = i; if (dfs(m2, next, depth + 1)) return true;
+      }
+      return false;
+    }
+    const ok = dfs(0, 0, 0);
+    return { ok, nodes, order: ok ? order.map(i => ops[i]) : [] };
+  }
+  function minimal(h) {
+    let cur = normalize(h), changed = true;
+    while (changed) { changed = false;
+      for (let i = 0; i < cur.length; i++) { const v = cur[i]; let trial = cur.filter((_, j) => j !== i);
+        if (v.write) trial = trial.filter(o => o.write || o.value !== v.value);
+        if (trial.length && !linearizable(trial).ok) { cur = normalize(trial); changed = true; break; } } }
+    return cur;
+  }
+  function sequential(h) {
+    const ops = normalize(h), by = {}; ops.forEach(o => (by[o.client] = by[o.client] || []).push(o));
+    const cl = Object.values(by), pos = cl.map(() => 0), seen = new Set();
+    function dfs(value) {
+      if (cl.every((l, c) => pos[c] >= l.length)) return true;
+      const key = pos.join(",") + "|" + value; if (seen.has(key)) return false; seen.add(key);
+      for (let c = 0; c < cl.length; c++) { if (pos[c] >= cl[c].length) continue; const o = cl[c][pos[c]];
+        let next; if (o.write) next = o.value; else if (o.value === value) next = value; else continue;
+        pos[c]++; if (dfs(next)) return true; pos[c]--; }
+      return false;
+    }
+    return dfs(0);
+  }
+  function hbInfo(h) {
+    const ops = normalize(h), n = ops.length, hb = ops.map(() => new Array(n).fill(false)), writer = {};
+    ops.forEach(o => { if (o.write) writer[o.value] = o.id; });
+    const last = {}; ops.forEach(o => { if (last[o.client] !== undefined) hb[last[o.client]][o.id] = true; last[o.client] = o.id; if (!o.write && o.value !== 0 && writer[o.value] !== undefined) hb[writer[o.value]][o.id] = true; });
+    for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) if (hb[i][k]) for (let j = 0; j < n; j++) if (hb[k][j]) hb[i][j] = true;
+    const src = (r) => r.value === 0 ? -1 : (writer[r.value] !== undefined ? writer[r.value] : -2);
+    const older = (w1, w2) => w2 < 0 ? false : (w1 === -1 ? true : (w1 >= 0 && hb[w1][w2]));
+    return { ops, hb, src, older };
+  }
+  function causal(h) { const { ops, hb, src, older } = hbInfo(h);
+    if (ops.some(o => hb[o.id][o.id])) return false;
+    for (const r of ops) { if (r.write) continue; const w = src(r); if (w === -2) return false;
+      for (const w2 of ops) if (w2.write && w2.id !== w && hb[w2.id][r.id] && older(w, w2.id)) return false; }
+    return true; }
+  function ryw(h) { const { ops, src, older } = hbInfo(h);
+    for (const r of ops) { if (r.write) continue; const w = src(r);
+      for (const own of ops) { if (!own.write || own.client !== r.client || own.end > r.start || own.id === w) continue; if (w === -2 || older(w, own.id)) return false; } }
+    return true; }
+  function monotonic(h) { const { ops, src, older } = hbInfo(h), lastSeen = {};
+    for (const r of ops) { if (r.write) continue; const w = src(r), p = lastSeen[r.client];
+      if (p !== undefined && p !== w && older(w, p)) return false; lastSeen[r.client] = w; }
+    return true; }
+  const checkAll = (h) => ({ lin: linearizable(h), seq: sequential(h), cau: causal(h), ryw: ryw(h), mr: monotonic(h) });
+
+  // ---------- desenho da linha do tempo ----------
+  function drawTimeline(svg, h, opts) {
+    const clients = [...new Set(h.map(o => o.client))].sort((a, b) => a - b), W = 720, L = 40, R = 16, rowH = 38, top = 14;
+    const H = top + clients.length * rowH + 24; svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const t0 = Math.min(...h.map(o => o.start)), t1 = Math.max(...h.map(o => o.end)), x = (t) => L + (t - t0) / Math.max(1e-9, t1 - t0) * (W - L - R);
+    const bad = new Set((opts.bad || []).map(o => o.client + ":" + o.start)), pos = new Map((opts.order || []).map((o, i) => [o.client + ":" + o.start, i + 1]));
+    let s = "";
+    clients.forEach((c, i) => { const y = top + i * rowH + rowH / 2; s += `<line class="lane" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text class="t-mono" x="6" y="${y + 4}">C${c}</text>`; });
+    for (const o of h) {
+      const i = clients.indexOf(o.client), y = top + i * rowH + 7, x1 = x(o.start), w = Math.max(3, x(o.end) - x1), k = o.client + ":" + o.start;
+      const cls = bad.has(k) ? "opx" : o.write ? "opw" : "opr", label = (o.write ? "w " : "r→") + o.value;
+      s += `<rect class="${cls}" x="${x1}" y="${y}" width="${w}" height="${rowH - 14}" rx="4"><title>C${o.client} ${label} [${fmt1(o.start)}, ${fmt1(o.end)}] ms</title></rect>`;
+      if (w > 44) s += `<text class="t-mono" x="${x1 + 5}" y="${y + rowH / 2 - 3}">${label}</text>`;
+      if (pos.has(k)) s += `<circle class="lp" cx="${x1 + w - 7}" cy="${y + 6}" r="6"/><text class="t-mono" x="${x1 + w - 7}" y="${y + 9}" text-anchor="middle" style="fill:var(--surface);font-size:8.5px">${pos.get(k)}</text>`;
+    }
+    s += `<text class="t-small" x="${L}" y="${H - 6}">${fmt1(t0)} ms</text><text class="t-small" x="${W - R}" y="${H - 6}" text-anchor="end">${fmt1(t1)} ms</text>`;
+    svg.innerHTML = s;
+  }
+
+  // ---------- simulador ----------
+  let seed = 1, current = null;
+  const kindLabel = () => $("kind").selectedOptions[0].textContent;
+  function show(h, label) {
+    const r = checkAll(h), bad = r.lin.ok ? [] : minimal(h);
+    current = { h, r, bad };
+    drawTimeline($("tl"), h, { order: r.lin.order, bad });
+    const v = (name, ok) => `<div class="verdict ${ok ? "ok" : "bad"}"><span class="l">${name}</span><span class="n">${ok ? "cumpre" : "viola"}</span></div>`;
+    $("verdicts").innerHTML = v("linearizável", r.lin.ok) + v("sequencial", r.seq) + v("causal", r.cau) + v("ler o que escrevi", r.ryw) + v("leituras monotônicas", r.mr);
+    const m = $("msg");
+    if (r.lin.ok) { m.className = "msg ok"; m.innerHTML = `${label}: <b>linearizável</b>. A busca achou uma ordem visitando ${r.lin.nodes} estados; os números nas barras são essa ordem.`; }
+    else { m.className = "msg bad"; m.innerHTML = `${label}: <b>não linearizável</b> (${r.lin.nodes} estados visitados até esgotar). Contraexemplo mínimo, em vermelho: ${bad.length} operações — ` + bad.map(o => `C${o.client} ${o.write ? "w " : "r→"}${o.value} [${fmt1(o.start)}, ${fmt1(o.end)}]`).join(" · "); }
+  }
+  const params = () => ({ kind: $("kind").value, lag: +$("lag").value, clients: +$("clients").value, ops: +$("ops").value });
+  function generate() { const p = params(); seed++; show(history(p.kind, p.clients, p.ops, seed * 7919, p.lag), kindLabel()); }
+  function many(n = 100) {
+    const p = params(), c = { lin: 0, seq: 0, cau: 0, ryw: 0, mr: 0 }; let firstBad = null;
+    for (let i = 0; i < n; i++) { const h = history(p.kind, p.clients, p.ops, 500000 + i * 31 + seed, p.lag), r = checkAll(h);
+      if (!r.lin.ok) { c.lin++; if (!firstBad) firstBad = h; } if (!r.seq) c.seq++; if (!r.cau) c.cau++; if (!r.ryw) c.ryw++; if (!r.mr) c.mr++; }
+    if (firstBad) show(firstBad, "primeiro histórico que falhou"); else show(history(p.kind, p.clients, p.ops, 500000 + seed, p.lag), kindLabel());
+    $("msg").className = "msg " + (c.lin ? "warn" : "ok");
+    $("msg").innerHTML = `${n} históricos de <b>${kindLabel()}</b> violaram: linearizável ${c.lin}, sequencial ${c.seq}, causal ${c.cau}, ler o que escrevi ${c.ryw}, leituras monotônicas ${c.mr}.` + (firstBad ? " Abaixo, o primeiro que falhou." : "");
+    return c;
+  }
+  const exA = [{ client: 0, write: true, value: 1, start: 0, end: 10 }, { client: 1, write: false, value: 1, start: 2, end: 4 }, { client: 2, write: false, value: 1, start: 5, end: 6 }];
+  const exB = [{ client: 0, write: true, value: 1, start: 0, end: 10 }, { client: 1, write: false, value: 1, start: 2, end: 4 }, { client: 2, write: false, value: 0, start: 5, end: 6 }];
+
+  $("gen").addEventListener("click", generate);
+  $("many").addEventListener("click", () => many());
+  $("exA").addEventListener("click", () => show(normalize(exA), "Exemplo A"));
+  $("exB").addEventListener("click", () => show(normalize(exB), "Exemplo B"));
+  $("kind").addEventListener("change", generate);
+  for (const [id, out, suf] of [["lag", "lagOut", " ms"], ["clients", "clientsOut", ""], ["ops", "opsOut", ""]])
+    $(id).addEventListener("input", () => { $(out).textContent = $(id).value + suf; generate(); });
+  generate();
+
+  // ---------- diagrama do cenário 1 ----------
+  function miniTimeline(g, h, x0, points, impossible) {
+    const X = (t) => x0 + 30 + t * 36, rows = { 0: 76, 1: 130, 2: 184 }; let s = "";
+    for (const c of [0, 1, 2]) s += `<text class="t-mono" x="${x0}" y="${rows[c] + 4}">C${c}</text><line class="lane" x1="${x0 + 30}" x2="${x0 + 400}" y1="${rows[c]}" y2="${rows[c]}"/>`;
+    for (const o of h) { const y = rows[o.client] - 14, bad = impossible && o.client === 2;
+      s += `<rect class="${bad ? "opx" : o.write ? "opw" : "opr"}" x="${X(o.start)}" y="${y}" width="${X(o.end) - X(o.start)}" height="28" rx="5"/><text class="t-mono" x="${X(o.start) + 6}" y="${y + 18}">${o.write ? "w " : "r→"}${o.value}</text>`; }
+    for (const [c, t] of points) s += `<circle class="lp" cx="${X(t)}" cy="${rows[c] + 20}" r="5"/>`;
+    s += `<text class="t-small" x="${x0 + 30}" y="236">0 ms</text><text class="t-small" x="${X(10)}" y="236" text-anchor="middle">10 ms</text>`;
+    if (impossible) s += `<text class="t-bad" x="${x0 + 30}" y="44">escrita antes de 4 ms (C1 viu 1) e depois de 5 ms (C2 viu 0)?</text>`;
+    else s += `<text class="t-ok" x="${x0 + 30}" y="44">pontos: escrita em 1 ms, C1 em 3 ms, C2 em 5,5 ms</text>`;
+    g.innerHTML = s;
+  }
+  miniTimeline($("dA"), exA, 20, [[0, 1], [1, 3], [2, 5.5]], false);
+  miniTimeline($("dB"), exB, 480, [[1, 3]], true);
+
+  // gancho para testes e para explorar pelo console
+  window.consistencySim = { history, checkAll, minimal, many, show, state: () => current };
+})();
+</script>

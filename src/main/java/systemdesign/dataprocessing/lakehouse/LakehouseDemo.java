@@ -22,7 +22,7 @@ import java.util.Set;
 
 /**
  * Demo do lakehouse com formato de tabela (no espírito do Apache Iceberg) em 9 cenários.
- * Acompanhe a saída junto com docs/65-lakehouse-table-format.html.
+ * Acompanhe a saída junto com docs/dataprocessing/65-lakehouse-table-format.html.
  */
 public class LakehouseDemo {
 

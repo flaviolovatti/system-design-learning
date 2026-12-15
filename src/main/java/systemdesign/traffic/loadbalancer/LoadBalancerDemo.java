@@ -21,7 +21,7 @@ import java.util.random.RandomGenerator;
 
 /**
  * Demo do load balancer em 5 cenários.
- * Acompanhe a saída junto com docs/05-load-balancer.html.
+ * Acompanhe a saída junto com docs/traffic/05-load-balancer.html.
  */
 public class LoadBalancerDemo {
 

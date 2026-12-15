@@ -12,7 +12,7 @@ import java.util.Random;
 
 /**
  * Demo de modelos de consistência com um verificador de linearizabilidade, em 5 cenários.
- * Acompanhe a saída junto com docs/54-consistency-models.html.
+ * Acompanhe a saída junto com docs/partitioning/54-consistency-models.html.
  */
 public class ConsistencyDemo {
 

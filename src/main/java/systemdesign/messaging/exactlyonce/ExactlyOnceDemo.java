@@ -18,7 +18,7 @@ import java.util.Set;
 
 /**
  * Demo de exactly-once em mensageria em 5 cenários.
- * Acompanhe a saída junto com docs/14-exactly-once.html.
+ * Acompanhe a saída junto com docs/messaging/14-exactly-once.html.
  */
 public class ExactlyOnceDemo {
 

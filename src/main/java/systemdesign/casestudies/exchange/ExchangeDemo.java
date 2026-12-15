@@ -15,7 +15,7 @@ import java.util.TreeMap;
 
 /**
  * Estudo de caso: o motor de ordens de uma bolsa, em 9 cenários.
- * Acompanhe a saída junto com docs/60-order-matching-engine.html.
+ * Acompanhe a saída junto com docs/casestudies/60-order-matching-engine.html.
  */
 public class ExchangeDemo {
 

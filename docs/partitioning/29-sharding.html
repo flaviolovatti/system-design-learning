@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sharding e Resharding</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
+   Cluster ao vivo no topo (estratégia, nós, carga; barras por nó); depois formas de cortar → scatter-gather → chave quente →
+   resharding → split dinâmico → migração online → índices secundários → escolhendo → produção → entrevista.
+   Barras: série única em --chart (validada nas duas superfícies no exemplo 19). */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --chart: #008C84;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="range"] { width: 100%; max-width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.params > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.bars-wrap { position: relative; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 180px; border-bottom: 1px solid var(--line); padding-top: 22px; }
+.bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; position: relative; cursor: default; }
+.bar i { display: block; width: 100%; max-width: 24px; background: var(--chart); border-radius: 4px 4px 0 0; transition: height .25s; }
+.bar.new i { background: var(--warn); }
+.bar span.top { position: absolute; top: -20px; font-family: var(--font-mono); font-size: 0.7rem; color: var(--fg); white-space: nowrap; }
+.bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.axis { display: flex; gap: 2px; }
+.axis span { flex: 1 1 0; min-width: 0; text-align: center; font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted); }
+.chart-title { font-size: 0.85rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; background: var(--chart); }
+.sw.new { background: var(--warn); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; z-index: 2;
+}
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td:not(:first-child) { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html" aria-current="page">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 29 · particionamento e replicação</span>
+  <h1>Sharding e resharding</h1>
+  <p class="lede">Quando os dados ou as escritas não cabem numa máquina, eles são divididos em <strong>shards</strong>, cada um num nó. Duas decisões definem quase tudo: <strong>como cortar</strong> (por faixa de chaves, por hash, por uma tabela de slots) e <strong>por qual campo</strong> cortar (a chave de shard). Uma escolha ruim cria um shard que recebe toda escrita, consultas que precisam perguntar a todos os nós, ou um resharding que move quase todos os dados de lugar.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um cluster de shards, ao vivo</h2>
+  <p>20 mil chaves já guardadas e 5 mil escritas novas. As barras mostram para qual nó vai cada escrita nova. Troque a estratégia e a carga, e adicione nós para ver quantas chaves guardadas mudam de lugar.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="strat">estratégia</label><select id="strat"><option value="range">por faixa (pontos de corte)</option><option value="mod" selected>hash mod N</option><option value="ring">consistent hashing (100 vnodes)</option><option value="slots">1.024 slots fixos</option></select></div>
+      <div><label for="load">escritas novas</label><select id="load"><option value="uniform" selected>chaves aleatórias (user:id)</option><option value="seq">chaves crescentes (pedido:horário)</option><option value="hot">celebridade com 30%</option></select></div>
+      <div><label for="nodes">nós <b id="nodesOut">8</b></label><input type="range" id="nodes" min="2" max="16" value="8"></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="add">+1 nó (resharding)</button>
+      <button type="button" id="salt" aria-pressed="false">Sufixo na chave quente: desligado</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Escolha uma estratégia e adicione um nó.</div>
+    <div class="bars-wrap" id="chart">
+      <span class="chart-title" id="chartTitle">Escritas novas por nó (5.000)</span>
+      <div class="legend" id="legend" aria-hidden="true"></div>
+      <div class="bars" id="bars" role="img" aria-label="Escritas novas por nó"></div>
+      <div class="axis" id="axis"></div>
+      <div class="tip" id="tip"></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">nó mais carregado ÷ média</span><span class="n" id="sBal">—</span></div>
+      <div class="stat"><span class="l">chaves movidas no último +1 nó</span><span class="n" id="sMov">—</span></div>
+      <div class="stat"><span class="l">nós lidos num scan de 1% das chaves</span><span class="n" id="sScan">—</span></div>
+      <div class="stat"><span class="l">leituras para o feed da celebridade</span><span class="n" id="sRead">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) hash mod N com 8 nós, +1 nó: quase 90% das chaves mudam de lugar. Troque para consistent hashing ou slots e repita. (2) Por faixa com chaves crescentes: todas as escritas novas caem no último nó; com hash, espalham, mas o scan passa a ler todos. (3) Celebridade com 30%: um nó leva quase 6 vezes a média; ligue o sufixo e veja a leitura do feed dela crescer.</p>
+</section>
+
+<section aria-labelledby="cut-h">
+  <span class="eyebrow">Saída real do ShardingDemo · Cenário 1</span>
+  <h2 id="cut-h">Três formas de cortar</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 260" role="img" aria-label="Por faixa: o espaço de chaves é cortado em intervalos contíguos, chaves vizinhas ficam juntas e um scan lê um shard; chaves crescentes caem todas no último. Por hash: shard igual a hash da chave mod N, chaves vizinhas se espalham. Slots fixos: a chave vai para um de 16.384 slots pelo hash, e uma tabela pequena diz em que nó mora cada slot.">
+<text class="t-accent" x="20" y="22">POR FAIXA</text><text class="t-accent" x="330" y="22">POR HASH (MOD N)</text><text class="t-accent" x="640" y="22">SLOTS FIXOS + TABELA</text>
+<line class="divider" x1="310" y1="10" x2="310" y2="250"/><line class="divider" x1="620" y1="10" x2="620" y2="250"/>
+<rect class="sbox" x="20" y="44" width="66" height="34" rx="6"/><rect class="sbox" x="92" y="44" width="66" height="34" rx="6"/><rect class="sbox" x="164" y="44" width="66" height="34" rx="6"/><rect class="sbox-warn" x="236" y="44" width="66" height="34" rx="6"/>
+<text class="t-mono" x="53" y="66" text-anchor="middle">a..f</text><text class="t-mono" x="125" y="66" text-anchor="middle">g..m</text><text class="t-mono" x="197" y="66" text-anchor="middle">n..s</text><text class="t-mono" x="269" y="66" text-anchor="middle">t..z</text>
+<text class="t-small" x="20" y="102">chaves vizinhas juntas:</text><text class="t-ok" x="20" y="120">scan de intervalo lê 1 shard</text>
+<text class="t-small" x="20" y="150">chave crescente (tempo, id):</text><text class="t-bad" x="20" y="168">toda escrita nova no último</text>
+<text class="t-mono" x="20" y="200">pedidos novos: 100% no último shard</text>
+<rect class="sbox-soft" x="330" y="44" width="270" height="34" rx="6"/><text class="t-mono" x="465" y="66" text-anchor="middle">shard = hash(chave) mod N</text>
+<text class="t-small" x="330" y="102">qualquer padrão de chave se espalha:</text><text class="t-ok" x="330" y="120">escritas equilibradas (máx ÷ média 1,01)</text>
+<text class="t-small" x="330" y="150">chaves vizinhas em shards diferentes:</text><text class="t-bad" x="330" y="168">scan de um dia lê os 8 shards</text>
+<text class="t-small" x="330" y="200">mudar N muda o resto de quase toda chave</text>
+<rect class="sbox-soft" x="640" y="44" width="120" height="34" rx="6"/><text class="t-mono" x="700" y="66" text-anchor="middle">hash mod 16384</text>
+<rect class="sbox-acc" x="780" y="40" width="120" height="96" rx="8"/><text class="t-mono" x="840" y="60" text-anchor="middle">slot → nó</text>
+<text class="t-mono" x="792" y="82">0–2047 → n0</text><text class="t-mono" x="792" y="100">2048–4095 → n1</text><text class="t-mono" x="792" y="118">…</text>
+<line class="edge-acc" x1="760" y1="61" x2="778" y2="61"/>
+<text class="t-small" x="640" y="150">a regra chave → slot nunca muda;</text><text class="t-ok" x="640" y="168">resharding = mover slots inteiros</text>
+<text class="t-small" x="640" y="200">Redis Cluster, partições do Kafka,</text><text class="t-small" x="640" y="216">shards fixos do Elasticsearch</text>
+</svg>
+    </div>
+    <figcaption>Por faixa, o shard é escolhido comparando a chave com pontos de corte; por hash, pelo resto de uma divisão; com slots, por uma tabela pequena que todos os nós conhecem. Um quarto jeito, o diretório, guarda chave por chave em que shard ela mora: flexível, mas a tabela precisa ser consultada (e cacheada) a cada acesso.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 · 8 shards, pedidos com chave pelo horário</span>
+<pre>100 mil pedidos NOVOS, por shard:
+  por faixa: [0, 0, 0, 0, 0, 0, 0, 100000]
+             <span class="hl">→ o shard 7 recebe 100,0%</span>
+  por hash:  [12537, 12358, 12520, 12599,
+              12555, 12449, 12522, 12460]
+             → maior/média = 1,01
+
+"todos os pedidos de ontem" (10 mil chaves vizinhas):
+  por faixa: lê 1 shard · por hash: lê 8 shards</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O hotspot das faixas</h3><p>Os pontos de corte dividiam bem os 800 mil pedidos antigos. Mas a chave começa pelo horário: todo pedido novo é maior que todos os antigos, e cai no último shard. Os outros 7 só guardam o passado.</p></div>
+      <div class="note"><h3>O preço do hash</h3><p>Com hash, as escritas se espalham, mas "os pedidos de ontem" estão em todos os shards. Bancos com faixas resolvem o hotspot com chaves compostas (cliente + horário) ou com um prefixo de hash na chave.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sg-h">
+  <span class="eyebrow">Saída real do ShardingDemo · Cenário 2</span>
+  <h2 id="sg-h">Scatter-gather: a consulta espera o shard mais lento</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Shards consultados</th><th>p50</th><th>p90</th><th>p99</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>1 (chave na consulta)</td><td>4,7 ms</td><td>6,4 ms</td><td>11,4 ms</td></tr>
+          <tr><td>4</td><td>5,9 ms</td><td>8,1 ms</td><td><span class="pill warn">103,7 ms</span></td></tr>
+          <tr><td>16</td><td>7,4 ms</td><td><span class="pill warn">71,4 ms</span></td><td><span class="pill bad">119,3 ms</span></td></tr>
+          <tr><td>64</td><td>11,1 ms</td><td><span class="pill bad">111,8 ms</span></td><td><span class="pill bad">123,8 ms</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O modelo</h3><p>Cada shard responde em 4 ms mais uma exponencial de média 1 ms, e 1% das respostas leva de 40 a 120 ms (uma pausa de GC, um disco ocupado, um vizinho barulhento). Os percentis de cada linha vêm de 20 mil consultas.</p></div>
+      <div class="note"><h3>A cauda vira o normal</h3><p>Com 1 shard, só 1% das consultas sofre. Com 64, a chance de pegar pelo menos um lento é 1 − 0,99⁶⁴ ≈ 47%: o p90 já é a latência do shard lento.</p></div>
+      <div class="note"><h3>Escolher a chave de shard</h3><p>A chave de shard deve ser o que as consultas mais frequentes já trazem: o cliente, o tenant, a conta. Cardinalidade alta (muitos valores) e carga parecida entre valores evitam shards grandes demais.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="hot-h">
+  <span class="eyebrow">Saída real do ShardingDemo · Cenário 3</span>
+  <h2 id="hot-h">Chave quente: a celebridade</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Celebridade com 30% de 1 milhão de escritas, 16 shards</th><th>Maior shard ÷ média</th><th>Leituras por consulta</th></tr></thead>
+        <tbody>
+          <tr><td>Sem sufixo</td><td><span class="pill bad">5,51</span></td><td>1</td></tr>
+          <tr><td>Sufixo aleatório de 0 a 3</td><td>3,10</td><td>4</td></tr>
+          <tr class="us"><td>Sufixo aleatório de 0 a 15</td><td><span class="pill ok">1,31</span></td><td>16</td></tr>
+          <tr><td>Sufixo aleatório de 0 a 63</td><td>1,16</td><td>64</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">salting: a chave quente vira k chaves</span>
+<pre><span class="c">// escrita: espalha entre k sub-chaves</span>
+String key = <span class="k">"feed:celebridade#"</span> + rnd.nextInt(k);
+
+<span class="c">// leitura: junta os k pedaços</span>
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; k; i++)
+    partes.add(get(<span class="k">"feed:celebridade#"</span> + i));</pre>
+      <p class="hint">Uma chave sozinha nunca se divide entre shards: com 30% do tráfego, o shard dela faz 5,5 vezes a média, e mais shards não ajudam. O sufixo divide a chave, e cobra na leitura. Por isso só se aplica às poucas chaves que precisam (as celebridades de um feed de notícias, os produtos da Black Friday).</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="rs-h">
+  <span class="eyebrow">Saída real do ShardingDemo · Cenário 4</span>
+  <h2 id="rs-h">Resharding: quanto dado muda de lugar</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1 milhão de chaves</th><th>8 → 9 nós</th><th>8 → 16 nós</th><th>Maior ÷ média (9 nós)</th></tr></thead>
+      <tbody>
+        <tr><td>Hash mod N</td><td><span class="pill bad">88,9%</span></td><td>50,0%</td><td>1,00</td></tr>
+        <tr><td>Consistent hashing, 100 vnodes por nó (<a href="04-consistent-hashing.html">exemplo 04</a>)</td><td>10,9%</td><td>49,2%</td><td>1,28</td></tr>
+        <tr class="us"><td>16.384 slots fixos (Redis Cluster)</td><td><span class="pill ok">11,1%</span></td><td>50,0%</td><td>1,00</td></tr>
+        <tr><td>Ideal</td><td>1/9 = 11,1%</td><td>1/2 = 50,0%</td><td>1,00</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Routers.java · SlotMap.addNode</span>
+<pre><span class="c">// tira de cada nó só o excesso sobre a nova média</span>
+<span class="k">int</span> target = slots / nodes;
+<span class="k">for</span> (<span class="k">int</span> s = slots - 1; s &gt;= 0 &amp;&amp; count[newNode] &lt; target; s--) {
+    <span class="k">int</span> o = owner[s];
+    <span class="k">if</span> (o != newNode &amp;&amp; count[o] &gt; target) {
+        <span class="hl">owner[s] = newNode;   <span class="c">// o slot vai inteiro</span></span>
+        count[o]--; count[newNode]++;
+    }
+}</pre>
+      <p class="hint">8 → 9 nós: 1.820 dos 16.384 slots mudam de dono. 8 → 16, um nó por vez: 8.192 slots terminam num dono diferente (10.858 movimentos somando os passos, porque alguns slots mudam duas vezes).</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Mod N só funciona dobrando</h3><p>De 8 para 16, o resto mod 16 de uma chave é o resto mod 8 ou ele + 8: metade fica. De 8 para 9, quase nenhum resto se mantém, e 88,9% das chaves mudam de nó. É por isso que ninguém faz resharding com mod N do número de nós.</p></div>
+      <div class="note"><h3>Partições lógicas &gt; nós</h3><p>Fixar muitas partições lógicas (slots, vnodes, shards do Elasticsearch, schemas do Instagram) desde o início troca o problema "recalcular onde cada chave mora" por "mover partições inteiras", e a tabela partição → nó é pequena e fácil de distribuir.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sp-h">
+  <span class="eyebrow">Saída real do ShardingDemo · Cenário 5</span>
+  <h2 id="sp-h">Faixas que se dividem sozinhas</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Chaves inseridas (máx. 10 mil por faixa)</th><th>Faixas</th><th>Faixas em <code>user:4</code></th></tr></thead>
+        <tbody>
+          <tr><td>1.000</td><td>1</td><td>0</td></tr>
+          <tr><td>10.001</td><td>2</td><td>1</td></tr>
+          <tr><td>50.000</td><td>8</td><td>5</td></tr>
+          <tr><td>100.000</td><td>16</td><td>9</td></tr>
+          <tr class="us"><td>200.000</td><td>32</td><td>18</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Corta na mediana quando passa do limite</h3><p>Metade das chaves novas vem de <code>user:4xxxx</code>, 10% do espaço de ids. Esse trecho recebe 55% dos dados e fica com 18 das 32 faixas. No fim, as faixas têm de 6.034 a 6.514 chaves: o corte acompanha os dados, não o espaço de chaves.</p></div>
+      <div class="note"><h3>Onde aparece</h3><p>Regions do HBase, ranges do CockroachDB (~512 MB) e partições do DynamoDB se dividem por tamanho ou carga, e o balanceador move as faixas entre nós.</p></div>
+      <div class="note"><h3>O começo é uma faixa só</h3><p>Uma tabela nova nasce num nó só, até crescer o bastante para dividir. Para cargas que nascem grandes, esses bancos oferecem pre-split: criar as faixas antes dos dados chegarem.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="mg-h">
+  <span class="eyebrow">Saída real do ShardingDemo · Cenário 6</span>
+  <h2 id="mg-h">Migrar com o sistema no ar</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 210" role="img" aria-label="Migração online de um slot de A para B em quatro fases: dupla escrita, cópia em segundo plano com escrita condicional por versão, verificação e cutover das leituras para B.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-acc" x="20" y="40" width="200" height="70" rx="10"/><text class="t-title" x="120" y="64" text-anchor="middle">1 · dupla escrita</text><text class="t-small" x="120" y="84" text-anchor="middle">toda escrita nova vai</text><text class="t-small" x="120" y="100" text-anchor="middle">para A e para B</text>
+<rect class="sbox-acc" x="250" y="40" width="200" height="70" rx="10"/><text class="t-title" x="350" y="64" text-anchor="middle">2 · cópia</text><text class="t-small" x="350" y="84" text-anchor="middle">lotes de A → B, só se B</text><text class="t-small" x="350" y="100" text-anchor="middle">não tem versão mais nova</text>
+<rect class="sbox-acc" x="480" y="40" width="200" height="70" rx="10"/><text class="t-title" x="580" y="64" text-anchor="middle">3 · verificação</text><text class="t-small" x="580" y="84" text-anchor="middle">B tem a mesma versão</text><text class="t-small" x="580" y="100" text-anchor="middle">de cada chave que A</text>
+<rect class="sbox-acc" x="710" y="40" width="190" height="70" rx="10"/><text class="t-title" x="805" y="64" text-anchor="middle">4 · cutover</text><text class="t-small" x="805" y="84" text-anchor="middle">leituras vão para B;</text><text class="t-small" x="805" y="100" text-anchor="middle">A para de receber o slot</text>
+<line class="edge-acc" x1="220" y1="75" x2="248" y2="75" marker-end="url(#m1)"/><line class="edge-acc" x1="450" y1="75" x2="478" y2="75" marker-end="url(#m1)"/><line class="edge-acc" x1="680" y1="75" x2="708" y2="75" marker-end="url(#m1)"/>
+<rect class="sbox-warn" x="130" y="132" width="660" height="56" rx="10"/><text class="t-warn" x="460" y="154" text-anchor="middle">a janela perigosa: o copiador lê um lote e grava 50 ms depois</text><text class="t-small" x="460" y="174" text-anchor="middle">se uma escrita nova chegou a B nesse meio-tempo, gravar às cegas a sobrescreve com o valor velho</text>
+</svg>
+    </div>
+    <figcaption>As escritas nunca param. A dupla escrita garante que B recebe tudo que muda a partir de agora; a cópia traz o que já existia. As duas correm ao mesmo tempo, por isso a cópia precisa ser condicional.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>100 mil chaves de 1 KB, 2.000 escritas/s, cópia a 20 mil chaves/s</th><th>Duração</th><th>Escritas durante</th><th>Copiadas</th><th>Erradas em B no cutover</th></tr></thead>
+      <tbody>
+        <tr><td>Só cópia, sem dupla escrita</td><td>5,00 s</td><td>10.002</td><td>100.000</td><td><span class="pill bad">4.875</span></td></tr>
+        <tr><td>Dupla escrita + cópia que sobrescreve</td><td>5,00 s</td><td>10.002</td><td>100.000</td><td><span class="pill bad">82</span></td></tr>
+        <tr class="us"><td>Dupla escrita + cópia condicional (versão)</td><td>5,00 s</td><td>10.002</td><td>95.146</td><td><span class="pill ok">0</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Sem dupla escrita, toda chave alterada depois de ser copiada fica velha em B, e o cutover apaga essas escritas. Com dupla escrita e cópia às cegas, sobram 82 chaves erradas: as que receberam uma escrita entre o copiador ler o lote e gravá-lo. A cópia condicional pula 4.854 chaves que já tinham uma versão mais nova em B e termina com zero erros. No mundo real, a cópia é feita com CDC (lendo o log do banco, como o VReplication do Vitess), e o cutover espera B alcançar A.</p>
+</section>
+
+<section aria-labelledby="ix-h">
+  <span class="eyebrow">Saída real do ShardingDemo · Cenário 7</span>
+  <h2 id="ix-h">Buscar por um campo que não é a chave de shard</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Usuários por user_id, busca por e-mail, 16 shards</th><th>Requisições por busca</th><th>Shards por escrita</th></tr></thead>
+        <tbody>
+          <tr><td>Índice local (cada shard indexa os seus)</td><td><span class="pill bad">16,0</span></td><td>1,00</td></tr>
+          <tr class="us"><td>Índice global (particionado por e-mail)</td><td><span class="pill ok">2,0</span></td><td><span class="pill warn">1,93</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Local</h3><p>O índice mora junto do dado: escrever é barato, mas uma busca por e-mail pergunta aos 16 shards (scatter-gather, com a cauda do cenário 2).</p></div>
+      <div class="note"><h3>Global</h3><p>O índice é particionado pelo próprio e-mail: a busca vai ao shard do índice e depois ao do usuário. Mas 93,5% das escritas tocam dois shards, e manter os dois consistentes exige uma transação entre shards ou aceitar um índice um pouco atrasado (os GSIs do DynamoDB são assim).</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ch-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="ch-h">Comparando as estratégias</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Por faixa</th><th>Hash mod N</th><th>Consistent hashing</th><th>Slots / partições fixas</th></tr></thead>
+      <tbody>
+        <tr><td>Escritas com chave crescente</td><td><span class="pill bad">hotspot</span></td><td><span class="pill ok">espalha</span></td><td><span class="pill ok">espalha</span></td><td><span class="pill ok">espalha</span></td></tr>
+        <tr><td>Scan de intervalo</td><td><span class="pill ok">1 shard</span></td><td><span class="pill bad">todos</span></td><td><span class="pill bad">todos</span></td><td><span class="pill bad">todos</span></td></tr>
+        <tr><td>Adicionar um nó</td><td>divide uma faixa</td><td><span class="pill bad">move quase tudo</span></td><td>move ~1/N</td><td>move ~1/N, em slots inteiros</td></tr>
+        <tr><td>Equilíbrio</td><td>depende dos cortes (split dinâmico resolve)</td><td>bom</td><td>bom com muitos vnodes (1,28 com 100)</td><td>bom</td></tr>
+        <tr><td>Exemplos</td><td>HBase, CockroachDB, Bigtable, MongoDB ranged</td><td>sharding "caseiro" em app</td><td>Cassandra, Dynamo (o paper da Amazon), clientes do memcached</td><td>Redis Cluster, Kafka, Elasticsearch, Citus</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Vitess (MySQL)</h3><p>Usado pelo YouTube e pelo Slack. Cada tabela tem um vindex que mapeia a chave para um keyspace ID; o resharding é um workflow (VReplication) que copia por CDC, verifica e troca o tráfego com <code>SwitchTraffic</code>.</p></div>
+    <div class="note"><h3>Citus (PostgreSQL)</h3><p>Tabelas distribuídas por uma coluna (o tenant, tipicamente), em 32 shards lógicos por padrão. Tabelas com a mesma coluna de distribuição ficam co-localizadas, então joins por tenant não cruzam nós.</p></div>
+    <div class="note"><h3>MongoDB</h3><p>A chave de shard define chunks (faixas, ou hash da chave). Os chunks se dividem ao crescer e o balanceador os move entre shards. Trocar a chave de shard de uma coleção existente é uma operação pesada.</p></div>
+    <div class="note"><h3>DynamoDB</h3><p>A partition key passa por hash. Partições se dividem por tamanho ou por carga, e cada uma tem limite de vazão, por isso uma chave quente é o problema clássico. Índices secundários globais são atualizados de forma assíncrona.</p></div>
+    <div class="note"><h3>Redis Cluster</h3><p><code>CRC16(chave) mod 16384</code> escolhe o slot. Hash tags (<code>{user:42}:perfil</code> e <code>{user:42}:feed</code>) forçam chaves para o mesmo slot, para operações com várias chaves. Os slots migram entre nós com o cluster no ar.</p></div>
+    <div class="note"><h3>Kafka e Elasticsearch</h3><p>O número de partições ou de shards primários é escolhido na criação. Aumentar partições no Kafka muda o mapeamento chave → partição (e a ordem por chave, do <a href="../messaging/22-partitioned-log.html">exemplo 22</a>); no Elasticsearch, exige split ou reindex.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Particionar por faixa ou por hash?</summary>
+      <p>Por faixa quando há consultas por intervalo (tempo, ordem alfabética) e as chaves novas não são sempre crescentes; o risco é o hotspot. Por hash quando o acesso é por chave exata e a carga precisa se espalhar; o preço é que scans viram scatter-gather. Chaves compostas (tenant + tempo) combinam os dois: hash no tenant, faixa dentro dele.</p></details>
+    <details><summary>Como escolher a chave de shard?</summary>
+      <p>Pelas consultas mais frequentes: elas devem trazer a chave, para tocar um shard só. A chave precisa ter cardinalidade alta e carga parecida entre valores. Cliente, tenant ou conta costumam funcionar; data, status ou país costumam criar shards quentes ou gigantes.</p></details>
+    <details><summary>O que fazer com uma chave quente?</summary>
+      <p>Para leitura, cache (do <a href="../caching/09-lru-cache.html">exemplo 09</a>) e réplicas de leitura. Para escrita, dividir a chave com um sufixo (salting) e juntar os pedaços na leitura, só para as chaves que precisam. Num feed, tratar celebridades à parte (fan-out na leitura em vez de na escrita).</p></details>
+    <details><summary>Por que não usar hash mod N?</summary>
+      <p>Porque mudar N muda o shard de quase toda chave: de 8 para 9 nós, 88,9% das chaves mudam de lugar. Consistent hashing ou um número fixo de partições lógicas maior que o de nós movem só ~1/N dos dados.</p></details>
+    <details><summary>Como migrar dados entre shards sem parar o sistema?</summary>
+      <p>Dupla escrita (ou CDC) para capturar o que muda, cópia em segundo plano do que já existe, com escrita condicional por versão para não sobrescrever valores novos, verificação, e cutover das leituras. Durante a migração, o roteamento sabe que aquele pedaço está "em movimento".</p></details>
+    <details><summary>Índice secundário local ou global?</summary>
+      <p>Local: a escrita fica num shard só e a busca pergunta a todos. Global: a busca é direta, mas a escrita toca o shard do dado e o do índice, exigindo transação entre shards ou aceitando um índice eventualmente consistente.</p></details>
+    <details><summary>Quando fazer sharding?</summary>
+      <p>O mais tarde possível. Antes, esgotar uma máquina maior, réplicas de leitura, cache e particionamento de tabela dentro do mesmo banco. Sharding traz consultas entre shards, transações distribuídas (<a href="../messaging/20-two-phase-commit.html">exemplo 20</a>) e operações mais difíceis; vale quando a escrita ou o volume realmente não cabem.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/sharding/ShardingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=29</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 0) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  // ---------- mesmo hash do Hash.java: FNV-1a 32 + fmix32 ----------
+  const enc = new TextEncoder();
+  function hash(s) {
+    let h = 0x811c9dc5;
+    for (const b of enc.encode(s)) { h ^= b; h = Math.imul(h, 0x01000193); }
+    h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+    return h >>> 0;
+  }
+
+  const STORED = 20000, NEW = 5000, SLOTS = 1024;
+  let stored, fresh, N, strat, cuts, rangeOwner, ring, slotOwner, salt, lastMoved, prevN;
+
+  function genKeys(kind, from, count) {
+    const out = [];
+    for (let i = from; i < from + count; i++) {
+      if (kind === "seq") out.push("pedido:" + String(1788000000 + i * 8).padStart(10, "0") + "-" + i);
+      else out.push("user:" + (hash("seed-" + i) % 1000000));
+    }
+    return out;
+  }
+  function buildFresh() {
+    const kind = $("load").value;
+    if (kind === "hot") {
+      fresh = [];
+      for (let i = 0; i < NEW; i++) {
+        const r = hash("w-" + i) / 4294967296;
+        fresh.push(r < 0.3 ? "feed:celebridade#" + (salt ? hash("s-" + i) % 16 : 0) : "feed:user-" + (hash("u-" + i) % 200000));
+      }
+    } else fresh = genKeys(kind, STORED, NEW);
+  }
+  function buildStored() { stored = genKeys($("load").value === "seq" ? "seq" : "uniform", 0, STORED).sort(); }
+
+  // por faixa: cortes que dividem igualmente as chaves guardadas
+  // a faixa i vai de cuts[i-1] a cuts[i]; rangeOwner[i] diz em que nó ela mora (faixa e nó são coisas diferentes)
+  function buildCuts(n) { cuts = []; rangeOwner = [0]; for (let s = 1; s < n; s++) { cuts.push(stored[Math.floor(s * stored.length / n)]); rangeOwner.push(s); } }
+  function rangeIndex(k) { let lo = 0, hi = cuts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (cuts[m] <= k) lo = m + 1; else hi = m; } return lo; }
+  const rangeShard = (k) => rangeOwner[rangeIndex(k)];
+  // consistent hashing: 100 vnodes por nó
+  function buildRing(n) { ring = []; for (let i = 0; i < n; i++) for (let v = 0; v < 100; v++) ring.push([hash("n" + i + "#" + v), i]); ring.sort((a, b) => a[0] - b[0]); }
+  function ringShard(k) { const h = hash(k); let lo = 0, hi = ring.length; while (lo < hi) { const m = (lo + hi) >> 1; if (ring[m][0] < h) lo = m + 1; else hi = m; } return ring[lo % ring.length][1]; }
+  // slots fixos
+  function buildSlots(n) { slotOwner = []; for (let s = 0; s < SLOTS; s++) slotOwner.push(Math.floor(s * n / SLOTS)); }
+  function addSlotNode() {
+    const nn = N, target = Math.floor(SLOTS / (nn + 1)), count = new Array(nn + 1).fill(0);
+    slotOwner.forEach(o => count[o]++);
+    for (let s = SLOTS - 1; s >= 0 && count[nn] < target; s--) { const o = slotOwner[s]; if (o !== nn && count[o] > target) { slotOwner[s] = nn; count[o]--; count[nn]++; } }
+  }
+  // por faixa, +1 nó: divide a maior faixa na mediana
+  function splitBiggestRange() {
+    const sizes = new Array(cuts.length + 1).fill(0); stored.forEach(k => sizes[rangeIndex(k)]++);
+    let big = 0; sizes.forEach((v, i) => { if (v > sizes[big]) big = i; });
+    const inBig = stored.filter(k => rangeIndex(k) === big);
+    cuts.splice(big, 0, inBig[Math.floor(inBig.length / 2)]);   // a faixa big vira [início, mediana) e [mediana, fim)
+    rangeOwner.splice(big + 1, 0, N);                           // a metade de cima vai para o nó novo
+    return big;
+  }
+
+  function shardOf(k) {
+    if (strat === "range") return rangeShard(k);
+    if (strat === "mod") return hash(k) % N;
+    if (strat === "ring") return ringShard(k);
+    return slotOwner[hash(k) % SLOTS];
+  }
+
+  function rebuild() {
+    strat = $("strat").value; N = +$("nodes").value;
+    buildStored(); buildFresh();
+    buildCuts(N); buildRing(N); buildSlots(N);
+    lastMoved = null; prevN = null;
+    $("add").disabled = N >= 16;
+    render();
+  }
+
+  function addNode() {
+    if (N >= 16) return;
+    const before = stored.map(shardOf);
+    if (strat === "range") splitBiggestRange();
+    if (strat === "ring") buildRing(N + 1);
+    if (strat === "slots") addSlotNode();
+    prevN = N; N++;
+    $("nodes").value = N;
+    const after = stored.map(shardOf);
+    let moved = 0; for (let i = 0; i < stored.length; i++) if (before[i] !== after[i]) moved++;
+    lastMoved = moved;
+    $("add").disabled = N >= 16;
+    const ideal = 1 / N;
+    say(moved / stored.length > 0.5 ? "bad" : "ok", `${prevN} → ${N} nós: <b>${fmt(moved)} de ${fmt(stored.length)} chaves (${fmt(100 * moved / stored.length, 1)}%)</b> mudaram de nó. O mínimo possível seria 1/${N} = ${fmt(100 * ideal, 1)}%.` +
+      (strat === "range" ? " Por faixa, a maior faixa foi dividida na mediana e só a metade de cima foi para o nó novo. Por isso move menos que 1/N: o nó novo fica abaixo da média até o balanceador mover mais faixas para ele." : strat === "mod" ? " Com mod N, quase todo resto muda." : ""));
+    render();
+  }
+
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function render() {
+    $("nodesOut").textContent = N;
+    const load = new Array(N).fill(0);
+    fresh.forEach(k => load[shardOf(k)]++);
+    const max = Math.max(...load), mean = NEW / N;
+    const newNode = prevN != null ? N - 1 : -1;
+    $("bars").innerHTML = load.map((v, i) => `<div class="bar${i === newNode ? " new" : ""}" tabindex="0" data-i="${i}" data-v="${v}" aria-label="nó ${i}: ${fmt(v)} escritas">${v === max ? `<span class="top">${fmt(v)}</span>` : ""}<i style="height:${max ? v / max * 100 : 0}%"></i></div>`).join("");
+    $("axis").innerHTML = load.map((_, i) => `<span>n${i}</span>`).join("");
+    $("legend").innerHTML = newNode >= 0 ? `<span><i class="sw"></i>nós existentes</span><span><i class="sw new"></i>nó adicionado</span>` : "";
+    $("sBal").textContent = fmt(max / mean, 2);
+    $("sMov").textContent = lastMoved == null ? "—" : `${fmt(100 * lastMoved / stored.length, 1)}%`;
+    // scan de 1% das chaves guardadas, contíguas na ordem
+    const start = Math.floor(stored.length * 0.42), slice = stored.slice(start, start + stored.length / 100);
+    $("sScan").textContent = `${new Set(slice.map(shardOf)).size} de ${N}`;
+    $("sRead").textContent = $("load").value === "hot" ? (salt ? "16 sub-chaves" : "1 chave") : "—";
+    bindTips();
+  }
+
+  function bindTips() {
+    const tip = $("tip"), host = $("chart");
+    $("bars").querySelectorAll(".bar").forEach(b => {
+      const show = () => {
+        const v = +b.dataset.v, r = b.getBoundingClientRect(), h = host.getBoundingClientRect();
+        tip.innerHTML = `<b>nó ${b.dataset.i}</b><br>${fmt(v)} escritas novas (${fmt(100 * v / NEW, 1)}%)`;
+        let left = r.left - h.left + r.width / 2 - 60; left = Math.max(0, Math.min(left, h.width - 150));
+        tip.style.left = left + "px"; tip.style.top = "0px"; tip.style.opacity = 1;
+      };
+      const hide = () => { tip.style.opacity = 0; };
+      b.addEventListener("pointerenter", show); b.addEventListener("pointerleave", hide);
+      b.addEventListener("focus", show); b.addEventListener("blur", hide);
+    });
+  }
+
+  $("strat").addEventListener("change", () => { rebuild(); say("idle", "Estratégia trocada. Adicione um nó para ver quanto se move."); });
+  $("load").addEventListener("change", () => {
+    rebuild();
+    const v = $("load").value;
+    say(v === "hot" ? "warn" : "idle", v === "seq" ? "Chaves crescentes: com faixas, veja onde caem as escritas novas." : v === "hot" ? "30% das escritas vão para uma chave só." : "Chaves aleatórias.");
+  });
+  $("nodes").addEventListener("input", () => { rebuild(); });
+  $("add").addEventListener("click", addNode);
+  $("salt").addEventListener("click", (e) => {
+    salt = !salt; e.currentTarget.setAttribute("aria-pressed", String(salt));
+    e.currentTarget.textContent = "Sufixo na chave quente: " + (salt ? "0 a 15" : "desligado");
+    if ($("load").value !== "hot") { $("load").value = "hot"; }
+    buildStored(); buildFresh(); render();
+    say(salt ? "ok" : "warn", salt ? "A celebridade virou 16 sub-chaves: a escrita se espalha, e ler o feed dela passa a juntar 16 pedaços." : "Sem sufixo: a chave quente fica num nó só.");
+  });
+  $("reset").addEventListener("click", () => {
+    $("strat").value = "mod"; $("load").value = "uniform"; $("nodes").value = 8; salt = false;
+    $("salt").setAttribute("aria-pressed", "false"); $("salt").textContent = "Sufixo na chave quente: desligado";
+    rebuild(); say("idle", "Escolha uma estratégia e adicione um nó.");
+  });
+
+  salt = false;
+  rebuild();
+})();
+</script>

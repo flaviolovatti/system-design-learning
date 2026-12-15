@@ -10,7 +10,7 @@ import java.util.Random;
 
 /**
  * Demo de Paxos em 7 cenários.
- * Acompanhe a saída junto com docs/47-paxos.html.
+ * Acompanhe a saída junto com docs/partitioning/47-paxos.html.
  */
 public class PaxosDemo {
 

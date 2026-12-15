@@ -23,7 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 /**
  * Demo do leaky bucket nas duas formas: medidor (meter) e fila (shaper).
- * Acompanhe a saída junto com docs/03-rate-limiter-leaky-bucket.html.
+ * Acompanhe a saída junto com docs/ratelimiting/03-rate-limiter-leaky-bucket.html.
  */
 public class LeakyBucketDemo {
 

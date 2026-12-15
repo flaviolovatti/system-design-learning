@@ -13,7 +13,7 @@ import java.util.Random;
 /**
  * Demo de pub/sub em 8 cenários: tópico × fila, fan-out na escrita × na leitura, índice de filtros,
  * assinante lento, push × pull, prazo de ack e duplicatas, ordenação por chave e consumidores numa assinatura.
- * Tudo em memória e em tempo simulado, com sementes fixas. Acompanhe com docs/80-pubsub.html.
+ * Tudo em memória e em tempo simulado, com sementes fixas. Acompanhe com docs/messaging/80-pubsub.html.
  */
 public class PubSubDemo {
 

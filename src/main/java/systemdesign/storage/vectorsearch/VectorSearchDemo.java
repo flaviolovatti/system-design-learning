@@ -9,7 +9,7 @@ import java.util.function.IntPredicate;
 
 /**
  * Demo de busca vetorial em 8 cenários.
- * Acompanhe a saída junto com docs/64-vector-search.html.
+ * Acompanhe a saída junto com docs/storage/64-vector-search.html.
  *
  * Os "embeddings" são sintéticos: N vetores normalizados de 64 dimensões em torno de 100 centros
  * (como documentos agrupados por assunto). As consultas vêm do mesmo processo e não estão na base.

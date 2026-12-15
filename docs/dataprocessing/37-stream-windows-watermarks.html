@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Janelas e Watermarks</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento slate do tema processamento de dados (exemplos 37–38).
+   Plano tempo do evento × tempo de processamento ao vivo no topo; depois os dois tempos → desordem → tipos de janela → watermark → allowed lateness → estado → checkpoints → produção → entrevista.
+   Gráfico do cenário 1: par azul/laranja já validado (página 17) nas mesmas superfícies (#FFFFFF e #151B23). */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #4B5D73;
+  --accent-soft: #E3E8EF;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #9DB0C6; --accent-soft: #1E2732; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #9DB0C6; --accent-soft: #1E2732; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); max-width: 100%; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.plane { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.plane svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--fg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .win { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; }
+svg .win2 { fill: none; stroke: var(--accent); stroke-width: 1.4; }
+svg .ev { fill: var(--fg); }
+svg .ev-late { fill: var(--bad); }
+svg .axis { stroke: var(--muted); stroke-width: 1; }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="37-stream-windows-watermarks.html" aria-current="page">37 · Janelas e watermarks</a>
+    <a href="38-change-data-capture.html">38 · Change data capture</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 37 · processamento de dados</span>
+  <h1>Stream processing: janelas e watermarks</h1>
+  <p class="lede">"Quantos cliques houve a cada minuto?" parece fácil num fluxo de eventos. Só que cada evento tem dois tempos: <strong>quando aconteceu</strong> e <strong>quando chegou</strong>. Um celular no túnel manda tudo de uma vez quando o sinal volta, e uma rede ruim entrega fora de ordem. Contar pela hora de chegada desenha um gráfico que não aconteceu. Contar pela hora do evento exige decidir <strong>quando parar de esperar</strong> pelos atrasados. Essa decisão é o <strong>watermark</strong>, e ela troca completude por latência.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Os dois tempos, ao vivo</h2>
+  <p>Cada ponto é um clique: na horizontal, quando aconteceu; na vertical, quando chegou. O tempo de processamento desce (a linha "agora"). A linha grossa é o watermark: quando ela passa do fim de uma janela, o resultado da janela sai.</p>
+  <div class="sim">
+    <div class="row">
+      <button type="button" class="solid" id="play">Pausar</button>
+      <select id="speed" aria-label="Velocidade"><option value="2">2×</option><option value="5" selected>5×</option><option value="12">12×</option></select>
+      <button type="button" id="offline">Celular sai do túnel (16 cliques de 20 a 35 s atrás)</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="params">
+      <div><label for="delay">atraso permitido do watermark <b id="delayOut">2 s</b></label><input type="range" id="delay" min="0" max="20" step="1" value="2"></div>
+      <div><label for="late">aceitar atrasados depois de emitir</label><select id="late"><option value="0" selected>não (descarta)</option><option value="10000">por mais 10 s (atualiza)</option><option value="30000">por mais 30 s (atualiza)</option></select></div>
+      <div><label for="size">tamanho da janela</label><select id="size"><option value="10000" selected>10 s</option><option value="20000">20 s</option><option value="30000">30 s</option></select></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Acompanhe as primeiras janelas saindo. Depois, aperte "celular sai do túnel".</div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="dot" style="background:var(--fg)"></i>contado a tempo</span>
+      <span><i class="dot" style="background:var(--warn)"></i>atrasado, entrou como atualização</span>
+      <span><i class="dot" style="background:var(--bad)"></i>atrasado demais: descartado</span>
+      <span><i class="dot" style="background:var(--accent);border-radius:2px;height:4px;width:16px"></i>watermark</span>
+    </div>
+    <div class="plane"><svg id="plane" viewBox="0 0 720 380" role="img" aria-label="Plano com tempo do evento na horizontal e tempo de processamento na vertical; pontos são cliques, a linha do watermark avança e as janelas mostram a contagem emitida."></svg></div>
+    <div class="stats">
+      <div class="stat"><span class="l">cliques que chegaram</span><span class="n" id="sA">0</span></div>
+      <div class="stat"><span class="l">descartados por atraso</span><span class="n" id="sD">0</span></div>
+      <div class="stat"><span class="l">atualizações emitidas</span><span class="n" id="sU">0</span></div>
+      <div class="stat"><span class="l">latência média do 1º resultado</span><span class="n" id="sL">—</span></div>
+      <div class="stat"><span class="l">janelas exatas no 1º resultado</span><span class="n" id="sE">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) com 2 s de atraso, cada janela sai cerca de 2 s depois do fim, mas a maioria perde algum clique atrasado (vermelho): os 3% de celulares que demoram de 15 a 40 s atingem quase toda janela de 10 s. (2) Suba o atraso para 10 s: menos descartes, e cada resultado sai 10 s depois. (3) "Celular sai do túnel": os cliques antigos chegam todos juntos; com "aceitar atrasados por mais 30 s", eles entram como atualização (amarelo) em vez de sumir.</p>
+</section>
+
+<section aria-labelledby="two-h">
+  <span class="eyebrow">Saída real do StreamingDemo · Cenário 1</span>
+  <h2 id="two-h">Contar pela hora de chegada desenha o que não aconteceu</h2>
+  <figure>
+    <div class="chart" id="chart">
+      <div class="legend" aria-hidden="true"><span><i class="dot" style="background:var(--s1);border-radius:2px"></i>pelo tempo do evento (o que aconteceu)</span><span><i class="dot" style="background:var(--s2);border-radius:2px"></i>pela hora de chegada</span></div>
+      <svg id="chartSvg" viewBox="0 0 720 280" tabindex="0" role="img" aria-label="Cliques por minuto de 0:00 a 9:00. Pelo tempo do evento, todos os minutos ficam perto de 3 mil. Pela hora de chegada, os minutos 4:00 e 5:00 caem para cerca de 2,1 mil e o minuto 6:00 sobe para 4.754."></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <figcaption>30 mil cliques em 10 minutos; 30% dos usuários passam por um túnel das 4:00 às 6:00 e mandam tudo às 6:00. Pela hora de chegada, o app "caiu" 30% por dois minutos e teve um pico de 60% às 6:00. Pelo tempo do evento, nada mudou. Use as setas do teclado no gráfico para percorrer os minutos.</figcaption>
+  </figure>
+  <details><summary>Ver os dados do gráfico em tabela</summary>
+    <div class="table-wrap"><table class="num" id="chartTable"><thead><tr><th>Minuto</th><th>Pelo tempo do evento</th><th>Pela hora de chegada</th><th>Erro</th></tr></thead><tbody></tbody></table></div>
+  </details>
+  <div class="notes">
+    <div class="note"><h3>Tempo do evento</h3><p>Quando aconteceu, carimbado na origem (o celular). É o que responde "quantos cliques às 4h?", "quanto vendemos ontem?". Exige esperar quem está atrasado.</p></div>
+    <div class="note"><h3>Tempo de processamento</h3><p>Quando o sistema viu o evento. É fácil e não espera ninguém, mas mistura atrasos de rede, celulares offline e consumidores parados ao próprio dado. Serve para medir o sistema, não o mundo.</p></div>
+    <div class="note"><h3>A cauda não acaba</h3><p>Mesmo às 10:00 ainda chegam 181 cliques de antes das 10:00. Num fluxo infinito, nunca dá para ter certeza de que uma janela está completa.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="dis-h">
+  <span class="eyebrow">Saída real do StreamingDemo · Cenário 2</span>
+  <h2 id="dis-h">Quanto fora de ordem</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>29.994 cliques em 10 min</th><th>Valor</th></tr></thead>
+        <tbody>
+          <tr><td>Chegaram depois de um clique mais novo</td><td>19.246 (64,2%)</td></tr>
+          <tr><td>Atrás do mais novo já visto, p50</td><td>132 ms</td></tr>
+          <tr><td>p90</td><td>1,6 s</td></tr>
+          <tr class="us"><td>p99</td><td>3,1 min</td></tr>
+          <tr><td>Máximo</td><td>5,0 min</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Desordem é o normal</h3><p>Com 50 cliques por segundo vindos de 200 celulares, quase dois terços chegam depois de algum clique mais novo. A maior parte por milissegundos de rede.</p></div>
+      <div class="note"><h3>Duas populações</h3><p>Até o p90, segundos. No p99, minutos: são os 2% de celulares offline. Um atraso de espera que cubra a primeira população é barato; cobrir a segunda custa minutos de latência em todo resultado.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="win-h">
+  <span class="eyebrow">Saída real do StreamingDemo · Cenário 3</span>
+  <h2 id="win-h">Três formas de cortar o tempo</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 260" role="img" aria-label="Janelas fixas: blocos de 1 minuto lado a lado, cada clique em uma. Janelas deslizantes: blocos de 1 minuto que começam a cada 10 segundos e se sobrepõem, cada clique em seis. Janelas de sessão: por usuário, terminam depois de 15 segundos sem cliques; um clique atrasado no buraco entre duas sessões as junta.">
+<text class="t-accent" x="20" y="22">FIXAS (TUMBLING) · 1 MIN</text>
+<rect class="win" x="160" y="36" width="140" height="28" rx="4"/><rect class="win" x="304" y="36" width="140" height="28" rx="4"/><rect class="win" x="448" y="36" width="140" height="28" rx="4"/><rect class="win" x="592" y="36" width="140" height="28" rx="4"/>
+<text class="t-mono" x="230" y="55" text-anchor="middle">[3:00, 4:00)</text><text class="t-mono" x="374" y="55" text-anchor="middle">[4:00, 5:00)</text><text class="t-small" x="752" y="55">cada clique em 1 janela</text>
+<text class="t-accent" x="20" y="98">DESLIZANTES (HOPPING) · 1 MIN A CADA 10 S</text>
+<rect class="win2" x="160" y="110" width="140" height="18" rx="3"/><rect class="win2" x="183" y="132" width="140" height="18" rx="3"/><rect class="win2" x="206" y="154" width="140" height="18" rx="3"/><rect class="win2" x="229" y="176" width="140" height="18" rx="3"/>
+<circle class="ev" cx="290" cy="203" r="4"/><line class="edge" x1="290" y1="106" x2="290" y2="198" style="stroke:var(--muted);stroke-width:1"/>
+<text class="t-small" x="380" y="150">o mesmo clique conta em 6 janelas; "últimos 60 s, atualizado a cada 10 s"</text>
+<text class="t-accent" x="20" y="226">SESSÃO · 15 S SEM CLIQUE ENCERRA</text>
+<rect class="win" x="160" y="236" width="150" height="18" rx="3"/><rect class="win" x="350" y="236" width="170" height="18" rx="3"/>
+<circle class="ev-late" cx="330" cy="245" r="5"/><text class="t-bad" x="540" y="250">um clique atrasado no buraco junta as duas sessões</text>
+</svg>
+    </div>
+    <figcaption>As mesmas 10 minutos de cliques: 10 janelas fixas (a de [3:00, 4:00) tem 3.019 cliques); 55 janelas deslizantes completas, cada clique em 6 (a de [3:20, 4:20) tem 2.973); e 927 sessões dos 200 usuários, com 32,2 cliques em média. O usuário u7 teve 5 sessões, a primeira de 0:01 a 1:11 com 22 cliques. Em 56 casos, um clique atrasado caiu no buraco entre duas sessões já abertas e as juntou.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="wm-h">
+  <span class="eyebrow">Saída real do StreamingDemo · Cenário 4</span>
+  <h2 id="wm-h">O watermark: quando parar de esperar</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">WindowOperator.java · process</span>
+<pre>maxEventTime = Math.max(maxEventTime, e.eventTime());
+<span class="c">// "nada mais antigo que isto deve chegar"</span>
+<span class="hl">watermark = maxEventTime - maxDelayMs;</span>
+<span class="k">for</span> (janela : janelas abertas)
+    <span class="k">if</span> (janela.fim &lt;= watermark &amp;&amp; !janela.emitida)
+        emite(janela.inicio, janela.contagem);
+<span class="c">// janela já purgada: atrasado demais</span>
+<span class="k">if</span> (inicio + tamanho + lateness &lt;= watermark)
+    dropped++;</pre>
+      <p class="hint">É o watermark heurístico mais comum (o <code>forBoundedOutOfOrderness</code> do Flink). Ele avança com os dados: sem eventos novos, não avança, e as janelas não fecham. Fontes que ficam ociosas precisam de um tratamento à parte (idleness).</p>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Atraso permitido</th><th>Descartados</th><th>Janelas exatas (de 10)</th><th>Latência média</th></tr></thead>
+        <tbody>
+          <tr><td>0</td><td>704 (2,36%)</td><td><span class="pill bad">0</span></td><td>115 ms</td></tr>
+          <tr><td>500 ms</td><td>650 (2,18%)</td><td><span class="pill bad">0</span></td><td>610 ms</td></tr>
+          <tr class="us"><td>2 s</td><td>605 (2,03%)</td><td><span class="pill bad">0</span></td><td>2,1 s</td></tr>
+          <tr><td>10 s</td><td>536 (1,80%)</td><td><span class="pill bad">0</span></td><td>10,1 s</td></tr>
+          <tr><td>1 min</td><td>436 (1,46%)</td><td><span class="pill bad">0</span></td><td>1,0 min</td></tr>
+          <tr><td>5 min</td><td>0</td><td><span class="pill ok">10</span></td><td><span class="pill warn">5,0 min</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>Janelas fixas de 1 minuto, 10 minutos de cliques. A latência é medida do fim da janela (no tempo do evento) até o resultado sair (no tempo de processamento): ela é praticamente o atraso escolhido. Esperar 2 s pega os atrasos de rede, e o que sobra (2%) são os celulares offline. Nenhuma espera pequena deixa as janelas exatas, porque todo minuto tem algum celular offline. Para ter as 10 exatas só esperando 5 minutos em todo resultado.</p>
+</section>
+
+<section aria-labelledby="al-h">
+  <span class="eyebrow">Saída real do StreamingDemo · Cenário 5</span>
+  <h2 id="al-h">Emitir cedo e corrigir depois</h2>
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Watermark de 2 s, aceita atrasos por</th><th>Descartados</th><th>Atualizações</th><th>Exatas no fim</th><th>Janelas guardadas (pico)</th></tr></thead>
+        <tbody>
+          <tr><td>0</td><td>605</td><td>0</td><td>0</td><td>2</td></tr>
+          <tr><td>1 min</td><td>428</td><td>177</td><td>0</td><td>3</td></tr>
+          <tr class="us"><td>5 min</td><td>0</td><td>605</td><td><span class="pill ok">10</span></td><td>7</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">a janela [3:00, 4:00) vista pelo sink (aceitando 5 min)</span>
+<pre>primeiro     emitido às 4:02: 2.871
+atualização  emitido às 4:02: 2.872
+atualização  emitido às 4:02: 2.873
+… mais 50 atualizações …
+atualização  emitido às 8:28: 2.924
+<span class="hl">valor real: 2.924</span></pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O melhor dos dois</h3><p>O primeiro resultado sai 2 s depois do fim da janela, e o valor final é exato. Os atrasados chegam como correções. É o modelo do Beam/Dataflow (triggers e allowed lateness) e do <code>grace</code> do Kafka Streams.</p></div>
+    <div class="note"><h3>O sink precisa aceitar correções</h3><p>Cada atualização sobrescreve o resultado da janela (upsert por chave da janela). Um sink que só faz append, como um e-mail ou um arquivo, vê 54 versões. Numa conta acumulada, a correção precisa retratar o valor antigo (retraction).</p></div>
+    <div class="note"><h3>O preço é estado</h3><p>Cada janela fica guardada pelo tempo aceito: de 2 para 7 janelas no pico. Com milhões de chaves, isso é memória e checkpoint maiores. Depois do limite, o atrasado vai para uma saída lateral (side output) ou é descartado.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Saída real do StreamingDemo · Cenário 6</span>
+  <h2 id="st-h">Estado: guardar a conta, não os eventos</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10 min, 30 mil cliques, watermark de 2 s</th><th>Estado no pico</th><th>Trabalho por evento</th></tr></thead>
+      <tbody>
+        <tr><td>Fixas de 1 min, guardando a lista de eventos</td><td>3.066 eventos (~144 KB)</td><td>1 inserção</td></tr>
+        <tr class="us"><td>Fixas de 1 min, guardando só um contador</td><td>2 janelas (32 bytes)</td><td>1,0 atualização</td></tr>
+        <tr><td>Deslizantes de 1 min a cada 1 s, contador por janela</td><td>62 janelas</td><td><span class="pill warn">58,8 atualizações</span></td></tr>
+        <tr><td>Deslizantes por fatias de 1 s</td><td>fatias de 1 s</td><td>1,0 atualização + 60 somas por janela emitida</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Agregações que se combinam (contagem, soma, mínimo, média como soma + contagem, e sketches como o <a href="../storage/23-hyperloglog-count-min.html">HyperLogLog</a>) guardam só o resultado parcial. Janelas deslizantes sobrepostas multiplicam o trabalho: cada clique cai em 60 janelas. Quebrar o tempo em fatias do tamanho do passo e somar as fatias ao emitir devolve o custo a uma atualização por evento. A mediana exata não se agrega assim: precisa dos valores, ou de um sketch de quantis.</p>
+</section>
+
+<section aria-labelledby="ck-h">
+  <span class="eyebrow">Saída real do StreamingDemo · Cenário 7</span>
+  <h2 id="ck-h">Crash: estado e posição no log, juntos</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Crash depois de 14.500 eventos, checkpoint a cada 5.000</th><th>Janelas erradas</th><th>Eventos reprocessados</th><th>Resultados repetidos</th></tr></thead>
+      <tbody>
+        <tr><td>A. Só a posição no log salva (estado perdido)</td><td><span class="pill bad">1 de 15</span></td><td>4.500</td><td>1</td></tr>
+        <tr><td>B. Nada salvo, relê o log do começo</td><td>0 de 15</td><td><span class="pill warn">14.500</span></td><td>4</td></tr>
+        <tr><td>C. Checkpoint de estado + posição</td><td>0 de 15</td><td>4.500</td><td>1</td></tr>
+        <tr class="us"><td>D. C + sink que sobrescreve por janela</td><td>0 de 15</td><td>4.500</td><td>1, sem efeito</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Posição sem estado conta errado</h3><p>Em A, o processador volta à posição salva do <a href="../messaging/22-partitioned-log.html">log particionado</a>, mas com o estado vazio: a janela que estava aberta naquela posição perde o que tinha contado antes dela.</p></div>
+    <div class="note"><h3>Checkpoint consistente</h3><p>Em C, contadores, watermark e posição são do mesmo instante. Repetir os 4.500 eventos depois do checkpoint reconstrói exatamente o mesmo estado. O Flink tira esse retrato sem parar o fluxo, com barreiras que passam por todos os operadores (Chandy-Lamport).</p></div>
+    <div class="note"><h3>A saída também repete</h3><p>Uma janela emitida entre o checkpoint e o crash é emitida de novo. Para não duplicar o efeito: sink idempotente (upsert por janela) ou transacional, que só publica no checkpoint, como o two-phase commit sink do Flink (exemplos <a href="../messaging/14-exactly-once.html">14</a> e <a href="../messaging/20-two-phase-commit.html">20</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Apache Flink</h3><p>Tempo do evento com <code>WatermarkStrategy.forBoundedOutOfOrderness</code>, janelas fixas, deslizantes e de sessão, <code>allowedLateness</code> e side output para os atrasados. Estado por chave em RocksDB e checkpoints com barreiras.</p></div>
+    <div class="note"><h3>Kafka Streams</h3><p>Janelas com <code>grace</code> (quanto aceitar de atraso), resultados como changelog (atualizações por chave) e <code>suppress</code> para emitir só o resultado final. O estado fica em stores locais com changelog no próprio Kafka.</p></div>
+    <div class="note"><h3>Apache Beam e Dataflow</h3><p>O modelo que separou "o quê, onde, quando e como": janelas, watermarks, triggers (emitir cedo, na hora, depois) e modos de acumulação (descartar, acumular, acumular e retratar).</p></div>
+    <div class="note"><h3>Spark Structured Streaming</h3><p><code>withWatermark("evento", "10 minutes")</code> define até quando aceitar atrasos e quando purgar o estado. O modo de saída (append, update, complete) decide se emite só o final ou as correções.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Qual a diferença entre tempo do evento e tempo de processamento?</summary>
+      <p>Tempo do evento é quando o fato aconteceu, carimbado na origem; tempo de processamento é quando o sistema o viu. Análises sobre o mundo (vendas por hora, cliques por minuto) usam o tempo do evento. O de processamento é mais simples, mas mistura atrasos de rede, dispositivos offline e reprocessamentos ao resultado.</p></details>
+    <details><summary>O que é um watermark?</summary>
+      <p>Uma estimativa de progresso no tempo do evento: "não devem mais chegar eventos com tempo menor que W". Uma janela é emitida quando o watermark passa do fim dela. O heurístico comum é o maior tempo visto menos um atraso permitido. Atraso maior: mais completo e mais lento. Eventos que chegam depois do watermark são atrasados.</p></details>
+    <details><summary>O que fazer com eventos atrasados?</summary>
+      <p>Três opções: descartar (ou mandar para uma saída lateral e reconciliar depois), aceitar por um tempo e emitir atualizações (allowed lateness, com um sink que aceite upsert ou retração), ou esperar mais antes de emitir (watermark mais conservador). É a troca entre latência, completude e custo de estado.</p></details>
+    <details><summary>Fixas, deslizantes ou de sessão?</summary>
+      <p>Fixas para relatórios por período, sem sobreposição. Deslizantes para métricas recentes atualizadas com frequência ("últimos 5 minutos"), com o custo de cada evento entrar em várias janelas. Sessão para comportamento de usuário, em que o fim é definido por inatividade; elas se fundem quando um evento cai no buraco entre duas.</p></details>
+    <details><summary>Como manter o estado pequeno?</summary>
+      <p>Agregar incrementalmente (guardar contagem ou soma, não os eventos), usar sketches para distintos e quantis, purgar janelas depois do watermark mais a tolerância, e fatiar janelas deslizantes no tamanho do passo. Estado grande vai para um store em disco (RocksDB) com checkpoints incrementais.</p></details>
+    <details><summary>Como ter exactly-once num job de streaming?</summary>
+      <p>Checkpoint consistente de estado e posição de leitura do log juntos; na falha, restaura o checkpoint e relê o log dali. Isso dá exactly-once no estado. Para a saída, um sink idempotente (upsert por chave) ou transacional, que só confirma a escrita quando o checkpoint é concluído.</p></details>
+    <details><summary>Projete: contagem de cliques por minuto para um dashboard e para a cobrança de anunciantes</summary>
+      <p>Os dois usam tempo do evento, mas com escolhas diferentes. O dashboard emite cedo (watermark de segundos) e aceita atualizações. A cobrança precisa ser exata: tolerância longa, deduplicação por id do clique, e um job em lote noturno que reconcilia com todos os eventos que chegaram, inclusive os muito atrasados.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/streaming/StreamingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=37</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmtN = (v) => v.toLocaleString("pt-BR");
+  const secs = (ms) => (ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " s";
+
+  // ---------- simulador: mesmo operador do WindowOperator.java (watermark = maior visto − atraso; allowed lateness) ----------
+  const SPAN = 90000;                      // tempo do evento mostrado: 0 a 90 s
+  const PMAX = 100000;                     // tempo de processamento mostrado: 0 a 100 s
+  let rngState, events, pending, now, maxSeen, wm, wmPath, wins, dropped, updates, running, speed, D, L, SIZE, offlineCount;
+
+  function rng() { rngState = (rngState * 1664525 + 1013904223) >>> 0; return rngState / 4294967296; }
+  const expo = (mean) => -Math.log(1 - rng()) * mean;
+
+  function build() {
+    rngState = 42; events = []; offlineCount = 0;
+    let t = 0;
+    while (true) {
+      t += expo(1000 / 3);                 // ~3 cliques por segundo
+      if (t >= SPAN) break;
+      const r = rng();
+      const delay = r < 0.85 ? 100 + expo(300) : r < 0.97 ? expo(2500) : 15000 + rng() * 25000;
+      events.push({ et: t, at: t + delay, kind: "" });
+    }
+    events.sort((a, b) => a.at - b.at);
+  }
+  function reset() {
+    D = +$("delay").value * 1000; L = +$("late").value; SIZE = +$("size").value;
+    $("delayOut").textContent = (D / 1000) + " s";
+    build();
+    pending = events.slice(); now = 0; maxSeen = -Infinity; wm = -Infinity; wmPath = []; wins = new Map(); dropped = 0; updates = 0;
+    say("idle", "Acompanhe as primeiras janelas saindo. Depois, aperte \"celular sai do túnel\".");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function processEvent(e) {
+    const start = Math.floor(e.et / SIZE) * SIZE;
+    if (start + SIZE + L <= wm) { e.kind = "late"; dropped++; }
+    else {
+      let w = wins.get(start);
+      if (!w) { w = { start, count: 0, fired: false, firstCount: 0, firedAt: 0, ups: 0 }; wins.set(start, w); }
+      w.count++;
+      if (w.fired) { w.ups++; updates++; e.kind = "update"; } else e.kind = "ok";
+    }
+    maxSeen = Math.max(maxSeen, e.et);
+    if (maxSeen - D > wm) {
+      wm = maxSeen - D;
+      wmPath.push([wm, now]);
+      for (const w of wins.values()) if (!w.fired && w.start + SIZE <= wm) { w.fired = true; w.firstCount = w.count; w.firedAt = now; }
+    }
+  }
+  function step(dt) {
+    const end = Math.min(now + dt, PMAX);
+    while (pending.length && pending[0].at <= end) { now = Math.max(now, pending[0].at); processEvent(pending.shift()); }
+    now = end;
+  }
+
+  // ---------- desenho ----------
+  const X = (et) => 56 + et / SPAN * 640, Y = (pt) => 34 + pt / PMAX * 326;
+  function render() {
+    let s = "";
+    for (let st = 0; st < SPAN; st += SIZE) {
+      const w = wins.get(st), x1 = X(st), x2 = X(Math.min(st + SIZE, SPAN));
+      s += `<rect x="${x1 + 1}" y="${Y(0)}" width="${x2 - x1 - 2}" height="${Y(PMAX) - Y(0)}" fill="var(--surface)" stroke="var(--line)"/>`;
+      if (w && w.fired) {
+        const truth = events.filter(e => e.et >= st && e.et < st + SIZE).length;
+        const exact = w.firstCount === truth;
+        s += `<line x1="${x1 + 2}" x2="${x2 - 2}" y1="${Y(w.firedAt)}" y2="${Y(w.firedAt)}" stroke="var(--accent)" stroke-width="1"/>`;
+        s += `<text class="t-mono" x="${(x1 + x2) / 2}" y="26" text-anchor="middle" style="fill:${exact ? "var(--fg)" : "var(--bad)"}">${w.firstCount}${w.ups ? "→" + w.count : ""}</text>`;
+      }
+    }
+    s += `<line class="axis" x1="56" x2="696" y1="${Y(0)}" y2="${Y(0)}"/>`;
+    for (let sec = 0; sec <= SPAN / 1000; sec += 10) s += `<text class="t-small" x="${X(sec * 1000)}" y="374" text-anchor="middle">${sec}s</text>`;
+    for (let sec = 0; sec <= PMAX / 1000; sec += 20) s += `<text class="t-small" x="48" y="${Y(sec * 1000) + 4}" text-anchor="end">${sec}s</text>`;
+    s += `<text class="t-small" x="696" y="10" text-anchor="end">tempo do evento →</text>`;
+    s += `<text class="t-small" x="8" y="10">contagem emitida (→ final) · tempo de processamento ↓</text>`;
+    for (const e of events) {
+      if (e.at > now) continue;
+      const col = e.kind === "late" ? "var(--bad)" : e.kind === "update" ? "var(--warn)" : "var(--fg)";
+      s += `<circle cx="${X(e.et)}" cy="${Y(e.at)}" r="${e.kind === "ok" ? 2.4 : 3.6}" fill="${col}" style="opacity:${e.kind === "ok" ? 0.7 : 1}"/>`;
+    }
+    if (wmPath.length) s += `<polyline points="${wmPath.map(([w, t]) => `${X(Math.max(0, Math.min(SPAN, w)))},${Y(t)}`).join(" ")} ${X(Math.max(0, Math.min(SPAN, wm)))},${Y(now)}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round"/>`;
+    s += `<line x1="56" x2="696" y1="${Y(now)}" y2="${Y(now)}" stroke="var(--muted)" stroke-width="1"/><text class="t-small" x="692" y="${Y(now) - 5}" text-anchor="end">agora</text>`;
+    $("plane").innerHTML = s;
+    const arrived = events.filter(e => e.at <= now).length, fired = [...wins.values()].filter(w => w.fired && w.start + SIZE <= SPAN);
+    $("sA").textContent = fmtN(arrived);
+    $("sD").textContent = fmtN(dropped);
+    $("sU").textContent = fmtN(updates);
+    $("sL").textContent = fired.length ? secs(fired.reduce((a, w) => a + (w.firedAt - (w.start + SIZE)), 0) / fired.length) : "—";
+    const exact = fired.filter(w => w.firstCount === events.filter(e => e.et >= w.start && e.et < w.start + SIZE).length).length;
+    $("sE").textContent = fired.length ? `${exact} de ${fired.length}` : "—";
+  }
+
+  let last = null;
+  function loop(ts) {
+    if (running && last != null && now < PMAX) { step(Math.min(100, ts - last) * speed); render(); }
+    last = ts;
+    requestAnimationFrame(loop);
+  }
+
+  $("play").addEventListener("click", () => { running = !running; $("play").textContent = running ? "Pausar" : "Continuar"; last = null; });
+  $("speed").addEventListener("change", () => { speed = +$("speed").value; });
+  $("reset").addEventListener("click", reset);
+  ["delay", "late", "size"].forEach(id => $(id).addEventListener(id === "delay" ? "input" : "change", reset));
+  $("offline").addEventListener("click", () => {
+    if (now < 40000) { say("idle", "Espere passar dos 40 s de processamento: o celular precisa ter cliques antigos para mandar."); return; }
+    const base = now;
+    for (let i = 0; i < 16; i++) {
+      const e = { et: base - 35000 + i * 1000, at: base + 50 + i * 20, kind: "" };
+      events.push(e); pending.push(e);
+    }
+    pending.sort((a, b) => a.at - b.at);
+    offlineCount++;
+    say("warn", L ? `16 cliques de 20 a 35 s atrás chegaram agora. Os que caem em janelas ainda guardadas entram como <b>atualização</b> (amarelo).` :
+      `16 cliques de 20 a 35 s atrás chegaram agora. As janelas deles já saíram: sem tolerância, são <b>descartados</b> (vermelho). Experimente aceitar atrasados por mais 30 s.`);
+  });
+
+  running = true; speed = 5;
+  reset();
+  requestAnimationFrame(loop);
+  // avança o tempo simulado sem animação (útil para testar a página pelo console)
+  window.streamSim = { advance(ms) { step(ms); render(); }, stats: () => ({ now, wm, dropped, updates, windows: [...wins.values()].map(w => ({ ...w })) }) };
+
+  // ---------- gráfico do cenário 1 ----------
+  const DATA = [[0, 2954, 2861], [1, 3021, 2977], [2, 3005, 2989], [3, 3094, 3061], [4, 3043, 2133], [5, 3047, 2162], [6, 2950, 4754], [7, 3031, 3029], [8, 3033, 3045], [9, 3068, 3054]];
+  $("chartTable").querySelector("tbody").innerHTML = DATA.map(d => `<tr${Math.abs(d[2] - d[1]) > 0.2 * d[1] ? ' class="us"' : ""}><td>${d[0]}:00</td><td>${fmtN(d[1])}</td><td>${fmtN(d[2])}</td><td>${d[2] - d[1] > 0 ? "+" : ""}${fmtN(d[2] - d[1])}</td></tr>`).join("");
+  const svg = $("chartSvg"), tip = $("tip"), W = 720, H = 280, Lm = 52, R = 16, T = 16, B = 40;
+  const band = (W - Lm - R) / 10, bw = Math.min(24, band * 0.32);
+  const y = (v) => T + (1 - v / 5000) * (H - T - B);
+  let g = "";
+  for (const v of [0, 1000, 2000, 3000, 4000, 5000]) g += `<line x1="${Lm}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text class="axis-t" x="${Lm - 8}" y="${y(v) + 4}" text-anchor="end">${v / 1000} mil</text>`;
+  const bar = (x, v, color) => { const top = y(v), h = y(0) - top; return `<path d="M${x} ${y(0)} V${top + 4} Q${x} ${top} ${x + 4} ${top} H${x + bw - 4} Q${x + bw} ${top} ${x + bw} ${top + 4} V${y(0)} Z" fill="${color}"/>`; };
+  DATA.forEach((d, i) => {
+    const cx = Lm + band * i + band / 2;
+    g += bar(cx - bw - 1, d[1], "var(--s1)") + bar(cx + 1, d[2], "var(--s2)");
+    g += `<text class="axis-t" x="${cx}" y="${H - B + 18}" text-anchor="middle">${d[0]}:00</text>`;
+  });
+  g += `<text class="axis-t" x="${Lm + band * 6 + band / 2 + bw / 2}" y="${y(4754) - 8}" text-anchor="middle" style="fill:var(--fg)">4.754</text>`;
+  g += `<text class="axis-t" x="${Lm + band * 5}" y="${y(3600)}" text-anchor="middle" style="fill:var(--fg)">túnel: 4:00–6:00</text>`;
+  g += `<rect id="hl" x="0" y="${T}" width="${band}" height="${H - T - B}" fill="var(--fg)" style="opacity:0"/>`;
+  g += `<rect x="${Lm}" y="${T}" width="${W - Lm - R}" height="${H - T - B}" fill="transparent"/>`;
+  svg.innerHTML = g;
+  const hl = svg.querySelector("#hl");
+  let cur = -1;
+  function show(i) {
+    cur = i; const d = DATA[i];
+    hl.setAttribute("x", Lm + band * i); hl.style.opacity = 0.06;
+    tip.innerHTML = `<b>${d[0]}:00</b><br><i style="background:var(--s1)"></i>evento ${fmtN(d[1])}<br><i style="background:var(--s2)"></i>chegada ${fmtN(d[2])} (${d[2] - d[1] > 0 ? "+" : ""}${fmtN(d[2] - d[1])})`;
+    const box = svg.getBoundingClientRect(), host = $("chart").getBoundingClientRect(), sc = box.width / W;
+    let left = box.left - host.left + (Lm + band * (i + 1)) * sc + 6;
+    if (left + 180 > host.width) left -= band * sc + 200;
+    tip.style.left = left + "px"; tip.style.top = (box.top - host.top + y(Math.max(d[1], d[2])) * sc) + "px"; tip.style.opacity = 1;
+  }
+  function hide() { hl.style.opacity = 0; tip.style.opacity = 0; }
+  svg.addEventListener("pointermove", (e) => { const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W; show(Math.max(0, Math.min(9, Math.floor((px - Lm) / band)))); });
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("focus", () => show(cur < 0 ? 4 : cur));
+  svg.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); show(Math.max(0, Math.min(9, (cur < 0 ? 4 : cur) + (e.key === "ArrowRight" ? 1 : -1)))); }
+    if (e.key === "Escape") hide();
+  });
+})();
+</script>

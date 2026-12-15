@@ -10,7 +10,7 @@ import java.util.Random;
 
 /**
  * Demo de multi-tenancy e isolamento em 9 cenários.
- * Acompanhe a saída junto com docs/63-multi-tenancy.html.
+ * Acompanhe a saída junto com docs/resilience/63-multi-tenancy.html.
  */
 public class MultiTenancyDemo {
 

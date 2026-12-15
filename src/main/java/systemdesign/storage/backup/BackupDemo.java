@@ -18,7 +18,7 @@ import java.util.Set;
 
 /**
  * Demo de backup e recuperação de desastres em 8 cenários.
- * Acompanhe a saída junto com docs/66-backup-disaster-recovery.html.
+ * Acompanhe a saída junto com docs/storage/66-backup-disaster-recovery.html.
  *
  * RPO (Recovery Point Objective): quanto dado se perde, medido aqui em escritas legítimas que
  * não voltam. RTO (Recovery Time Objective): quanto tempo o sistema fica fora, calculado com o

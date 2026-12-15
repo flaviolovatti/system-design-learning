@@ -11,7 +11,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: "restaurantes num raio de 2 km" e "os 10 motoristas mais próximos", em 7 cenários.
- * Acompanhe a saída junto com docs/35-proximity-search.html.
+ * Acompanhe a saída junto com docs/casestudies/35-proximity-search.html.
  *
  * Os dados imitam uma cidade: 200 mil pontos num quadrado de ~40 km em volta de São Paulo, 75% em
  * seis bairros densos (gaussianas de ~1 km) e 25% espalhados. A densidade desigual é o que separa

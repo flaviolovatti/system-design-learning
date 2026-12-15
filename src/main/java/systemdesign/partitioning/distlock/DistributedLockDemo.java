@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 
 /**
  * Demo de lock distribuído em 6 cenários.
- * Acompanhe a saída junto com docs/12-distributed-lock.html.
+ * Acompanhe a saída junto com docs/partitioning/12-distributed-lock.html.
  */
 public class DistributedLockDemo {
 

@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Merkle e Anti-entropy</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
+   Duas réplicas ao vivo no topo (árvore de comparação); depois a ideia → diff e reparo → custo × diferenças → formato da árvore → construir × manter → conflitos → onde entra no quórum → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.treebox { overflow-x: auto; }
+.treebox svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--fg); }
+.treebox .nd rect { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; transition: fill .25s, stroke .25s; }
+.treebox .nd.eq rect { fill: var(--ok-soft); stroke: var(--ok); }
+.treebox .nd.ne rect { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.8; }
+.treebox .nd.skip rect { opacity: 0.4; }
+.treebox .nd text { font-family: var(--font-mono); font-size: 10px; fill: currentColor; text-anchor: middle; }
+.treebox .nd text.b { fill: var(--muted); }
+.treebox .edge { stroke: var(--line); stroke-width: 1.2; }
+.treebox .lbl { font-family: var(--font-mono); font-size: 10px; fill: var(--muted); }
+.reps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 700px) { .reps { grid-template-columns: minmax(0, 1fr); } }
+.rep { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.rep h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rep h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px; font-family: var(--font-mono); font-size: 0.68rem; }
+.keys span { padding: 1px 5px; border-radius: 4px; background: var(--bg); }
+.keys span.diff { background: var(--bad-soft); color: var(--bad); font-weight: 600; }
+.keys span.fixed { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.4; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.8; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.8; }
+svg .sbox-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.3; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 2; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html" aria-current="page">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 24 · particionamento e replicação</span>
+  <h1>Merkle tree e anti-entropy</h1>
+  <p class="lede">Com quórum (<a href="10-quorum-replication.html">exemplo 10</a>), uma escrita pode ser confirmada sem chegar a todas as réplicas, e o hint que deveria entregá-la depois pode se perder. As réplicas divergem em silêncio. Para achar as diferenças sem comparar milhões de chaves, cada réplica resume seus dados numa <strong>árvore de Merkle</strong>: folhas com o hash de cada faixa de chaves e nós com o hash dos filhos. Raízes iguais, dados iguais. Raízes diferentes: desce-se só pelos ramos que diferem, e se troca só o que mudou. É o repair do Cassandra, o anti-entropy do Dynamo e do Riak, e a mesma ideia que está no Git e no Bitcoin.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Duas réplicas, uma árvore de comparação</h2>
+  <p>As réplicas A e B têm as mesmas 48 chaves, divididas em faixas pelo hash da chave. Faça B perder escritas e compare: a descida vai nível por nível e só continua onde os hashes diferem. Cada nó mostra o hash de A em cima e o de B embaixo (4 primeiros dígitos).</p>
+  <div class="sim">
+    <div class="row">
+      <button type="button" class="solid" id="lose1">B perde 1 escrita</button>
+      <button type="button" class="solid" id="lose5">B perde 5 escritas</button>
+      <button type="button" id="onlyB">Escrita que só B recebeu</button>
+      <label class="group-label" for="depth" style="margin:0 0 0 8px">profundidade</label>
+      <select id="depth"><option value="3">3 (8 folhas)</option><option value="4" selected>4 (16 folhas)</option><option value="5">5 (32 folhas)</option></select>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="cmp">Comparar (anti-entropy)</button>
+      <button type="button" id="fix" disabled>Reparar os buckets diferentes</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">As réplicas estão iguais. Faça B perder uma escrita e compare.</div>
+    <div class="treebox"><svg id="tree" role="img" aria-label="Árvore de Merkle de comparação entre as réplicas A e B"></svg></div>
+    <div class="stats">
+      <div class="stat"><span class="l">hashes comparados</span><span class="n" id="sH">0</span></div>
+      <div class="stat"><span class="l">idas e voltas</span><span class="n" id="sR">0</span></div>
+      <div class="stat"><span class="l">buckets diferentes</span><span class="n" id="sB">—</span></div>
+      <div class="stat"><span class="l">entradas no reparo</span><span class="n" id="sE">—</span></div>
+      <div class="stat"><span class="l">chaves que diferem de verdade</span><span class="n" id="sD">0</span></div>
+    </div>
+    <div class="reps">
+      <div class="rep"><h3>Réplica A <span id="infoA"></span></h3><div class="keys" id="keysA"></div></div>
+      <div class="rep"><h3>Réplica B <span id="infoB"></span></h3><div class="keys" id="keysB"></div></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) B perde 1 escrita e compare: a descida segue um único caminho até uma folha. (2) Perca 5 e veja vários ramos se abrirem. (3) Mude a profundidade para 3 (folhas grandes): o diff fica curto, mas o reparo manda mais chaves certas junto. (4) Uma escrita que só B recebeu: o reparo também corre na outra direção.</p>
+</section>
+
+<section aria-labelledby="idea-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="idea-h">Hashes que resumem faixas de chaves</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Árvore binária de profundidade 3. Oito folhas, cada uma com o hash de uma faixa do espaço de tokens. Os nós internos são o hash dos filhos. Uma chave diferente na folha 5 muda o hash da folha, do pai, do avô e da raiz; a comparação desce só por esse caminho, comparando os dois filhos de cada nó diferente.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<g id="ideaTree"></g>
+<text class="t-accent" x="20" y="22">RAIZ = H(H(esq) + H(dir))</text>
+<text class="t-small" x="20" y="276">folhas: hash de todas as (chave, valor, timestamp) da faixa de tokens, em ordem</text>
+<text class="t-bad" x="20" y="294">1 chave diferente na faixa 5 → muda 4 hashes (folha → raiz); a busca compara 2 por nível: 7 hashes, 4 idas e voltas</text>
+</svg>
+    </div>
+    <figcaption>O espaço de tokens (o hash da chave, o mesmo anel do <a href="04-consistent-hashing.html">exemplo 04</a>) é dividido em faixas iguais, as folhas. Uma diferença em qualquer chave muda o hash da folha dela e de todos os ancestrais. Para encontrá-la, cada réplica manda à outra os hashes de um nível; só os filhos dos nós diferentes seguem para o próximo nível. Com d chaves diferentes, comparam-se ~2d hashes por nível, não N chaves.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">AntiEntropy.java · diff (um nível por ida e volta)</span>
+<pre>List&lt;Integer&gt; frontier = List.of(0);  <span class="c">// raiz</span>
+<span class="k">for</span> (<span class="k">int</span> l = 0; l &lt;= depth; l++) {
+    List&lt;Integer&gt; next = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">for</span> (<span class="k">int</span> i : frontier) {
+        compared++;
+        <span class="hl"><span class="k">if</span> (!Arrays.equals(a.levels[l][i], b.levels[l][i])) {</span>
+            <span class="k">if</span> (l == depth) next.add(i);  <span class="c">// reparar</span>
+            <span class="k">else for</span> (<span class="k">int</span> c = 0; c &lt; fanout; c++)
+                next.add(i * fanout + c); <span class="c">// desce</span>
+        }
+    }
+    frontier = next;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">MerkleTree.java · build</span>
+<pre><span class="c">// varre a réplica inteira (cada chave → faixa do token)</span>
+<span class="k">for</span> (var e : r.data.entrySet())
+    buckets.get(bucketOf(e.getKey())).add(e);
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; leaves; i++)
+    levels[depth][i] = hashBucket(buckets.get(i));
+<span class="k">for</span> (<span class="k">int</span> l = depth - 1; l &gt;= 0; l--)
+    <span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; levels[l].length; i++)
+        <span class="hl">levels[l][i] = hashChildren(l, i);</span></pre>
+      <p class="hint">Faixas contíguas de token, e não "chave mod N": assim, cada folha corresponde a um trecho do anel, e o reparo pode ler esse trecho direto dos arquivos.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c12-h">
+  <span class="eyebrow">Saída real do MerkleDemo · Cenários 1 e 2</span>
+  <h2 id="c12-h">100 mil chaves, 10 escritas perdidas</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 · réplicas iguais (árvore binária, profundidade 15)</span>
+<pre>raiz de A: 7e524d6c22a24813…   raiz de B: 7e524d6c22a24813…
+<span class="hl">comparação: 1 hash, 1 ida e volta, 32 bytes</span>
+→ em sincronia, nada a fazer
+
+ingênuo (chave + hash de cada valor): 4,1 MB
+construir a árvore: 5,3 MB hasheados em 93 ms
+  (primeira execução; aquecida, 48 ms: cenário 5)
+árvore na memória: 2,0 MB (65.535 nós de 32 bytes)</pre>
+      <span class="file-tag">Cenário 2 · B perdeu 7 atualizações e 3 chaves novas</span>
+<pre>raízes diferentes → descer
+diff: 241 hashes em 16 idas e voltas (7,5 KB)
+      → 10 buckets diferentes (de 32.768)
+reparo: 77 entradas trocadas (2,6 KB)
+        para corrigir 10 chaves · 10 de A para B
+depois: raízes IGUAIS · diferenças reais: 0
+<span class="hl">total: 10,1 KB, contra 4,1 MB comparando tudo</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O caso comum é barato</h3><p>Réplicas quase sempre estão quase iguais. A raiz responde "igual" com 32 bytes, e 10 diferenças em 100 mil chaves custam 10 KB de tráfego em vez de 4 MB, 400 vezes menos.</p></div>
+      <div class="note"><h3>O bucket é a menor unidade</h3><p>A árvore não sabe qual chave da folha mudou, só que a folha mudou. Por isso o reparo manda o bucket inteiro: 77 entradas para corrigir 10 chaves (cerca de 3 chaves por bucket, enviadas pelos dois lados).</p></div>
+      <div class="note"><h3>Idas e voltas = profundidade</h3><p>Cada nível é uma troca de mensagens. Com profundidade 15, são 16 idas e voltas: entre datacenters, isso pesa mais que os bytes.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Saída real do MerkleDemo · Cenário 3</span>
+  <h2 id="c3-h">Quanto custa achar d diferenças</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Chaves diferentes (de 100 mil)</th><th>Hashes comparados</th><th>Bytes da árvore</th><th>Entradas no reparo</th><th>Total Merkle</th><th>Total ingênuo</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>31</td><td>992 B</td><td>10</td><td><span class="pill ok">1,3 KB</span></td><td>4,1 MB</td></tr>
+        <tr><td>10</td><td>235</td><td>7,3 KB</td><td>90</td><td><span class="pill ok">10,3 KB</span></td><td>4,1 MB</td></tr>
+        <tr><td>100</td><td>1.653</td><td>51,7 KB</td><td>796</td><td><span class="pill ok">78,2 KB</span></td><td>4,1 MB</td></tr>
+        <tr><td>1.000</td><td>10.319</td><td>322,5 KB</td><td>7.968</td><td>588,2 KB</td><td>4,1 MB</td></tr>
+        <tr><td>10.000</td><td>42.003</td><td>1,3 MB</td><td>66.820</td><td><span class="pill warn">3,5 MB</span></td><td>4,4 MB</td></tr>
+        <tr><td>50.000</td><td>64.027</td><td>2,0 MB</td><td>178.680</td><td><span class="pill bad">7,8 MB</span></td><td>5,8 MB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Total ingênuo = mandar chave + hash de todas as chaves e depois as que diferem. Com poucas diferenças, o caso normal de anti-entropy, a árvore ganha por várias ordens de grandeza. Com muitas, quase toda folha difere, a descida percorre a árvore inteira (64 mil dos 65 mil nós) e o reparo reenvia buckets inteiros: a árvore vira custo extra. Uma réplica vazia ou muito atrasada se reconstrói melhor copiando tudo (bootstrap ou streaming), não com repair.</p>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Saída real do MerkleDemo · Cenário 4</span>
+  <h2 id="c4-h">O formato da árvore: memória × reenvio × idas e voltas</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>100 mil chaves, 100 diferentes</th><th>Folhas</th><th>Memória</th><th>Chaves por folha</th><th>Hashes</th><th>Idas e voltas</th><th>Entradas no reparo</th></tr></thead>
+      <tbody>
+        <tr><td>Fanout 2, profundidade 8</td><td>256</td><td>16,0 KB</td><td>390,6</td><td>355</td><td>9</td><td><span class="pill bad">62.080</span></td></tr>
+        <tr><td>Fanout 2, profundidade 12</td><td>4.096</td><td>256,0 KB</td><td>24,4</td><td>1.065</td><td>13</td><td>4.952</td></tr>
+        <tr class="us"><td>Fanout 2, profundidade 15</td><td>32.768</td><td>2,0 MB</td><td>3,1</td><td>1.653</td><td>16</td><td>796</td></tr>
+        <tr><td>Fanout 2, profundidade 18</td><td>262.144</td><td><span class="pill warn">16,0 MB</span></td><td>0,4</td><td>2.249</td><td>19</td><td>248</td></tr>
+        <tr><td>Fanout 4, profundidade 8</td><td>65.536</td><td>2,7 MB</td><td>1,5</td><td>1.753</td><td>9</td><td>482</td></tr>
+        <tr><td>Fanout 16, profundidade 4</td><td>65.536</td><td>2,1 MB</td><td>1,5</td><td>3.089</td><td><span class="pill ok">5</span></td><td>482</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Folhas grandes: overstreaming</h3><p>Com 256 folhas, cada uma tem ~390 chaves. As 100 diferenças caem em quase 80 folhas, e o reparo reenvia 62 mil entradas, quase todas certas. É o problema conhecido do repair do Cassandra em tabelas grandes: a árvore tem tamanho limitado (historicamente até 2<sup>15</sup> folhas por faixa), e cada folha cobre cada vez mais dados.</p></div>
+    <div class="note"><h3>Folhas pequenas: memória</h3><p>Com 262 mil folhas, quase não há reenvio, mas a árvore ocupa 16 MB por faixa e por réplica, e é preciso montá-la e mandá-la para comparar. Um meio-termo (aqui, profundidade 15) é o comum.</p></div>
+    <div class="note"><h3>Fanout: menos níveis</h3><p>As duas árvores de 65.536 folhas têm o mesmo reparo. Fanout 16 compara mais hashes por nível (os 16 filhos de cada nó diferente) e precisa de só 5 idas e voltas, contra 9 com fanout 4 e 17 numa binária do mesmo tamanho: melhor quando a latência de rede domina.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Saída real do MerkleDemo · Cenário 5</span>
+  <h2 id="c5-h">O custo escondido: montar a árvore lê tudo</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Chaves</th><th>Dados hasheados</th><th>Construir</th><th>Manter: por escrita</th></tr></thead>
+        <tbody>
+          <tr><td>100.000</td><td>5,3 MB</td><td>48 ms</td><td>5,1 µs (1,1 KB)</td></tr>
+          <tr><td>1.000.000</td><td>36,2 MB</td><td>896 ms</td><td>34,7 µs (2,1 KB)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Construir sob demanda (Cassandra)</h3><p>O repair monta a árvore numa "validation compaction" que lê todas as SSTables da faixa. Em memória, 1 milhão de chaves levam ~0,9 s; num nó com terabytes no disco, horas de I/O e CPU, disputando com o tráfego normal.</p></div>
+      <div class="note"><h3>Manter a cada escrita (Riak AAE)</h3><p>Cada escrita recalcula só o bucket da chave e o caminho até a raiz: 16 hashes aqui, microssegundos por escrita. A árvore fica sempre pronta para comparar, ao custo de um pouco de trabalho em toda escrita e de memória ou disco para guardá-la.</p></div>
+    </div>
+  </div>
+  <p>Por ser cara, a anti-entropy no Cassandra é agendada, não contínua. Ferramentas como o Reaper dividem o anel em subfaixas e reparam aos poucos. O <em>incremental repair</em> marca as SSTables já reparadas, para a próxima rodada olhar só dados novos. E existe um prazo: o repair precisa passar por cada faixa dentro do <code>gc_grace_seconds</code> (10 dias por padrão). Senão, um tombstone (<a href="../storage/18-lsm-tree.html">exemplo 18</a>) pode ser descartado numa réplica antes de chegar às outras, e o dado apagado volta.</p>
+</section>
+
+<section aria-labelledby="c6-h">
+  <span class="eyebrow">Saída real do MerkleDemo · Cenário 6</span>
+  <h2 id="c6-h">A árvore acha onde; quem vence é outra regra</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">5 escritas só em A, 5 só em B, e um relógio 2 s atrasado em A</span>
+<pre>10 buckets diferentes
+5 versões copiadas de A para B, 6 de B para A
+
+carrinho:ana  em B: "1 livro"   carimbo 1.010,0 s
+              em A: "2 livros"  carimbo 1.009,0 s
+              (escrito 1 s DEPOIS, relógio de A 2 s atrasado)
+
+<span class="hl">depois do reparo, nas duas réplicas: "1 livro"</span>
+← a escrita mais recente se perdeu</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Reparo nas duas direções</h3><p>Cada réplica pode ter o que a outra não tem. As duas mandam o conteúdo dos buckets diferentes, e cada uma aplica a versão vencedora de cada chave.</p></div>
+      <div class="note"><h3>Last-write-wins confia no relógio</h3><p>A versão com maior timestamp vence. Com um relógio atrasado, a escrita mais nova perde, e o reparo propaga a perda para todas as réplicas. Com vector clocks (<a href="10-quorum-replication.html">exemplo 10</a>), as duas versões seriam reconhecidas como concorrentes e mantidas para o cliente resolver; com CRDTs, combinadas automaticamente.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="fit-h">
+  <span class="eyebrow">Onde entra</span>
+  <h2 id="fit-h">Três mecanismos para réplicas convergirem</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Hinted handoff</th><th>Read repair</th><th>Anti-entropy (Merkle)</th></tr></thead>
+      <tbody>
+        <tr><td>Quando age</td><td>na escrita, quando uma réplica está fora</td><td>na leitura, quando as respostas divergem</td><td>em segundo plano, agendado</td></tr>
+        <tr><td>O que cobre</td><td>só escritas feitas enquanto o hint existiu</td><td>só as chaves que alguém lê</td><td>todos os dados, inclusive os nunca lidos</td></tr>
+        <tr><td>Custo</td><td>guardar o hint e reenviar</td><td>uma escrita extra na leitura</td><td>ler e hashear tudo para montar a árvore</td></tr>
+        <tr><td>Falha que deixa passar</td><td>hint perdido ou expirado</td><td>chave fria, que ninguém lê</td><td>nenhuma, se rodar a tempo (antes do <code>gc_grace</code>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Os três se complementam: o hinted handoff e o read repair do <a href="10-quorum-replication.html">exemplo 10</a> corrigem rápido o caso comum, e a anti-entropy é a rede de segurança que garante que, um dia, toda réplica converge. O <a href="19-gossip.html">gossip</a> resolve um problema parecido para os metadados do cluster, que são pequenos o bastante para mandar inteiros: o Cassandra compara só um hash da versão do schema para saber se todos concordam.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Árvores de Merkle em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Cassandra e ScyllaDB</h3><p><code>nodetool repair</code> monta uma árvore por faixa de tokens em cada réplica, compara e transmite só as faixas diferentes. Incremental repair e subrange repair reduzem o trabalho; o ScyllaDB trocou as árvores por um repair baseado em linhas para evitar o overstreaming.</p></div>
+    <div class="note"><h3>Dynamo e Riak</h3><p>O paper do Dynamo (2007) usa uma árvore de Merkle por faixa de chaves de cada nó. O Riak mantém as árvores atualizadas a cada escrita (active anti-entropy) e as compara continuamente com as das outras réplicas.</p></div>
+    <div class="note"><h3>Git</h3><p>Cada commit aponta para uma árvore cujo hash depende dos hashes de todos os arquivos e subdiretórios. Para sincronizar, comparam-se hashes: um subdiretório com o mesmo hash não precisa ser transferido.</p></div>
+    <div class="note"><h3>Bitcoin e blockchains</h3><p>O cabeçalho de cada bloco guarda a raiz de Merkle das transações. Um cliente leve prova que uma transação está no bloco com só log₂(n) hashes, sem baixar o bloco inteiro.</p></div>
+    <div class="note"><h3>Certificate Transparency e IPFS</h3><p>Os logs de CT são árvores de Merkle só de append: qualquer um verifica que um certificado está no log e que o log nunca foi reescrito. No IPFS, arquivos são DAGs de Merkle endereçados pelo próprio hash.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é uma árvore de Merkle?</summary>
+      <p>Uma árvore em que cada folha é o hash de um bloco de dados e cada nó interno é o hash dos filhos. A raiz resume todos os dados: qualquer mudança muda a raiz. Permite comparar dois conjuntos grandes trocando poucos hashes e provar que um item pertence ao conjunto com log(n) hashes.</p></details>
+    <details><summary>Como duas réplicas descobrem o que difere entre elas?</summary>
+      <p>Cada uma monta uma árvore de Merkle sobre as mesmas faixas de chaves. Comparam as raízes; se diferem, comparam os filhos, e assim por diante, só nos ramos com hashes diferentes. As folhas diferentes dizem quais faixas trocar. O custo é proporcional ao número de diferenças vezes a profundidade, não ao tamanho dos dados.</p></details>
+    <details><summary>Por que não comparar um hash por chave?</summary>
+      <p>Funciona, mas manda N hashes sempre, mesmo com as réplicas iguais: 4 MB para 100 mil chaves no exemplo, contra 32 bytes para descobrir que estão iguais com a árvore. A árvore só perde quando quase tudo difere, e aí copiar tudo é melhor.</p></details>
+    <details><summary>Quais os trade-offs no formato da árvore?</summary>
+      <p>Folhas grandes: árvore pequena, mas cada folha diferente reenvia muitas chaves certas (overstreaming). Folhas pequenas: menos reenvio, mais memória e mais trabalho para montar e transmitir a árvore. Fanout maior: menos níveis, menos idas e voltas, mais hashes por nível.</p></details>
+    <details><summary>Por que o repair do Cassandra é pesado?</summary>
+      <p>A árvore é construída na hora, lendo e hasheando todos os dados da faixa nas réplicas envolvidas. Isso disputa disco e CPU com o tráfego normal. Por isso o repair é agendado por subfaixas, com incremental repair, e precisa rodar dentro do gc_grace_seconds para que tombstones não sejam descartados antes de chegar a todas as réplicas.</p></details>
+    <details><summary>Anti-entropy, read repair e hinted handoff: qual a diferença?</summary>
+      <p>Hinted handoff guarda as escritas destinadas a uma réplica fora e as entrega quando ela volta. Read repair corrige as réplicas desatualizadas de uma chave quando ela é lida. Anti-entropy compara as réplicas inteiras em segundo plano e corrige tudo, inclusive dados que ninguém lê e hints que se perderam.</p></details>
+    <details><summary>A árvore resolve conflitos?</summary>
+      <p>Não: ela só diz onde as réplicas diferem. Qual versão vence é decidido por outra regra: last-write-wins (timestamp), vector clocks (detecta concorrência e mantém as duas) ou CRDTs (combina as versões).</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/merkle/MerkleDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=24</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- diagrama estático (árvore de profundidade 3, folha 5 diferente) ----------
+  (function idea() {
+    const W = 920, levels = 4, diffLeaf = 5;
+    const diffPath = new Set(); let idx = diffLeaf;
+    for (let l = 3; l >= 0; l--) { diffPath.add(l + ":" + idx); idx = Math.floor(idx / 2); }
+    let s = "";
+    const pos = (l, i) => { const n = 2 ** l, w = (W - 80) / n; return [40 + w * i + w / 2, 50 + l * 62]; };
+    for (let l = 0; l < 3; l++) for (let i = 0; i < 2 ** l; i++) {
+      const [x, y] = pos(l, i);
+      for (const c of [2 * i, 2 * i + 1]) { const [cx, cy] = pos(l + 1, c); const bad = diffPath.has(l + ":" + i) && diffPath.has((l + 1) + ":" + c); s += `<line class="${bad ? "edge-bad" : "edge"}" x1="${x}" y1="${y + 14}" x2="${cx}" y2="${cy - 14}"/>`; }
+    }
+    for (let l = 0; l < levels; l++) for (let i = 0; i < 2 ** l; i++) {
+      const [x, y] = pos(l, i), bad = diffPath.has(l + ":" + i);
+      const parentBad = l > 0 && diffPath.has((l - 1) + ":" + Math.floor(i / 2));
+      const cls = bad ? "sbox-bad" : parentBad ? "sbox-ok" : "sbox-soft";
+      const w = l === 3 ? 84 : 96;
+      s += `<rect class="${cls}" x="${x - w / 2}" y="${y - 14}" width="${w}" height="28" rx="6"/>`;
+      const label = l === 3 ? `faixa ${i}` : l === 0 ? "raiz" : `H(${2 ** (3 - l) * i}–${2 ** (3 - l) * (i + 1) - 1})`;
+      s += `<text class="t-mono" x="${x}" y="${y + 4}" text-anchor="middle">${label}</text>`;
+    }
+    $("ideaTree").innerHTML = s;
+  })();
+
+  // ---------- simulador ----------
+  const NKEYS = 48;
+  const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; return h >>> 0; };
+  const hex = (h) => (h >>> 0).toString(16).padStart(8, "0");
+  let A, B, depth, cmp, ts, fixedKeys, anim;
+
+  function reset() {
+    A = new Map(); B = new Map(); ts = 1;
+    for (let i = 0; i < NKEYS; i++) { const k = "user:" + String(i).padStart(2, "0"); A.set(k, { v: "v1", ts: 1 }); B.set(k, { v: "v1", ts: 1 }); }
+    cmp = null; fixedKeys = new Set(); clearTimeout(anim);
+    $("fix").disabled = true;
+    say("idle", "As réplicas estão iguais. Faça B perder uma escrita e compare.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const leaves = () => 2 ** depth;
+  const bucketOf = (k) => Math.floor(fnv("t:" + k) / 2 ** 32 * leaves());
+
+  function tree(rep) {
+    const L = leaves(), lv = [];
+    const buckets = Array.from({ length: L }, () => []);
+    [...rep.keys()].sort().forEach(k => buckets[bucketOf(k)].push(k));
+    lv[depth] = buckets.map(b => fnv(b.map(k => k + "=" + rep.get(k).v + "@" + rep.get(k).ts).join("|") || "vazio"));
+    for (let l = depth - 1; l >= 0; l--) lv[l] = Array.from({ length: 2 ** l }, (_, i) => fnv(hex(lv[l + 1][2 * i]) + hex(lv[l + 1][2 * i + 1])));
+    return { lv, buckets };
+  }
+  const trueDiff = () => { const ks = new Set([...A.keys(), ...B.keys()]); return [...ks].filter(k => { const a = A.get(k), b = B.get(k); return !a || !b || a.v !== b.v || a.ts !== b.ts; }); };
+
+  function loseWrites(n) {
+    const keys = [...A.keys()];
+    for (let i = 0; i < n; i++) { const k = keys[Math.floor(Math.random() * keys.length)]; ts++; A.set(k, { v: "v" + ts, ts }); }
+    cmp = null; fixedKeys = new Set(); $("fix").disabled = true;
+    say("warn", `B perdeu ${n} escrita${n > 1 ? "s" : ""} (o hint não chegou). Ninguém sabe ainda: compare as árvores.`);
+    render();
+  }
+  function onlyB() {
+    const keys = [...B.keys()], k = keys[Math.floor(Math.random() * keys.length)]; ts++; B.set(k, { v: "v" + ts, ts });
+    cmp = null; fixedKeys = new Set(); $("fix").disabled = true;
+    say("warn", `<b>${k}</b> foi escrita em B, mas A não recebeu. O reparo vai precisar correr de B para A.`);
+    render();
+  }
+
+  function compare(instant) {
+    clearTimeout(anim);
+    const ta = tree(A), tb = tree(B);
+    cmp = { ta, tb, status: {}, level: -1, hashes: 0, rounds: 0, diffBuckets: [], done: false };
+    let frontier = [0];
+    const step = (l) => {
+      cmp.level = l; cmp.rounds++;
+      const next = [];
+      for (const i of frontier) {
+        cmp.hashes++;
+        const eq = ta.lv[l][i] === tb.lv[l][i];
+        cmp.status[l + ":" + i] = eq ? "eq" : "ne";
+        if (!eq) { if (l === depth) cmp.diffBuckets.push(i); else next.push(2 * i, 2 * i + 1); }
+      }
+      frontier = next;
+      render();
+      if (frontier.length && l < depth) { if (instant) step(l + 1); else anim = setTimeout(() => step(l + 1), 550); }
+      else finish();
+    };
+    step(0);
+  }
+  function finish() {
+    cmp.done = true;
+    const entries = cmp.diffBuckets.reduce((s, b) => s + cmp.ta.buckets[b].length + cmp.tb.buckets[b].length, 0);
+    cmp.entries = entries;
+    if (!cmp.diffBuckets.length) say("ok", `Raízes iguais: <b>1 hash comparado</b> (32 bytes) e as réplicas estão em sincronia. Comparar chave por chave mandaria ${NKEYS} hashes.`);
+    else say("bad", `${cmp.hashes} hashes comparados em ${cmp.rounds} idas e voltas → <b>${cmp.diffBuckets.length} bucket${cmp.diffBuckets.length > 1 ? "s" : ""} diferente${cmp.diffBuckets.length > 1 ? "s" : ""}</b>. O reparo troca as ${entries} entradas desses buckets (as duas réplicas mandam as suas).`);
+    $("fix").disabled = !cmp.diffBuckets.length;
+    render();
+  }
+  function repair() {
+    if (!cmp || !cmp.done) return;
+    let toA = 0, toB = 0;
+    const keys = new Set();
+    cmp.diffBuckets.forEach(b => { cmp.ta.buckets[b].forEach(k => keys.add(k)); cmp.tb.buckets[b].forEach(k => keys.add(k)); });
+    fixedKeys = new Set();
+    for (const k of keys) {
+      const a = A.get(k), b = B.get(k);
+      if (b && (!a || b.ts > a.ts)) { A.set(k, b); toA++; fixedKeys.add(k); }
+      else if (a && (!b || a.ts > b.ts)) { B.set(k, a); toB++; fixedKeys.add(k); }
+    }
+    const entries = cmp.entries;
+    cmp = null; $("fix").disabled = true;
+    say("ok", `Reparo: ${entries} entradas trocadas para corrigir <b>${fixedKeys.size} chave${fixedKeys.size !== 1 ? "s" : ""}</b> (${toB} de A para B, ${toA} de B para A), last-write-wins pelo timestamp. Compare de novo: as raízes ficam iguais.`);
+    render();
+  }
+
+  function render() {
+    const L = leaves(), W = 900, H = 64 + depth * 58 + 26;
+    const showHex = depth <= 4;
+    const pos = (l, i) => { const w = (W - 20) / 2 ** l; return [10 + w * i + w / 2, 30 + l * 58]; };
+    const ta = cmp ? cmp.ta : tree(A), tb = cmp ? cmp.tb : tree(B);
+    let s = "";
+    for (let l = 0; l < depth; l++) for (let i = 0; i < 2 ** l; i++) {
+      const [x, y] = pos(l, i);
+      for (const c of [2 * i, 2 * i + 1]) { const [cx, cy] = pos(l + 1, c); s += `<line class="edge" x1="${x}" y1="${y + 16}" x2="${cx}" y2="${cy - 16}"/>`; }
+    }
+    for (let l = 0; l <= depth; l++) for (let i = 0; i < 2 ** l; i++) {
+      const [x, y] = pos(l, i), st = cmp ? cmp.status[l + ":" + i] : null;
+      const cls = st ? st : cmp && cmp.done ? "skip" : "";
+      const w = Math.min(78, (W - 20) / 2 ** l - 6);
+      s += `<g class="nd ${cls}"><rect x="${x - w / 2}" y="${y - 16}" width="${w}" height="32" rx="5"/>`;
+      if (showHex || l < depth) s += `<text x="${x}" y="${y - 3}">${hex(ta.lv[l][i]).slice(0, 4)}</text><text class="b" x="${x}" y="${y + 10}">${hex(tb.lv[l][i]).slice(0, 4)}</text>`;
+      s += `</g>`;
+      if (l === depth) s += `<text class="lbl" x="${x}" y="${y + 28}" text-anchor="middle">${ta.buckets[i].length}k</text>`;
+    }
+    s += `<text class="lbl" x="10" y="${H - 4}">nós: hash de A em cima, de B embaixo · folha = faixa de tokens · "3k" = 3 chaves na faixa${cmp && cmp.done ? " · apagados: nós que nem precisaram ser comparados" : ""}</text>`;
+    const svg = $("tree"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = s;
+
+    const diff = new Set(trueDiff());
+    const keyList = (rep) => [...rep.keys()].sort().map(k => `<span class="${diff.has(k) ? "diff" : fixedKeys.has(k) ? "fixed" : ""}" title="${esc(k)} = ${esc(rep.get(k).v)} @ ${rep.get(k).ts}">${esc(k.slice(5))}=${esc(rep.get(k).v)}</span>`).join("");
+    $("keysA").innerHTML = keyList(A); $("keysB").innerHTML = keyList(B);
+    $("infoA").textContent = `raiz ${hex(ta.lv[0][0]).slice(0, 8)}`; $("infoB").textContent = `raiz ${hex(tb.lv[0][0]).slice(0, 8)}`;
+    $("sH").textContent = cmp ? cmp.hashes : 0;
+    $("sR").textContent = cmp ? cmp.rounds : 0;
+    $("sB").textContent = cmp && cmp.done ? cmp.diffBuckets.length : "—";
+    $("sE").textContent = cmp && cmp.done ? cmp.entries : "—";
+    $("sD").textContent = diff.size;
+  }
+
+  $("lose1").addEventListener("click", () => loseWrites(1));
+  $("lose5").addEventListener("click", () => loseWrites(5));
+  $("onlyB").addEventListener("click", onlyB);
+  $("cmp").addEventListener("click", () => compare(false));
+  $("fix").addEventListener("click", repair);
+  $("reset").addEventListener("click", reset);
+  $("depth").addEventListener("change", () => { depth = +$("depth").value; clearTimeout(anim); cmp = null; $("fix").disabled = true; say("idle", `Árvore com ${leaves()} folhas (~${(NKEYS / leaves()).toFixed(1).replace(".", ",")} chaves por folha). Compare de novo.`); render(); });
+  depth = 4;
+  reset();
+  // para testes: roda a comparação inteira sem animação
+  window.merkleSim = { compareNow() { compare(true); } };
+})();
+</script>

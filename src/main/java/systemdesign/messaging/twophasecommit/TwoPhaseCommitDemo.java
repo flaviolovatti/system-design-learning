@@ -9,7 +9,7 @@ import java.util.Map;
 
 /**
  * Demo do two-phase commit em 7 cenários.
- * Acompanhe a saída junto com docs/20-two-phase-commit.html.
+ * Acompanhe a saída junto com docs/messaging/20-two-phase-commit.html.
  *
  * A transação é a mesma da Saga (exemplo 15): um pedido que reserva estoque, cobra o cartão e agenda a
  * entrega, cada parte num serviço com o seu próprio banco. Aqui, em vez de compensar, os três fazem

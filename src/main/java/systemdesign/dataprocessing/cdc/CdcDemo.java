@@ -18,7 +18,7 @@ import java.util.Random;
 
 /**
  * Demo de change data capture (CDC) em 7 cenários.
- * Acompanhe a saída junto com docs/38-change-data-capture.html.
+ * Acompanhe a saída junto com docs/dataprocessing/38-change-data-capture.html.
  *
  * O problema: o banco é a fonte da verdade, mas outros sistemas precisam de uma cópia dos dados
  * (um índice de busca, um cache, um data warehouse). Como manter a cópia em dia?

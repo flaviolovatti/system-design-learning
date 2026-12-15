@@ -11,7 +11,7 @@ import java.util.Locale;
 
 /**
  * Demo de replicação líder-seguidor e atraso de réplica em 7 cenários.
- * Acompanhe a saída junto com docs/27-leader-follower-replication.html.
+ * Acompanhe a saída junto com docs/partitioning/27-leader-follower-replication.html.
  */
 public class ReplicationDemo {
 

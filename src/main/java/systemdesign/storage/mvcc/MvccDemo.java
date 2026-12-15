@@ -15,7 +15,7 @@ import java.util.function.Function;
 
 /**
  * Demo de MVCC e níveis de isolamento em 7 cenários.
- * Acompanhe a saída junto com docs/21-mvcc-isolation.html.
+ * Acompanhe a saída junto com docs/storage/21-mvcc-isolation.html.
  *
  * As transações são intercaladas à mão, passo a passo, para a concorrência ser reproduzível:
  * "T1 lê, T2 escreve, T1 lê de novo" acontece sempre na mesma ordem.

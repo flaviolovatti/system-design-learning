@@ -14,7 +14,7 @@ import java.util.Set;
 
 /**
  * Demo de HyperLogLog e Count-Min Sketch em 7 cenários.
- * Acompanhe a saída junto com docs/23-hyperloglog-count-min.html.
+ * Acompanhe a saída junto com docs/storage/23-hyperloglog-count-min.html.
  */
 public class SketchesDemo {
 

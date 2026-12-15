@@ -17,7 +17,7 @@ import java.util.Set;
 
 /**
  * Estudo de caso: um encurtador de URL (bit.ly, tinyurl), de ponta a ponta, em 7 cenários.
- * Acompanhe a saída junto com docs/25-url-shortener.html.
+ * Acompanhe a saída junto com docs/casestudies/25-url-shortener.html.
  */
 public class UrlShortenerDemo {
 

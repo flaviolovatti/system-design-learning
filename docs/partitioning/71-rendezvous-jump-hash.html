@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rendezvous e Jump Hash</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12 (acento verde-azulado, tema particionamento e replicação).
+   Simulador de posicionamento no topo; depois o problema → rendezvous → jump → maglev → medições → pesos → réplicas → quando usar → produção → entrevista.
+   Barras: ficou (--chart) × mudou de nó (--moved), par validado com o validador do dataviz nas duas superfícies. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --chart: #008C84;
+  --moved: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.ring svg { display: block; width: 100%; max-width: 420px; margin: 0 auto; height: auto; color: var(--fg); }
+.ring .node { cursor: pointer; }
+.ring .node circle { fill: var(--surface); stroke: var(--fg); stroke-width: 1.5; transition: fill .2s; }
+.ring .node.rumor circle { fill: var(--accent-soft); stroke: var(--accent); }
+.ring .node.paused circle { fill: var(--warn-soft); stroke: var(--warn); stroke-dasharray: 4 3; }
+.ring .node.down circle { fill: var(--bad-soft); stroke: var(--bad); }
+.ring .node.obs circle { stroke: var(--accent); stroke-width: 3.5; }
+.ring .node text { font-family: var(--font-mono); font-size: 14px; font-weight: 600; fill: currentColor; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.ring .msg-line { stroke: var(--accent); stroke-width: 1.6; }
+.ring .side { fill: none; stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 6 5; }
+.view { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.view h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.view h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.peer { display: grid; grid-template-columns: 3.2em minmax(0, 1fr) 4.4em 3.6em; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 0.74rem; }
+.peer .bar { height: 8px; background: var(--bg); border-radius: 4px; position: relative; overflow: hidden; }
+.peer .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--chart); border-radius: 4px; }
+.peer .bar b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--bad); }
+.peer.sus .bar i { background: var(--bad); }
+.peer .st { font-weight: 600; text-align: right; }
+.peer.sus .st { color: var(--bad); }
+.peer .st.up { color: var(--ok); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.95rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Simulador de posicionamento ---------- */
+.bars { display: grid; gap: 6px; }
+.barrow { display: grid; grid-template-columns: 3.2em minmax(0, 1fr) 5.2em; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 0.76rem; }
+.bartrack { height: 14px; background: var(--bg); border-radius: 4px; position: relative; overflow: hidden; display: flex; }
+.bartrack i { display: block; height: 100%; }
+.bartrack i.stay { background: var(--chart); }
+.bartrack i.move { background: var(--moved); margin-left: 2px; }
+.bartrack b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); opacity: .55; }
+.barrow .v { text-align: right; color: var(--muted); }
+.barrow.gone { opacity: .45; text-decoration: line-through; }
+.keyleg { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.keyleg span { display: inline-flex; align-items: center; gap: 6px; }
+.keyleg i { width: 12px; height: 10px; border-radius: 3px; display: inline-block; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html" aria-current="page">71 · Rendezvous e jump hash</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 71 · particionamento e replicação</span>
+  <h1>Rendezvous hashing e jump hash</h1>
+  <p class="lede">O <a href="04-consistent-hashing.html">exemplo 04</a> resolveu "em qual nó mora esta chave?" com um anel e nós virtuais. Há outras respostas, cada uma com um preço diferente. No <strong>rendezvous hashing</strong>, cada nó dá uma nota para a chave e o de maior nota vence: não há estrutura nenhuma para guardar. O <strong>jump hash</strong> calcula o número do shard com meia dúzia de linhas e zero memória, mas só funciona com shards numerados que crescem pelo fim. O <strong>maglev</strong> monta uma tabela para que cada consulta seja uma leitura. Esta página mede os cinco jeitos com 1 milhão de chaves.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Mude o conjunto de nós e veja quem se move</h2>
+  <p>O simulador posiciona 10 mil chaves com o mesmo hash e os mesmos algoritmos da demo em Java (a demo usa 1 milhão, então as porcentagens aqui variam um pouco mais). Escolha a estratégia, depois adicione um nó no fim ou tire um nó do meio: as barras laranja são as chaves que mudaram de dono.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="strat">estratégia</label>
+        <select id="strat">
+          <option value="mod">hash mod N</option>
+          <option value="ring">anel com vnodes</option>
+          <option value="hrw" selected>rendezvous (HRW)</option>
+          <option value="jump">jump hash</option>
+          <option value="maglev">maglev</option>
+        </select></div>
+      <div><label for="n">nós <b id="nOut">8</b></label><input type="range" id="n" min="3" max="12" value="8"></div>
+      <div><label for="vn">vnodes por nó (anel) <b id="vnOut">10</b></label><input type="range" id="vn" min="1" max="200" value="10"></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="add">Adicionar um nó no fim</button>
+      <button type="button" class="solid" id="del">Tirar um nó do meio</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Escolha uma estratégia e mude o conjunto de nós.</div>
+    <div class="keyleg"><span><i style="background:var(--chart)"></i>chaves que ficaram</span><span><i style="background:var(--moved)"></i>chaves que chegaram de outro nó</span><span><i style="background:var(--fg);opacity:.55;width:2px"></i>média (10.000 ÷ N)</span></div>
+    <div class="bars" id="bars" aria-label="Chaves por nó"></div>
+    <div class="stats">
+      <div class="stat"><span class="l">chaves movidas</span><span class="n" id="sMoved">—</span></div>
+      <div class="stat"><span class="l">mínimo possível</span><span class="n" id="sIdeal">—</span></div>
+      <div class="stat"><span class="l">maior nó ÷ média</span><span class="n" id="sBal">—</span></div>
+      <div class="stat"><span class="l">memória da estrutura</span><span class="n" id="sMem">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) hash mod N e adicione um nó: quase todas as barras ficam laranja. (2) Rendezvous: só o nó novo recebe chaves, e cada um dos antigos cede um pouco. (3) Jump hash e tire um nó do meio: para manter os números 0..N−1, os nós depois do buraco são renumerados, e muita coisa se move. (4) Anel com 1 vnode: o equilíbrio fica ruim; suba para 200.</p>
+</section>
+
+<section aria-labelledby="hrw-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="hrw-h">Rendezvous: cada nó dá uma nota, a maior vence</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="A chave carrinho:42 recebe uma nota de cada nó, calculada como hash da chave combinado com o nome do nó: n0 31, n1 87, n2 12, n3 64. O n1 tem a maior nota e é o dono. Se o n1 sair, a maior nota passa a ser a do n3, e só as chaves que eram do n1 mudam de dono.">
+<defs><marker id="r1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-acc" x="20" y="95" width="150" height="50" rx="10"/><text class="t-title" x="95" y="117" text-anchor="middle">carrinho:42</text><text class="t-small" x="95" y="134" text-anchor="middle">hash da chave</text>
+<line class="edge-acc" x1="170" y1="120" x2="268" y2="40" marker-end="url(#r1)"/><line class="edge-acc" x1="170" y1="120" x2="268" y2="95" marker-end="url(#r1)"/><line class="edge-acc" x1="170" y1="120" x2="268" y2="150" marker-end="url(#r1)"/><line class="edge-acc" x1="170" y1="120" x2="268" y2="205" marker-end="url(#r1)"/>
+<rect class="sbox" x="270" y="22" width="250" height="36" rx="8"/><text class="t-mono" x="284" y="45">nota(chave, n0) = 31</text>
+<rect class="sbox-acc" x="270" y="77" width="250" height="36" rx="8"/><text class="t-mono" x="284" y="100">nota(chave, n1) = 87  ← maior</text>
+<rect class="sbox" x="270" y="132" width="250" height="36" rx="8"/><text class="t-mono" x="284" y="155">nota(chave, n2) = 12</text>
+<rect class="sbox" x="270" y="187" width="250" height="36" rx="8"/><text class="t-mono" x="284" y="210">nota(chave, n3) = 64  ← 2ª</text>
+<text class="t-accent" x="560" y="40">DONO: n1</text>
+<text class="t-small" x="560" y="62">réplicas = as 3 maiores notas: n1, n3, n0</text>
+<text class="t-accent" x="560" y="120">O n1 SAI</text>
+<text class="t-small" x="560" y="142">as notas dos outros não mudam:</text>
+<text class="t-small" x="560" y="160">a chave vai para a 2ª maior (n3).</text>
+<text class="t-small" x="560" y="178">só as chaves do n1 se movem.</text>
+<text class="t-accent" x="560" y="210">UM NÓ ENTRA</text>
+<text class="t-small" x="560" y="230">ganha só as chaves em que tira a maior nota.</text>
+</svg>
+    </div>
+    <figcaption>Sem anel, sem tabela: o cliente calcula N notas e escolhe a maior. Como a nota de um nó não depende dos outros, tirar ou pôr um nó só mexe nas chaves em que ele era ou passa a ser o primeiro. As réplicas saem de graça (as k maiores notas), e o custo é O(N) por consulta.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Placement.java · Rendezvous</span>
+<pre><span class="k">double</span> score(<span class="k">long</span> h, <span class="k">int</span> i) {
+    <span class="k">long</span> x = Hash.mix(h ^ seeds[i]);      <span class="c">// hash(chave, nó)</span>
+    <span class="k">if</span> (!weighted) <span class="k">return</span> x;
+    <span class="hl"><span class="k">return</span> -weights[i] / Math.log(Hash.unit(x));</span>
+}
+
+<span class="k">public int</span> node(<span class="k">long</span> h) {
+    <span class="k">int</span> best = 0;
+    <span class="k">for</span> (<span class="k">int</span> i = 1; i &lt; seeds.length; i++)
+        <span class="k">if</span> (score(h, i) &gt; score(h, best)) best = i;
+    <span class="k">return</span> best;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Placement.java · Jump (Lamping e Veach, 2014)</span>
+<pre><span class="k">static int</span> bucket(<span class="k">long</span> key, <span class="k">int</span> numBuckets) {
+    <span class="k">long</span> b = -1, j = 0;
+    <span class="k">while</span> (j &lt; numBuckets) {
+        b = j;
+        key = key * 2862933555777941757L + 1;
+        <span class="hl">j = (<span class="k">long</span>) ((b + 1) *</span>
+        <span class="hl">        ((<span class="k">double</span>) (1L &lt;&lt; 31) / ((key &gt;&gt;&gt; 33) + 1)));</span>
+    }
+    <span class="k">return</span> (<span class="k">int</span>) b;
+}</pre>
+      <p class="hint">A chave "pula" de bucket em bucket com um gerador pseudoaleatório; ao passar de N buckets para N+1, cada chave tem chance exata de 1/(N+1) de pular para o novo. São O(log N) passos e nenhuma memória.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="bal-h">
+  <span class="eyebrow">Saída real do HashingDemo · Cenários 1 a 3</span>
+  <h2 id="bal-h">Equilíbrio e chaves movidas, com 1 milhão de chaves</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10 nós</th><th>Maior nó ÷ média</th><th>Menor ÷ média</th><th>Entra um no fim (mín. 9,09%)</th><th>Sai o n4 do meio (mín. 10%)</th></tr></thead>
+      <tbody>
+        <tr><td>Hash mod N</td><td>1,004×</td><td>0,997×</td><td><span class="pill bad">90,95%</span></td><td><span class="pill bad">89,99%</span></td></tr>
+        <tr><td>Anel, 1 vnode por nó</td><td><span class="pill bad">4,085×</span></td><td>0,081×</td><td>1,09%</td><td>6,74%</td></tr>
+        <tr><td>Anel, 100 vnodes por nó</td><td>1,202×</td><td>0,860×</td><td>10,88%</td><td>9,74%</td></tr>
+        <tr class="us"><td>Rendezvous (HRW)</td><td>1,005×</td><td>0,994×</td><td><span class="pill ok">9,13%</span></td><td><span class="pill ok">9,98%</span></td></tr>
+        <tr><td>Jump hash</td><td>1,003×</td><td>0,995×</td><td><span class="pill ok">9,08%</span></td><td>— (ver abaixo)</td></tr>
+        <tr><td>Maglev</td><td>1,003×</td><td>0,995×</td><td>9,27%</td><td>10,20%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Jump hash: o n4 sai</th><th>Chaves movidas</th></tr></thead>
+        <tbody>
+          <tr><td>Renumerando n5..n9</td><td><span class="pill bad">58,87%</span></td></tr>
+          <tr><td>n9 assume o número 4</td><td><span class="pill warn">18,91%</span></td></tr>
+          <tr class="us"><td>Se fosse o último (n9)</td><td><span class="pill ok">10,01%</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O anel move pouco, mas desigual</h3><p>Ele só move o que o nó novo ganha, mas quanto ele ganha depende do sorteio dos arcos: 1,09% com 1 vnode, 10,88% com 100. Mais vnodes equilibram melhor e gastam mais memória (1.000 vnodes chegam a 1,048×).</p></div>
+      <div class="note"><h3>Jump só encolhe pelo fim</h3><p>Os nós são números 0..N−1. Tirar o do meio obriga a renumerar (move 59%) ou a pôr o último no buraco (as chaves do n4 e 8/9 das do n9, 18,9%). Por isso ele serve para shards numerados que crescem, não para servidores que caem.</p></div>
+      <div class="note"><h3>Maglev quase mínimo</h3><p>A tabela é refeita quando o conjunto muda, e alguns compartimentos trocam de dono além dos necessários: 10,20% em vez de 10%. Em troca, cada consulta é uma leitura.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cost-h">
+  <span class="eyebrow">Saída real do HashingDemo · Cenário 4</span>
+  <h2 id="cost-h">Custo por consulta e memória</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>ns por consulta (medido nesta máquina, varia)</th><th>N = 10</th><th>N = 100</th><th>N = 1.000</th><th>Memória com N = 1.000</th></tr></thead>
+      <tbody>
+        <tr><td>Hash mod N</td><td>4</td><td>3</td><td>3</td><td>0</td></tr>
+        <tr><td>Anel, 100 vnodes por nó</td><td>114</td><td>159</td><td>244</td><td>6,1 MB</td></tr>
+        <tr class="us"><td>Rendezvous</td><td>41</td><td>149</td><td><span class="pill warn">775</span></td><td>7,8 KB</td></tr>
+        <tr><td>Jump hash</td><td>45</td><td>47</td><td>64</td><td><span class="pill ok">0</span></td></tr>
+        <tr><td>Maglev (M = 65.537)</td><td>4</td><td>4</td><td>4</td><td>256 KB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O rendezvous cresce com N: ótimo com dezenas de nós, caro com milhares (há variantes hierárquicas que agrupam nós para ficar em O(log N)). O jump cresce com log N e não guarda nada. O maglev é uma leitura de tabela. O anel do exemplo 04 recebe a chave como texto e a re-hasheia; parte do custo dele nesta medição é isso, não a busca no <code>TreeMap</code>. A memória do anel é uma estimativa (64 bytes por entrada do <code>TreeMap</code>).</p>
+</section>
+
+<section aria-labelledby="w-h">
+  <span class="eyebrow">Saída real do HashingDemo · Cenários 5 e 6</span>
+  <h2 id="w-h">Pesos e réplicas</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">nós com capacidade 1, 1, 2 e 4</span>
+<pre>        ideal   rendezvous   anel 100 vn × peso
+n0     12,50%      12,51%      13,94%
+n1     12,50%      12,53%      13,17%
+n2     25,00%      24,99%      25,51%
+n3     50,00%      49,97%      47,39%
+
+dobrar o peso do n3 (4 → 8) no rendezvous:
+<span class="hl">16,63% das chaves mudam,</span>
+<span class="hl">100% delas indo para o próprio n3</span></pre>
+      <p class="hint">Com a nota −w/ln(u), a chance de um nó vencer é proporcional ao peso dele, e mudar um peso só move chaves de e para aquele nó. O jump não tem peso: o truque é dar mais de um número a um nó maior.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">3 réplicas por chave em 10 nós; o n4 falha</span>
+<pre>rendezvous top-3: réplicas sempre distintas
+  carga de réplicas: 0,995× a 1,004× da média
+
+conjunto de réplicas que muda quando o n4 sai:
+  anel 28,21%
+  <span class="hl">rendezvous 30,05%</span>
+  (ideal: 30%, as chaves com o n4 entre as 3)</pre>
+      <p class="hint">Nos dois, só mudam as chaves que tinham o n4 no conjunto; a 4ª maior nota (ou o próximo nó do anel) assume. No anel, o n4 aparecia em menos conjuntos que a média, porque os arcos são desiguais.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="use-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="use-h">Quando usar cada um</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Estratégia</th><th>Use quando</th><th>Evite quando</th></tr></thead>
+      <tbody>
+        <tr><td>Hash mod N</td><td>N nunca muda, ou mudar é raro e dá para migrar tudo</td><td>nós entram e saem com o sistema no ar</td></tr>
+        <tr><td>Anel com vnodes</td><td>nós entram e saem em qualquer posição, com pesos e réplicas (<a href="04-consistent-hashing.html">04</a>, <a href="10-quorum-replication.html">10</a>)</td><td>memória por cliente é escassa ou o equilíbrio precisa ser fino</td></tr>
+        <tr class="us"><td>Rendezvous</td><td>dezenas de nós; clientes que precisam concordar sem estado compartilhado; réplicas e pesos simples</td><td>milhares de nós por consulta (O(N))</td></tr>
+        <tr><td>Jump hash</td><td>shards numerados que só crescem pelo fim: partições de um banco ou de um tópico (<a href="29-sharding.html">29</a>)</td><td>nós com nome que podem cair em qualquer posição</td></tr>
+        <tr><td>Maglev</td><td>balanceador de carga: uma leitura por pacote e mudança quase mínima (<a href="../traffic/05-load-balancer.html">05</a>)</td><td>quando o mínimo exato de movimento importa</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Jump hash (Google)</h3><p>Publicado por Lamping e Veach em 2014 para distribuir dados em shards numerados. Bibliotecas de vários bancos e clientes de cache o oferecem como opção de particionamento.</p></div>
+    <div class="note"><h3>Maglev (Google)</h3><p>O balanceador de carga de rede do Google, descrito em 2016, usa esta tabela para que cada pacote de uma conexão vá ao mesmo backend com uma leitura. O Envoy oferece <code>MAGLEV</code> e <code>RING_HASH</code> como políticas de balanceamento.</p></div>
+    <div class="note"><h3>Rendezvous</h3><p>Proposto por Thaler e Ravishankar em 1996. Usado em clientes de cache e em sistemas que escolhem réplicas sem coordenação, porque cada cliente chega à mesma resposta sozinho.</p></div>
+    <div class="note"><h3>Multi-probe</h3><p>Uma variante do anel que guarda só um ponto por nó e, na consulta, testa k posições da chave: equilíbrio parecido com muitos vnodes, com bem menos memória. Fica em nível conceitual aqui.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Por que não usar hash mod N?</summary>
+      <p>Porque mudar N muda o resto de quase todas as chaves: indo de 10 para 11 nós, 90,95% das chaves mudam de lugar. Num cache, isso é um pico de misses; num banco, uma migração enorme.</p></details>
+    <details><summary>Como funciona o rendezvous hashing?</summary>
+      <p>Para cada chave, cada nó recebe uma nota hash(chave, nó), e a maior nota vence. Tirar ou pôr um nó só afeta as chaves em que ele era ou passa a ser o primeiro, o mínimo possível. As réplicas são as k maiores notas. O custo é O(N) por consulta, e não há estrutura para manter.</p></details>
+    <details><summary>Qual a limitação do jump consistent hash?</summary>
+      <p>Os nós são números de 0 a N−1, e só dá para adicionar ou remover no fim. Tirar um do meio exige renumerar (moveu 59% das chaves) ou mover o último para o buraco (18,9%). Ele é ótimo para shards numerados que crescem e ruim para servidores que caem em qualquer posição.</p></details>
+    <details><summary>Rendezvous ou anel com vnodes?</summary>
+      <p>Com poucos nós, o rendezvous dá equilíbrio quase perfeito sem memória e sem parâmetro de vnodes. Com milhares de nós por consulta, o O(N) pesa, e o anel (O(log N) com uma busca binária) é melhor, ao custo de memória e de um equilíbrio que depende dos vnodes.</p></details>
+    <details><summary>Como dar pesos diferentes aos nós?</summary>
+      <p>No rendezvous, usando a nota −w/ln(u), com u o hash normalizado em (0,1): a chance de vencer fica proporcional a w, e mudar um peso só move chaves de e para aquele nó. No anel, dando mais vnodes aos nós maiores. No jump, dando mais de um número a um nó.</p></details>
+    <details><summary>Por que um balanceador usaria maglev?</summary>
+      <p>Porque precisa decidir por pacote, em O(1), e manter a mesma conexão no mesmo backend. A tabela de tamanho primo dá a consulta em uma leitura e, quando um backend sai, muda pouco mais que o mínimo.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/hashing/HashingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=71</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const MASK = (1n << 64n) - 1n, TWO63 = 1n << 63n, TWO64 = 1n << 64n, enc = new TextEncoder();
+  const mix = (h) => { h ^= h >> 33n; h = (h * 0xff51afd7ed558ccdn) & MASK; h ^= h >> 33n; h = (h * 0xc4ceb9fe1a85ec53n) & MASK; h ^= h >> 33n; return h; };
+  function hashOf(s) { let h = 0xcbf29ce484222325n; for (const x of enc.encode(s)) { h ^= BigInt(x); h = (h * 0x100000001b3n) & MASK; } return mix(h); }
+  const signed = (x) => x >= TWO63 ? x - TWO64 : x;
+  const KEYS = 10000, M = 65537;
+  const H = []; for (let i = 0; i < KEYS; i++) H.push(hashOf("chave:" + i));
+  const names = (n) => Array.from({ length: n }, (_, i) => "n" + i);
+
+  // mesmas estratégias da demo em Java
+  function build(kind, nodes, vnodes) {
+    const n = nodes.length;
+    if (kind === "mod") return { node: (h) => Number(h % BigInt(n)), mem: 0 };
+    if (kind === "hrw") {
+      const seeds = nodes.map(hashOf);
+      return { node: (h) => { let best = 0, bs = signed(mix(h ^ seeds[0])); for (let i = 1; i < n; i++) { const s = signed(mix(h ^ seeds[i])); if (s > bs) { bs = s; best = i; } } return best; }, mem: n * 8 };
+    }
+    if (kind === "jump") return { node: (h) => { let key = h, b = -1, j = 0; while (j < n) { b = j; key = (key * 2862933555777941757n + 1n) & MASK; j = Math.floor((b + 1) * (2147483648 / (Number(key >> 33n) + 1))); } return b; }, mem: 0 };
+    if (kind === "ring") {
+      const pts = [];
+      nodes.forEach((nm, idx) => { for (let v = 0; v < vnodes; v++) pts.push([Number(hashOf(nm + "#" + v) >> 32n), idx]); });
+      pts.sort((a, b) => a[0] - b[0]);
+      return { node: (h) => { const p = Number(h >> 32n); let lo = 0, hi = pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m][0] < p) lo = m + 1; else hi = m; } return pts[lo % pts.length][1]; }, mem: pts.length * 64 };
+    }
+    // maglev
+    const off = [], skip = [], next = new Array(n).fill(0), table = new Int32Array(M).fill(-1);
+    nodes.forEach((nm) => { off.push(Number(hashOf(nm + "#offset") % BigInt(M))); skip.push(Number(hashOf(nm + "#skip") % BigInt(M - 1)) + 1); });
+    let filled = 0;
+    outer: while (true) for (let i = 0; i < n; i++) {
+      let c = (off[i] + next[i] * skip[i]) % M;
+      while (table[c] >= 0) { next[i]++; c = (off[i] + next[i] * skip[i]) % M; }
+      table[c] = i; next[i]++; if (++filled === M) break outer;
+    }
+    const mod = H.map((h) => Number(h % BigInt(M)));
+    return { node: (h, k) => table[k !== undefined ? mod[k] : Number(h % BigInt(M))], mem: M * 4 };
+  }
+  function assign(kind, nodes, vnodes) {
+    const p = build(kind, nodes, vnodes); const out = new Array(KEYS);
+    for (let i = 0; i < KEYS; i++) out[i] = nodes[p.node(H[i], i)];
+    return { owner: out, mem: p.mem };
+  }
+
+  let nodes, prev, cur, lastMsg, idealTxt;
+  const kind = () => $("strat").value, vn = () => +$("vn").value;
+  const fmtPct = (x) => x.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const bytes = (b) => b === 0 ? "0" : b < 1024 ? b + " B" : (b / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " KB";
+
+  function reset() {
+    nodes = names(+$("n").value);
+    cur = assign(kind(), nodes, vn()); prev = null; idealTxt = "—";
+    say("idle", "Escolha uma estratégia e mude o conjunto de nós.");
+    render();
+  }
+  function change(newNodes, ideal, what) {
+    prev = cur; nodes = newNodes; cur = assign(kind(), nodes, vn()); idealTxt = fmtPct(ideal);
+    let moved = 0; for (let i = 0; i < KEYS; i++) if (prev.owner[i] !== cur.owner[i]) moved++;
+    const pct = 100 * moved / KEYS;
+    say(pct > ideal * 2 ? "bad" : pct > ideal * 1.15 ? "warn" : "ok", `${what}: <b>${fmtPct(pct)}</b> das chaves mudaram de dono (mínimo possível ${fmtPct(ideal)}).`);
+    render(pct);
+  }
+  function render(pct) {
+    const count = {}, came = {};
+    nodes.forEach((n) => { count[n] = 0; came[n] = 0; });
+    for (let i = 0; i < KEYS; i++) { const o = cur.owner[i]; count[o]++; if (prev && prev.owner[i] !== o) came[o]++; }
+    const mean = KEYS / nodes.length, max = Math.max(...nodes.map((n) => count[n])), scale = Math.max(max, mean) * 1.08;
+    $("bars").innerHTML = nodes.map((n) => `<div class="barrow"><span>${n}</span><span class="bartrack"><i class="stay" style="width:${(count[n] - came[n]) / scale * 100}%"></i>${came[n] ? `<i class="move" style="width:${came[n] / scale * 100}%"></i>` : ""}<b style="left:${mean / scale * 100}%"></b></span><span class="v">${count[n].toLocaleString("pt-BR")}</span></div>`).join("");
+    $("sMoved").textContent = pct === undefined ? "—" : fmtPct(pct);
+    $("sIdeal").textContent = idealTxt;
+    $("sBal").textContent = (max / mean).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + "×";
+    $("sMem").textContent = bytes(cur.mem);
+    $("nOut").textContent = nodes.length; $("vnOut").textContent = vn();
+  }
+  $("add").addEventListener("click", () => {
+    if (nodes.length >= 14) { say("idle", "Limite de 14 nós no simulador. Recomece."); return; }
+    const next = Math.max(...nodes.map((s) => +s.slice(1))) + 1;
+    change([...nodes, "n" + next], 100 / (nodes.length + 1), `Entrou o n${next} no fim`);
+  });
+  $("del").addEventListener("click", () => {
+    if (nodes.length <= 2) { say("idle", "Mínimo de 2 nós."); return; }
+    const mid = Math.floor(nodes.length / 2), gone = nodes[mid];
+    const ideal = 100 * cur.owner.filter((o) => o === gone).length / KEYS;
+    const rest = nodes.filter((_, i) => i !== mid);
+    change(rest, ideal, kind() === "jump" ? `Saiu o ${gone}; com jump, os nós depois dele foram renumerados` : `Saiu o ${gone}, do meio`);
+  });
+  $("reset").addEventListener("click", reset);
+  ["strat", "n", "vn"].forEach((id) => $(id).addEventListener("input", reset));
+  reset();
+  window.hashSim = { add: () => $("add").click(), del: () => $("del").click(), set: (k, n, v) => { $("strat").value = k; if (n) $("n").value = n; if (v) $("vn").value = v; reset(); },
+    state: () => ({ nodes: nodes.length, moved: $("sMoved").textContent, ideal: $("sIdeal").textContent, bal: $("sBal").textContent, mem: $("sMem").textContent }) };
+})();
+</script>

@@ -10,7 +10,7 @@ import java.util.Random;
 /**
  * Demo de multi-região em 7 cenários: quatro desenhos (ativo-passivo, multi-líder, dono por região,
  * consenso entre regiões) comparados em latência, conflitos, queda de região, partição, unicidade,
- * leituras velhas e tráfego entre regiões. Acompanhe com docs/62-multi-region.html.
+ * leituras velhas e tráfego entre regiões. Acompanhe com docs/partitioning/62-multi-region.html.
  *
  * Os RTTs entre regiões são premissas (ver {@link Regions}); o resto é simulado.
  */

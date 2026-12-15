@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 
 /**
  * Demo do Bloom filter em 7 cenários.
- * Acompanhe a saída junto com docs/17-bloom-filter.html.
+ * Acompanhe a saída junto com docs/storage/17-bloom-filter.html.
  */
 public class BloomFilterDemo {
 

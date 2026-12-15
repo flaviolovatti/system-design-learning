@@ -9,7 +9,7 @@ import java.util.Locale;
 
 /**
  * Demo de armazenamento colunar e compressão em 7 cenários.
- * Acompanhe a saída junto com docs/44-columnar-storage.html.
+ * Acompanhe a saída junto com docs/dataprocessing/44-columnar-storage.html.
  *
  * Uma tabela de vendas de 2025: 1 milhão de linhas e 16 colunas. A consulta de referência é
  * "faturamento por região numa semana": lê 3 das 16 colunas.

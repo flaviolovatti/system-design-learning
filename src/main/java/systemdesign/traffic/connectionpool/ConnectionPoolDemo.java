@@ -8,7 +8,7 @@ import java.util.Random;
 
 /**
  * Demo de connection pooling e head-of-line blocking em 8 cenários.
- * Acompanhe a saída junto com docs/69-connection-pooling.html.
+ * Acompanhe a saída junto com docs/traffic/69-connection-pooling.html.
  *
  * Os custos (RTT, handshake, CPU do banco, modelo de contenção) são premissas declaradas em {@link PoolSim}.
  */

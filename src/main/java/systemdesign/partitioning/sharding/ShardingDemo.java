@@ -16,7 +16,7 @@ import java.util.Random;
 
 /**
  * Demo de sharding e resharding em 7 cenários.
- * Acompanhe a saída junto com docs/29-sharding.html.
+ * Acompanhe a saída junto com docs/partitioning/29-sharding.html.
  */
 public class ShardingDemo {
 

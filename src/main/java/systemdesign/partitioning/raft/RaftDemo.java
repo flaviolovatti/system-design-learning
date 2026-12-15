@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
 
 /**
  * Demo do Raft em 6 cenários, sobre uma rede simulada determinística.
- * Acompanhe a saída junto com docs/11-raft-consensus.html.
+ * Acompanhe a saída junto com docs/partitioning/11-raft-consensus.html.
  */
 public class RaftDemo {
 

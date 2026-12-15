@@ -12,7 +12,7 @@ import java.util.Set;
 
 /**
  * Demo de CDN e cache na borda em 6 cenários.
- * Acompanhe a saída junto com docs/45-cdn-edge-cache.html.
+ * Acompanhe a saída junto com docs/traffic/45-cdn-edge-cache.html.
  */
 public class CdnDemo {
 

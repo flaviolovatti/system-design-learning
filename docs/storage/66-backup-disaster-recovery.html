@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Backup e Recuperação</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento.
+   Desastre ao vivo no topo (estratégia × desastre × hora → linha do tempo, RPO e RTO); depois RPO × RTO → réplica ≠ backup → PITR → matriz → corrupção silenciosa → tamanho → backup não testado → vários serviços → níveis de DR → produção → entrevista. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 20px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.params select { width: 100%; }
+.timeline { background: var(--bg); border-radius: 12px; padding: 10px; overflow-x: auto; }
+.timeline svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--fg); }
+.survive { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 14px; font-size: 0.86rem; }
+.survive li { display: flex; gap: 8px; align-items: baseline; }
+.survive .tag { font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; padding: 0 7px; border-radius: 999px; white-space: nowrap; }
+.survive .tag.ok { background: var(--ok-soft); color: var(--ok); }
+.survive .tag.bad { background: var(--bad-soft); color: var(--bad); }
+.survive .tag.na { background: var(--bg); color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.stat .s { font-size: 0.75rem; color: var(--muted); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .sbox-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.6; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+table.matrix td { font-size: 0.82rem; }
+table.matrix td:first-child { white-space: nowrap; }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html" aria-current="page">66 · Backup e recuperação de desastres</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 66 · armazenamento</span>
+  <h1>Backup e recuperação de desastres</h1>
+  <p class="lede">Ter os dados replicados não é ter backup. Uma réplica copia um <code>DELETE</code> errado em meio segundo, morre junto com a região e é cifrada junto pelo ransomware. Backup é uma cópia que sobrevive a cada um desses desastres e que dá para restaurar até o instante certo. Duas perguntas guiam o desenho: quanto dado se pode perder (<strong>RPO</strong>) e quanto tempo se pode ficar fora do ar (<strong>RTO</strong>). Nesta página, um banco simulado recebe 1 escrita por segundo por dias seguidos, e cada estratégia é posta à prova.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Escolha a estratégia e o desastre</h2>
+  <p>As cópias completas saem às 00:00 de cada dia. O log (WAL) é arquivado em segmentos de 60 s. O desastre acontece no dia 6, na hora escolhida. As escritas perdidas são medidas como no Java (1 por segundo); o RTO usa as premissas do <code>RecoveryModel</code>.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="strat">estratégia</label><select id="strat">
+        <option value="0">só réplica (mesma região)</option>
+        <option value="1">diário, bucket da região</option>
+        <option value="2">diário, outra região</option>
+        <option value="3" selected>diário + WAL, imutável</option>
+      </select></div>
+      <div><label for="dis">desastre</label><select id="dis">
+        <option value="DISK">disco do primário morre</option>
+        <option value="BAD_DELETE">DELETE sem WHERE (notado em 15 min)</option>
+        <option value="REGION" selected>região inteira fora do ar</option>
+        <option value="RANSOMWARE">ransomware com credencial de admin</option>
+      </select></div>
+      <div><label for="hour">hora do desastre no dia 6 <b id="hourOut">14:00</b></label><input type="range" id="hour" min="0" max="1439" step="1" value="840"></div>
+      <div><label for="size">tamanho do banco</label><select id="size">
+        <option value="100">100 GB</option><option value="1000" selected>1 TB</option><option value="10000">10 TB</option>
+      </select></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite"></div>
+    <div class="timeline"><svg id="tl" viewBox="0 0 900 190" role="img" aria-label="Linha do tempo dos dias 5 e 6: cópias às 00:00, faixa do WAL arquivado, o desastre e até onde os dados voltam."></svg></div>
+    <ul class="survive" id="survive"></ul>
+    <div class="stats">
+      <div class="stat"><span class="l">RPO: dados perdidos</span><span class="n" id="sRpo">—</span><span class="s" id="sRpoW"></span></div>
+      <div class="stat"><span class="l">RTO: tempo fora do ar</span><span class="n" id="sRto">—</span><span class="s" id="sRtoW"></span></div>
+      <div class="stat"><span class="l">restaurado até</span><span class="n" id="sUntil">—</span><span class="s" id="sHow"></span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) com "só réplica", troque entre disco e DELETE: a mesma estratégia vai de 3 min fora do ar a perda total. (2) Com "diário na própria região", ponha a região fora do ar. (3) Com o ransomware, só a cópia imutável sobrevive. (4) Arraste a hora: a cópia diária perde tudo desde a meia-noite, e o WAL perde no máximo os segundos do segmento aberto. (5) Troque para 10 TB: o RPO não muda; o RTO, sim.</p>
+</section>
+
+<section aria-labelledby="rr-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="rr-h">RPO e RTO: o que se perde e quanto se demora</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 200" role="img" aria-label="Linha do tempo: a última cópia que sobreviveu, depois o desastre, depois o sistema de volta. Entre a última cópia e o desastre fica o RPO, os dados perdidos. Entre o desastre e a volta fica o RTO, composto por perceber, copiar a cópia completa e reaplicar o log.">
+<defs><marker id="r1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<line class="edge" x1="30" y1="100" x2="890" y2="100" marker-end="url(#r1)"/>
+<text class="t-small" x="870" y="124" text-anchor="end">tempo</text>
+<circle cx="180" cy="100" r="7" fill="var(--accent)"/><text class="t-title" x="180" y="62" text-anchor="middle">última cópia</text><text class="t-small" x="180" y="80" text-anchor="middle">ou último segmento de WAL</text>
+<rect x="180" y="92" width="270" height="16" rx="3" fill="var(--bad-soft)" stroke="var(--bad)" stroke-width="1.2"/>
+<text class="t-bad" x="315" y="140" text-anchor="middle">RPO: escritas que não voltam</text>
+<text class="t-small" x="315" y="158" text-anchor="middle">diária: até 24 h · WAL contínuo: segundos</text>
+<circle cx="450" cy="100" r="8" fill="var(--bad)"/><text class="t-title" x="450" y="78" text-anchor="middle">desastre</text>
+<rect x="450" y="92" width="100" height="16" rx="3" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.2"/><text class="t-small" x="500" y="62" text-anchor="middle">perceber</text>
+<rect x="550" y="92" width="190" height="16" rx="3" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.2"/><text class="t-small" x="645" y="62" text-anchor="middle">copiar a cópia completa</text>
+<rect x="740" y="92" width="60" height="16" rx="3" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.2"/><text class="t-small" x="770" y="62" text-anchor="middle">reaplicar o log</text>
+<text class="t-warn" x="625" y="140" text-anchor="middle">RTO: tempo fora do ar</text>
+<text class="t-small" x="625" y="158" text-anchor="middle">cresce com o tamanho do banco e com o log a reaplicar</text>
+<circle cx="800" cy="100" r="7" fill="var(--ok)"/><text class="t-title" x="800" y="78" text-anchor="middle" style="fill:var(--ok)">de volta</text>
+<text class="t-small" x="30" y="190">Diminuir o RPO pede cópias mais frequentes ou log contínuo; diminuir o RTO pede menos dados para copiar, mais banda ou uma cópia já pronta para assumir.</text>
+</svg>
+    </div>
+    <figcaption>O RPO olha para trás: quanto tempo de escritas existe entre a última cópia que sobreviveu e o desastre. O RTO olha para a frente: perceber, decidir, copiar os dados de volta e reaplicar o log. As duas metas vêm do negócio (quanto custa perder 1 hora de pedidos, quanto custa ficar 1 hora fora) e são elas que escolhem a estratégia.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="rep-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 1</span>
+  <h2 id="rep-h">Réplica não é backup</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>DELETE sem WHERE às 14:00 do dia 6</th><th>Pedidos 1 s depois</th></tr></thead>
+        <tbody>
+          <tr><td>Primário antes do DELETE</td><td>100.610</td></tr>
+          <tr><td>Primário</td><td><span class="pill bad">0</span></td></tr>
+          <tr><td>Réplica assíncrona, atraso de 0 s</td><td><span class="pill bad">0</span></td></tr>
+          <tr><td>Réplica assíncrona, atraso de 1 s</td><td><span class="pill bad">0</span></td></tr>
+          <tr><td>Réplica assíncrona, atraso de 5 s</td><td>100.610</td></tr>
+          <tr class="us"><td>Réplica atrasada de propósito (1 h)</td><td>100.113</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>A réplica copia o erro</h3><p>Replicação existe para copiar toda escrita o mais rápido possível, e um <code>DELETE</code> é uma escrita. Ela protege contra o disco que quebra, não contra o comando errado, o bug ou o ataque. A réplica de 5 s ainda tem os dados, mas só por 4 segundos.</p></div>
+      <div class="note"><h3>Réplica atrasada</h3><p>Uma réplica que aplica o log com 1 h de atraso de propósito (<code>recovery_min_apply_delay</code> no Postgres, replicação atrasada no MySQL) dá uma janela para reagir. Ela tem o estado de 1 h atrás (100.113 pedidos). Só ajuda se alguém perceber dentro da janela, e não substitui o backup.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pitr-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 2</span>
+  <h2 id="pitr-h">Voltar no tempo: cópia completa + log (PITR)</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>DELETE às 14:00, notado às 14:15</th><th>Restaurado até</th><th>Escritas perdidas</th><th>Linhas erradas</th></tr></thead>
+      <tbody>
+        <tr><td>Cópia completa diária (00:00)</td><td>dia 6 00:00:00</td><td><span class="pill bad">51.300</span></td><td>41.677</td></tr>
+        <tr><td>Diária + WAL contínuo, PITR até 13:59:59</td><td>dia 6 13:59:59</td><td><span class="pill warn">901</span></td><td>893</td></tr>
+        <tr class="us"><td>PITR + reaplicar o WAL pulando o DELETE</td><td>dia 6 14:15:00</td><td><span class="pill ok">0</span></td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Restorer.java · restore</span>
+<pre><span class="c">// a cópia completa mais nova antes do instante desejado...</span>
+Snapshot base = maisNovaAntesDe(target, sobreviventes);
+Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.state());
+<span class="c">// ...e o log, só até o último segmento já arquivado</span>
+<span class="k">long</span> archived = (fim / segmento) * segmento;
+<span class="k">for</span> (Rec r : wal) {
+    <span class="k">if</span> (r.t() &lt;= base.t()) <span class="k">continue</span>;
+    <span class="k">if</span> (r.t() &gt; Math.min(target, archived)) <span class="k">break</span>;
+    <span class="hl">History.apply(s, r);   <span class="c">// reaplicar = voltar no tempo</span></span>
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Point-in-time recovery</h3><p>A cópia diária sozinha devolve a tabela de 00:00 e perde as 14 h do dia. Com o WAL arquivado, dá para parar a reaplicação em 13:59:59, 1 s antes do erro. É o mesmo log da LSM (<a href="18-lsm-tree.html">18</a>), da replicação (<a href="../partitioning/27-leader-follower-replication.html">27</a>) e do CDC (<a href="../dataprocessing/38-change-data-capture.html">38</a>).</p></div>
+      <div class="note"><h3>Pular só o erro</h3><p>Restaurar até antes do DELETE perde os 15 min seguintes (901 escritas). Reaplicar o log inteiro, pulando só o DELETE, perde nada. Funciona aqui porque as escritas posteriores não dependiam das linhas apagadas; no mundo real, isso precisa ser conferido.</p></div>
+      <div class="note"><h3>Incremental</h3><p>Em 7 dias, cópias completas diárias guardam 394.861 linhas; uma semanal + incrementais diárias, 308.105. O incremental economiza espaço, mas a restauração precisa da completa e de todas as incrementais depois dela, e uma corrompida quebra a cadeia.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="mx-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 3</span>
+  <h2 id="mx-h">Cada desastre derruba uma estratégia diferente</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="Onde cada cópia mora: na região A ficam o primário, a réplica e o bucket de backup da região. Na região B, um bucket com cópia. Um cofre imutável, com retenção travada, que nem o administrador apaga antes do prazo. Um DELETE errado chega à réplica; a queda da região leva tudo que está em A; o ransomware com credencial de admin apaga o que a credencial alcança, menos o cofre imutável.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="30" width="430" height="170" rx="12"/><text class="t-accent" x="36" y="52">REGIÃO A</text>
+<rect class="sbox" x="40" y="70" width="120" height="50" rx="8"/><text class="t-title" x="100" y="92" text-anchor="middle">primário</text><text class="t-small" x="100" y="109" text-anchor="middle">recebe as escritas</text>
+<rect class="sbox" x="40" y="138" width="120" height="50" rx="8"/><text class="t-title" x="100" y="160" text-anchor="middle">réplica</text><text class="t-small" x="100" y="177" text-anchor="middle">atraso &lt; 1 s</text>
+<line class="edge" x1="100" y1="120" x2="100" y2="136" marker-end="url(#m1)"/>
+<rect class="sbox" x="260" y="100" width="170" height="56" rx="8"/><text class="t-title" x="345" y="124" text-anchor="middle">bucket de backup</text><text class="t-small" x="345" y="142" text-anchor="middle">mesma região, mesma conta</text>
+<line class="edge" x1="160" y1="95" x2="258" y2="120" marker-end="url(#m1)"/>
+<rect class="sbox" x="490" y="40" width="190" height="56" rx="8"/><text class="t-title" x="585" y="64" text-anchor="middle">bucket na região B</text><text class="t-small" x="585" y="82" text-anchor="middle">mesma conta</text>
+<rect class="sbox-acc" x="490" y="140" width="190" height="56" rx="8"/><text class="t-title" x="585" y="164" text-anchor="middle">cofre imutável</text><text class="t-small" x="585" y="182" text-anchor="middle">retenção travada (WORM)</text>
+<path class="edge" d="M430 120 C 460 110, 470 75, 488 70" marker-end="url(#m1)"/>
+<path class="edge-acc" d="M430 135 C 460 150, 470 165, 488 168" marker-end="url(#m2)"/>
+<text class="t-bad" x="720" y="56">DELETE errado → réplica</text>
+<text class="t-bad" x="720" y="96">região A cai → tudo em A</text>
+<text class="t-bad" x="720" y="136">ransomware → tudo que a</text><text class="t-bad" x="720" y="152">credencial alcança</text>
+<text class="t-ok" x="720" y="186">o cofre imutável sobrevive</text><text class="t-ok" x="720" y="202">aos três</text>
+<text class="t-small" x="20" y="232">3-2-1: 3 cópias, em 2 tipos de mídia ou serviço, 1 fora do lugar. Hoje se acrescenta: 1 imutável ou offline, e 0 erros no teste de restauração.</text>
+</svg>
+    </div>
+    <figcaption>O que define a sobrevivência de uma cópia é o que ela compartilha com o desastre: a réplica compartilha o fluxo de escritas, o bucket da região compartilha a região, e o bucket de outra região ainda compartilha a credencial. O cofre imutável não aceita apagar antes do prazo, nem para quem tem permissão de administrador.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="matrix">
+      <thead><tr><th>Desastre (dia 6, ~14:00)</th><th>Só réplica na mesma região</th><th>Diário no bucket da região</th><th>Diário em outra região</th><th>Diário + WAL, outra região, imutável</th></tr></thead>
+      <tbody>
+        <tr><td>Disco do primário morre</td><td><span class="pill ok">1 escrita</span> · RTO 3 min</td><td><span class="pill bad">50.437 escritas</span> (14 h 01 min) · RTO 1 h 09 min</td><td><span class="pill bad">50.437 escritas</span> · RTO 2 h 49 min</td><td><span class="pill ok">1 escrita</span> (promove a réplica) · RTO 3 min</td></tr>
+        <tr><td>DELETE sem WHERE, notado em 15 min</td><td><span class="pill bad">sem recuperação</span> (a réplica copiou)</td><td><span class="pill bad">50.400 escritas</span> · RTO 1 h 22 min</td><td><span class="pill bad">50.400 escritas</span> · RTO 3 h 02 min</td><td><span class="pill ok">1 escrita</span> (1 s) · RTO 3 h 07 min</td></tr>
+        <tr><td>Região inteira fora do ar</td><td><span class="pill bad">sem recuperação</span></td><td><span class="pill bad">sem recuperação</span></td><td><span class="pill bad">50.437 escritas</span> · RTO 2 h 57 min</td><td><span class="pill ok">37 escritas</span> (37 s) · RTO 3 h 02 min</td></tr>
+        <tr><td>Ransomware com credencial de admin</td><td><span class="pill bad">sem recuperação</span></td><td><span class="pill bad">sem recuperação</span></td><td><span class="pill bad">sem recuperação</span> (mesma credencial)</td><td><span class="pill ok">1 escrita</span> (1 s) · RTO 3 h 22 min</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>RPO pequeno não é RTO pequeno</h3><p>A estratégia com WAL perde segundos no DELETE, mas leva 3 h 07 min para voltar: a cópia vem de outra região (100 MB/s) e ainda há 14 h de log para reaplicar. A cópia local diária volta em 1 h 22 min e perde 14 h de dados. São metas diferentes, e cada uma tem seu custo.</p></div>
+    <div class="note"><h3>Os 37 segundos</h3><p>Na queda da região, o WAL foi arquivado até o último segmento fechado (14:00:00); os 37 s do segmento aberto morreram com a região. Segmentos menores ou replicação contínua do log para fora reduzem esse número.</p></div>
+    <div class="note"><h3>Premissas do RTO</h3><p>Banco de 1 TB; restaurar a 250 MB/s na região e 100 MB/s de outra; 50 GB de WAL por dia reaplicados a 100 MB/s; 60 s para promover a réplica; 2, 15, 10 e 30 min para perceber cada desastre. As escritas perdidas são medidas; o tempo é modelo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cor-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 4</span>
+  <h2 id="cor-h">Corrupção silenciosa: o erro já está em todas as cópias</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Retenção (bug desde o dia 2, notado no dia 7 às 10:00)</th><th>Cópia mais antiga</th><th>Cópia limpa mais nova</th><th>Voltar tudo perde</th><th>Conserto pontual</th></tr></thead>
+      <tbody>
+        <tr><td>3 dias</td><td>dia 5 00:00</td><td><span class="pill bad">nenhuma</span></td><td>—</td><td>sem cópia limpa</td></tr>
+        <tr><td>5 dias</td><td>dia 3 00:00</td><td><span class="pill bad">nenhuma</span></td><td>—</td><td>sem cópia limpa</td></tr>
+        <tr class="us"><td>7 dias</td><td>dia 1 00:00</td><td>dia 2 00:00</td><td>468.000 escritas</td><td>788 voltam, 1.378 à mão</td></tr>
+        <tr><td>30 dias</td><td>dia 0 00:00</td><td>dia 2 00:00</td><td>468.000 escritas</td><td>788 voltam, 1.378 à mão</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Um bug grava valores errados em 2% das atualizações a partir do dia 2; no dia 7, 2.166 dos 110.386 pedidos têm valor corrompido. Com 3 ou 5 dias de retenção, todas as cópias guardadas são posteriores ao bug: não há para onde voltar. A retenção precisa cobrir o tempo que se leva para perceber um problema, que costuma ser dias ou semanas. E mesmo com a cópia limpa, voltar tudo apagaria 468 mil escritas boas: ela serve para consertar os 788 pedidos que já existiam, e os 1.378 criados depois do dia 2 precisam de outra fonte.</p>
+</section>
+
+<section aria-labelledby="sz-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 5 (modelo)</span>
+  <h2 id="sz-h">O RTO cresce com o tamanho</h2>
+  <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Banco</th><th>Copiar (1 fluxo)</th><th>+ 24 h de WAL</th><th>+ 7 dias de WAL</th><th>Copiar (8 fluxos)</th></tr></thead>
+        <tbody>
+          <tr><td>100 GB</td><td>7 min</td><td>8 min</td><td>13 min</td><td>1 min</td></tr>
+          <tr class="us"><td>1 TB</td><td>1 h 07 min</td><td>1 h 15 min</td><td>2 h 05 min</td><td>8 min</td></tr>
+          <tr><td>10 TB</td><td>11 h 07 min</td><td>12 h 30 min</td><td>20 h 50 min</td><td>1 h 23 min</td></tr>
+          <tr><td>50 TB</td><td>55 h 33 min</td><td>62 h 30 min</td><td>104 h 10 min</td><td>6 h 57 min</td></tr>
+        </tbody>
+      </table>
+  </div>
+    <div class="notes">
+      <div class="note"><h3>Premissas</h3><p>250 MB/s por fluxo de cópia; o banco gera WAL igual a 5% do seu tamanho por dia, reaplicado a 100 MB/s. Outro hardware dá outros números, mas a forma é a mesma.</p></div>
+      <div class="note"><h3>Onde atacar</h3><p>Cópias completas mais frequentes encurtam o log (a coluna de 7 dias é a do backup semanal). Copiar em paralelo e snapshots de volume, que restauram sob demanda, encurtam a cópia. Particionar o banco permite restaurar primeiro o que importa.</p></div>
+    </div>
+</section>
+
+<section aria-labelledby="dr-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 6</span>
+  <h2 id="dr-h">O backup que ninguém testou</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Teste de restauração</th><th>Desastre com a última cópia ruim</th><th>Sem nenhuma cópia boa</th><th>Dias extras perdidos*</th></tr></thead>
+        <tbody>
+          <tr><td>Nunca</td><td><span class="pill bad">61,3%</span></td><td><span class="pill bad">58,4%</span></td><td>0,50</td></tr>
+          <tr><td>A cada 30 dias</td><td>8,2%</td><td>2,8%</td><td>0,36</td></tr>
+          <tr><td>A cada 7 dias</td><td>2,1%</td><td>0,0%</td><td>0,07</td></tr>
+          <tr class="us"><td>Todo dia (automático)</td><td><span class="pill ok">0,5%</span></td><td><span class="pill ok">0,0%</span></td><td>0,01</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O cenário</h3><p>20 mil anos simulados, retenção de 14 dias, um desastre por ano em dia aleatório. Premissa: 2 vezes por ano, uma mudança quebra o backup em silêncio (o job diz "ok", mas o arquivo não restaura), e ele fica quebrado até alguém testar. * Média de dias a mais perdidos, entre os desastres que acharam uma cópia boa.</p></div>
+      <div class="note"><h3>Só o teste conta</h3><p>"O job terminou com sucesso" não é "dá para restaurar". Restaurar todo dia numa máquina descartável e conferir (contagem de linhas, checksums, uma consulta conhecida) transforma uma surpresa no dia do desastre num alerta no dia seguinte.</p></div>
+    </div>
+  </div>
+  <div class="row">
+    <label for="drill" class="hint" style="margin:0">rode no navegador (5 mil anos, gerador diferente, os valores variam):</label>
+    <select id="drill"><option value="0">nunca testar</option><option value="30">testar a cada 30 dias</option><option value="7" selected>a cada 7 dias</option><option value="1">todo dia</option></select>
+    <button type="button" id="drillRun">Simular</button>
+    <span class="hint" id="drillOut" aria-live="polite"></span>
+  </div>
+</section>
+
+<section aria-labelledby="xs-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 7</span>
+  <h2 id="xs-h">Vários serviços, vários backups</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Pedidos com backup às 00:00, pagamentos às 00:20</th><th>Pagamentos órfãos</th></tr></thead>
+        <tbody>
+          <tr><td>Cada um da sua cópia</td><td><span class="pill bad">901</span></td></tr>
+          <tr class="us"><td>Os dois por PITR até 00:00</td><td><span class="pill ok">0</span></td></tr>
+          <tr><td>PITR até 00:00, pagamentos sem NTP (1 min atrás)</td><td><span class="pill warn">2</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Consistentes sozinhos, não juntos</h3><p>Cada backup é um retrato fiel do seu banco, mas de instantes diferentes. Restaurados juntos, aparecem 901 pagamentos de pedidos que não existem. Restaurar todos até o mesmo instante resolve quase tudo; o que sobra (relógios, eventos ainda em fila) pede reconciliação, como a do <a href="../casestudies/41-payment-system.html">exemplo 41</a>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="lv-h">
+  <span class="eyebrow">Saída real do BackupDemo · Cenário 8 (modelo)</span>
+  <h2 id="lv-h">Níveis de recuperação: cada degrau custa mais</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Nível (banco de 1 TB)</th><th>Custo extra (premissa)</th><th>RPO</th><th>RTO</th></tr></thead>
+      <tbody>
+        <tr><td>Backup frio: só cópias em outra região</td><td>+5%</td><td>até 24 h</td><td>5 h 01 min</td></tr>
+        <tr><td>Pilot light: banco replicando, aplicação desligada</td><td>+15%</td><td>≤ 1 min (WAL)</td><td>40 min</td></tr>
+        <tr><td>Warm standby: tudo rodando em tamanho menor</td><td>+50%</td><td>segundos</td><td>15 min</td></tr>
+        <tr class="us"><td>Ativo-ativo (<a href="../partitioning/62-multi-region.html">exemplo 62</a>)</td><td>+100%</td><td>~0</td><td>1 min</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Os custos são proporções supostas do custo de produção, não preços. Backup frio: subir a infraestrutura (2 h), copiar 1 TB de outra região e reaplicar 12 h de log em média. A escolha vem de quanto custa cada hora fora do ar e cada hora de dados perdida, e muitas empresas misturam níveis: ativo-ativo para pagamentos, backup frio para relatórios.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>pgBackRest e WAL-G</h3><p>Ferramentas de backup do Postgres: cópias completas e incrementais mais arquivamento contínuo do WAL num object storage, com restauração até um instante (<code>recovery_target_time</code>).</p></div>
+    <div class="note"><h3>RDS e Aurora</h3><p>Backups automáticos com retenção configurável (até 35 dias) e restauração para qualquer segundo dentro da janela, que cria uma instância nova.</p></div>
+    <div class="note"><h3>S3 Object Lock</h3><p>Objetos em modo WORM com prazo de retenção. No modo compliance, nem a conta raiz apaga antes do prazo: é a cópia que sobrevive a uma credencial roubada.</p></div>
+    <div class="note"><h3>GitLab, 2017</h3><p>Incidente público conhecido: um diretório do banco de produção foi apagado por engano, e várias formas de backup e replicação que deveriam salvar estavam quebradas ou nunca tinham sido testadas. A empresa perdeu cerca de 6 horas de dados.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que são RPO e RTO?</summary>
+      <p>RPO é quanto dado se pode perder, medido em tempo: o intervalo entre a última cópia recuperável e o desastre. RTO é quanto tempo o sistema pode ficar fora: perceber, decidir, restaurar e voltar. Os dois vêm do negócio e escolhem a estratégia.</p></details>
+    <details><summary>Por que réplica não é backup?</summary>
+      <p>A réplica copia toda escrita, inclusive o DELETE errado, o bug e o ataque, em segundos. Ela protege contra falha de hardware, não contra erro lógico. Backup é uma cópia de um instante passado que não é alterada pelas escritas seguintes.</p></details>
+    <details><summary>Como restaurar para 1 segundo antes de um erro?</summary>
+      <p>Com uma cópia completa e o arquivamento contínuo do log (WAL, binlog): restaura-se a cópia mais nova antes do erro e reaplica-se o log até o instante desejado (point-in-time recovery). O RPO fica no tamanho do segmento de log ainda não arquivado.</p></details>
+    <details><summary>Como proteger os backups de ransomware?</summary>
+      <p>Uma cópia que a credencial de produção não consegue apagar: armazenamento imutável com retenção travada (S3 Object Lock em modo compliance), outra conta com outra credencial, ou mídia offline. Mais o teste de restauração, para saber que essa cópia funciona.</p></details>
+    <details><summary>Quanto tempo de retenção?</summary>
+      <p>Mais do que o tempo que se leva para perceber um problema silencioso, como corrupção de dados por bug, que pode levar dias ou semanas. Retenção curta demais faz todas as cópias já conterem o erro.</p></details>
+    <details><summary>Como saber que o backup funciona?</summary>
+      <p>Restaurando. Periodicamente (idealmente todo dia, automatizado), restaurar numa máquina descartável e validar: contagem de linhas, checksums, consultas conhecidas, tempo que levou. O tempo medido também é a estimativa real do RTO.</p></details>
+    <details><summary>Como fazer backup consistente de vários serviços?</summary>
+      <p>Cada banco tem seu backup, mas de instantes diferentes. A saída é restaurar todos por PITR até o mesmo instante e reconciliar o que ficou em voo (mensagens em fila, relógios), ou desenhar os serviços para tolerar referências quebradas.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/backup/BackupDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=66</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const DAY = 86400, HOUR = 3600;
+  const LOCAL = 250, REMOTE = 100, WAL_PER_DAY = 50, REPLAY = 100, FAILOVER = 60;
+  const DETECT = { DISK: 120, BAD_DELETE: 900, REGION: 600, RANSOMWARE: 1800 };
+  const S = [
+    { name: "só réplica na mesma região", replica: true, full: null, wal: null, keep: 0 },
+    { name: "diário no bucket da própria região", replica: false, full: "SAME", wal: null, keep: 7 },
+    { name: "diário copiado para outra região", replica: false, full: "OTHER", wal: null, keep: 7 },
+    { name: "diário + WAL, outra região, imutável", replica: true, full: "IMMUT", wal: "IMMUT", keep: 14 }];
+  const fmt = (n) => n.toLocaleString("pt-BR");
+  const hm = (s) => { const m = Math.round(s / 60); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " min"; };
+  const clock = (t) => { const d = Math.floor(t / DAY), h = Math.floor((t % DAY) / HOUR), m = Math.floor((t % HOUR) / 60), s = t % 60; return `dia ${d} ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`; };
+  const restoreSeconds = (remote, walSeconds, gb) => gb * 1000 / (remote ? REMOTE : LOCAL) + WAL_PER_DAY * gb / 1000 * walSeconds / DAY * 1000 / REPLAY;
+
+  // mesma conta do BackupDemo.cell(): 1 escrita por segundo, então escritas perdidas = segundos perdidos
+  function evaluate(si, dis, minuteOfDay, gb) {
+    const p = S[si], T = 6 * DAY + minuteOfDay * 60;
+    const at = dis === "DISK" || dis === "REGION" ? T + 37 : T;
+    const archiveStop = dis === "BAD_DELETE" ? T + DETECT[dis] : at;
+    const survive = [];
+    const lostWhere = dis === "REGION" ? ["SAME"] : dis === "RANSOMWARE" ? ["SAME", "OTHER"] : [];
+    survive.push(["réplica", p.replica ? (dis === "DISK" ? ["ok", "assume no lugar do primário"] : ["bad", dis === "BAD_DELETE" ? "copiou o DELETE" : dis === "REGION" ? "estava na região que caiu" : "foi cifrada junto"]) : ["na", "não existe"]]);
+    const whereName = { SAME: "bucket da região", OTHER: "bucket em outra região", IMMUT: "cofre imutável" };
+    survive.push(["cópias diárias", p.full ? (lostWhere.includes(p.full) ? ["bad", whereName[p.full] + ": " + (dis === "RANSOMWARE" ? "apagado pelo atacante" : "caiu com a região")] : ["ok", whereName[p.full]]) : ["na", "não existem"]]);
+    survive.push(["WAL arquivado", p.wal ? ["ok", "até " + clock(Math.floor(archiveStop / 60) * 60).slice(6)] : ["na", "não é arquivado"]]);
+    if (p.replica && dis === "DISK") return { ok: true, until: at - 1, lost: 1, rto: DETECT[dis] + FAILOVER, how: "promove a réplica", survive, T, at };
+    if (!p.full) return { ok: false, survive, T, at, why: dis === "BAD_DELETE" ? "a réplica copiou o DELETE" : dis === "REGION" ? "a réplica estava na mesma região" : "a réplica foi cifrada junto" };
+    const target = dis === "BAD_DELETE" || dis === "RANSOMWARE" ? at - 1 : at;
+    if (lostWhere.includes(p.full)) return { ok: false, survive, T, at, why: dis === "RANSOMWARE" ? "o atacante apagou as cópias que a credencial alcança" : "as cópias estavam na região que caiu" };
+    let base = Math.floor(target / DAY) * DAY;                      // cópia de 00:00 mais nova antes do alvo
+    let until = base;
+    if (p.wal) until = Math.min(target, Math.floor(archiveStop / 60) * 60);
+    const lost = at - until;
+    const remote = p.full !== "SAME" || dis === "REGION";
+    const rto = DETECT[dis] + restoreSeconds(remote, p.wal ? until % DAY : 0, gb);
+    return { ok: true, until, lost, rto, how: p.wal ? `cópia de ${clock(base).slice(6)} + WAL` : `cópia de ${clock(base).slice(6)}`, survive, T, at, base };
+  }
+
+  function drawTimeline(r) {
+    const x0 = 40, x1 = 880, t0 = 5 * DAY, t1 = 7 * DAY;
+    const X = (t) => x0 + (t - t0) / (t1 - t0) * (x1 - x0);
+    let s = `<line x1="${x0}" x2="${x1}" y1="100" y2="100" stroke="var(--line)" stroke-width="2"/>`;
+    for (let h = 0; h <= 48; h += 6) { const x = X(t0 + h * HOUR); s += `<line x1="${x}" x2="${x}" y1="94" y2="106" stroke="var(--muted)" stroke-width="1"/><text x="${x}" y="124" text-anchor="middle" style="font-family:var(--font-mono);font-size:10px;fill:var(--muted)">${h % 24 === 0 ? "dia " + (5 + h / 24) : String(h % 24).padStart(2, "0") + ":00"}</text>`; }
+    const p = S[+$("strat").value];
+    if (p.full) for (const d of [5, 6]) { const x = X(d * DAY); s += `<rect x="${x - 6}" y="60" width="12" height="28" rx="3" fill="var(--accent)"/><text x="${x + 10}" y="72" style="font-size:11px;fill:var(--muted)">cópia</text>`; }
+    if (p.wal) s += `<rect x="${X(t0)}" y="132" width="${X(Math.min(r.at, t1)) - X(t0)}" height="8" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1"/><text x="${X(t0) + 4}" y="156" style="font-size:11px;fill:var(--muted)">WAL arquivado a cada 60 s</text>`;
+    if (r.ok) {
+      s += `<rect x="${X(r.until)}" y="92" width="${Math.max(2, X(r.at) - X(r.until))}" height="16" fill="var(--bad-soft)" stroke="var(--bad)" stroke-width="1.2"/>`;
+      s += `<line x1="${X(r.until)}" x2="${X(r.until)}" y1="40" y2="112" stroke="var(--ok)" stroke-width="2"/><text x="${X(r.until) - 4}" y="36" text-anchor="end" style="font-size:11.5px;font-weight:600;fill:var(--ok)">volta até ${clock(r.until).slice(6)}</text>`;
+    } else {
+      s += `<rect x="${X(t0)}" y="92" width="${X(r.at) - X(t0)}" height="16" fill="var(--bad-soft)" stroke="var(--bad)" stroke-width="1.2" opacity="0.6"/>`;
+    }
+    s += `<line x1="${X(r.at)}" x2="${X(r.at)}" y1="50" y2="150" stroke="var(--bad)" stroke-width="2.5"/><text x="${X(r.at) + 6}" y="178" style="font-size:12px;font-weight:600;fill:var(--bad)">desastre ${clock(r.at).slice(6)}</text>`;
+    $("tl").innerHTML = s;
+  }
+
+  function render() {
+    const si = +$("strat").value, dis = $("dis").value, minute = +$("hour").value, gb = +$("size").value;
+    $("hourOut").textContent = String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0");
+    const r = evaluate(si, dis, minute, gb);
+    drawTimeline(r);
+    $("survive").innerHTML = r.survive.map(([k, [c, txt]]) => `<li><span class="tag ${c}">${c === "ok" ? "sobrevive" : c === "bad" ? "perdido" : "—"}</span><span><b>${k}</b>: ${txt}</span></li>`).join("");
+    if (r.ok) {
+      $("sRpo").textContent = r.lost < 120 ? r.lost + " s" : hm(r.lost);
+      $("sRpoW").textContent = fmt(r.lost) + (r.lost === 1 ? " escrita perdida" : " escritas perdidas");
+      $("sRto").textContent = hm(r.rto);
+      $("sRtoW").textContent = "perceber " + hm(DETECT[dis]) + " + restaurar";
+      $("sUntil").textContent = clock(r.until).slice(6);
+      $("sHow").textContent = r.how;
+      const cls = r.lost <= 60 ? "ok" : "warn";
+      $("msg").className = "msg " + cls;
+      $("msg").innerHTML = `<b>${S[si].name}</b> sobrevive: perde ${fmt(r.lost)} ${r.lost === 1 ? "escrita" : "escritas"} e fica ${hm(r.rto)} fora do ar.`;
+    } else {
+      $("sRpo").textContent = "tudo"; $("sRpoW").textContent = "sem cópia recuperável";
+      $("sRto").textContent = "—"; $("sRtoW").textContent = "não há o que restaurar";
+      $("sUntil").textContent = "—"; $("sHow").textContent = "";
+      $("msg").className = "msg bad";
+      $("msg").innerHTML = `<b>Sem recuperação</b>: ${r.why}.`;
+    }
+    window.backupSim.last = r;
+  }
+
+  function drill(every, years = 5000) {
+    let latestBad = 0, none = 0, extra = 0;
+    for (let y = 0; y < years; y++) {
+      const good = new Array(365); let broken = false;
+      for (let d = 0; d < 365; d++) {
+        if (!broken && Math.random() < 2 / 365) broken = true;
+        good[d] = !broken;
+        if (every > 0 && broken && d % every === every - 1) broken = false;
+      }
+      const disaster = 30 + Math.floor(Math.random() * 335), last = disaster - 1;
+      if (!good[last]) latestBad++;
+      let found = -1;
+      for (let d = last; d >= disaster - 14; d--) if (good[d]) { found = d; break; }
+      if (found < 0) none++; else extra += last - found;
+    }
+    return { latestBad: latestBad / years, none: none / years, extra: extra / Math.max(1, years - none) };
+  }
+
+  window.backupSim = {
+    set(o) { if (o.strat != null) $("strat").value = o.strat; if (o.dis) $("dis").value = o.dis; if (o.minute != null) $("hour").value = o.minute; if (o.gb) $("size").value = o.gb; render(); return this.last; },
+    evaluate, drill, last: null
+  };
+  ["strat", "dis", "size"].forEach(id => $(id).addEventListener("change", render));
+  $("hour").addEventListener("input", render);
+  $("drillRun").addEventListener("click", () => {
+    const r = drill(+$("drill").value);
+    $("drillOut").textContent = `última cópia ruim em ${(100 * r.latestBad).toFixed(1).replace(".", ",")}% dos desastres · sem cópia boa em ${(100 * r.none).toFixed(1).replace(".", ",")}%`;
+  });
+  render();
+})();
+</script>

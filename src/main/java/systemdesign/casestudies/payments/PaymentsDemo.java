@@ -12,7 +12,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: sistema de pagamentos, em 8 cenários.
- * Acompanhe a saída junto com docs/41-payment-system.html.
+ * Acompanhe a saída junto com docs/casestudies/41-payment-system.html.
  */
 public class PaymentsDemo {
 

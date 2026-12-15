@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Raft Consensus</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10 (acento verde-azulado, tema particionamento e replicação).
+   Cluster ao vivo no topo; depois papéis e termos → eleição → replicação → falhas → segurança → produção → entrevista. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.sim-top { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 24px; }
+@media (max-width: 820px) { .sim-top { grid-template-columns: minmax(0, 1fr); } }
+#cluster { width: 100%; height: auto; display: block; color: var(--fg); }
+#cluster .node { cursor: pointer; }
+#cluster .node:focus-visible .ring-base { stroke: var(--accent); stroke-width: 4; }
+.panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 0.88rem var(--font-body); padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.78rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.status { font-family: var(--font-mono); font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.status b { color: var(--fg); }
+.events { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.76rem; display: flex; flex-direction: column; gap: 3px; color: var(--muted); min-height: 8em; }
+.events b { color: var(--fg); }
+.logs { overflow-x: auto; }
+.logs table { border-collapse: separate; border-spacing: 4px; font-family: var(--font-mono); font-size: 0.74rem; }
+.logs td { padding: 0; }
+.logs td.id { font-family: var(--font-display); font-weight: 700; font-size: 0.95rem; padding-right: 6px; }
+.logs td.role { color: var(--muted); padding-right: 10px; white-space: nowrap; }
+.cell { width: 54px; height: 34px; border-radius: 6px; border: 1.5px dashed var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.cell.has { border: 1.5px dashed var(--muted); }
+.cell.committed { border: 1.5px solid var(--accent); background: var(--accent-soft); }
+.cell small { font-size: 0.62rem; color: var(--muted); }
+.logs .idx { color: var(--muted); text-align: center; font-size: 0.66rem; }
+tr.down-row { opacity: 0.45; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-state { font-family: var(--font-display); font-weight: 700; font-size: 16px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-acc { fill: var(--accent); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .box-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .cell-c { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg .cell-u { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .cell-x { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.8; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .cut { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 8 5; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fill: var(--bad); } svg .mk-warn { fill: var(--warn); } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+table.t th, table.t td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.t th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+table.t tr:last-child td { border-bottom: none; }
+table.t tr.us td { background: var(--accent-soft); }
+table.t td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html" aria-current="page">11 · Consenso com Raft</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 11 · particionamento e replicação</span>
+  <h1>Raft Consensus</h1>
+  <p class="lede">Consenso é fazer várias máquinas concordarem com uma sequência de decisões, mesmo com máquinas caindo e mensagens se perdendo. O Raft faz isso elegendo um <strong>líder</strong>, que coloca cada comando num <strong>log</strong> e só o considera decidido (<em>commitado</em>) quando a <strong>maioria</strong> o gravou. Diferente do quórum sem líder do <a href="10-quorum-replication.html">exemplo 10</a>, não há conflito para resolver: existe uma única ordem, e todas as réplicas aplicam os mesmos comandos nessa ordem.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Cluster ao vivo</h2>
+  <p>Cinco nós rodando o mesmo algoritmo do código Java, em câmera lenta. O anel em volta de cada nó é o timer de eleição: quando ele se fecha sem que o nó tenha ouvido o líder, o nó vira candidato. Clique num nó para derrubá-lo ou trazê-lo de volta.</p>
+
+  <div class="sim">
+    <div class="sim-top">
+      <svg id="cluster" viewBox="0 0 400 360" role="img" aria-label="Cinco nós Raft trocando mensagens"></svg>
+      <div class="panel">
+        <div class="row">
+          <button type="button" class="solid" id="write">Cliente: escrever</button>
+          <button type="button" id="part">Partir a rede (2 | 3)</button>
+          <button type="button" id="heal">Curar a rede</button>
+        </div>
+        <div class="row">
+          <button type="button" id="pause" aria-pressed="false">Pausar</button>
+          <label for="speed" class="hint" style="font-size:.85rem">Velocidade</label>
+          <select id="speed"><option value="0.04">bem lenta</option><option value="0.08" selected>lenta</option><option value="0.2">normal</option><option value="0.5">rápida</option></select>
+          <button type="button" id="reset">Reiniciar</button>
+        </div>
+        <div class="status" id="status"></div>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--warn)"></i>pedido de voto</span>
+          <span><i class="dot" style="background:var(--ok)"></i>voto concedido</span>
+          <span><i class="dot" style="background:var(--accent)"></i>AppendEntries (heartbeat ou entradas)</span>
+          <span><i class="dot" style="background:var(--muted)"></i>resposta</span>
+        </div>
+        <ul class="events" id="events" aria-live="polite"></ul>
+      </div>
+    </div>
+    <div class="logs"><table id="logs"></table></div>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--accent-soft);border:1.5px solid var(--accent);border-radius:3px"></i>entrada commitada</span>
+      <span><i class="dot" style="border:1.5px dashed var(--muted);border-radius:3px"></i>entrada ainda não commitada</span>
+      <span>cada célula: termo em que entrou · comando</span>
+    </div>
+  </div>
+  <p class="hint">Roteiro: (1) espere o primeiro líder e mande algumas escritas: as células ficam tracejadas no líder, aparecem nos followers e ficam sólidas quando a maioria tem. (2) Derrube o líder: em um ou dois timeouts outro nó assume, num termo maior. (3) Parta a rede com o líder do lado menor e escreva: a entrada fica tracejada para sempre, porque ele não tem maioria. Cure a rede e veja essa entrada ser apagada e substituída.</p>
+</section>
+
+<section aria-labelledby="roles-h">
+  <span class="eyebrow">O mecanismo</span>
+  <h2 id="roles-h">Três papéis e um relógio lógico</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="Follower vira candidato quando o timeout estoura sem ouvir o líder. Candidato vira líder com a maioria dos votos, tenta de novo num novo termo se houver empate, e volta a follower se descobrir um líder ou um termo maior. Líder volta a follower ao ver um termo maior. Embaixo, uma linha do tempo de termos: termo 1 com eleição e líder, termo 2 com eleição sem vencedor, termo 3 com eleição e líder.">
+<defs><marker id="r1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="r2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker><marker id="r3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker><marker id="r4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="box" x="60" y="110" width="160" height="58" rx="12"/>
+<text class="t-state" x="140" y="136" text-anchor="middle">FOLLOWER</text>
+<text class="t-small" x="140" y="155" text-anchor="middle">responde; espera o líder</text>
+<rect class="box-warn" x="380" y="110" width="160" height="58" rx="12"/>
+<text class="t-state" x="460" y="136" text-anchor="middle">CANDIDATE</text>
+<text class="t-small" x="460" y="155" text-anchor="middle">termo++, vota em si</text>
+<rect class="box-accent" x="700" y="110" width="160" height="58" rx="12"/>
+<text class="t-state" x="780" y="136" text-anchor="middle">LEADER</text>
+<text class="t-small" x="780" y="155" text-anchor="middle">replica o log; heartbeats</text>
+<line class="edge" x1="20" y1="139" x2="58" y2="139" marker-end="url(#r1)"/><text class="t-small" x="20" y="130">início</text>
+<line class="edge-warn" x1="220" y1="128" x2="378" y2="128" marker-end="url(#r3)"/>
+<text class="t-warn" x="299" y="118" text-anchor="middle">timeout sem ouvir o líder</text>
+<line class="edge-ok" x1="540" y1="128" x2="698" y2="128" marker-end="url(#r2)"/>
+<text class="t-ok" x="619" y="118" text-anchor="middle">maioria dos votos</text>
+<path class="edge-warn" d="M430 110 C 420 56, 520 56, 510 108" marker-end="url(#r3)"/>
+<text class="t-small" x="460" y="50" text-anchor="middle">empate: novo timeout, novo termo</text>
+<path class="edge" d="M380 156 C 320 196, 260 196, 222 158" marker-end="url(#r1)"/>
+<text class="t-small" x="300" y="206" text-anchor="middle">descobre o líder ou um termo maior</text>
+<path class="edge-bad" d="M760 168 C 700 250, 230 250, 150 170" marker-end="url(#r4)"/>
+<text class="t-bad" x="460" y="242" text-anchor="middle">vê um termo maior (foi substituído)</text>
+<text class="t-accent" x="60" y="282">TERMOS</text>
+<rect class="box-warn" x="140" y="290" width="50" height="22" rx="4"/>
+<rect class="box-accent" x="190" y="290" width="190" height="22" rx="4"/>
+<text class="t-mono" x="285.0" y="305" text-anchor="middle">termo 1 · líder B</text>
+<rect class="box-warn" x="380" y="290" width="140" height="22" rx="4"/>
+<text class="t-mono" x="450.0" y="305" text-anchor="middle">termo 2 · empate</text>
+<rect class="box-warn" x="520" y="290" width="50" height="22" rx="4"/>
+<rect class="box-accent" x="570" y="290" width="310" height="22" rx="4"/>
+<text class="t-mono" x="725.0" y="305" text-anchor="middle">termo 3 · líder D</text>
+<text class="t-small" x="140" y="328">eleição</text><text class="t-small" x="300" y="328">operação normal</text>
+</svg>
+    </div>
+    <figcaption>O <strong>termo</strong> é um contador que só cresce e marca uma "era": cada eleição começa um termo novo, e cada termo tem no máximo um líder. Toda mensagem leva o termo de quem a enviou, e quem recebe um termo maior volta na hora a ser follower. É assim que um líder antigo, isolado e convencido de que ainda manda, descobre que foi substituído.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="el-h">
+  <span class="eyebrow">Saída real do RaftDemo · Cenários 1 e 5</span>
+  <h2 id="el-h">Eleição: um voto por termo, maioria para ganhar</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">RaftNode.java · onRequestVote()</span>
+<pre><span class="k">if</span> (m.term() &gt; term) stepDown(m.term());
+
+<span class="c">// regra 2: só voto em quem tem log tão atualizado quanto o meu</span>
+<span class="k">boolean</span> logOk = m.lastLogTerm() &gt; lastTerm()
+    || (m.lastLogTerm() == lastTerm() &amp;&amp; m.lastLogIndex() &gt;= lastIndex());
+
+<span class="c">// regra 1: um voto por termo</span>
+<span class="hl"><span class="k">boolean</span> grant = m.term() == term</span>
+<span class="hl">    &amp;&amp; (votedFor == <span class="k">null</span> || votedFor.equals(m.candidate()))</span>
+<span class="hl">    &amp;&amp; logOk;</span>
+<span class="k">if</span> (grant) {
+    votedFor = m.candidate();
+    resetElectionTimer();
+}
+net.send(id, m.candidate(), <span class="k">new</span> VoteReply(term, id, grant));</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do RaftDemo</span>
+<pre>t=  160 ms  C  timeout → candidato no termo 1
+t=  161 ms  B  timeout → candidato no termo 1
+t=  173 ms  B  <span class="hl">eleito LÍDER do termo 1 com 3 votos [A, B, E]</span></pre>
+      <p class="hint">C e B acordaram com 1 ms de diferença e disputaram o mesmo termo. Cada eleitor só dá um voto por termo, para quem pedir primeiro; o pedido de B chegou antes a A e E. Com 3 de 5, B venceu. C, com 2 no máximo, não teria como.</p>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+        <div class="note"><h3>Por que maioria</h3><p>Duas maiorias de 5 sempre têm um nó em comum, e esse nó só vota uma vez por termo. Logo, dois líderes no mesmo termo são impossíveis.</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="t num">
+      <thead><tr><th>Cenário 5 · timeout de eleição (300 clusters)</th><th>Líder em até 3 s</th><th>Tempo médio</th><th>Termos até o 1º líder</th></tr></thead>
+      <tbody>
+        <tr><td>Fixo: 150 ms</td><td><span class="pill bad">0 / 300</span></td><td>—</td><td>—</td></tr>
+        <tr><td>Aleatório: 150–155 ms</td><td><span class="pill warn">263 / 300</span></td><td>1.272 ms</td><td>8,27</td></tr>
+        <tr class="us"><td>Aleatório: 150–300 ms</td><td><span class="pill ok">300 / 300</span></td><td>198 ms</td><td>1,00</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com timeout fixo, todos acordam no mesmo instante, votam em si mesmos e ninguém chega à maioria. Na rodada seguinte acontece tudo de novo, para sempre (<em>livelock</em>). Sortear o timeout faz um nó quase sempre acordar bem antes dos outros: com a janela de 150–300 ms do artigo, os 300 clusters elegeram líder na primeira rodada. A janela precisa ser bem maior que o atraso da rede; com só 5 ms de variação, ainda houve uma média de 8 rodadas.</p>
+</section>
+
+<section aria-labelledby="rep-h">
+  <span class="eyebrow">Saída real do RaftDemo · Cenário 2</span>
+  <h2 id="rep-h">Replicação: o log do líder vira o log de todos</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 270" role="img" aria-label="Log do líder com termos 1, 1, 2, 3, 3, 3. O follower tem 1, 1, 2, 2, 2: as entradas 4 e 5 conflitam. O líder tenta com prevIndex 5 e 4 e é recusado; com prevIndex 3, termo 2, é aceito. O follower apaga as entradas 4 e 5 e copia 4, 5 e 6 do líder.">
+<text class="t-small" x="218" y="22" text-anchor="middle">1</text>
+<text class="t-small" x="280" y="22" text-anchor="middle">2</text>
+<text class="t-small" x="342" y="22" text-anchor="middle">3</text>
+<text class="t-small" x="404" y="22" text-anchor="middle">4</text>
+<text class="t-small" x="466" y="22" text-anchor="middle">5</text>
+<text class="t-small" x="528" y="22" text-anchor="middle">6</text>
+<text class="t-title" x="20" y="58">líder (termo 3)</text>
+<rect class="cell-c" x="190" y="34" width="56" height="36" rx="5"/><text class="t-mono" x="218" y="57" text-anchor="middle">t1</text>
+<rect class="cell-c" x="252" y="34" width="56" height="36" rx="5"/><text class="t-mono" x="280" y="57" text-anchor="middle">t1</text>
+<rect class="cell-c" x="314" y="34" width="56" height="36" rx="5"/><text class="t-mono" x="342" y="57" text-anchor="middle">t2</text>
+<rect class="cell-u" x="376" y="34" width="56" height="36" rx="5"/><text class="t-mono" x="404" y="57" text-anchor="middle">t3</text>
+<rect class="cell-u" x="438" y="34" width="56" height="36" rx="5"/><text class="t-mono" x="466" y="57" text-anchor="middle">t3</text>
+<rect class="cell-u" x="500" y="34" width="56" height="36" rx="5"/><text class="t-mono" x="528" y="57" text-anchor="middle">t3</text>
+<text class="t-title" x="20" y="128">follower antes</text>
+<rect class="cell-c" x="190" y="104" width="56" height="36" rx="5"/><text class="t-mono" x="218" y="127" text-anchor="middle">t1</text>
+<rect class="cell-c" x="252" y="104" width="56" height="36" rx="5"/><text class="t-mono" x="280" y="127" text-anchor="middle">t1</text>
+<rect class="cell-c" x="314" y="104" width="56" height="36" rx="5"/><text class="t-mono" x="342" y="127" text-anchor="middle">t2</text>
+<rect class="cell-x" x="376" y="104" width="56" height="36" rx="5"/><text class="t-mono" x="404" y="127" text-anchor="middle">t2</text>
+<rect class="cell-x" x="438" y="104" width="56" height="36" rx="5"/><text class="t-mono" x="466" y="127" text-anchor="middle">t2</text>
+<text class="t-bad" x="435" y="160" text-anchor="middle">divergem do líder</text>
+<text class="t-title" x="20" y="208">follower depois</text>
+<rect class="cell-c" x="190" y="184" width="56" height="36" rx="5"/><text class="t-mono" x="218" y="207" text-anchor="middle">t1</text>
+<rect class="cell-c" x="252" y="184" width="56" height="36" rx="5"/><text class="t-mono" x="280" y="207" text-anchor="middle">t1</text>
+<rect class="cell-c" x="314" y="184" width="56" height="36" rx="5"/><text class="t-mono" x="342" y="207" text-anchor="middle">t2</text>
+<rect class="cell-u" x="376" y="184" width="56" height="36" rx="5"/><text class="t-mono" x="404" y="207" text-anchor="middle">t3</text>
+<rect class="cell-u" x="438" y="184" width="56" height="36" rx="5"/><text class="t-mono" x="466" y="207" text-anchor="middle">t3</text>
+<rect class="cell-u" x="500" y="184" width="56" height="36" rx="5"/><text class="t-mono" x="528" y="207" text-anchor="middle">t3</text>
+<line class="edge-acc" x1="370" y1="96" x2="370" y2="230"/>
+<text class="t-acc" x="374" y="246">último ponto em comum: índice 3, termo 2</text>
+<text class="t-mono" x="600" y="60">AppendEntries(prev=5, termo 3)</text><text class="t-bad" x="600" y="78">→ recusa: meu 5 é do termo 2</text>
+<text class="t-mono" x="600" y="116">AppendEntries(prev=4, termo 3)</text><text class="t-bad" x="600" y="134">→ recusa: meu 4 é do termo 2</text>
+<text class="t-mono" x="600" y="172">AppendEntries(prev=3, termo 2)</text><text class="t-ok" x="600" y="190">→ aceita: apaga 4–5, copia 4–6</text>
+<text class="t-small" x="600" y="232">o líder recua o nextIndex a cada recusa</text>
+</svg>
+    </div>
+    <figcaption>Cada AppendEntries diz "a entrada antes destas é a do índice 3, termo 2". O follower só aceita se tiver exatamente isso. Se não tiver, recusa, e o líder recua uma posição e tenta de novo. Quando acham o ponto em comum, o follower apaga o que diverge dali para frente e copia o que veio do líder. Por indução, logs que concordam numa entrada concordam em tudo antes dela (<em>Log Matching</em>).</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">RaftNode.java · onAppendEntries()</span>
+<pre><span class="k">if</span> (m.prevIndex() &gt; lastIndex() || termAt(m.prevIndex()) != m.prevTerm()) {
+    <span class="hl">reply(<span class="k">false</span>);                       <span class="c">// falta ou conflito: recue</span></span>
+    <span class="k">return</span>;
+}
+<span class="k">int</span> idx = m.prevIndex();
+<span class="k">for</span> (Entry e : m.entries()) {
+    idx++;
+    <span class="k">if</span> (idx &lt;= lastIndex() &amp;&amp; termAt(idx) != e.term())
+        log.subList(idx - 1, log.size()).clear();  <span class="c">// apaga o divergente</span>
+    <span class="k">if</span> (idx &gt; lastIndex()) log.add(e);
+}
+commitIndex = Math.min(m.leaderCommit(), lastNew);   <span class="c">// o líder diz até onde</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">RaftNode.java · advanceCommit() no líder</span>
+<pre><span class="k">for</span> (<span class="k">int</span> n = lastIndex(); n &gt; commitIndex; n--) {
+    <span class="hl"><span class="k">if</span> (termAt(n) != term) <span class="k">break</span>;     <span class="c">// só entradas do termo atual</span></span>
+    <span class="k">int</span> count = 1;                       <span class="c">// o próprio líder</span>
+    <span class="k">for</span> (<span class="k">int</span> mi : matchIndex.values()) <span class="k">if</span> (mi &gt;= n) count++;
+    <span class="k">if</span> (count &gt; (peers.size() + 1) / 2) {
+        commitIndex = n;                 <span class="c">// commitada na maioria</span>
+        apply();
+        <span class="k">break</span>;
+    }
+}</pre>
+    </div>
+  </div>
+<pre>Cenário 2 · líder B recebe x=1, y=2, x=3
+logo após o envio   B: [1:noop, 1:x=1, 1:y=2, 1:x=3]  commit 1    os outros: [1:noop]
+40 ms depois        todos com o log completo · B commit 4 · followers ainda commit 1
+mais 60 ms          o heartbeat leva commitIndex=4 → os 5 aplicam: {y=2, x=3}</pre>
+  <div class="notes">
+    <div class="note"><h3>Por que o "noop"</h3><p>O líder só commita contando réplicas para entradas do <em>próprio</em> termo. Uma entrada de um termo antigo pode estar na maioria e mesmo assim ser sobrescrita por um líder futuro (a "Figura 8" do artigo). Por isso, ao ser eleito, o líder grava um noop: quando ele é commitado, tudo antes dele também é.</p></div>
+    <div class="note"><h3>Commitado ≠ aplicado</h3><p>Commitar é decidir; aplicar é executar o comando na máquina de estados (aqui, um mapa chave-valor). Cada nó aplica em ordem até o seu <code>commitIndex</code>. O líder responde ao cliente depois de aplicar.</p></div>
+    <div class="note"><h3>O líder não precisa de todos</h3><p>Com 5 nós, 3 bastam. Um follower lento ou fora não atrasa os commits; ele recebe tudo quando voltar, porque o líder guarda o <code>nextIndex</code> de cada um.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="fail-h">
+  <span class="eyebrow">Saída real do RaftDemo · Cenários 3 e 4</span>
+  <h2 id="fail-h">Falhas: o líder cai, a rede se parte</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 3 · o líder B cai</span>
+<pre>B (termo 1) commitou estoque=10 e cai.
+Novo líder: C (termo 2), <span class="hl">150 ms depois do crash.</span>
+Nesse intervalo, 15 tentativas de escrita sem líder.
+C commita estoque=9. B volta e recebe o que perdeu:
+  todos: [1:noop, 1:estoque=10, 2:noop, 2:estoque=9]</pre>
+      <p class="hint">A indisponibilidade é o tempo de notar a falta de heartbeats (o timeout de eleição) mais a eleição. Nada commitado se perdeu: a regra do voto garante que o novo líder tinha todas as entradas commitadas.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 4 · partição com o líder do lado menor</span>
+<pre>saldo=100 commitado. Rede: [C, A] (líder C) | [B, D, E]
+C aceita saldo=0 (índice 3), mas só 2 de 5 o têm
+D é eleito no lado maior (termo 2) e commita saldo=50
+
+<span class="c">a rede volta:</span>
+A  conflito no índice 3: apaga [1:saldo=0]
+C  viu o termo 2 → volta a ser follower
+C  conflito no índice 3: apaga [1:saldo=0]
+<span class="hl">os 5: {saldo=50}</span></pre>
+    </div>
+  </div>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 270" role="img" aria-label="Partição: de um lado C, líder do termo 1, e A, com saldo=0 no log sem commit. Do outro, B, D e E, com D líder do termo 2 e saldo=50 commitado. Ao curar a rede, C vê o termo 2, vira follower, e saldo=0 é apagado.">
+<rect class="box-soft" x="20" y="20" width="380" height="200" rx="12"/><text class="t-accent" x="36" y="42">MINORIA · 2 DE 5</text>
+<rect class="box-soft" x="500" y="20" width="400" height="200" rx="12"/><text class="t-accent" x="516" y="42">MAIORIA · 3 DE 5</text>
+<line class="cut" x1="450" y1="14" x2="450" y2="226"/><text class="t-bad" x="450" y="244" text-anchor="middle">partição</text>
+<circle class="box-accent" cx="90" cy="90" r="22"/><text class="t-state" x="90" y="96" text-anchor="middle">C</text><text class="t-small" x="90" y="130" text-anchor="middle">líder, termo 1</text><circle class="box" cx="190" cy="90" r="22"/><text class="t-state" x="190" y="96" text-anchor="middle">A</text><text class="t-small" x="190" y="130" text-anchor="middle">follower, t1</text>
+<circle class="box" cx="580" cy="90" r="22"/><text class="t-state" x="580" y="96" text-anchor="middle">B</text><text class="t-small" x="580" y="130" text-anchor="middle">follower, t2</text><circle class="box-accent" cx="680" cy="90" r="22"/><text class="t-state" x="680" y="96" text-anchor="middle">D</text><text class="t-small" x="680" y="130" text-anchor="middle">líder, termo 2</text><circle class="box" cx="780" cy="90" r="22"/><text class="t-state" x="780" y="96" text-anchor="middle">E</text><text class="t-small" x="780" y="130" text-anchor="middle">follower, t2</text>
+<rect class="cell-c" x="40" y="160" width="76" height="34" rx="5"/><text class="t-mono" x="78" y="181" text-anchor="middle">1:noop</text><rect class="cell-c" x="122" y="160" width="76" height="34" rx="5"/><text class="t-mono" x="160" y="181" text-anchor="middle">1:saldo=100</text><rect class="cell-x" x="204" y="160" width="76" height="34" rx="5"/><text class="t-mono" x="242" y="181" text-anchor="middle">1:saldo=0</text>
+<text class="t-bad" x="286" y="210" text-anchor="middle">nunca commita: sem maioria</text>
+<rect class="cell-c" x="530" y="160" width="76" height="34" rx="5"/><text class="t-mono" x="568" y="181" text-anchor="middle">1:noop</text><rect class="cell-c" x="612" y="160" width="76" height="34" rx="5"/><text class="t-mono" x="650" y="181" text-anchor="middle">1:saldo=100</text><rect class="cell-c" x="694" y="160" width="76" height="34" rx="5"/><text class="t-mono" x="732" y="181" text-anchor="middle">2:noop</text><rect class="cell-c" x="776" y="160" width="76" height="34" rx="5"/><text class="t-mono" x="814" y="181" text-anchor="middle">2:saldo=50</text>
+<text class="t-ok" x="696" y="210" text-anchor="middle">commitado com 3 de 5</text>
+<text class="t-title" x="460" y="264" text-anchor="middle">rede curada → C vê o termo 2 e vira follower; A e C apagam 1:saldo=0 e copiam 2:noop, 2:saldo=50</text>
+</svg>
+    </div>
+    <figcaption>Durante a partição existem dois "líderes", mas só um pode commitar: o que tem maioria. O líder antigo aceita <code>saldo=0</code> no log, mas nunca o commita, e o cliente dele nunca recebe confirmação. Quando a rede volta, o termo maior o derruba e a entrada não commitada é apagada. Não há <em>split brain</em>: em nenhum momento duas decisões diferentes foram tomadas para o mesmo índice.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="safe-h">
+  <span class="eyebrow">Saída real do RaftDemo · Cenário 6</span>
+  <h2 id="safe-h">Segurança sob caos</h2>
+  <p>60 segundos simulados com 14 crashes, 37 partições aleatórias e 5% de mensagens perdidas, enquanto um cliente tenta escrever a cada 20 ms no último líder que conhece. Um verificador confere as garantias do artigo a cada evento.</p>
+  <div class="table-wrap">
+    <table class="t">
+      <thead><tr><th>Garantia</th><th>O que significa</th><th>Resultado</th></tr></thead>
+      <tbody>
+        <tr><td>Election Safety</td><td>no máximo um líder por termo</td><td><span class="pill ok">0 violações</span></td></tr>
+        <tr><td>Log Matching</td><td>se dois logs têm a mesma (índice, termo), tudo antes é igual</td><td><span class="pill ok">0 violações</span></td></tr>
+        <tr><td>State Machine Safety</td><td>nenhum índice é aplicado com comandos diferentes em nós diferentes</td><td><span class="pill ok">0 violações</span></td></tr>
+        <tr><td>Convergência</td><td>depois de curar a rede, todos com o mesmo commit e o mesmo estado</td><td><span class="pill ok">sim</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Aceito não é commitado</h3><p>754 comandos foram aceitos por algum líder; 683 foram commitados e <strong>71 descartados</strong>, todos aceitos por líderes que tinham perdido a maioria. Os clientes desses 71 nunca receberam confirmação. O que foi confirmado nunca mudou nem sumiu.</p></div>
+    <div class="note"><h3>Segurança custa disponibilidade</h3><p>O cluster aceitou só <strong>25%</strong> das 3.000 tentativas. Com partições o tempo todo, muitas vezes não havia maioria conectada, e então ninguém aceita escritas. Raft escolhe consistência (o "C" do teorema CAP) quando a rede se parte.</p></div>
+    <div class="note"><h3>Termos inflados e PreVote</h3><p>O termo chegou a 218 com só 4 líderes eleitos: nós isolados viram candidatos, perdem e tentam de novo, inflando o próprio termo, e ao voltar derrubam o líder saudável. A extensão <em>PreVote</em> (tese de Ongaro, §9.6) faz o nó perguntar "eu ganharia?" antes de incrementar o termo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="cmp-h">Raft ou quórum sem líder?</h2>
+  <div class="table-wrap">
+    <table class="t">
+      <thead><tr><th></th><th>Quórum sem líder (<a href="10-quorum-replication.html">exemplo 10</a>)</th><th>Raft (consenso com líder)</th></tr></thead>
+      <tbody>
+        <tr><td>Quem aceita escritas</td><td>qualquer réplica / coordenador</td><td>só o líder</td></tr>
+        <tr><td>Ordem das escritas</td><td>não há ordem global; conflitos possíveis</td><td>uma ordem total, decidida pelo líder</td></tr>
+        <tr><td>Escritas concorrentes</td><td>LWW (perde dados) ou vector clocks (aplicação junta)</td><td>não existem: o log serializa tudo</td></tr>
+        <tr><td>Falha do coordenador</td><td>nenhuma interrupção</td><td>sem escritas até a nova eleição (~1 timeout)</td></tr>
+        <tr><td>Partição</td><td>pode continuar aceitando dos dois lados (sloppy quorum)</td><td>só o lado com maioria aceita</td></tr>
+        <tr><td>Uso típico</td><td>dados de alto volume que toleram ser eventualmente consistentes (Cassandra)</td><td>metadados, configuração, locks, eleição de líder, bancos que precisam de transações (etcd, CockroachDB)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Raft em produção</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">etcd (o banco do Kubernetes) · flags de linha de comando</span>
+<pre>etcd --name a \
+  --initial-cluster a=http://10.0.0.1:2380,b=http://10.0.0.2:2380,c=http://10.0.0.3:2380 \
+  <span class="hl">--heartbeat-interval=100 \      <span class="c"># ms (padrão 100)</span></span>
+  <span class="hl">--election-timeout=1000         <span class="c"># ms (padrão 1000)</span></span>
+
+<span class="c"># regra prática: election-timeout ≈ 10 × heartbeat,</span>
+<span class="c"># e bem acima do RTT entre os nós</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Onde está</h3><p>etcd (e portanto o Kubernetes), Consul, CockroachDB e TiKV (um grupo Raft por faixa de chaves, o "multi-Raft"), e Kafka a partir do KRaft, que substituiu o ZooKeeper.</p></div>
+      <div class="note"><h3>O que este exemplo não implementa</h3><p><strong>Snapshots</strong> (o log não pode crescer para sempre), <strong>mudança de membros</strong> (adicionar e remover nós com segurança, um de cada vez), <strong>leituras linearizáveis</strong> (o líder precisa confirmar que ainda é líder antes de responder: <em>ReadIndex</em> ou leases) e <strong>PreVote</strong>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Explique o Raft em poucas frases.</summary>
+      <p>Um líder eleito por maioria recebe todos os comandos, os anexa ao seu log e os replica para os followers. Uma entrada é commitada quando está na maioria; aí todos os nós a aplicam, na mesma ordem. Se o líder some, os followers notam a falta de heartbeats e um deles, após um timeout aleatório, pede votos num termo novo. Só ganha quem tem o log em dia.</p></details>
+    <details><summary>Por que o cluster precisa ter um número ímpar de nós?</summary>
+      <p>Não precisa, mas número par não ajuda: 4 nós exigem maioria de 3 e toleram 1 falha, a mesma tolerância de 3 nós, com mais custo. 3 toleram 1 falha, 5 toleram 2, 7 toleram 3. Mais nós também deixam cada commit mais lento, porque é preciso esperar mais confirmações.</p></details>
+    <details><summary>O que impede dois líderes ao mesmo tempo?</summary>
+      <p>No mesmo termo, é impossível: cada nó vota uma vez por termo e é preciso maioria. Em termos diferentes, pode haver um líder antigo isolado que ainda se acha líder, mas ele não consegue commitar nada sem maioria, e ao ver um termo maior volta a ser follower. Para leituras, isso é perigoso: um líder antigo pode servir dado velho, por isso existem ReadIndex e leases.</p></details>
+    <details><summary>Por que o timeout de eleição é aleatório?</summary>
+      <p>Para evitar empates. Se todos acordarem juntos, todos votam em si mesmos e ninguém alcança a maioria, indefinidamente. No Cenário 5, com timeout fixo, nenhum dos 300 clusters elegeu líder; com 150–300 ms, todos elegeram na primeira rodada.</p></details>
+    <details><summary>Uma entrada replicada na maioria está sempre commitada?</summary>
+      <p>Só se for do termo do líder atual. Uma entrada de um termo anterior pode estar na maioria e ainda ser sobrescrita por outro líder. Por isso o líder só commita contando réplicas entradas do próprio termo, e grava um noop ao ser eleito para commitar as anteriores indiretamente.</p></details>
+    <details><summary>Raft ou Paxos?</summary>
+      <p>Resolvem o mesmo problema com garantias equivalentes. O Raft foi desenhado para ser entendível: decompõe o problema em eleição, replicação e segurança, com um líder forte. O Multi-Paxos é mais flexível, mas notoriamente difícil de implementar corretamente. Na prática, a maioria dos sistemas novos usa Raft.</p></details>
+    <details><summary>Quanto tempo o sistema fica indisponível quando o líder cai?</summary>
+      <p>Mais ou menos o timeout de eleição mais uma rodada de votos: no Cenário 3, 150 ms com timeout de 150–300 ms. No etcd, com o padrão de 1 s, cerca de 1 a 2 s. Timeout menor recupera mais rápido, mas arrisca eleições falsas quando a rede ou o disco ficam lentos.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/raft/RaftDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=11</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const IDS = ["A", "B", "C", "D", "E"], MAJ = 3;
+  const CFG = { emin: 150, emax: 300, hb: 50 };
+  const POS = {}; IDS.forEach((id, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / 5; POS[id] = [200 + 130 * Math.cos(a), 178 + 130 * Math.sin(a)]; });
+  let now, events, msgs, nodes, group, evLog, cmdSeq, speed = 0.08, paused = false;
+
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const delay = () => 12 + rnd(0, 10);
+  const reachable = (a, b) => nodes[a].up && nodes[b].up && group[a] === group[b];
+  function schedule(dt, fn) { events.push({ t: now + dt, fn }); }
+  function log(id, html) { evLog.unshift(`t=${Math.round(now)} ms  <b>${id}</b> ${html}`); evLog.length = Math.min(evLog.length, 8); }
+
+  function send(from, to, m, kind) {
+    if (!reachable(from, to)) return;
+    const d = delay(), msg = { from, to, kind, sent: now, arrive: now + d };
+    msgs.push(msg);
+    schedule(d, () => { msgs.splice(msgs.indexOf(msg), 1); if (reachable(from, to)) receive(nodes[to], m); });
+  }
+
+  function newNode(id) { return { id, up: true, term: 0, votedFor: null, log: [], role: "F", commit: 0, applied: 0, votes: new Set(), next: {}, match: {}, gen: 0, deadline: 0, tlen: 1 }; }
+  const lastIndex = (n) => n.log.length, lastTerm = (n) => n.log.length ? n.log[n.log.length - 1].term : 0;
+  const termAt = (n, i) => i === 0 ? 0 : n.log[i - 1].term;
+  const peers = (n) => IDS.filter(x => x !== n.id);
+
+  function resetTimer(n) {
+    const g = ++n.gen, t = rnd(CFG.emin, CFG.emax);
+    n.deadline = now + t; n.tlen = t;
+    schedule(t, () => { if (g === n.gen && n.up && n.role !== "L") startElection(n); });
+  }
+  function startElection(n) {
+    n.role = "C"; n.term++; n.votedFor = n.id; n.votes = new Set([n.id]);
+    log(n.id, `timeout → candidato no termo ${n.term}`);
+    peers(n).forEach(p => send(n.id, p, { t: "RV", term: n.term, cand: n.id, li: lastIndex(n), lt: lastTerm(n) }, "rv"));
+    resetTimer(n);
+  }
+  function stepDown(n, term) {
+    if (n.role !== "F") log(n.id, `viu o termo ${term} → follower`);
+    if (term > n.term) { n.term = term; n.votedFor = null; }
+    n.role = "F"; resetTimer(n);
+  }
+  function becomeLeader(n) {
+    n.role = "L";
+    peers(n).forEach(p => { n.next[p] = lastIndex(n) + 1; n.match[p] = 0; });
+    log(n.id, `<span style="color:var(--accent)">eleito LÍDER do termo ${n.term}</span> com ${n.votes.size} votos`);
+    n.log.push({ term: n.term, cmd: "noop" });
+    broadcast(n); heartbeat(n, n.term);
+  }
+  function heartbeat(n, term) { schedule(CFG.hb, () => { if (n.up && n.role === "L" && n.term === term) { broadcast(n); heartbeat(n, term); } }); }
+  function broadcast(n) { peers(n).forEach(p => sendAppend(n, p)); }
+  function sendAppend(n, p) {
+    const next = n.next[p], prev = next - 1;
+    send(n.id, p, { t: "AE", term: n.term, leader: n.id, pi: prev, pt: termAt(n, prev), entries: n.log.slice(next - 1, next + 19), lc: n.commit }, "ae");
+  }
+  function advance(n) {
+    for (let k = lastIndex(n); k > n.commit; k--) {
+      if (termAt(n, k) !== n.term) break;
+      let c = 1; for (const p of peers(n)) if (n.match[p] >= k) c++;
+      if (c >= MAJ) { n.commit = k; apply(n); break; }
+    }
+  }
+  function apply(n) { while (n.applied < n.commit) n.applied++; }
+
+  function receive(n, m) {
+    if (m.t === "RV") {
+      if (m.term > n.term) stepDown(n, m.term);
+      const ok = m.lt > lastTerm(n) || (m.lt === lastTerm(n) && m.li >= lastIndex(n));
+      const grant = m.term === n.term && (n.votedFor === null || n.votedFor === m.cand) && ok;
+      if (grant) { n.votedFor = m.cand; resetTimer(n); }
+      send(n.id, m.cand, { t: "VR", term: n.term, from: n.id, granted: grant }, grant ? "vote" : "reply");
+    } else if (m.t === "VR") {
+      if (m.term > n.term) return stepDown(n, m.term);
+      if (n.role !== "C" || m.term !== n.term || !m.granted) return;
+      n.votes.add(m.from);
+      if (n.votes.size >= MAJ) becomeLeader(n);
+    } else if (m.t === "AE") {
+      if (m.term < n.term) return send(n.id, m.leader, { t: "AR", term: n.term, from: n.id, ok: false, mi: 0 }, "reply");
+      if (m.term > n.term || n.role !== "F") stepDown(n, m.term);
+      resetTimer(n);
+      if (m.pi > lastIndex(n) || termAt(n, m.pi) !== m.pt) return send(n.id, m.leader, { t: "AR", term: n.term, from: n.id, ok: false, mi: Math.min(m.pi - 1, lastIndex(n)) }, "reply");
+      let idx = m.pi;
+      for (const e of m.entries) {
+        idx++;
+        if (idx <= lastIndex(n) && termAt(n, idx) !== e.term) { log(n.id, `<span style="color:var(--bad)">conflito no índice ${idx}: apaga ${n.log.length - idx + 1} entrada(s)</span>`); n.log.length = idx - 1; }
+        if (idx > lastIndex(n)) n.log.push(e);
+      }
+      const lastNew = m.pi + m.entries.length;
+      if (m.lc > n.commit) { n.commit = Math.min(m.lc, lastNew); apply(n); }
+      send(n.id, m.leader, { t: "AR", term: n.term, from: n.id, ok: true, mi: lastNew }, "reply");
+    } else if (m.t === "AR") {
+      if (m.term > n.term) return stepDown(n, m.term);
+      if (n.role !== "L" || m.term !== n.term) return;
+      if (m.ok) { n.match[m.from] = Math.max(n.match[m.from], m.mi); n.next[m.from] = n.match[m.from] + 1; advance(n); }
+      else { n.next[m.from] = Math.max(1, Math.min(n.next[m.from] - 1, m.mi + 1)); sendAppend(n, m.from); }
+    }
+  }
+
+  function reset() {
+    now = 0; events = []; msgs = []; evLog = []; cmdSeq = 0;
+    nodes = {}; group = {};
+    IDS.forEach(id => { nodes[id] = newNode(id); group[id] = 0; });
+    IDS.forEach(id => resetTimer(nodes[id]));
+  }
+  function leader() { let b = null; for (const id of IDS) { const n = nodes[id]; if (n.up && n.role === "L" && (!b || n.term > b.term)) b = n; } return b; }
+
+  // ---------- render
+  const ROLE = { F: "follower", C: "candidato", L: "LÍDER" };
+  function render() {
+    let s = "";
+    const split = IDS.some(id => group[id] === 1);
+    if (split) s += `<line x1="40" y1="250" x2="360" y2="120" stroke="var(--bad)" stroke-width="2.5" stroke-dasharray="8 5"/><text x="362" y="112" text-anchor="end" font-size="11" fill="var(--bad)">partição</text>`;
+    for (const m of msgs) {
+      const [x0, y0] = POS[m.from], [x1, y1] = POS[m.to];
+      const p = Math.min(1, Math.max(0, (now - m.sent) / (m.arrive - m.sent)));
+      const col = m.kind === "rv" ? "var(--warn)" : m.kind === "vote" ? "var(--ok)" : m.kind === "ae" ? "var(--accent)" : "var(--muted)";
+      s += `<circle cx="${(x0 + (x1 - x0) * p).toFixed(1)}" cy="${(y0 + (y1 - y0) * p).toFixed(1)}" r="${m.kind === "reply" ? 3 : 4.5}" fill="${col}"/>`;
+    }
+    for (const id of IDS) {
+      const n = nodes[id], [x, y] = POS[id];
+      const fill = !n.up ? "var(--bg)" : n.role === "L" ? "var(--accent)" : n.role === "C" ? "var(--warn-soft)" : "var(--surface)";
+      const txt = n.role === "L" && n.up ? "var(--surface)" : "var(--fg)";
+      const stroke = !n.up ? "var(--muted)" : n.role === "C" ? "var(--warn)" : n.role === "L" ? "var(--accent)" : "var(--fg)";
+      let arc = "";
+      if (n.up && n.role !== "L") {
+        const f = Math.min(1, Math.max(0, 1 - (n.deadline - now) / n.tlen)), r = 36, a = f * 2 * Math.PI;
+        const xe = x + r * Math.sin(a), ye = y - r * Math.cos(a);
+        arc = f >= 0.999 ? `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="var(--warn)" stroke-width="3"/>`
+          : `<path d="M${x} ${y - r} A${r} ${r} 0 ${a > Math.PI ? 1 : 0} 1 ${xe.toFixed(1)} ${ye.toFixed(1)}" fill="none" stroke="var(--warn)" stroke-width="3" stroke-linecap="round"/>`;
+      }
+      s += `<g class="node" data-id="${id}" tabindex="0" role="button" aria-label="Nó ${id}, ${n.up ? ROLE[n.role] : "fora"}, termo ${n.term}. Clique para ${n.up ? "derrubar" : "trazer de volta"}.">
+        <circle class="ring-base" cx="${x}" cy="${y}" r="36" fill="none" stroke="var(--line)" stroke-width="3"/>${arc}
+        <circle cx="${x}" cy="${y}" r="28" fill="${fill}" stroke="${stroke}" stroke-width="2" ${n.up ? "" : 'stroke-dasharray="4 3"'}/>
+        <text x="${x}" y="${y + 1}" text-anchor="middle" font-family="var(--font-display)" font-weight="700" font-size="17" fill="${txt}">${id}</text>
+        <text x="${x}" y="${y + 16}" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="${txt}">t${n.term}</text>
+        <text x="${x}" y="${y + 54}" text-anchor="middle" font-size="11" fill="var(--muted)">${n.up ? ROLE[n.role] : "fora"}</text>
+      </g>`;
+    }
+    $("cluster").innerHTML = s;
+
+    const maxLen = Math.max(1, ...IDS.map(id => nodes[id].log.length));
+    const from = Math.max(1, maxLen - 9), to = from + 9;
+    let t = `<tr><td></td><td></td>${Array.from({ length: 10 }, (_, k) => `<td class="idx">${from + k}</td>`).join("")}</tr>`;
+    for (const id of IDS) {
+      const n = nodes[id];
+      t += `<tr class="${n.up ? "" : "down-row"}"><td class="id">${id}</td><td class="role">${n.up ? ROLE[n.role] : "fora"} · c${n.commit}</td>`;
+      for (let i = from; i <= to; i++) {
+        const e = n.log[i - 1];
+        t += `<td><div class="cell ${e ? (i <= n.commit ? "committed" : "has") : ""}">${e ? `<span>t${e.term}</span><small>${e.cmd === "noop" ? "noop" : e.cmd}</small>` : ""}</div></td>`;
+      }
+      t += `</tr>`;
+    }
+    $("logs").innerHTML = t;
+    const L = leader();
+    $("status").innerHTML = `relógio simulado <b>${Math.round(now).toLocaleString("pt-BR")} ms</b> · líder: <b>${L ? L.id + " (termo " + L.term + ")" : "nenhum"}</b>`;
+    $("events").innerHTML = evLog.map(e => `<li>${e}</li>`).join("") || "<li>Esperando o primeiro timeout…</li>";
+  }
+
+  let last = performance.now();
+  function frame(pt) {
+    const dt = Math.min(100, pt - last); last = pt;
+    if (!paused) {
+      const target = now + dt * speed;
+      events.sort((a, b) => a.t - b.t);
+      while (events.length && events[0].t <= target) { const e = events.shift(); now = e.t; e.fn(); events.sort((a, b) => a.t - b.t); }
+      now = target;
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  $("write").addEventListener("click", () => {
+    const L = leader();
+    if (!L) { evLog.unshift(`t=${Math.round(now)} ms  cliente: <b style="color:var(--bad)">sem líder</b>, tente de novo`); return; }
+    const cmd = "x=" + (++cmdSeq);
+    L.log.push({ term: L.term, cmd }); broadcast(L);
+    log("cliente", `→ ${L.id}: ${cmd} (índice ${L.log.length})`);
+  });
+  $("part").addEventListener("click", () => {
+    const L = leader(), lid = L ? L.id : "A";
+    const buddy = IDS.find(x => x !== lid);
+    IDS.forEach(id => group[id] = (id === lid || id === buddy) ? 1 : 0);
+    log("rede", `partida: [${lid}, ${buddy}] | [${IDS.filter(x => x !== lid && x !== buddy).join(", ")}]`);
+  });
+  $("heal").addEventListener("click", () => { IDS.forEach(id => group[id] = 0); log("rede", "curada"); });
+  $("pause").addEventListener("click", e => { paused = !paused; e.currentTarget.setAttribute("aria-pressed", String(paused)); e.currentTarget.textContent = paused ? "Continuar" : "Pausar"; });
+  $("speed").addEventListener("change", e => { speed = +e.target.value; });
+  $("reset").addEventListener("click", reset);
+  const toggle = (id) => {
+    const n = nodes[id];
+    if (n.up) { n.up = false; log(id, `<span style="color:var(--bad)">caiu</span>`); }
+    else { n.up = true; n.role = "F"; n.commit = 0; n.applied = 0; log(id, "voltou como follower"); resetTimer(n); }
+  };
+  $("cluster").addEventListener("click", e => { const g = e.target.closest(".node"); if (g) toggle(g.dataset.id); });
+  $("cluster").addEventListener("keydown", e => { const g = e.target.closest(".node"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(g.dataset.id); } });
+
+  reset();
+  requestAnimationFrame(frame);
+})();
+</script>

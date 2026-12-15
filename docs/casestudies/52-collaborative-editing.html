@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Edição Colaborativa</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (tokens do exemplo 25).
+   Três editores ao vivo no topo (ingênuo × OT × CRDT); depois arquitetura → posição não basta → lock → OT → CRDT → intenção → offline → cursores → persistência → escala → OT × CRDT → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button.small { padding: 3px 10px; font-size: 0.78rem; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="range"] { width: 100%; accent-color: var(--accent); max-width: 100%; }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.editors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .editors { grid-template-columns: minmax(0, 1fr); } }
+.editor { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.editor.off { border-color: var(--warn); background: var(--warn-soft); }
+.editor h3 { font-size: 0.95rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.editor textarea {
+  width: 100%; min-height: 7.5em; resize: vertical; font: 0.88rem/1.5 var(--font-mono); font-variant-ligatures: none;
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); color: var(--fg);
+}
+.editor .info { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); min-height: 1.2em; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-big { font-family: var(--font-mono); font-size: 15px; font-weight: 600; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .sbox-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.6; }
+svg .tomb { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 4 3; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html" aria-current="page">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 52 · estudo de caso</span>
+  <h1>Edição colaborativa</h1>
+  <p class="lede">Três pessoas editam a mesma ata ao mesmo tempo, cada uma vendo as próprias teclas na hora e as dos outros alguns centésimos de segundo depois. O problema parece simples até a primeira edição concorrente: "inserir na posição 12" já não aponta para o mesmo lugar em cada cópia. Este estudo compara o jeito ingênuo, o lock, o <strong>Operational Transformation</strong> (o caminho do Google Docs, com um servidor que ordena) e um <strong>CRDT de sequência</strong> (o caminho do Yjs e do Automerge, sem servidor), e monta o sistema em volta: cursores, offline, histórico e escala.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Três editores, ao vivo</h2>
+  <p>Digite em qualquer um dos três. Cada edição vai para os outros com a latência escolhida. Troque o algoritmo, deixe um editor offline e use os botões para criar concorrência.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="algo">algoritmo</label><select id="algo"><option value="naive">ingênuo (posição como veio)</option><option value="ot" selected>OT com servidor</option><option value="crdt">CRDT RGA (sem servidor)</option></select></div>
+      <div><label for="lat">latência de cada mensagem <b id="latOut">600 ms</b></label><input type="range" id="lat" min="0" max="2000" step="100" value="600"></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="same">Ana e Bia digitam no mesmo ponto</button>
+      <button type="button" class="solid" id="rand">20 edições aleatórias em cada</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Digite em um editor ou use os botões.</div>
+    <div class="editors" id="editors"></div>
+    <div class="stats">
+      <div class="stat"><span class="l">mensagens enviadas</span><span class="n" id="sM">0</span></div>
+      <div class="stat"><span class="l">em trânsito</span><span class="n" id="sT">0</span></div>
+      <div class="stat"><span class="l">transformações (OT)</span><span class="n" id="sX">—</span></div>
+      <div class="stat"><span class="l">tombstones (CRDT)</span><span class="n" id="sB">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) no ingênuo, clique em "Ana e Bia digitam no mesmo ponto": as telas terminam diferentes. (2) Faça o mesmo no OT e no CRDT: as palavras ficam inteiras e as três telas iguais, mas em ordens diferentes entre os algoritmos. (3) Deixe a Carla offline, edite nas três e volte: no CRDT a fila entra de uma vez; neste OT, uma operação por ida e volta. (4) Com latência alta, digite em dois editores ao mesmo tempo e veja o texto do outro chegar depois.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">O sistema em volta do algoritmo</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Três navegadores conectados por WebSocket a um servidor de documento escolhido pelo id do documento. O servidor ordena as operações, guarda o log e repassa a todos. O log e snapshots periódicos vão para o armazenamento. Um canal separado leva cursores e presença.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox" x="20" y="30" width="170" height="54" rx="10"/><text class="t-title" x="105" y="54" text-anchor="middle">Ana · navegador</text><text class="t-small" x="105" y="72" text-anchor="middle">aplica a tecla na hora</text>
+<rect class="sbox" x="20" y="120" width="170" height="54" rx="10"/><text class="t-title" x="105" y="144" text-anchor="middle">Bia · navegador</text><text class="t-small" x="105" y="162" text-anchor="middle">cópia local do texto</text>
+<rect class="sbox" x="20" y="210" width="170" height="54" rx="10"/><text class="t-title" x="105" y="234" text-anchor="middle">Carla · celular</text><text class="t-small" x="105" y="252" text-anchor="middle">fila offline</text>
+<path class="edge-acc" d="M190 57 C 260 57, 270 140, 318 140" marker-end="url(#a2)"/><path class="edge-acc" d="M190 147 L 318 147" marker-end="url(#a2)"/><path class="edge-acc" d="M190 237 C 260 237, 270 154, 318 154" marker-end="url(#a2)"/>
+<text class="t-small" x="228" y="132">WebSocket</text>
+<rect class="sbox" x="320" y="16" width="190" height="44" rx="8"/><text class="t-title" x="415" y="36" text-anchor="middle">roteador</text><text class="t-small" x="415" y="52" text-anchor="middle">id do documento → servidor</text>
+<line class="edge" x1="415" y1="60" x2="415" y2="106" marker-end="url(#a1)"/>
+<rect class="sbox-acc" x="320" y="108" width="190" height="82" rx="10"/><text class="t-title" x="415" y="132" text-anchor="middle">servidor do documento</text><text class="t-small" x="415" y="150" text-anchor="middle">ordena (revisão), transforma,</text><text class="t-small" x="415" y="166" text-anchor="middle">repassa aos outros, dá ack</text><text class="t-small" x="415" y="182" text-anchor="middle">um documento → um servidor</text>
+<line class="edge" x1="510" y1="140" x2="598" y2="110" marker-end="url(#a1)"/><line class="edge" x1="510" y1="160" x2="598" y2="190" marker-end="url(#a1)"/>
+<rect class="sbox" x="600" y="80" width="150" height="50" rx="8"/><text class="t-title" x="675" y="102" text-anchor="middle">log de operações</text><text class="t-small" x="675" y="119" text-anchor="middle">append, por revisão</text>
+<rect class="sbox" x="600" y="170" width="150" height="50" rx="8"/><text class="t-title" x="675" y="192" text-anchor="middle">snapshots</text><text class="t-small" x="675" y="209" text-anchor="middle">a cada N operações</text>
+<rect class="sbox-soft" x="320" y="226" width="190" height="50" rx="8"/><text class="t-title" x="415" y="248" text-anchor="middle">presença e cursores</text><text class="t-small" x="415" y="265" text-anchor="middle">efêmero, sem log</text>
+<text class="t-small" x="780" y="100">histórico,</text><text class="t-small" x="780" y="116">versões,</text><text class="t-small" x="780" y="132">"desfazer"</text>
+<text class="t-small" x="780" y="190">abrir rápido</text><text class="t-small" x="780" y="206">o documento</text>
+</svg>
+    </div>
+    <figcaption>Cada navegador guarda uma cópia do texto e aplica as próprias teclas sem esperar a rede. No caminho do OT, um servidor por documento dá a ordem oficial: cada operação recebe uma revisão, é transformada contra as que entraram antes dela e repassada. O log é a fonte da verdade (histórico e versões), e snapshots deixam abrir o documento sem reaplicar tudo. Cursores e "quem está aqui" vão por um canal à parte, sem persistência.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="pos-h">
+  <span class="eyebrow">Saída real do CollabEditDemo · Cenário 1</span>
+  <h2 id="pos-h">Por que a posição não basta</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="O texto abc. Ana insere X na posição 1 e fica com aXbc. Bia apaga a posição 2 e fica com ab. No jeito ingênuo, Ana aplica apagar a posição 2 e apaga o b, ficando com aXc, enquanto Bia insere X na posição 1 e fica com aXb: as cópias divergem. Com OT, Ana transforma apagar 2 contra a inserção na posição 1 e apaga a posição 3, ficando com aXb, igual à Bia.">
+<text class="t-accent" x="20" y="22">TEXTO INICIAL "abc"</text>
+<rect class="sbox" x="20" y="36" width="200" height="60" rx="8"/><text class="t-title" x="120" y="58" text-anchor="middle">Ana: ins(1, 'X')</text><text class="t-big" x="120" y="82" text-anchor="middle">aXbc</text>
+<rect class="sbox" x="20" y="150" width="200" height="60" rx="8"/><text class="t-title" x="120" y="172" text-anchor="middle">Bia: del(2)  (apaga o "c")</text><text class="t-big" x="120" y="196" text-anchor="middle">ab</text>
+<line class="divider" x1="250" y1="20" x2="250" y2="240"/>
+<text class="t-accent" x="270" y="22">INGÊNUO: APLICA A POSIÇÃO COMO VEIO</text>
+<rect class="sbox-bad" x="270" y="36" width="270" height="60" rx="8"/><text class="t-mono" x="284" y="58">Ana recebe del(2) → apaga o "b"</text><text class="t-big" x="405" y="84" text-anchor="middle">aXc</text>
+<rect class="sbox-bad" x="270" y="150" width="270" height="60" rx="8"/><text class="t-mono" x="284" y="172">Bia recebe ins(1, 'X')</text><text class="t-big" x="405" y="198" text-anchor="middle">aXb</text>
+<text class="t-bad" x="270" y="232">divergiram: "aXc" × "aXb"</text>
+<line class="divider" x1="560" y1="20" x2="560" y2="240"/>
+<text class="t-accent" x="580" y="22">OT: TRANSFORMA ANTES DE APLICAR</text>
+<rect class="sbox-ok" x="580" y="36" width="320" height="60" rx="8"/><text class="t-mono" x="594" y="58">T(del(2), ins(1)) = del(3) → apaga o "c"</text><text class="t-big" x="740" y="84" text-anchor="middle">aXb</text>
+<rect class="sbox-ok" x="580" y="150" width="320" height="60" rx="8"/><text class="t-mono" x="594" y="172">T(ins(1), del(2)) = ins(1)</text><text class="t-big" x="740" y="198" text-anchor="middle">aXb</text>
+<text class="t-ok" x="580" y="232">convergiram, e cada um fez o que quis</text>
+</svg>
+    </div>
+    <figcaption>Uma posição só faz sentido no documento em que foi criada. Quando outra edição entrou antes, a posição precisa ser corrigida. O OT corrige a posição; o CRDT troca a posição por algo que não muda: o id do caractere vizinho.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1.000 sessões de 20 s · 3 editores · 300 edições aleatórias por sessão · latências de 50, 100 e 150 ms</th><th>Sessões divergentes</th><th>Mensagens por sessão</th><th>Transformações por edição</th></tr></thead>
+      <tbody>
+        <tr><td>Ingênuo (posição como veio)</td><td><span class="pill bad">1.000 de 1.000</span></td><td>600</td><td>—</td></tr>
+        <tr class="us"><td>OT com servidor</td><td><span class="pill ok">0 de 1.000</span></td><td>1.200</td><td>33,9</td></tr>
+        <tr><td>CRDT RGA (sem servidor)</td><td><span class="pill ok">0 de 1.000</span></td><td>600</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O ingênuo diverge em todas as sessões: com várias pessoas digitando a cada segundo, alguma edição sempre cruza com outra. O OT troca o dobro de mensagens porque tudo passa pelo servidor (ida, e repasse ou ack de volta) e faz em média 33,9 transformações por edição: cada operação que chega é transformada contra as que o cliente ainda não teve confirmadas, e o servidor a transforma contra as que entraram depois da revisão que o cliente viu.</p>
+</section>
+
+<section aria-labelledby="lk-h">
+  <span class="eyebrow">Saída real do CollabEditDemo · Cenário 2</span>
+  <h2 id="lk-h">E se só um escrevesse por vez?</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Latência 100 ms · 10 min de digitação em rajadas</th><th>Esperaram a fila</th><th>Espera média</th><th>p95</th></tr></thead>
+        <tbody>
+          <tr><td>3 editores, lock do documento</td><td>96,9%</td><td><span class="pill warn">3.169 ms</span></td><td>5.920 ms</td></tr>
+          <tr><td>3 editores, lock por parágrafo (10)</td><td>12,0%</td><td>365 ms</td><td>1.653 ms</td></tr>
+          <tr><td>10 editores, lock do documento</td><td>99,6%</td><td><span class="pill bad">20.816 ms</span></td><td>26.948 ms</td></tr>
+          <tr><td>10 editores, lock por parágrafo (10)</td><td>41,8%</td><td>1.162 ms</td><td>4.377 ms</td></tr>
+          <tr class="us"><td>OT ou CRDT</td><td>—</td><td>0 ms</td><td>0 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Correto, mas lento</h3><p>Com lock, ninguém diverge: só o dono do lock escreve. Mas cada rajada de digitação começa com uma ida e volta ao servidor, mesmo sem disputa, e com disputa vira fila: com 10 pessoas no mesmo documento, a espera média para começar a digitar passa de 20 s.</p></div>
+      <div class="note"><h3>Lock menor ajuda, não resolve</h3><p>Travar por parágrafo divide a fila, mas duas pessoas no mesmo parágrafo (o caso que importa) continuam se esperando. Editores de código com "check-out" de arquivo funcionam assim; um documento ao vivo, não.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ot-h">
+  <span class="eyebrow">Operational Transformation</span>
+  <h2 id="ot-h">OT: um servidor que ordena e transforma</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Op.java · transform (a contra b, que já foi aplicada)</span>
+<pre><span class="k">if</span> (a.kind == INS &amp;&amp; b.kind == INS) {
+    <span class="c">// empate na mesma posição: o site menor fica antes</span>
+    <span class="hl"><span class="k">if</span> (a.pos &lt; b.pos || (a.pos == b.pos &amp;&amp; a.site &lt; b.site)) <span class="k">return</span> a;</span>
+    <span class="k">return</span> a.at(a.pos + 1);
+}
+<span class="k">if</span> (a.kind == INS &amp;&amp; b.kind == DEL)
+    <span class="k">return</span> a.pos &lt;= b.pos ? a : a.at(a.pos - 1);
+<span class="k">if</span> (a.kind == DEL &amp;&amp; b.kind == INS)
+    <span class="k">return</span> a.pos &lt; b.pos ? a : a.at(a.pos + 1);
+<span class="c">// DEL × DEL: o mesmo caractere apagado duas vezes vira noop</span>
+<span class="k">if</span> (a.pos &lt; b.pos) <span class="k">return</span> a;
+<span class="k">if</span> (a.pos &gt; b.pos) <span class="k">return</span> a.at(a.pos - 1);
+<span class="k">return</span> a.noop();</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">OtSystem.java · cliente recebe uma operação de outro</span>
+<pre><span class="k">void</span> remote(Op o) {
+    <span class="k">if</span> (inflight != <span class="k">null</span>) {          <span class="c">// a minha ainda sem ack</span>
+        Op o2 = Op.transform(o, inflight);
+        inflight = Op.transform(inflight, o);
+        o = o2;
+    }
+    <span class="k">for</span> (Op p : queue) {               <span class="c">// as minhas na fila</span>
+        Op o2 = Op.transform(o, p);
+        p = Op.transform(p, o);   <span class="c">// (atualiza a fila)</span>
+        o = o2;
+    }
+    <span class="hl">o.applyTo(doc);</span>
+    rev++;
+}</pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O servidor dá a ordem</h3><p>Cada operação chega dizendo "fiz isto vendo a revisão r". O servidor a transforma contra as operações que entraram depois de r, aplica, grava no log e repassa. Com uma ordem única, basta que a transformação de pares esteja certa (a propriedade TP1); OT sem servidor exige garantias bem mais difíceis.</p></div>
+    <div class="note"><h3>Uma em voo por vez</h3><p>O cliente manda uma operação e espera o ack antes da próxima; as outras esperam na fila e são transformadas junto. Implementações reais compõem a fila numa operação só (inserir "mundo" vira uma operação, não cinco), o que reduz mensagens e transformações.</p></div>
+    <div class="note"><h3>Fácil de errar</h3><p>Cada tipo de operação novo (formatação, tabelas, listas) precisa de regras de transformação contra todos os outros. Por isso as implementações de OT em produção são poucas e muito testadas; a demo verifica a convergência com 1.000 sessões aleatórias.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="crdt-h">
+  <span class="eyebrow">CRDT de sequência · Saída real do Cenário 5</span>
+  <h2 id="crdt-h">CRDT: ids que não mudam no lugar de posições</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 200" role="img" aria-label="Lista RGA do texto gato: cada caractere tem um id formado por contador e site. Um caractere apagado continua na lista como tombstone. Ana insere s depois do o, de id 5 vírgula A. Bia insere ! depois do mesmo o, concorrentemente. A regra coloca o de id maior primeiro, então todas as réplicas ficam com gato!s ou gatos! na mesma ordem.">
+<defs><marker id="r1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">CADA CARACTERE: (CONTADOR, SITE) · APAGADO VIRA TOMBSTONE</text>
+<rect class="sbox" x="20" y="40" width="80" height="56" rx="8"/><text class="t-big" x="60" y="66" text-anchor="middle">g</text><text class="t-mono" x="60" y="86" text-anchor="middle">(1,A)</text>
+<rect class="sbox" x="110" y="40" width="80" height="56" rx="8"/><text class="t-big" x="150" y="66" text-anchor="middle">a</text><text class="t-mono" x="150" y="86" text-anchor="middle">(2,A)</text>
+<rect class="tomb" x="200" y="40" width="80" height="56" rx="8"/><text class="t-big" x="240" y="66" text-anchor="middle" style="fill:var(--muted);text-decoration:line-through">r</text><text class="t-mono" x="240" y="86" text-anchor="middle" style="fill:var(--muted)">(3,B) ✝</text>
+<rect class="sbox" x="290" y="40" width="80" height="56" rx="8"/><text class="t-big" x="330" y="66" text-anchor="middle">t</text><text class="t-mono" x="330" y="86" text-anchor="middle">(4,B)</text>
+<rect class="sbox" x="380" y="40" width="80" height="56" rx="8"/><text class="t-big" x="420" y="66" text-anchor="middle">o</text><text class="t-mono" x="420" y="86" text-anchor="middle">(5,A)</text>
+<rect class="sbox-acc" x="510" y="40" width="195" height="56" rx="8"/><text class="t-mono" x="607" y="62" text-anchor="middle">Ana: 's' depois de (5,A)</text><text class="t-mono" x="607" y="82" text-anchor="middle">novo id (6,A)</text>
+<rect class="sbox-acc" x="715" y="40" width="195" height="56" rx="8"/><text class="t-mono" x="812" y="62" text-anchor="middle">Bia: '!' depois de (5,A)</text><text class="t-mono" x="812" y="82" text-anchor="middle">novo id (6,B)</text>
+<path class="edge-acc" d="M607 96 C 607 124, 450 124, 440 100" marker-end="url(#r1)"/><path class="edge-acc" d="M812 96 C 812 136, 440 136, 428 100" marker-end="url(#r1)"/>
+<text class="t-title" x="20" y="150">Concorrentes depois do mesmo caractere: o id maior vem primeiro → (6,B) antes de (6,A)</text>
+<text class="t-ok" x="20" y="176">todas as réplicas: "gato!s", em qualquer ordem de chegada, sem servidor</text>
+</svg>
+    </div>
+    <figcaption>No RGA, inserir é "depois do caractere de id X", e esse id nunca muda, por mais que outros editem em volta. Inserções concorrentes no mesmo lugar são ordenadas só pelos ids, então toda réplica chega à mesma ordem. Apagar só marca: o "r" continua na lista, invisível, porque alguém pode ainda estar inserindo "depois do r".</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Rga.java · integrar uma inserção</span>
+<pre><span class="k">int</span> idx = op.after() == <span class="k">null</span> ? 0
+        : list.indexOf(byId.get(op.after())) + 1;
+<span class="c">// concorrentes mais novos depois do</span>
+<span class="c">// mesmo vizinho ficam antes</span>
+<span class="hl"><span class="k">while</span> (idx &lt; list.size()</span>
+<span class="hl">       &amp;&amp; list.get(idx).id.compareTo(op.id()) &gt; 0) idx++;</span>
+list.add(idx, <span class="k">new</span> Elem(op.id(), op.ch()));
+clock = Math.max(clock, op.id().counter()); <span class="c">// Lamport</span></pre>
+      <p class="hint">Uma operação que chega antes daquela que ela referencia espera num buffer (entrega causal). O contador é um relógio de Lamport (<a href="../partitioning/28-logical-clocks.html">exemplo 28</a>).</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 5 · uma sessão de escrita com muita reescrita</span>
+<pre>36.028 caracteres digitados, 23.972 apagados
+texto final com 12.056 caracteres
+
+a réplica guarda 36.028 elementos:
+  12.056 vivos + 23.972 tombstones (67%)
+
+<span class="hl">texto puro 24 KB × RGA 528 KB = 22,4×</span>
+  (15 B por elemento: contador 8, site 4, char 2, flag 1)</pre>
+      <p class="hint">É o preço de não ter servidor: cada caractere carrega id, e o que foi apagado fica. Yjs e Automerge comprimem muito isso (ids consecutivos do mesmo autor viram um intervalo), e um tombstone só pode sumir quando todas as réplicas já viram o delete. Os tipos de CRDT mais simples estão no <a href="../partitioning/26-crdts.html">exemplo 26</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="in-h">
+  <span class="eyebrow">Saída real do CollabEditDemo · Cenário 3</span>
+  <h2 id="in-h">Convergir não basta: a intenção</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Ana digita "mundo" e Bia "pessoal" no mesmo ponto de "Olá !", 200 ms de latência</span>
+<pre>ingênuo   Ana vê <span class="k">"Olá pessoaloudnm!"</span>
+          Bia vê <span class="k">"Olá mundoslaospe!"</span>
+OT        Ana e Bia veem "Olá mundopessoal!"
+CRDT RGA  Ana e Bia veem "Olá pessoalmundo!"</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Cada palavra inteira</h3><p>Um texto que converge para "Olá mpuensdsoo!" seria igual nas duas telas e inútil. OT e RGA mantêm cada palavra inteira porque cada pessoa digita "grudada" no próprio último caractere; a regra de desempate só decide qual palavra vem primeiro, e cada algoritmo decide de um jeito.</p></div>
+      <div class="note"><h3>Nem todo CRDT acerta</h3><p>CRDTs que posicionam por números fracionários (Logoot, LSEQ) podem intercalar caractere a caractere em inserções concorrentes no mesmo ponto. É uma das razões de RGA e derivados (YATA, no Yjs; Fugue) terem vencido.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="off-h">
+  <span class="eyebrow">Saída real do CollabEditDemo · Cenário 4</span>
+  <h2 id="off-h">Offline e reconexão</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Editor 2 fica 10 min offline e segue digitando</th><th>Convergiu</th><th>Tempo para sincronizar</th><th>Maior fila local</th></tr></thead>
+        <tbody>
+          <tr><td>OT com servidor (uma em voo)</td><td>sim</td><td><span class="pill warn">60,2 s</span></td><td>299 ops</td></tr>
+          <tr class="us"><td>CRDT RGA</td><td>sim</td><td><span class="pill ok">0,2 s</span></td><td>0 no buffer</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O CRDT nasceu para isso</h3><p>Cada lado manda as operações acumuladas, e cada réplica integra as do outro em qualquer ordem. É por isso que apps "local-first" (notas no celular, Figma offline, Automerge) usam CRDTs.</p></div>
+      <div class="note"><h3>OT também volta</h3><p>A fila do OT é transformada contra tudo que o servidor recebeu no meio. Aqui ela segue uma operação por ida e volta (300 × 200 ms); implementações reais compõem a fila antes de mandar. O custo real do OT offline é outro: o servidor precisa guardar o log desde a revisão em que o cliente saiu.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cur-h">
+  <span class="eyebrow">Peças do caderno</span>
+  <h2 id="cur-h">Cursores, presença e histórico</h2>
+  <div class="notes">
+    <div class="note"><h3>Cursores são operações também</h3><p>O cursor de cada pessoa é uma posição, e posições precisam ser transformadas como as edições (no OT) ou ancoradas num id de caractere (no CRDT). Sem isso, o cursor da Bia na tela da Ana "anda" sozinho quando alguém digita antes dele.</p></div>
+    <div class="note"><h3>Presença é efêmera</h3><p>Quem está no documento e onde está o cursor vão por um canal sem log e sem garantia de entrega, com heartbeat e tempo de carência, como no <a href="34-chat-presence.html">exemplo 34</a> (chat e presença).</p></div>
+    <div class="note"><h3>O log é o histórico</h3><p>O log de operações com revisões é event sourcing (<a href="../messaging/16-cqrs-event-sourcing.html">exemplo 16</a>): "como estava às 14h" é reaplicar até a revisão daquela hora, e "versões nomeadas" são snapshots guardados.</p></div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 6 · documento com 200 mil edições</span>
+<pre>documento final: 59.696 caracteres
+log: 200.000 operações
+
+só o log              abrir reaplica 200.000
+                      (60 ms nesta máquina)
+snapshot a cada 10 mil abrir reaplica  10.000
+snapshot a cada 1 mil  abrir reaplica   1.000</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Snapshot é atalho</h3><p>O tempo cresce com o tamanho do log, não do texto. Um snapshot a cada N operações limita o trabalho ao abrir; ele pode ser apagado e refeito do log a qualquer momento, como os snapshots do exemplo 16.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sc-h">
+  <span class="eyebrow">Cenário 7 · estimativas</span>
+  <h2 id="sc-h">Escala: um documento, um servidor</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">premissas: 200 mil documentos abertos, 2 editores cada, 2 edições/s por editor</span>
+<pre>entrada: 800.000 operações/s
+saída:   1.600.000 mensagens/s
+         (repasse ao outro editor + ack)
+
+uma aula com 200 editores no mesmo documento:
+  400 ops/s entram NUM servidor
+  <span class="hl">80.000 mensagens/s saem dele</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Rotear por documento</h3><p>O OT precisa de uma ordem por documento, então todos os editores de um documento vão ao mesmo servidor: roteamento pelo id do documento, com consistent hashing (<a href="../partitioning/04-consistent-hashing.html">exemplo 04</a>) ou um diretório de shards (<a href="../partitioning/29-sharding.html">exemplo 29</a>). Milhões de documentos se espalham bem; um documento só, não.</p></div>
+      <div class="note"><h3>O documento gigante</h3><p>O gargalo de um documento com centenas de pessoas é o fan-out (cada tecla vai para todos), não a ordenação. As saídas usuais: agrupar teclas em lotes, limitar quantos editam ao mesmo tempo e deixar o resto como leitores com atualização menos frequente.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="cmp-h">OT × CRDT</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>OT com servidor</th><th>CRDT de sequência</th></tr></thead>
+      <tbody>
+        <tr><td>Precisa de servidor</td><td>sim: ele dá a ordem</td><td>não: funciona ponta a ponta e offline</td></tr>
+        <tr><td>Metadados</td><td>só o texto e o log no servidor</td><td>id por caractere e tombstones (22,4× na sessão do cenário 5, antes de compressão)</td></tr>
+        <tr><td>Offline longo</td><td>possível, mas o servidor guarda o log desde a saída</td><td>natural: troca as operações e integra</td></tr>
+        <tr><td>Complexidade</td><td>regras de transformação para cada par de operações</td><td>regra de integração única; o difícil é a eficiência</td></tr>
+        <tr><td>Uso típico</td><td>editores com servidor central (Google Docs)</td><td>local-first, ponta a ponta, apps com sincronização (Yjs, Automerge)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Google Docs</h3><p>Usa Operational Transformation com servidor central, na linha do Jupiter e do Google Wave: o servidor ordena as operações de cada documento e o cliente transforma o que chega contra o que ainda não teve confirmado.</p></div>
+    <div class="note"><h3>Figma</h3><p>Tem um servidor por documento que é a autoridade, com ideias emprestadas de CRDTs para propriedades dos objetos (o último a escrever numa propriedade vence), segundo o que a empresa publicou sobre o multiplayer dela.</p></div>
+    <div class="note"><h3>Yjs e Automerge</h3><p>Bibliotecas de CRDT para texto e JSON, usadas em editores colaborativos e apps local-first. O Yjs usa o algoritmo YATA, da família do RGA, com codificação compacta de ids.</p></div>
+    <div class="note"><h3>VS Code Live Share</h3><p>Edição de código em tempo real entre máquinas, com um anfitrião da sessão. Mostra o mesmo conjunto de problemas: concorrência no texto, cursores dos outros e presença.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Projete um editor colaborativo como o Google Docs.</summary>
+      <p>Cada cliente guarda uma cópia e aplica as próprias edições na hora. As edições vão por WebSocket para um servidor por documento (roteado pelo id), que as ordena, transforma (OT) e repassa aos outros. O log de operações é persistido com snapshots periódicos, o que dá histórico e abertura rápida. Cursores e presença vão por um canal efêmero. Discuta o offline, o documento com muitos editores (fan-out) e por que a ordem por documento exige um único servidor por documento.</p></details>
+    <details><summary>Por que não aplicar as edições pela posição?</summary>
+      <p>Porque a posição só vale no documento em que a edição foi criada. Se outra edição entrou antes, "posição 12" aponta para outro caractere em cada cópia, e elas divergem. Na demo, isso aconteceu em 1.000 de 1.000 sessões com três editores.</p></details>
+    <details><summary>Como funciona o Operational Transformation?</summary>
+      <p>Uma função transforma uma operação contra outra concorrente já aplicada, ajustando a posição (inserção antes desloca, remoção antes recua, empates decididos por id). Com um servidor que define a ordem, cada operação é transformada contra as que entraram depois da revisão que o cliente viu, e o cliente transforma o que chega contra o que ainda não teve confirmado.</p></details>
+    <details><summary>Como um CRDT de texto evita conflitos?</summary>
+      <p>Cada caractere ganha um id único e imutável, e inserir é "depois do caractere de id X". Inserções concorrentes no mesmo lugar são ordenadas por uma regra que só depende dos ids, então todas as réplicas chegam à mesma ordem em qualquer ordem de entrega. Apagar marca tombstones. O custo é metadado por caractere.</p></details>
+    <details><summary>OT ou CRDT?</summary>
+      <p>OT quando há um servidor central e se quer pouco metadado no cliente (o caminho do Google Docs). CRDT quando se precisa de offline longo, ponta a ponta ou vários servidores sem coordenação (local-first). Na prática, CRDTs modernos com compressão ficaram competitivos, e sistemas com servidor também os usam.</p></details>
+    <details><summary>Como mostrar o cursor dos outros?</summary>
+      <p>O cursor é uma posição e precisa ser transformado como uma edição (OT) ou ancorado no id de um caractere (CRDT). A posição vai por um canal de presença efêmero, com heartbeat, sem persistência e com limite de frequência.</p></details>
+    <details><summary>Como guardar o histórico e abrir rápido?</summary>
+      <p>Guardando o log de operações com revisões (event sourcing) e snapshots a cada N operações. Abrir é carregar o último snapshot e reaplicar o resto; ver uma versão antiga é reaplicar até aquela revisão.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/collabedit/CollabEditDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=52</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const NAMES = ["Ana", "Bia", "Carla"], INITIAL = "Ata da reunião: ", LETTERS = "abcdefghijklmnopqrstuvwxyz ";
+
+  // ---------- rede simulada: FIFO por par, com offline ----------
+  let t = 0, seq = 0, queue = [], lastArrival = {}, offline = [false, false, false], heldOut = [[], [], []], heldIn = [[], [], []], messages = 0;
+  const lat = () => +$("lat").value;
+  const at = (time, fn) => queue.push({ time, seq: seq++, fn });
+  function send(from, to, fn) {
+    messages++;
+    if (from >= 0 && offline[from]) { heldOut[from].push([to, fn]); return; }
+    const k = from + ">" + to;
+    const time = Math.max(t + lat() * (0.8 + 0.4 * Math.random()), (lastArrival[k] || 0) + 0.001);
+    lastArrival[k] = time;
+    at(time, () => { if (to >= 0 && offline[to]) heldIn[to].push(fn); else fn(); });
+  }
+  function setOnline(site, on) {
+    offline[site] = !on;
+    if (on) {
+      const out = heldOut[site]; heldOut[site] = []; out.forEach(([to, fn]) => { messages--; send(site, to, fn); });
+      const inn = heldIn[site]; heldIn[site] = []; inn.forEach((fn, i) => at(t + 1 + i * 0.001, fn));
+    }
+  }
+  const inTransit = () => queue.length + heldOut.reduce((a, q) => a + q.length, 0) + heldIn.reduce((a, q) => a + q.length, 0);
+
+  // ---------- operações por posição (mesmo transform do Op.java) ----------
+  const ins = (pos, ch, site) => ({ k: "i", pos, ch, site }), del = (pos, site) => ({ k: "d", pos, site });
+  function T(a, b) {
+    if (a.k === "n" || b.k === "n") return a;
+    if (a.k === "i" && b.k === "i") return (a.pos < b.pos || (a.pos === b.pos && a.site < b.site)) ? a : { ...a, pos: a.pos + 1 };
+    if (a.k === "i" && b.k === "d") return a.pos <= b.pos ? a : { ...a, pos: a.pos - 1 };
+    if (a.k === "d" && b.k === "i") return a.pos < b.pos ? a : { ...a, pos: a.pos + 1 };
+    if (a.pos < b.pos) return a;
+    if (a.pos > b.pos) return { ...a, pos: a.pos - 1 };
+    return { k: "n", site: a.site };
+  }
+  const apply = (s, o) => o.k === "i" ? s.slice(0, o.pos) + o.ch + s.slice(o.pos) : o.k === "d" ? s.slice(0, o.pos) + s.slice(o.pos + 1) : s;
+  const applyNaive = (s, o) => o.k === "i" ? apply(s, { ...o, pos: Math.min(o.pos, s.length) }) : (o.k === "d" && o.pos < s.length ? apply(s, o) : s);
+
+  // ---------- os três sistemas ----------
+  let sys, transforms = 0;
+  function makeNaive(init) {
+    const docs = [init, init, init];
+    return {
+      text: (i) => docs[i],
+      local(i, o) { docs[i] = apply(docs[i], o); for (let j = 0; j < 3; j++) if (j !== i) send(i, j, () => { const before = docs[j]; docs[j] = applyNaive(docs[j], o); remoteHook(j, o.k, Math.min(o.pos, before.length)); }); },
+      info: () => ["", "", ""], extra: () => ""
+    };
+  }
+  function makeOt(init) {
+    const S = { doc: init, log: [] };
+    const C = [0, 1, 2].map(id => ({ id, doc: init, rev: 0, inflight: null, queue: [] }));
+    function sendNow(c, o) { c.inflight = o; const base = c.rev; send(c.id, -1, () => serverReceive(c.id, base, o)); }
+    function serverReceive(from, base, o) {
+      for (let i = base; i < S.log.length; i++) { o = T(o, S.log[i]); transforms++; }
+      S.doc = apply(S.doc, o); S.log.push(o);
+      C.forEach(c => { if (c.id === from) send(-1, c.id, () => ack(c)); else send(-1, c.id, () => remote(c, o)); });
+    }
+    function remote(c, o) {
+      if (c.inflight) { const o2 = T(o, c.inflight); c.inflight = T(c.inflight, o); o = o2; transforms += 2; }
+      c.queue = c.queue.map(p => { const o2 = T(o, p), p2 = T(p, o); o = o2; transforms += 2; return p2; });
+      c.doc = apply(c.doc, o); c.rev++;
+      if (o.k !== "n") remoteHook(c.id, o.k, o.pos);
+    }
+    function ack(c) { c.rev++; c.inflight = null; const n = c.queue.shift(); if (n) sendNow(c, n); }
+    return {
+      text: (i) => C[i].doc, server: () => S.doc,
+      local(i, o) { const c = C[i]; c.doc = apply(c.doc, o); if (!c.inflight) sendNow(c, o); else c.queue.push(o); },
+      info: () => C.map(c => { const n = (c.inflight ? 1 : 0) + c.queue.length; return n ? `sem ack: ${n} · revisão ${c.rev}` : `revisão ${c.rev}`; }),
+      extra: () => `servidor: revisão ${S.log.length}`
+    };
+  }
+  function makeCrdt(init) {
+    const key = (id) => id[0] + ":" + id[1], cmp = (a, b) => a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1];
+    const R = [0, 1, 2].map(site => ({ site, list: [], byId: new Map(), buffer: [], clock: 0 }));
+    function integrate(r, op) {
+      let idx = op.after == null ? 0 : r.list.indexOf(r.byId.get(key(op.after))) + 1;
+      while (idx < r.list.length && cmp(r.list[idx].id, op.id) > 0) idx++;
+      const e = { id: op.id, ch: op.ch, del: false };
+      r.list.splice(idx, 0, e); r.byId.set(key(op.id), e); r.clock = Math.max(r.clock, op.id[0]);
+      return idx;
+    }
+    const visIndex = (r, e) => { let n = 0; for (const x of r.list) { if (x === e) return n; if (!x.del) n++; } return n; };
+    const ready = (r, op) => op.t === "i" ? (op.after == null || r.byId.has(key(op.after))) : r.byId.has(key(op.id));
+    function applyOp(r, op, hook) {
+      if (op.t === "i") { if (r.byId.has(key(op.id))) return; integrate(r, op); const e = r.byId.get(key(op.id)); if (hook) remoteHook(r.site, "i", visIndex(r, e)); }
+      else { const e = r.byId.get(key(op.id)); if (e.del) return; const p = visIndex(r, e); e.del = true; if (hook) remoteHook(r.site, "d", p); }
+    }
+    function receive(r, op) {
+      if (!ready(r, op)) { r.buffer.push(op); return; }
+      applyOp(r, op, true);
+      let progress = true;
+      while (progress) { progress = false; for (let i = 0; i < r.buffer.length; i++) if (ready(r, r.buffer[i])) { applyOp(r, r.buffer.splice(i, 1)[0], true); progress = true; i--; } }
+    }
+    const visible = (r, pos) => { let n = 0; for (const x of r.list) { if (x.del) continue; if (n++ === pos) return x; } return null; };
+    const seed = { site: 99, list: [], byId: new Map(), buffer: [], clock: 0 };
+    const initOps = [];
+    for (let i = 0; i < init.length; i++) { const op = { t: "i", id: [++seed.clock, 99], after: i === 0 ? null : initOps[i - 1].id, ch: init[i] }; integrate(seed, op); initOps.push(op); }
+    R.forEach(r => initOps.forEach(op => integrate(r, op)));
+    function broadcast(i, op) { for (let j = 0; j < 3; j++) if (j !== i) send(i, j, () => receive(R[j], op)); }
+    return {
+      text: (i) => R[i].list.filter(e => !e.del).map(e => e.ch).join(""),
+      local(i, o) {
+        const r = R[i];
+        if (o.k === "i") { const after = o.pos === 0 ? null : visible(r, o.pos - 1).id; const op = { t: "i", id: [++r.clock, i], after, ch: o.ch }; integrate(r, op); broadcast(i, op); }
+        else { const e = visible(r, o.pos); e.del = true; broadcast(i, { t: "d", id: e.id }); }
+      },
+      insertAfter(i, afterId, ch) { const r = R[i]; const op = { t: "i", id: [++r.clock, i], after: afterId, ch }; integrate(r, op); broadcast(i, op); return op.id; },
+      idAt: (i, pos) => visible(R[i], pos).id,
+      info: () => R.map(r => r.buffer.length ? `buffer: ${r.buffer.length}` : `${r.list.length} elementos`),
+      extra: () => "", tombs: () => R[0].list.filter(e => e.del).length
+    };
+  }
+
+  // ---------- editores na tela ----------
+  const areas = [], infos = [], offBtns = [], caret = [0, 0, 0];
+  function build() {
+    $("editors").innerHTML = NAMES.map((n, i) => `<div class="editor" id="ed${i}"><h3>${n} <button type="button" class="small" data-off="${i}" aria-pressed="false">ficar offline</button></h3><textarea id="ta${i}" aria-label="Editor de ${n}" spellcheck="false"></textarea><span class="info" id="in${i}"></span></div>`).join("");
+    for (let i = 0; i < 3; i++) {
+      areas[i] = $("ta" + i); infos[i] = $("in" + i);
+      areas[i].addEventListener("input", () => onInput(i));
+      ["keyup", "click", "select"].forEach(ev => areas[i].addEventListener(ev, () => { caret[i] = areas[i].selectionStart; }));
+    }
+    document.querySelectorAll("[data-off]").forEach(b => b.addEventListener("click", () => {
+      const i = +b.dataset.off, goOff = !offline[i];
+      setOnline(i, !goOff); b.setAttribute("aria-pressed", String(goOff)); b.textContent = goOff ? "voltar a ficar online" : "ficar offline";
+      $("ed" + i).classList.toggle("off", goOff);
+      say(goOff ? "warn" : "idle", goOff ? `${NAMES[i]} está offline: edita localmente; o que ela manda e o que mandam para ela esperam a volta.` : `${NAMES[i]} voltou: as operações represadas seguem agora.`);
+      render();
+    }));
+  }
+  function onInput(i) {
+    const old = sys.text(i), now = areas[i].value;
+    let p = 0; while (p < old.length && p < now.length && old[p] === now[p]) p++;
+    let s = 0; while (s < old.length - p && s < now.length - p && old[old.length - 1 - s] === now[now.length - 1 - s]) s++;
+    const removed = old.length - p - s, added = now.slice(p, now.length - s);
+    for (let k = 0; k < removed; k++) sys.local(i, del(p, i));
+    for (let k = 0; k < added.length; k++) sys.local(i, ins(p + k, added[k], i));
+    caret[i] = areas[i].selectionStart;
+    active = true;
+    render();
+  }
+  function remoteHook(site, kind, pos) {
+    if (kind === "i" && pos < caret[site]) caret[site]++;
+    else if (kind === "d" && pos < caret[site]) caret[site]--;
+    if (curRef && site < 2) { if (kind === "i" && pos < curRef[site]) curRef[site]++; else if (kind === "d" && pos < curRef[site]) curRef[site]--; }
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function render() {
+    for (let i = 0; i < 3; i++) {
+      const txt = sys.text(i);
+      if (areas[i].value !== txt) {
+        areas[i].value = txt;
+        if (document.activeElement === areas[i]) areas[i].setSelectionRange(caret[i], caret[i]);
+      }
+      infos[i].textContent = sys.info()[i] + (offline[i] ? " · offline" : "");
+    }
+    $("sM").textContent = messages.toLocaleString("pt-BR");
+    $("sT").textContent = inTransit().toLocaleString("pt-BR");
+    $("sX").textContent = $("algo").value === "ot" ? transforms.toLocaleString("pt-BR") : "—";
+    $("sB").textContent = $("algo").value === "crdt" ? sys.tombs().toLocaleString("pt-BR") : "—";
+    if (active && inTransit() === 0) {
+      active = false;
+      const texts = [0, 1, 2].map(i => sys.text(i)), same = texts.every(x => x === texts[0]) && (!sys.server || sys.server() === texts[0]);
+      const short = (x) => x.length > 40 ? x.slice(0, 40) + "…" : x;
+      say(same ? "ok" : "bad", same ? `Nada mais em trânsito e as três telas iguais: <b>convergiram</b> em "${short(texts[0])}".${sys.extra() ? " " + sys.extra() + "." : ""}`
+        : `Nada mais em trânsito e as telas <b>divergiram</b>: ${texts.map((x, i) => `${NAMES[i]} "${short(x)}"`).join(" · ")}`);
+    }
+  }
+  let active = false;
+
+  function reset(base = INITIAL, quiet = false) {
+    t = 0; seq = 0; queue = []; lastArrival = {}; messages = 0; transforms = 0; active = false;
+    for (let i = 0; i < 3; i++) { offline[i] = false; heldOut[i] = []; heldIn[i] = []; }
+    document.querySelectorAll("[data-off]").forEach(b => { b.setAttribute("aria-pressed", "false"); b.textContent = "ficar offline"; });
+    document.querySelectorAll(".editor").forEach(e => e.classList.remove("off"));
+    const a = $("algo").value;
+    sys = a === "naive" ? makeNaive(base) : a === "ot" ? makeOt(base) : makeCrdt(base);
+    caret.fill(base.length);
+    if (!quiet) say("idle", { naive: "Ingênuo: cada um aplica as edições dos outros na posição que veio.", ot: "OT: tudo passa por um servidor que ordena e transforma.", crdt: "CRDT RGA: ponta a ponta, sem servidor; cada caractere tem um id." }[a]);
+    render();
+  }
+
+  // ---------- botões ----------
+  function sameSpot() {
+    reset("Olá !", true);
+    const a = $("algo").value, words = ["mundo", "pessoal"], cur = [4, 4];
+    const last = a === "crdt" ? [sys.idAt(0, 3), sys.idAt(1, 3)] : null;
+    for (let s = 0; s < 2; s++) for (let k = 0; k < words[s].length; k++) {
+      const site = s, ch = words[s][k];
+      at(k * 200 + s * 7, () => {
+        if (a === "crdt") last[site] = sys.insertAfter(site, last[site], ch);
+        else { sys.local(site, ins(cur[site], ch, site)); cur[site]++; }
+        active = true;
+      });
+    }
+    // o cursor de cada uma anda com as inserções dos outros (como o caret da tela)
+    curRef = cur;
+    say("warn", "Ana digita \"mundo\" e Bia \"pessoal\" no mesmo ponto de \"Olá !\", uma tecla a cada 200 ms.");
+    render();
+  }
+  let curRef = null;
+
+  $("same").addEventListener("click", sameSpot);
+  $("rand").addEventListener("click", () => {
+    for (let s = 0; s < 3; s++) for (let k = 0; k < 20; k++) {
+      const site = s;
+      at(t + Math.random() * 3000, () => {
+        const len = sys.text(site).length;
+        if (len > 0 && Math.random() < 0.25) sys.local(site, del(Math.floor(Math.random() * len), site));
+        else sys.local(site, ins(Math.floor(Math.random() * (len + 1)), LETTERS[Math.floor(Math.random() * LETTERS.length)], site));
+        active = true;
+      });
+    }
+    say("warn", "60 edições aleatórias nos próximos 3 s, nos três editores ao mesmo tempo.");
+  });
+  $("reset").addEventListener("click", () => reset());
+  $("algo").addEventListener("change", () => reset());
+  $("lat").addEventListener("input", () => { $("latOut").textContent = $("lat").value + " ms"; });
+
+  function step(ms) {
+    const end = t + ms;
+    while (true) {
+      queue.sort((a, b) => a.time - b.time || a.seq - b.seq);
+      if (!queue.length || queue[0].time > end) break;
+      const e = queue.shift(); t = e.time; e.fn();
+    }
+    t = end;
+    render();
+  }
+  build();
+  reset();
+  setInterval(() => step(50), 50);
+  window.collabSim = {
+    advance(ms) { for (let i = 0; i < ms / 50; i++) step(50); },
+    type(site, pos, text) { for (let k = 0; k < text.length; k++) sys.local(site, ins(pos + k, text[k], site)); active = true; render(); },
+    erase(site, pos) { sys.local(site, del(pos, site)); active = true; render(); },
+    offline(site, off) { const b = document.querySelector(`[data-off="${site}"]`); if (offline[site] !== off) b.click(); },
+    texts: () => [0, 1, 2].map(i => sys.text(i)),
+    inTransit, messages: () => messages
+  };
+})();
+</script>

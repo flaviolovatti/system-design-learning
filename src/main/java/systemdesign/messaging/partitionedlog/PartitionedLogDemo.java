@@ -13,7 +13,7 @@ import java.util.Random;
 
 /**
  * Demo do log particionado (estilo Kafka) em 6 cenários.
- * Acompanhe a saída junto com docs/22-partitioned-log.html.
+ * Acompanhe a saída junto com docs/messaging/22-partitioned-log.html.
  */
 public class PartitionedLogDemo {
 

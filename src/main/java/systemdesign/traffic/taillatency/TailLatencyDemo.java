@@ -6,7 +6,7 @@ import java.util.Locale;
 
 /**
  * Demo de latência de cauda ("The Tail at Scale", Dean e Barroso, 2013) em 7 cenários.
- * Acompanhe a saída junto com docs/53-tail-latency.html.
+ * Acompanhe a saída junto com docs/traffic/53-tail-latency.html.
  *
  * Modelo: 10 réplicas, cada uma com um worker e uma fila; serviço lognormal com mediana de 1 ms;
  * cada réplica pausa 30 ms a cada ~2 s (GC, compactação, vizinho barulhento). Tudo simulado.

@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Demo do circuit breaker em 4 cenários.
- * Acompanhe a saída junto com docs/06-circuit-breaker.html.
+ * Acompanhe a saída junto com docs/resilience/06-circuit-breaker.html.
  */
 public class CircuitBreakerDemo {
 

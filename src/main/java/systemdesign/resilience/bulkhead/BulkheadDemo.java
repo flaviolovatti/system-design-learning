@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Demo do bulkhead em 4 cenários.
- * Acompanhe a saída junto com docs/07-bulkhead.html.
+ * Acompanhe a saída junto com docs/resilience/07-bulkhead.html.
  */
 public class BulkheadDemo {
 

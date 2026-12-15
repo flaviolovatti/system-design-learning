@@ -9,7 +9,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: chat com presença online, em 8 cenários.
- * Acompanhe a saída junto com docs/34-chat-presence.html.
+ * Acompanhe a saída junto com docs/casestudies/34-chat-presence.html.
  */
 public class ChatDemo {
 

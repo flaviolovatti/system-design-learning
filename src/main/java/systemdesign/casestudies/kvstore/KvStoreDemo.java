@@ -15,7 +15,7 @@ import java.util.TreeSet;
 
 /**
  * Demo do key-value store estilo Dynamo em 8 cenários: as peças dos exemplos 04, 10, 19, 24, 26 e 28
- * trabalhando juntas num sistema só. Acompanhe com docs/61-dynamo-kv-store.html.
+ * trabalhando juntas num sistema só. Acompanhe com docs/casestudies/61-dynamo-kv-store.html.
  */
 public class KvStoreDemo {
 

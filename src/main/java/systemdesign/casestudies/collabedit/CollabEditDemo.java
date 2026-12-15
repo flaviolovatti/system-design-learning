@@ -10,7 +10,7 @@ import java.util.function.Function;
 
 /**
  * Estudo de caso: edição colaborativa (estilo Google Docs) em 7 cenários.
- * Acompanhe a saída junto com docs/52-collaborative-editing.html.
+ * Acompanhe a saída junto com docs/casestudies/52-collaborative-editing.html.
  */
 public class CollabEditDemo {
 

@@ -9,7 +9,7 @@ import java.util.Locale;
 
 /**
  * Demo do pipeline de logs em 8 cenários.
- * Acompanhe a saída junto com docs/72-log-pipeline.html.
+ * Acompanhe a saída junto com docs/observability/72-log-pipeline.html.
  */
 public class LogsDemo {
 

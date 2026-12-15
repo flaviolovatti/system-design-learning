@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Saga Pattern</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13 e 14).
+   Saga passo a passo no topo; depois por que não 2PC → orquestração → falhas → quedas e idempotência → coreografia → isolamento → pivô → produção → entrevista. */
+:root {
+  --bg: #F3F4EF;
+  --surface: #FFFFFF;
+  --fg: #1C2114;
+  --muted: #5F6652;
+  --line: #DADDCF;
+  --accent: #5E7A16;
+  --accent-soft: #E6EED3;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEEE5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+    --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+  --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 20px; align-items: end; }
+.control label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+.control select { width: 100%; }
+select { font: 0.88rem var(--font-body); padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.flow { overflow-x: auto; }
+.flow svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+.state { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.svc { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.svc span { font-size: 0.75rem; color: var(--muted); }
+.svc strong { font-family: var(--font-mono); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.svc strong.bad { color: var(--bad); } .svc strong.ok { color: var(--ok); }
+.log { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.76rem; display: flex; flex-direction: column; gap: 3px; color: var(--muted); max-height: 15em; overflow-y: auto; }
+.log li.now { color: var(--fg); font-weight: 600; }
+.verdict { border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; }
+.verdict.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.verdict.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.verdict.idle { background: var(--bg); border-left: 4px solid var(--line); }
+.verdict strong { font-family: var(--font-display); font-size: 1.05rem; }
+.verdict span { font-size: 0.92rem; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.8; stroke-dasharray: 5 4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .life { stroke: var(--line); stroke-width: 1.5; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fill: var(--bad); } svg .mk-warn { fill: var(--warn); } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
+    <a href="15-saga.html" aria-current="page">15 · Saga</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 15 · mensageria</span>
+  <h1>Saga Pattern</h1>
+  <p class="lede">Um pedido mexe em quatro serviços, cada um com seu banco: pedidos, estoque, pagamento e envio. Não existe uma transação que englobe os quatro. A saga troca a transação global por uma sequência de transações locais, cada uma com uma <strong>compensação</strong> que a desfaz semanticamente (estornar, liberar, cancelar). Se um passo falha, a saga executa as compensações dos passos anteriores, em ordem inversa. Ela não dá isolamento nem atomicidade de verdade, mas termina sempre num estado consistente.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma saga, passo a passo</h2>
+  <p>Escolha onde a saga vai falhar e execute. Os passos ficam verdes quando dão certo e vermelhos quando falham; as setas de volta são as compensações. Você também pode fazer o orquestrador cair depois de um passo, antes de gravar o progresso no log, e ver o que acontece com e sem idempotência.</p>
+
+  <div class="sim">
+    <div class="controls">
+      <div class="control"><label for="fail">O que falha</label>
+        <select id="fail">
+          <option value="none">nada (caminho feliz)</option>
+          <option value="stock">estoque: sem unidades</option>
+          <option value="card" selected>pagamento: cartão recusado</option>
+          <option value="ship">envio: transportadora instável</option>
+        </select></div>
+      <div class="control"><label for="order">Ordem dos passos</label>
+        <select id="order">
+          <option value="good">reservar → cobrar → aprovar → enviar</option>
+          <option value="bad">reservar → enviar → cobrar (errada)</option>
+        </select></div>
+      <div class="control"><label for="crash">O orquestrador cai</label>
+        <select id="crash">
+          <option value="-1">nunca</option>
+          <option value="1">depois de reservar, antes do log</option>
+          <option value="2">depois do 3º passo, antes do log</option>
+        </select></div>
+      <div class="control"><label for="idem">Serviços</label>
+        <select id="idem"><option value="1">idempotentes</option><option value="0">não idempotentes</option></select></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="run">Executar a saga</button>
+      <button type="button" id="stepBtn">Próximo passo</button>
+      <button type="button" id="resetBtn">Recomeçar</button>
+    </div>
+    <div class="flow"><svg id="flow" viewBox="0 0 900 200" role="img" aria-label="Passos da saga e compensações"></svg></div>
+    <div class="state" id="state"></div>
+    <ul class="log" id="log" aria-live="polite"></ul>
+    <div class="verdict idle" id="verdict"><strong>Pronta</strong><span>Escolha um cenário e execute.</span></div>
+  </div>
+  <p class="hint">Tente: (1) "cartão recusado": a reserva de estoque é desfeita e o pedido cancelado. (2) "transportadora instável": o envio é repetido até dar certo, porque vem depois do ponto sem volta. (3) Ordem errada + cartão recusado: a mercadoria sai e não há como compensar. (4) Queda depois do 3º passo com serviços não idempotentes: o passo roda duas vezes.</p>
+</section>
+
+<section aria-labelledby="why-h">
+  <span class="eyebrow">O problema</span>
+  <h2 id="why-h">Por que não uma transação distribuída (2PC)?</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="À esquerda, two-phase commit: o coordenador pede prepare aos três participantes, eles respondem e seguram os locks; o coordenador cai e os participantes ficam bloqueados. À direita, saga: o orquestrador manda cada serviço fazer sua transação local, que commita na hora; quando o terceiro falha, o orquestrador manda compensar os dois anteriores.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="20">TWO-PHASE COMMIT</text><text class="t-accent" x="490" y="20">SAGA</text><line class="divider" x1="460" y1="10" x2="460" y2="290"/>
+<rect class="sbox-acc" x="24" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="70" y="48" text-anchor="middle">Coordenador</text><line class="life" x1="70" y1="58" x2="70" y2="285"/>
+<rect class="sbox" x="134" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="180" y="48" text-anchor="middle">Pedidos</text><line class="life" x1="180" y1="58" x2="180" y2="285"/>
+<rect class="sbox" x="234" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="280" y="48" text-anchor="middle">Estoque</text><line class="life" x1="280" y1="58" x2="280" y2="285"/>
+<rect class="sbox" x="334" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="380" y="48" text-anchor="middle">Pagamento</text><line class="life" x1="380" y1="58" x2="380" y2="285"/>
+<line class="edge" x1="70" y1="80" x2="176" y2="80" marker-end="url(#a1)"/>
+<line class="edge" x1="70" y1="88" x2="276" y2="88" marker-end="url(#a1)"/>
+<line class="edge" x1="70" y1="96" x2="376" y2="96" marker-end="url(#a1)"/>
+<text class="t-small" x="74" y="76">1 · prepare</text>
+<rect class="sbox-warn" x="173" y="112" width="14" height="168" rx="3"/>
+<rect class="sbox-warn" x="273" y="112" width="14" height="168" rx="3"/>
+<rect class="sbox-warn" x="373" y="112" width="14" height="168" rx="3"/>
+<text class="t-mono" x="74" y="132">2 · "ok, preparado"</text><text class="t-mono" x="74" y="148">(segurando os locks)</text>
+<text x="70" y="182" text-anchor="middle" style="fill:var(--bad);font-weight:700;font-size:22px">✕</text><text class="t-bad" x="70" y="204" text-anchor="middle">coordenador cai</text>
+<text class="t-bad" x="280" y="296" text-anchor="middle">bloqueados até ele voltar: nem commitam, nem desfazem</text>
+<rect class="sbox-acc" x="494" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="540" y="48" text-anchor="middle">Orquestrador</text><line class="life" x1="540" y1="58" x2="540" y2="285"/>
+<rect class="sbox" x="604" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="650" y="48" text-anchor="middle">Pedidos</text><line class="life" x1="650" y1="58" x2="650" y2="285"/>
+<rect class="sbox" x="704" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="750" y="48" text-anchor="middle">Estoque</text><line class="life" x1="750" y1="58" x2="750" y2="285"/>
+<rect class="sbox" x="804" y="30" width="92" height="28" rx="6"/><text class="t-mono" x="850" y="48" text-anchor="middle">Pagamento</text><line class="life" x1="850" y1="58" x2="850" y2="285"/>
+<line class="edge" x1="540" y1="84" x2="646" y2="84" marker-end="url(#a1)"/>
+<text x="660" y="89" style="fill:var(--ok);font-weight:700;font-size:13px">✓ commit</text>
+<line class="edge" x1="540" y1="124" x2="746" y2="124" marker-end="url(#a1)"/>
+<text x="760" y="129" style="fill:var(--ok);font-weight:700;font-size:13px">✓ commit</text>
+<line class="edge" x1="540" y1="164" x2="846" y2="164" marker-end="url(#a1)"/>
+<text x="860" y="169" style="fill:var(--bad);font-weight:700;font-size:13px">✕ falha</text>
+<text class="t-small" x="546" y="78">transação local, commit na hora</text>
+<line class="edge-warn" x1="540" y1="214" x2="746" y2="214" marker-end="url(#a3)"/>
+<line class="edge-warn" x1="540" y1="244" x2="646" y2="244" marker-end="url(#a3)"/>
+<text class="t-warn" x="546" y="208">compensar: liberar</text><text class="t-warn" x="546" y="238">compensar: cancelar</text>
+<text class="t-ok" x="700" y="296" text-anchor="middle">nenhum lock entre serviços; uma falha vira compensações</text>
+</svg>
+    </div>
+    <figcaption>No two-phase commit, um coordenador pede a todos que se preparem (e segurem os locks) e depois manda commitar. Se o coordenador cai entre as duas fases, os participantes não podem nem commitar nem desfazer sozinhos: ficam bloqueados, com os locks presos, até ele voltar. Na saga, cada passo commita na hora no seu próprio banco; ninguém espera por ninguém, e uma falha vira uma sequência de compensações.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>2PC (transação distribuída)</th><th>Saga</th></tr></thead>
+      <tbody>
+        <tr><td>Atomicidade</td><td>real: tudo ou nada</td><td>eventual: tudo, ou tudo compensado</td></tr>
+        <tr><td>Isolamento</td><td>sim (locks até o commit)</td><td><span class="pill warn">não</span>: estados intermediários ficam visíveis</td></tr>
+        <tr><td>Locks</td><td>presos durante a transação inteira, entre serviços</td><td>só dentro de cada transação local</td></tr>
+        <tr><td>Coordenador cai</td><td>participantes bloqueados até ele voltar</td><td>o orquestrador retoma pelo log; nada fica travado</td></tr>
+        <tr><td>Requisitos</td><td>todos os participantes falando o protocolo (XA)</td><td>só transações locais e mensagens</td></tr>
+        <tr><td>Onde se usa</td><td>dentro de um banco distribuído (Spanner, CockroachDB)</td><td>entre microsserviços, cada um com seu banco</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="orc-h">
+  <span class="eyebrow">Saída real do SagaDemo · Cenários 1 e 2</span>
+  <h2 id="orc-h">Orquestração: um coordenador com log</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 230" role="img" aria-label="Cinco passos em sequência: criar pedido, reservar estoque, cobrar, aprovar pedido e enviar. Os três primeiros têm compensações: cancelar, liberar e estornar. Aprovar pedido é a transação pivô. Enviar é retentável.">
+<defs><marker id="f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="f2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox" x="20" y="50" width="150" height="50" rx="10"/><text class="t-title" x="95" y="80" text-anchor="middle">1 · criar pedido</text>
+<line class="edge" x1="170" y1="75" x2="196" y2="75" marker-end="url(#f1)"/>
+<rect class="sbox-warn" x="35" y="150" width="120" height="40" rx="8"/><text class="t-mono" x="95" y="175" text-anchor="middle">cancelar</text>
+<line class="edge-warn" x1="95" y1="100" x2="95" y2="148" marker-end="url(#f2)"/>
+<rect class="sbox" x="198" y="50" width="150" height="50" rx="10"/><text class="t-title" x="273" y="80" text-anchor="middle">2 · reservar estoque</text>
+<line class="edge" x1="348" y1="75" x2="374" y2="75" marker-end="url(#f1)"/>
+<rect class="sbox-warn" x="213" y="150" width="120" height="40" rx="8"/><text class="t-mono" x="273" y="175" text-anchor="middle">liberar</text>
+<line class="edge-warn" x1="273" y1="100" x2="273" y2="148" marker-end="url(#f2)"/>
+<rect class="sbox" x="376" y="50" width="150" height="50" rx="10"/><text class="t-title" x="451" y="80" text-anchor="middle">3 · cobrar</text>
+<line class="edge" x1="526" y1="75" x2="552" y2="75" marker-end="url(#f1)"/>
+<rect class="sbox-warn" x="391" y="150" width="120" height="40" rx="8"/><text class="t-mono" x="451" y="175" text-anchor="middle">estornar</text>
+<line class="edge-warn" x1="451" y1="100" x2="451" y2="148" marker-end="url(#f2)"/>
+<rect class="sbox-acc" x="554" y="50" width="150" height="50" rx="10"/><text class="t-title" x="629" y="80" text-anchor="middle">4 · aprovar pedido</text>
+<line class="edge" x1="704" y1="75" x2="730" y2="75" marker-end="url(#f1)"/>
+<rect class="sbox" x="732" y="50" width="150" height="50" rx="10"/><text class="t-title" x="807" y="80" text-anchor="middle">5 · enviar</text>
+<line class="edge-warn" x1="213" y1="170" x2="172" y2="170" marker-end="url(#f2)"/>
+<line class="edge-warn" x1="391" y1="170" x2="350" y2="170" marker-end="url(#f2)"/>
+<line x1="551" y1="20" x2="551" y2="210" style="stroke:var(--muted);stroke-dasharray:4 4"/>
+<text class="t-small" x="270" y="30" text-anchor="middle">compensáveis: se falhar, desfaz tudo para trás</text>
+<text class="t-accent" x="623" y="30" text-anchor="middle">PIVÔ</text><text class="t-small" x="801" y="30" text-anchor="middle">retentável: repete até dar certo</text>
+<text class="t-small" x="270" y="215" text-anchor="middle">compensações rodam na ordem inversa (estornar → liberar → cancelar)</text>
+</svg>
+    </div>
+    <figcaption>Os três primeiros passos têm compensação. "Aprovar pedido" é a <strong>transação pivô</strong>: o primeiro passo sem volta. Antes dele, uma falha compensa tudo; depois dele, a saga só anda para frente, e os passos seguintes (enviar) precisam ser repetidos até dar certo.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Orchestrator.java · run()</span>
+<pre><span class="k">case</span> RUNNING -&gt; {
+    Result r = execute(st, saga, s.next &gt;= pivot);
+    <span class="k">if</span> (r == Result.OK) s.next++;          <span class="c">// grava no log</span>
+    <span class="k">else</span> {
+        s.status = Status.COMPENSATING;
+        <span class="hl">s.compensating = s.next - 1;         <span class="c">// começa pelo anterior</span></span>
+    }
+}
+<span class="k">case</span> COMPENSATING -&gt; {
+    <span class="k">if</span> (s.compensating &lt; 0) { s.status = Status.ABORTED; <span class="k">continue</span>; }
+    Step st = steps.get(s.compensating);
+    <span class="hl"><span class="k">while</span> (st.compensation().apply(saga) != Result.OK) { }</span>
+    s.compensating--;                       <span class="c">// compensação não pode desistir</span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 · saga-2, cartão recusado</span>
+<pre>saga-2 · criar pedido OK
+saga-2 · reservar estoque OK
+saga-2 · cobrar <span class="hl">FALHOU → compensando</span>
+saga-2 · compensa reservar estoque
+saga-2 · compensa criar pedido
+saga-2 · ABORTADA (tudo desfeito)</pre>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Cenário 2 · falha em</th><th>Pedido</th><th>Compensações</th></tr></thead>
+          <tbody>
+            <tr><td>nada</td><td>APROVADO</td><td>—</td></tr>
+            <tr><td>estoque (sem unidades)</td><td>CANCELADO</td><td>criar pedido</td></tr>
+            <tr><td>pagamento (recusado)</td><td>CANCELADO</td><td>reservar estoque → criar pedido</td></tr>
+            <tr><td>envio (instável)</td><td>APROVADO</td><td>— (repete o envio)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Compensar é desfazer semanticamente</h3><p>Não dá para apagar uma cobrança: ela aconteceu e aparece no extrato. A compensação é um estorno, uma nova transação que anula o efeito. O mesmo vale para liberar estoque ou cancelar um pedido.</p></div>
+    <div class="note"><h3>Compensação não pode falhar</h3><p>Se o estorno falha, o orquestrador tenta de novo, para sempre (com backoff). Uma compensação que falha de vez exige intervenção humana, e é o tipo de coisa que precisa de alerta e de uma fila parecida com a DLQ do <a href="13-dead-letter-queue.html">exemplo 13</a>.</p></div>
+    <div class="note"><h3>O passo que falhou não se compensa</h3><p>Se a cobrança foi recusada, não houve cobrança para estornar. A saga compensa só os passos que <em>deram certo</em>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="crash-h">
+  <span class="eyebrow">Saída real do SagaDemo · Cenário 3</span>
+  <h2 id="crash-h">O orquestrador cai: log e idempotência</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1.000 pedidos · 3% de queda em cada ponto</th><th>Quedas</th><th>Aprovados</th><th>Cancelados</th><th>Cobrança em dobro</th><th>Envio em dobro</th><th>Estoque confere?</th></tr></thead>
+      <tbody>
+        <tr><td>Serviços não idempotentes</td><td>301</td><td>872</td><td>128</td><td><span class="pill bad">27</span></td><td><span class="pill bad">35</span></td><td><span class="pill bad">não (0 em vez de 28)</span></td></tr>
+        <tr class="us"><td>Serviços idempotentes</td><td>305</td><td>900</td><td>100</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td><td><span class="pill ok">sim</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Services.java · once()</span>
+<pre><span class="c">// chave = saga + operação, ex.: "saga-42:charge"</span>
+Result once(String key, Supplier&lt;Result&gt; op) {
+    <span class="hl"><span class="k">if</span> (idempotent &amp;&amp; done.containsKey(key)) <span class="k">return</span> done.get(key);</span>
+    Result r = op.get();
+    <span class="k">if</span> (idempotent &amp;&amp; r != Result.TRANSIENT) done.put(key, r);
+    <span class="k">return</span> r;
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O log não basta</h3><p>O log garante que nenhuma saga fica pela metade: ao voltar, o orquestrador retoma de onde parou. Mas se a queda vem depois de um passo e antes de gravar o log, esse passo roda de novo. Sem idempotência: 27 cobranças em dobro, 35 envios em dobro, estoque errado.</p></div>
+      <div class="note"><h3>A mesma ideia do exemplo 14</h3><p>Cada passo é uma mensagem entregue "pelo menos uma vez", e cada serviço é um consumidor que precisa ser idempotente. Em produção, os comandos do orquestrador e as respostas dos serviços passam por outboxes.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cho-h">
+  <span class="eyebrow">Saída real do SagaDemo · Cenário 4</span>
+  <h2 id="cho-h">Coreografia: sem coordenador, só eventos</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Coreografia: Pedidos publica PedidoCriado; Estoque reage e publica EstoqueReservado; Pagamento reage, o cartão é recusado e publica PagamentoRecusado; Estoque reage liberando e publica EstoqueLiberado; Pedidos reage e publica PedidoCancelado.">
+<defs><marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker><marker id="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox" x="80" y="14" width="120" height="30" rx="6"/><text class="t-title" x="140" y="34" text-anchor="middle">Pedidos</text><line class="life" x1="140" y1="44" x2="140" y2="290"/>
+<rect class="sbox" x="300" y="14" width="120" height="30" rx="6"/><text class="t-title" x="360" y="34" text-anchor="middle">Estoque</text><line class="life" x1="360" y1="44" x2="360" y2="290"/>
+<rect class="sbox" x="520" y="14" width="120" height="30" rx="6"/><text class="t-title" x="580" y="34" text-anchor="middle">Pagamento</text><line class="life" x1="580" y1="44" x2="580" y2="290"/>
+<rect class="sbox" x="740" y="14" width="120" height="30" rx="6"/><text class="t-title" x="800" y="34" text-anchor="middle">Envio</text><line class="life" x1="800" y1="44" x2="800" y2="290"/>
+<line class="edge-acc" x1="140" y1="80" x2="354" y2="80" marker-end="url(#c1)"/><text class="t-mono" x="250.0" y="73" text-anchor="middle">PedidoCriado</text>
+<line class="edge-acc" x1="360" y1="130" x2="574" y2="130" marker-end="url(#c1)"/><text class="t-mono" x="470.0" y="123" text-anchor="middle">EstoqueReservado</text>
+<line class="edge-warn" x1="580" y1="180" x2="366" y2="180" marker-end="url(#c2)"/><text class="t-mono" x="470.0" y="173" text-anchor="middle">PagamentoRecusado</text>
+<line class="edge-warn" x1="360" y1="230" x2="146" y2="230" marker-end="url(#c2)"/><text class="t-mono" x="250.0" y="223" text-anchor="middle">EstoqueLiberado</text>
+<text class="t-small" x="590" y="152">cartão recusado</text>
+<rect class="sbox-bad" x="80" y="268" width="120" height="26" rx="6"/><text class="t-bad" x="140" y="285" text-anchor="middle">PedidoCancelado</text>
+<text class="t-small" x="800" y="120" text-anchor="middle">Envio só reagiria</text><text class="t-small" x="800" y="136" text-anchor="middle">a PedidoAprovado</text>
+</svg>
+    </div>
+    <figcaption>Cada serviço escuta os eventos que lhe interessam e publica os seus. Ninguém conhece o fluxo inteiro: ele surge da soma das reações. O mesmo pedido com cartão recusado termina igual (pedido cancelado, estoque de volta a 10), sem orquestrador.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Orquestração</th><th>Coreografia</th></tr></thead>
+      <tbody>
+        <tr><td>Onde está o fluxo</td><td>num lugar só, o orquestrador</td><td>espalhado pelas reações dos serviços</td></tr>
+        <tr><td>Acoplamento</td><td>orquestrador conhece todos os serviços</td><td>cada serviço conhece só os eventos</td></tr>
+        <tr><td>Entender e depurar</td><td>fácil: o log da saga conta a história</td><td>difícil: é preciso juntar eventos de vários serviços</td></tr>
+        <tr><td>Mudar o fluxo</td><td>muda um lugar</td><td>muda vários serviços, com risco de ciclos</td></tr>
+        <tr><td>Ponto único</td><td>o orquestrador (precisa ser resiliente)</td><td>não há</td></tr>
+        <tr><td>Bom para</td><td>fluxos longos, com muitos passos e regras</td><td>fluxos curtos, 2 a 4 serviços</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="iso-h">
+  <span class="eyebrow">Saída real do SagaDemo · Cenário 5</span>
+  <h2 id="iso-h">A falta de isolamento: a venda perdida</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">sem contramedida</span>
+<pre>A reserva a última unidade → reservou (estoque 0)
+B tenta reservar → <span class="hl">FALHOU: sem estoque → B cancelado</span>
+A cobra → cartão recusado → libera a unidade (estoque 1)
+resultado: A CANCELADO, B CANCELADO, estoque 1</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">com semantic lock</span>
+<pre>A reserva a última unidade → reservou (estoque 0)
+B tenta reservar → <span class="hl">PENDENTE: há reserva em andamento</span>
+A cobra → cartão recusado → libera a unidade (estoque 1)
+B tenta de novo → reservou → cobra → aprovado
+resultado: A CANCELADO, B APROVADO, estoque 0</pre>
+    </div>
+  </div>
+  <p>Cada passo de uma saga commita localmente na hora, então outras sagas veem o estado intermediário. B viu "estoque 0" causado por uma reserva que ia ser desfeita e perdeu uma venda que era possível. É o equivalente a uma leitura suja (<em>dirty read</em>) num banco sem isolamento.</p>
+  <div class="notes">
+    <div class="note"><h3>Semantic lock</h3><p>Marcar o recurso como "pendente" (uma reserva em andamento, um pedido em PENDENTE). Quem chega depois espera ou tenta de novo em vez de tomar uma decisão definitiva sobre um estado provisório.</p></div>
+    <div class="note"><h3>Reordenar os passos</h3><p>Fazer primeiro o passo que mais falha (aqui, cobrar) reduz o tempo em que reservas condenadas ficam visíveis. Cobrar antes de reservar tem outro custo: estornar quando falta estoque.</p></div>
+    <div class="note"><h3>Atualizações comutativas e releitura</h3><p>Preferir "subtrair 1" a "definir para 4" (a ordem das sagas deixa de importar), e reler o valor antes de um passo final para conferir se nada mudou. Às vezes, o mais barato é aceitar o risco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="piv-h">
+  <span class="eyebrow">Saída real do SagaDemo · Cenário 6</span>
+  <h2 id="piv-h">A ordem dos passos e a transação pivô</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1.000 pedidos · 5% de cartões recusados</th><th>Aprovados</th><th>Cancelados</th><th>Enviados sem pagamento</th></tr></thead>
+      <tbody>
+        <tr><td>reservar → ENVIAR → cobrar</td><td>953</td><td>47</td><td><span class="pill bad">47</span></td></tr>
+        <tr class="us"><td>reservar → cobrar → aprovar → enviar</td><td>953</td><td>47</td><td><span class="pill ok">0</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Uma saga bem desenhada tem três partes, nesta ordem: passos <strong>compensáveis</strong> (podem falhar e ser desfeitos), a <strong>transação pivô</strong> (o ponto sem volta; se ela dá certo, a saga vai até o fim) e passos <strong>retentáveis</strong> (não podem ser desfeitos, mas sempre acabam dando certo se repetidos). Enviar mercadoria, mandar um e-mail ou chamar um parceiro sem estorno não têm compensação: tudo que pode falhar de verdade precisa vir antes deles. Na ordem errada, cada um dos 47 cartões recusados virou mercadoria entregue sem pagamento.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Sagas em produção</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Temporal (Java SDK) · a saga como código</span>
+<pre>Saga saga = <span class="k">new</span> Saga(<span class="k">new</span> Saga.Options.Builder().build());
+<span class="k">try</span> {
+    pedidos.criar(pedidoId);
+    saga.addCompensation(pedidos::cancelar, pedidoId);
+
+    estoque.reservar(pedidoId, itens);
+    saga.addCompensation(estoque::liberar, pedidoId);
+
+    pagamentos.cobrar(pedidoId, valor);
+    saga.addCompensation(pagamentos::estornar, pedidoId);
+
+    pedidos.aprovar(pedidoId);              <span class="c">// pivô</span>
+    envio.despachar(pedidoId);              <span class="c">// retentável (retry policy)</span>
+} <span class="k">catch</span> (ActivityFailure e) {
+    <span class="hl">saga.compensate();                      <span class="c">// ordem inversa</span></span>
+    <span class="k">throw</span> e;
+}</pre>
+      <p class="hint">O Temporal persiste o progresso do workflow sozinho (o "log" do orquestrador) e reexecuta o código depois de uma queda, então a saga parece código sequencial comum. As atividades continuam precisando ser idempotentes.</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Orquestradores prontos</h3><p>Temporal e Cadence, AWS Step Functions (estados com <code>Catch</code> que apontam para os estados de compensação), Camunda e Netflix Conductor. Todos guardam o estado da saga de forma durável e reentregam passos depois de falhas.</p></div>
+      <div class="note"><h3>Feito em casa</h3><p>Uma tabela <code>sagas</code> com o estado de cada uma, comandos enviados por outbox (<a href="14-exactly-once.html">exemplo 14</a>) e respostas consumidas por um consumidor idempotente. Funciona, mas é o tipo de infraestrutura que costuma valer a pena comprar pronta.</p></div>
+      <div class="note"><h3>Timeouts</h3><p>Um serviço que nunca responde também precisa encerrar a saga. Cada passo tem um prazo; vencido, o orquestrador trata como falha e compensa, ou consulta o serviço para saber o que aconteceu.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é uma saga?</summary>
+      <p>Uma sequência de transações locais, uma por serviço, em que cada passo tem uma compensação. Se um passo falha, as compensações dos passos anteriores são executadas em ordem inversa. O resultado é consistência eventual sem transação distribuída: ou tudo acontece, ou tudo é desfeito semanticamente.</p></details>
+    <details><summary>Por que não usar 2PC entre microsserviços?</summary>
+      <p>O 2PC prende locks em todos os participantes até o fim e bloqueia se o coordenador cair entre as fases. Também exige que todos os bancos e serviços falem o protocolo. Em microsserviços, isso acopla disponibilidade e latência de todos; a saga troca isolamento por independência.</p></details>
+    <details><summary>Orquestração ou coreografia?</summary>
+      <p>Coreografia para fluxos curtos, com poucos serviços: menos acoplamento e nenhum ponto central. Orquestração quando o fluxo é longo ou tem regras: o fluxo fica explícito num lugar, é mais fácil de entender, mudar e monitorar. Muitas empresas começam com coreografia e migram para orquestração quando o fluxo cresce.</p></details>
+    <details><summary>O que acontece se o orquestrador cair no meio?</summary>
+      <p>Ele grava o estado de cada saga num log durável a cada passo; ao voltar, retoma as sagas não terminadas, para frente ou compensando. Como pode repetir o último passo, os serviços precisam ser idempotentes (chave saga + passo). No Cenário 3, sem idempotência, houve 27 cobranças em dobro.</p></details>
+    <details><summary>Quais anomalias uma saga permite, e como mitigar?</summary>
+      <p>Falta de isolamento: outras sagas veem estados intermediários (leitura suja), podem tomar decisões com base em algo que será desfeito, ou ter atualizações perdidas. Mitigações: semantic lock (estado pendente), atualizações comutativas, reordenar os passos e reler o valor antes de decidir.</p></details>
+    <details><summary>O que é a transação pivô?</summary>
+      <p>O primeiro passo que não pode ser compensado. Tudo que pode falhar precisa vir antes dela; depois dela, só passos que sempre acabam dando certo se repetidos. Colocar um passo irreversível (enviar, notificar) antes de um que pode falhar (cobrar) cria situações sem saída.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/saga/SagaDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=15</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let frames = [], idx = -1, timer = null;
+
+  const STEP_DEFS = {
+    create: { name: "criar pedido", comp: "cancelar" },
+    reserve: { name: "reservar estoque", comp: "liberar" },
+    charge: { name: "cobrar", comp: "estornar" },
+    approve: { name: "aprovar pedido", comp: null },
+    ship: { name: "enviar", comp: null }
+  };
+
+  function simulate(o) {
+    const order = o.order === "good" ? ["create", "reserve", "charge", "approve", "ship"] : ["create", "reserve", "ship", "charge", "approve"];
+    const st = { order: "—", stock: 5, charged: 0, shipped: 0 };
+    const memo = new Set(), marks = order.map(() => "pending");
+    let shipFails = o.fail === "ship" ? 2 : 0, crashed = false, unundoable = 0;
+    const out = [];
+    const push = (msg, cur, comp) => out.push({ msg, st: { ...st }, marks: [...marks], cur, comp });
+    const exec = (k) => {
+      if (o.idem && memo.has(k)) return "MEMO";
+      let r = "OK";
+      if (k === "create") st.order = "PENDENTE";
+      if (k === "reserve") { if (o.fail === "stock") r = "FAIL"; else st.stock -= 1; }
+      if (k === "charge") { if (o.fail === "card") r = "FAIL"; else st.charged += 100; }
+      if (k === "approve") st.order = "APROVADO";
+      if (k === "ship") { if (shipFails > 0) { shipFails--; return "TRANSIENT"; } st.shipped += 1; }
+      if (r === "OK") memo.add(k);
+      return r;
+    };
+    const undo = (k) => {
+      if (k === "create") st.order = "CANCELADO";
+      if (k === "reserve") st.stock += 1;
+      if (k === "charge") st.charged = 0;
+    };
+    push("início: pedido de 1 unidade por R$ 100", -1);
+    for (let i = 0; i < order.length; i++) {
+      const k = order[i], d = STEP_DEFS[k];
+      marks[i] = "running"; push(`executa "${d.name}"`, i);
+      let r = exec(k);
+      while (r === "TRANSIENT") { push(`"${d.name}": transportadora fora, tenta de novo (depois do pivô, não desiste)`, i); r = exec(k); }
+      if (r === "FAIL") {
+        marks[i] = "failed"; push(`"${d.name}" FALHOU → começa a compensar`, i);
+        for (let j = i - 1; j >= 0; j--) {
+          const kj = order[j], dj = STEP_DEFS[kj];
+          if (!dj.comp) { marks[j] = "stuck"; unundoable++; push(`"${dj.name}" NÃO PODE SER DESFEITO`, j, true); continue; }
+          undo(kj); marks[j] = "compensated"; push(`compensa "${dj.name}" (${dj.comp})`, j, true);
+        }
+        if (st.order === "PENDENTE") st.order = "CANCELADO";
+        push("saga ABORTADA", -1);
+        return { frames: out, result: unundoable ? "stuck" : "aborted", st };
+      }
+      marks[i] = "ok"; push(`"${d.name}" OK`, i);
+      if (o.crash === i && !crashed) {
+        crashed = true;
+        push(`orquestrador CAI antes de gravar "${d.name}" no log`, i);
+        push(`reinicia, lê o log: "${d.name}" não consta → executa de novo`, i);
+        const r2 = exec(k);
+        push(r2 === "MEMO" ? `"${d.name}": serviço reconhece a chave e devolve o resultado anterior` : `"${d.name}" executado DE NOVO`, i);
+      }
+    }
+    push("saga CONCLUÍDA", -1);
+    return { frames: out, result: "completed", st };
+  }
+
+  let sim;
+  function build() {
+    sim = simulate({ fail: $("fail").value, order: $("order").value, crash: +$("crash").value, idem: $("idem").value === "1" });
+    frames = sim.frames; idx = 0; stop(); render();
+  }
+  function stop() { if (timer) clearInterval(timer); timer = null; }
+
+  function render() {
+    const f = frames[Math.max(0, idx)], order = $("order").value === "good" ? ["create", "reserve", "charge", "approve", "ship"] : ["create", "reserve", "ship", "charge", "approve"];
+    let s = "";
+    const W = 150, G = 30, X0 = 20, Y = 60;
+    const color = { pending: ["var(--bg)", "var(--line)"], running: ["var(--accent-soft)", "var(--accent)"], ok: ["var(--ok-soft)", "var(--ok)"], failed: ["var(--bad-soft)", "var(--bad)"], compensated: ["var(--warn-soft)", "var(--warn)"], stuck: ["var(--bad-soft)", "var(--bad)"] };
+    const pivotIdx = order.findIndex(k => !STEP_DEFS[k].comp);
+    order.forEach((k, i) => {
+      const x = X0 + i * (W + G), [fill, stroke] = color[f.marks[i]], d = STEP_DEFS[k];
+      s += `<rect x="${x}" y="${Y}" width="${W}" height="56" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${f.cur === i ? 3 : 1.8}"/>`;
+      s += `<text x="${x + W / 2}" y="${Y + 24}" text-anchor="middle" font-family="var(--font-display)" font-weight="700" font-size="13" fill="var(--fg)">${i + 1}. ${d.name}</text>`;
+      s += `<text x="${x + W / 2}" y="${Y + 42}" text-anchor="middle" font-size="10.5" fill="var(--muted)">${d.comp ? "compensação: " + d.comp : i === pivotIdx ? "pivô: sem volta" : "sem compensação"}</text>`;
+      if (i < order.length - 1) s += `<line x1="${x + W}" y1="${Y + 28}" x2="${x + W + G - 4}" y2="${Y + 28}" stroke="var(--fg)" stroke-width="1.5"/><path d="M${x + W + G - 8} ${Y + 23} L${x + W + G} ${Y + 28} L${x + W + G - 8} ${Y + 33} z" fill="var(--fg)"/>`;
+      const label = { compensated: "compensado", stuck: "não dá para desfazer", failed: "falhou", ok: "ok", running: "executando" }[f.marks[i]];
+      if (label) s += `<text x="${x + W / 2}" y="${Y + 76}" text-anchor="middle" font-size="11" font-weight="600" fill="${stroke}">${label}</text>`;
+    });
+    if (pivotIdx >= 0) {
+      const x = X0 + pivotIdx * (W + G) - G / 2;
+      s += `<line x1="${x}" y1="20" x2="${x}" y2="180" stroke="var(--muted)" stroke-dasharray="4 4"/><text x="${x - 6}" y="32" text-anchor="end" font-size="10.5" fill="var(--muted)">compensáveis</text><text x="${x + 6}" y="32" font-size="10.5" fill="var(--muted)">sem volta →</text>`;
+    }
+    const comps = f.marks.map((m, i) => m === "compensated" || m === "stuck" ? i : -1).filter(i => i >= 0);
+    if (comps.length) {
+      const failed = f.marks.findIndex(m => m === "failed");
+      const from = X0 + failed * (W + G) + W / 2, to = X0 + Math.min(...comps) * (W + G) + W / 2;
+      s += `<path d="M${from} ${Y + 90} V${Y + 110} H${to} V${Y + 92}" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="6 4"/><path d="M${to - 5} ${Y + 98} L${to} ${Y + 90} L${to + 5} ${Y + 98} z" fill="var(--warn)"/>`;
+      s += `<text x="${(from + to) / 2}" y="${Y + 126}" text-anchor="middle" font-size="11" fill="var(--warn)">compensações, em ordem inversa</text>`;
+    }
+    $("flow").innerHTML = s;
+    const st = f.st;
+    const box = (k, v, cls) => `<div class="svc"><span>${k}</span><strong class="${cls || ""}">${v}</strong></div>`;
+    $("state").innerHTML = box("pedido", st.order, st.order === "APROVADO" ? "ok" : st.order === "CANCELADO" ? "" : "") + box("estoque (de 5)", st.stock, st.stock < 4 ? "bad" : "") + box("cobrado", "R$ " + st.charged, st.charged > 100 ? "bad" : "") + box("enviado", st.shipped + "×", st.shipped > 1 ? "bad" : "");
+    $("log").innerHTML = frames.slice(0, idx + 1).map((fr, i) => `<li class="${i === idx ? "now" : ""}">${fr.msg}</li>`).join("");
+    const v = $("verdict");
+    if (idx < frames.length - 1) { v.className = "verdict idle"; v.innerHTML = `<strong>Em andamento</strong><span>passo ${idx + 1} de ${frames.length}</span>`; return; }
+    const e = sim.st, dup = e.charged > 100 || e.shipped > 1 || e.stock < 4;
+    if (sim.result === "stuck") { v.className = "verdict bad"; v.innerHTML = `<strong>Mercadoria enviada sem pagamento</strong><span>O envio veio antes da cobrança e não tem compensação. Tudo que pode falhar precisa vir antes do pivô.</span>`; }
+    else if (dup) { v.className = "verdict bad"; v.innerHTML = `<strong>Efeito repetido depois da queda</strong><span>O passo rodou duas vezes porque o orquestrador caiu antes de gravar o log e os serviços não são idempotentes: ${e.charged > 100 ? "cobrou R$ " + e.charged : ""}${e.shipped > 1 ? " enviou " + e.shipped + " vezes" : ""}${e.stock < 4 ? " reservou 2 unidades" : ""}.</span>`; }
+    else if (sim.result === "aborted") { v.className = "verdict ok"; v.innerHTML = `<strong>Saga abortada, tudo desfeito</strong><span>Pedido cancelado, estoque de volta a ${e.stock}, nada cobrado. Consistente, mesmo sem transação global.</span>`; }
+    else { v.className = "verdict ok"; v.innerHTML = `<strong>Saga concluída</strong><span>Pedido aprovado, 1 unidade reservada, R$ ${e.charged} cobrados, enviado ${e.shipped}×.</span>`; }
+  }
+
+  $("run").addEventListener("click", () => { build(); idx = 0; render(); timer = setInterval(() => { if (idx >= frames.length - 1) return stop(); idx++; render(); }, 650); });
+  $("stepBtn").addEventListener("click", () => { stop(); if (idx < frames.length - 1) idx++; render(); });
+  $("resetBtn").addEventListener("click", build);
+  ["fail", "order", "crash", "idem"].forEach(id => $(id).addEventListener("change", build));
+  build();
+})();
+</script>

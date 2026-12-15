@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Multi-tenancy e Isolamento</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06–08, 32, 57).
+   Serviço compartilhado ao vivo no topo (política, pico, cota; gráfico do p99 por segundo); depois o vizinho barulhento → fila justa → cota → bulkhead → pesos → shuffle sharding → pool × silo → tenant quente → dados → produção → entrevista.
+   Séries do gráfico: --s-ok (outros tenants) e --s-rej (barulhento), o par validado da página 08. */
+:root {
+  --bg: #F3F2F8;
+  --surface: #FFFFFF;
+  --fg: #1B1830;
+  --muted: #5E5A78;
+  --line: #DAD6E8;
+  --grid: #ECEAF3;
+  --accent: #7A3FB5;
+  --accent-soft: #EEE4F8;
+  --s-ok: #7A3FB5;
+  --s-rej: #D9822B;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEAF3;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45; --grid: #262238;
+    --accent: #C29BF2; --accent-soft: #2B1F42; --s-ok: #A77BE6; --s-rej: #D2843E;
+    --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #141221;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45; --grid: #262238;
+  --accent: #C29BF2; --accent-soft: #2B1F42; --s-ok: #A77BE6; --s-rej: #D2843E;
+  --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #141221;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); max-width: 100%; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.gridl { stroke: var(--grid); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip { position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem; padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; }
+
+/* ---------- Shuffle sharding ---------- */
+.workers { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; max-width: 560px; }
+.wk { height: 30px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); font-family: var(--font-mono); font-size: 0.66rem; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.wk.poison { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+.wk.mine { box-shadow: 0 0 0 2px var(--accent); color: var(--fg); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .q-noisy { fill: var(--warn-soft); stroke: var(--s-rej); stroke-width: 1.2; }
+svg .q-other { fill: var(--accent-soft); stroke: var(--s-ok); stroke-width: 1.2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
+    <a href="63-multi-tenancy.html" aria-current="page">63 · Multi-tenancy e isolamento</a>
+    <a href="70-autoscaling.html">70 · Autoscaling</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 63 · resiliência</span>
+  <h1>Multi-tenancy e isolamento</h1>
+  <p class="lede">Um SaaS atende milhares de clientes (tenants) com a mesma frota e o mesmo banco: é o que o torna barato. O risco é o <strong>vizinho barulhento</strong>: um cliente faz uma importação gigante, ou um robô dispara, e a latência de todos os outros sobe. Isolar é decidir quanto do sistema cada tenant pode afetar: filas justas, cotas, compartimentos, shuffle sharding e, no extremo, infraestrutura dedicada.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um serviço compartilhado, ao vivo</h2>
+  <p>16 workers, 40 tenants com tamanhos de cauda longa e 60% de ocupação normal. Entre t = 10 s e t = 20 s, o tenant 5 dispara. Escolha a política e veja o p99 de cada segundo para os outros 39 tenants e para o barulhento.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="pol">política</label><select id="pol"><option value="fifo">FIFO única</option><option value="fair" selected>fila por tenant (rodízio)</option><option value="quota">FIFO + cota por tenant</option><option value="bulk">bulkhead: 8 + 8 workers por plano</option></select></div>
+      <div><label for="spk">pico do tenant 5 <b id="spkOut">1.500 req/s</b></label><input type="range" id="spk" min="0" max="3000" step="250" value="1500"></div>
+      <div><label for="wk">workers <b id="wkOut">16</b></label><input type="range" id="wk" min="12" max="24" step="2" value="16"></div>
+    </div>
+    <div class="row"><button type="button" class="solid" id="run">Simular 30 s</button><button type="button" id="cmp">Comparar as 4 políticas</button></div>
+    <div class="msg idle" id="msg" aria-live="polite">Escolha uma política e simule.</div>
+    <div class="stats">
+      <div class="stat"><span class="l">p99 dos outros, no pico</span><span class="n" id="sO">—</span></div>
+      <div class="stat"><span class="l">p99 do barulhento, no pico</span><span class="n" id="sN">—</span></div>
+      <div class="stat"><span class="l">recusadas (429)</span><span class="n" id="sR">—</span></div>
+      <div class="stat"><span class="l">capacidade × carga no pico</span><span class="n" id="sC">—</span></div>
+    </div>
+    <div class="chart" id="chart">
+      <div class="legend" aria-hidden="true"><span><i class="key" style="background:var(--s-ok)"></i>outros 39 tenants</span><span><i class="key" style="background:var(--s-rej)"></i>tenant 5 (barulhento)</span></div>
+      <svg id="chartSvg" viewBox="0 0 720 280" tabindex="0" role="img" aria-label="p99 da latência por segundo de chegada, em escala logarítmica, para os outros tenants e para o barulhento."></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <div id="cmpOut"></div>
+  </div>
+  <p class="hint">Tente: (1) FIFO com pico de 1.500: os outros vão de ~50 ms para segundos. (2) Fila por tenant: os outros quase não mudam, e só o barulhento espera. (3) Cota: o excesso é recusado na hora. (4) Bulkhead: metade dos tenants (o plano A) fica intacta e a outra metade sofre mais que no FIFO. O simulador usa um gerador aleatório próprio, então os números ficam próximos dos da demo em Java, não idênticos.</p>
+</section>
+
+<section aria-labelledby="nn-h">
+  <span class="eyebrow">Saída real do MultiTenancyDemo · Cenários 1 a 3</span>
+  <h2 id="nn-h">O vizinho barulhento e a fila justa</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="À esquerda, uma fila FIFO única: as requisições do barulhento, em laranja, enchem a fila e as dos outros tenants ficam presas atrás delas antes dos workers. À direita, uma fila por tenant atendida em rodízio: a fila do barulhento é longa, mas os workers pegam uma requisição de cada tenant por vez, e os outros passam na frente.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">FIFO ÚNICA</text><text class="t-accent" x="480" y="22">UMA FILA POR TENANT, EM RODÍZIO</text>
+<line class="divider" x1="460" y1="10" x2="460" y2="240"/>
+<g id="fifoQ"></g>
+<line class="edge" x1="330" y1="100" x2="368" y2="100" marker-end="url(#m1)"/>
+<rect class="sbox-acc" x="370" y="70" width="70" height="60" rx="8"/><text class="t-title" x="405" y="98" text-anchor="middle">16</text><text class="t-small" x="405" y="115" text-anchor="middle">workers</text>
+<text class="t-bad" x="20" y="170">a requisição de um tenant pequeno espera</text>
+<text class="t-bad" x="20" y="188">atrás de todo o pico do tenant 5</text>
+<text class="t-small" x="20" y="214">p99 dos outros: 46,7 ms → 5.293 ms</text>
+<g id="fairQ"></g>
+<path class="edge" d="M800 52 C 830 52, 830 100, 848 100" marker-end="url(#m1)"/><path class="edge" d="M800 100 L 848 100" marker-end="url(#m1)"/><path class="edge" d="M800 148 C 830 148, 830 100, 848 100" marker-end="url(#m1)"/>
+<rect class="sbox-acc" x="850" y="70" width="60" height="60" rx="8"/><text class="t-title" x="880" y="98" text-anchor="middle">16</text><text class="t-small" x="880" y="115" text-anchor="middle">workers</text>
+<text class="t-ok" x="480" y="200">uma de cada fila por vez: o pico só</text>
+<text class="t-ok" x="480" y="218">alonga a fila do próprio tenant 5</text>
+<text class="t-small" x="480" y="240">p99 dos outros no pico: 50,0 ms</text>
+</svg>
+    </div>
+    <figcaption>Com uma fila só, quem manda mais ocupa mais lugares na fila, e a espera de todos cresce junto. Com uma fila por tenant atendidas em rodízio, a capacidade é dividida por tenant ativo, não por requisição: o excesso de um tenant espera na fila dele.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Chegadas de 10 a 20 s</th><th>p50 outros</th><th>p99 outros</th><th>p99 barulhento</th></tr></thead>
+        <tbody>
+          <tr><td>FIFO, sem pico</td><td>6,9 ms</td><td>46,7 ms</td><td>41,2 ms</td></tr>
+          <tr><td>FIFO, com pico</td><td><span class="pill bad">2.641,7 ms</span></td><td><span class="pill bad">5.293,4 ms</span></td><td>5.302,5 ms</td></tr>
+          <tr class="us"><td>Rodízio por tenant, com pico</td><td>9,6 ms</td><td><span class="pill ok">50,0 ms</span></td><td>11.083,4 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O cenário</h3><p>16 workers × 100 req/s = 1.600 req/s; a carga normal é 960 req/s (60%). O maior tenant manda 23,4% do tráfego; os 20 menores juntos, 15,9%. O tenant 5, que manda 37 req/s, soma mais 1.500 req/s por 10 s: a demanda passa a 2.460 req/s.</p></div>
+      <div class="note"><h3>Ninguém é poupado no FIFO</h3><p>O tenant 5 sozinho passa a capacidade. Os outros 39 tenants, que não fizeram nada, ficam com p99 de 5,3 s.</p></div>
+      <div class="note"><h3>O rodízio não recusa nada</h3><p>As 16.231 requisições do barulhento são atendidas nas duas políticas; no rodízio, ele espera 11 s porque o excesso fica na fila dele. Fila infinita ainda é um problema (exemplo <a href="32-backpressure-load-shedding.html">32</a>).</p></div>
+    </div>
+  </div>
+  <div class="codecol">
+    <span class="file-tag">SharedService.java · FairQueue.next()</span>
+<pre><span class="c">// a cada vez, um tenant ativo leva até "peso" requisições</span>
+<span class="k">if</span> (current &lt; 0 || creditLeft == 0 || queues.get(current).isEmpty()) {
+    <span class="k">if</span> (current &gt;= 0 &amp;&amp; !queues.get(current).isEmpty()) active.addLast(current);
+    Integer t = active.pollFirst();      <span class="c">// próximo tenant com fila</span>
+    current = t;
+    <span class="hl">creditLeft = weight.applyAsInt(t);   <span class="c">// 1 = rodízio puro; 3 = premium</span></span>
+}
+creditLeft--;
+<span class="k">return</span> queues.get(current).pollFirst();</pre>
+  </div>
+</section>
+
+<section aria-labelledby="qb-h">
+  <span class="eyebrow">Saída real do MultiTenancyDemo · Cenários 4 e 5</span>
+  <h2 id="qb-h">Cota na entrada e compartimentos</h2>
+  <div class="split">
+    <div class="codecol">
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Cota (FIFO)</th><th>p50 outros</th><th>p99 outros</th><th>p99 barulhento</th></tr></thead>
+          <tbody>
+            <tr class="us"><td>3× a taxa normal, rajada de 1 s</td><td>7,1 ms</td><td><span class="pill ok">52,9 ms</span></td><td>65,9 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">A cota do tenant 5 é 112 req/s. Foram recusadas na hora (429) 14.255 requisições dele e 0 dos outros. Recusar cedo é barato e dá ao cliente um sinal claro; o custo é recusar acima da cota mesmo num momento em que haveria capacidade sobrando. É o rate limiter do <a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a> com uma chave por tenant.</p>
+    </div>
+    <div class="codecol">
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>Bulkhead: 8 + 8 workers</th><th>p50</th><th>p99 no pico</th></tr></thead>
+          <tbody>
+            <tr><td>Plano A, sem pico</td><td>8,1 ms</td><td>49,3 ms</td></tr>
+            <tr class="us"><td>Plano A, com o pico no B</td><td>8,1 ms</td><td><span class="pill ok">49,3 ms</span></td></tr>
+            <tr><td>Plano B, outros tenants</td><td>6.878,7 ms</td><td><span class="pill bad">13.584,2 ms</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Tenants pares no plano A, ímpares no B; o barulhento é do B. O compartimento (<a href="07-bulkhead.html">exemplo 07</a>) protege quem está do outro lado. Quem divide o compartimento com o barulhento fica pior que no FIFO de 16 workers, porque tem metade da capacidade.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="w-h">
+  <span class="eyebrow">Saída real do MultiTenancyDemo · Cenário 6</span>
+  <h2 id="w-h">Pesos: o plano pago leva mais da disputa</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Tenants 0 e 1 com +1.500 req/s cada</th><th>Atendidas do 0</th><th>Atendidas do 1</th><th>p99 outros</th></tr></thead>
+        <tbody>
+          <tr><td>Peso do premium = 1</td><td>4.789</td><td>4.779</td><td>50,1 ms</td></tr>
+          <tr class="us"><td>Peso do premium = 3</td><td>7.242</td><td>2.419</td><td>53,3 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Justo não é igual</h3><p>Com peso 3, o premium leva 3,0 vezes o que o básico leva da capacidade disputada (atendidas = chegadas entre 10 e 20 s que terminaram até 20 s). Os 38 pequenos continuam com p99 perto de 50 ms nos dois casos.</p></div>
+      <div class="note"><h3>Weighted fair queuing</h3><p>É a versão por requisição do que roteadores fazem com pacotes. Em produção, o peso vem do plano contratado, e cada tenant costuma ter também um teto, para não ocupar tudo quando os outros estão quietos.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ss-h">
+  <span class="eyebrow">Saída real do MultiTenancyDemo · Cenário 7</span>
+  <h2 id="ss-h">Shuffle sharding: limitar o raio de impacto</h2>
+  <p>Um tenant envia uma requisição venenosa, que derruba o worker que a processa, e ela é reenviada para os outros workers dele. Com sharding simples, os workers são divididos em células fixas: o venenoso derruba a célula inteira e todos os vizinhos dela. Com shuffle sharding, cada tenant recebe k workers sorteados entre os N. Para outro tenant ficar totalmente fora, os k dele precisam ser exatamente os mesmos: 1 em C(N, k).</p>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>100 mil tenants</th><th>Fora do ar</th><th>Teoria</th><th>Degradados</th></tr></thead>
+        <tbody>
+          <tr><td>Simples, N=8, k=2</td><td>25,138%</td><td>25,000%</td><td>—</td></tr>
+          <tr><td>Shuffle, N=8, k=2</td><td>3,520%</td><td>3,57143%</td><td>42,7%</td></tr>
+          <tr><td>Simples, N=16, k=4</td><td>25,138%</td><td>25,000%</td><td>—</td></tr>
+          <tr><td>Shuffle, N=16, k=4</td><td>0,065%</td><td>0,05495%</td><td>72,9%</td></tr>
+          <tr><td>Simples, N=64, k=4</td><td>6,238%</td><td>6,250%</td><td>—</td></tr>
+          <tr class="us"><td>Shuffle, N=64, k=4</td><td><span class="pill ok">0,000%</span></td><td>0,00016%</td><td>23,3%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="group-label">Sorteie tenants: os k = 4 workers do venenoso em vermelho, os do tenant sorteado contornados</span>
+      <div class="workers" id="workers" aria-label="16 workers"></div>
+      <div class="row"><button type="button" id="draw">Sortear outro tenant</button><button type="button" id="draw1k">Sortear 10 mil</button></div>
+      <div class="msg idle" id="ssMsg" aria-live="polite">Sorteie um tenant.</div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O preço do shuffle</h3><p>Mais tenants ficam degradados (perderam um ou mais workers, mas não todos): 72,9% com N=16 e k=4. Eles continuam servidos pelos workers que sobraram, desde que o cliente tente outro worker quando um falha (retry para outro destino, <a href="08-retry-backoff.html">exemplo 08</a>).</p></div>
+    <div class="note"><h3>Os números crescem rápido</h3><p>Com N=64 e k=4 há 635.376 combinações: em 100 mil tenants, nenhum ficou totalmente fora. A AWS descreve publicamente o uso dessa técnica, por exemplo no Route 53.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="ps-h">
+  <span class="eyebrow">Saída real do MultiTenancyDemo · Cenários 8 e 9</span>
+  <h2 id="ps-h">Pool × silo, e o tenant quente no banco</h2>
+  <div class="split">
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Pool compartilhado: 3,6× menos máquinas</h3><p>40 tenants, cada um com o pico do dia numa hora diferente. Um silo para cada tenant, dimensionado para o próprio pico, precisa de 239 workers; o pool, dimensionado para o pico da soma, de 67. Os picos não coincidem: é a multiplexação estatística que paga o SaaS. O silo é o isolamento total; o meio-termo comum é silo só para os maiores (ou para quem paga por isso).</p></div>
+    </div>
+    <div class="codecol">
+      <div class="table-wrap">
+        <table class="num">
+          <thead><tr><th>1.000 tenants, hash(tenant_id)</th><th>Maior tenant</th><th>Maior shard ÷ média</th><th>Espalhando os 3 maiores</th></tr></thead>
+          <tbody>
+            <tr><td>4 shards</td><td>17,9%</td><td>1,51×</td><td>1,23×</td></tr>
+            <tr><td>16 shards</td><td>17,9%</td><td>4,73×</td><td>2,06×</td></tr>
+            <tr class="us"><td>64 shards</td><td>17,9%</td><td><span class="pill bad">11,77×</span></td><td>3,52×</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Particionar por tenant mantém os dados de cada cliente juntos, mas o shard do maior carrega pelo menos a fatia dele inteira, por mais shards que se tenha. Espalhar só os grandes por (tenant_id, user_id) reduz o desequilíbrio, ao custo de consultas daquele tenant irem a todos os shards (<a href="../partitioning/29-sharding.html">exemplo 29</a>).</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="d-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="d-h">Isolamento de dados</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Linha com tenant_id</th><th>Schema por tenant</th><th>Banco por tenant</th></tr></thead>
+      <tbody>
+        <tr><td>Custo</td><td>o menor: um banco, uma estrutura</td><td>médio</td><td>o maior</td></tr>
+        <tr><td>Vazamento entre clientes</td><td>uma consulta sem o filtro vê todos; mitigar com row-level security e testes</td><td>exige errar o schema</td><td>praticamente impossível por engano</td></tr>
+        <tr><td>Migrações</td><td>uma vez</td><td>uma por schema</td><td>uma por banco: frota de milhares</td></tr>
+        <tr><td>Vizinho barulhento</td><td>divide tudo</td><td>divide CPU e disco</td><td>isolado</td></tr>
+        <tr><td>Uso típico</td><td>a maioria dos SaaS, para os tenants pequenos</td><td>poucos milhares de tenants médios</td><td>clientes grandes ou regulados</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>AWS</h3><p>Shuffle sharding é descrito publicamente pela AWS (Route 53 e outros serviços), junto com cotas por conta e "cells" que limitam quantos clientes uma falha atinge.</p></div>
+    <div class="note"><h3>Salesforce</h3><p>Conhecida por um modelo multi-tenant em que os dados de muitos clientes dividem tabelas, com limites de execução por tenant (os "governor limits") que impedem um cliente de monopolizar recursos.</p></div>
+    <div class="note"><h3>Slack e Stripe</h3><p>Falam publicamente de limites de taxa por cliente e por endpoint, e de separar o tráfego crítico do de baixa prioridade, para que um cliente não degrade os outros.</p></div>
+    <div class="note"><h3>Bancos e filas</h3><p>Postgres row-level security para isolar por tenant_id; filas por tenant (ou partição por tenant) em sistemas de jobs para que um backlog não atrase todos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é o problema do vizinho barulhento?</summary>
+      <p>Num sistema compartilhado, um tenant que consome demais (pico, robô, consulta pesada) degrada todos os outros, porque eles disputam a mesma fila, CPU, conexões ou banco. Na demo, um tenant médio passa a capacidade sozinho e o p99 dos outros 39 vai de 47 ms para 5,3 s.</p></details>
+    <details><summary>Como isolar tenants num serviço compartilhado?</summary>
+      <p>Em camadas: cota/rate limit por tenant na entrada; fila justa por tenant (rodízio ou pesos) no lugar da FIFO; compartimentos por plano ou por classe de tráfego; shuffle sharding para limitar o raio de impacto; e silos dedicados para os maiores. Cada camada troca custo por isolamento.</p></details>
+    <details><summary>Fila justa ou cota?</summary>
+      <p>A cota recusa cedo o que passa do contratado: barato, previsível, mas recusa mesmo com capacidade sobrando. A fila justa usa toda a capacidade e divide na disputa, mas sem limite a fila de quem abusa cresce sem fim. Em geral, usam-se as duas: cota como teto, fila justa para dividir o que entrou.</p></details>
+    <details><summary>O que é shuffle sharding e por que funciona?</summary>
+      <p>Cada tenant recebe k recursos sorteados entre N. Um tenant problemático derruba só os k dele, e outro tenant só fica totalmente fora se tiver exatamente os mesmos k: 1 em C(N, k). Com N=64 e k=4, 1 em 635 mil. O preço é que mais tenants ficam parcialmente afetados, o que exige clientes que tentem outro recurso.</p></details>
+    <details><summary>Pool compartilhado ou silo por cliente?</summary>
+      <p>O pool é mais barato porque os picos dos clientes não coincidem (na demo, 3,6× menos máquinas). O silo dá isolamento total, inclusive de dados, mas multiplica custo e operação. O comum é pool para a maioria e silo para clientes grandes, regulados ou que pagam por isso.</p></details>
+    <details><summary>Como lidar com um tenant enorme no banco particionado por tenant?</summary>
+      <p>Hash por tenant_id concentra o maior tenant num shard. Opções: shard dedicado para ele, ou chave composta (tenant_id, user_id) só para os grandes, que espalha as linhas ao custo de consultas do tenant irem a todos os shards.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/multitenancy/MultiTenancyDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=63</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 1) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  // ---------- diagrama: filas ----------
+  (function drawQueues() {
+    let s = "";
+    const seq = ["n","n","o","n","n","n","o","n","n","n","n","o"];
+    seq.forEach((k, i) => { s += `<rect class="${k === "n" ? "q-noisy" : "q-other"}" x="${20 + i * 25}" y="86" width="21" height="28" rx="4"/>`; });
+    $("fifoQ").innerHTML = s;
+    let f = "";
+    const rows = [{ y: 38, n: 9, k: "q-noisy", lbl: "tenant 5" }, { y: 86, n: 2, k: "q-other", lbl: "tenant 0" }, { y: 134, n: 1, k: "q-other", lbl: "tenant 17" }];
+    rows.forEach(r => {
+      f += `<text class="t-small" x="480" y="${r.y + 18}">${r.lbl}</text>`;
+      for (let i = 0; i < r.n; i++) f += `<rect class="${r.k}" x="${776 - i * 25}" y="${r.y}" width="21" height="28" rx="4"/>`;
+    });
+    $("fairQ").innerHTML = f;
+  })();
+
+  // ---------- simulador (mesmo modelo do SharedService.java, com gerador próprio) ----------
+  const T = 40, SERV = 10, DUR = 30000, FROM = 10000, TO = 20000, NOISY = 5;
+  let H = 0; for (let i = 1; i <= T; i++) H += 1 / i;
+  const share = (t) => (1 / (t + 1)) / H;
+  function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function gen(spike, workers) {
+    const r = rng(42), out = [], base = 0.6 * 16 * 1000 / SERV;
+    const pois = (t, rate, from, to) => { let x = from; for (;;) { x += -Math.log(1 - r()) * 1000 / rate; if (x >= to) return; out.push({ t, a: x, s: -Math.log(1 - r()) * SERV }); } };
+    for (let t = 0; t < T; t++) { pois(t, base * share(t), 0, DUR); if (spike > 0 && t === NOISY) pois(t, spike, FROM, TO); }
+    out.sort((x, y) => x.a - y.a);
+    return out;
+  }
+  function makeFifo() { const q = []; let h = 0; return { push: (r) => q.push(r), next: () => h < q.length ? q[h++] : null, empty: () => h >= q.length }; }
+  function makeFair() {
+    const qs = new Map(), active = []; let cur = -1;
+    const qOf = (t) => { if (!qs.has(t)) qs.set(t, { a: [], h: 0 }); return qs.get(t); };
+    const len = (q) => q.a.length - q.h;
+    return {
+      push(r) { const q = qOf(r.t); if (len(q) === 0 && r.t !== cur) active.push(r.t); q.a.push(r); },
+      next() {
+        if (cur >= 0 && len(qOf(cur)) > 0) active.push(cur);
+        cur = active.length ? active.shift() : -1;
+        if (cur < 0) return null;
+        const q = qOf(cur), x = q.a[q.h++];
+        const keep = cur; if (len(q) === 0) cur = -1; else { active.push(keep); cur = -1; }
+        return x;
+      },
+      empty() { for (const t of active) if (len(qOf(t)) > 0) return false; return true; }
+    };
+  }
+  function run(reqs, workers, sched, quota) {
+    const lat = [], busy = []; let free = workers, i = 0, rej = 0; const buckets = new Map();
+    const pushBusy = (x) => { let lo = 0, hi = busy.length; while (lo < hi) { const m = (lo + hi) >> 1; if (busy[m][0] < x[0]) lo = m + 1; else hi = m; } busy.splice(lo, 0, x); };
+    let now = 0;
+    while (i < reqs.length || busy.length) {
+      const na = i < reqs.length ? reqs[i].a : Infinity, nd = busy.length ? busy[0][0] : Infinity;
+      if (nd <= na) { const d = busy.shift(); now = d[0]; free++; lat.push({ t: d[1], a: d[2], l: now - d[2] }); }
+      else {
+        const r = reqs[i++]; now = r.a;
+        if (quota) {
+          const q = quota(r.t); let b = buckets.get(r.t) || [q, r.a];
+          b[0] = Math.min(q, b[0] + (now - b[1]) / 1000 * q); b[1] = now; buckets.set(r.t, b);
+          if (b[0] < 1) { rej++; continue; } b[0] -= 1;
+        }
+        sched.push(r);
+      }
+      while (free > 0 && !sched.empty()) { const r = sched.next(); if (!r) break; free--; pushBusy([now + r.s, r.t, r.a]); }
+    }
+    return { lat, rej };
+  }
+  function pct(arr, p) { if (!arr.length) return NaN; const a = arr.slice().sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(p * a.length))]; }
+  function simulate(pol, spike, workers) {
+    const reqs = gen(spike, workers);
+    let res;
+    if (pol === "bulk") {
+      const half = workers / 2;
+      const ra = run(reqs.filter(r => r.t % 2 === 0), half, makeFifo(), null), rb = run(reqs.filter(r => r.t % 2 === 1), half, makeFifo(), null);
+      res = { lat: ra.lat.concat(rb.lat), rej: 0 };
+    } else {
+      const base = 0.6 * 16 * 1000 / SERV;
+      res = run(reqs, workers, pol === "fair" ? makeFair() : makeFifo(), pol === "quota" ? (t) => Math.max(50, 3 * base * share(t)) : null);
+    }
+    const inWin = (x) => x.a >= FROM && x.a < TO;
+    const others = res.lat.filter(x => x.t !== NOISY && inWin(x)).map(x => x.l), noisy = res.lat.filter(x => x.t === NOISY && inWin(x)).map(x => x.l);
+    const perSec = [];
+    for (let s = 0; s < 30; s++) {
+      const o = res.lat.filter(x => x.t !== NOISY && x.a >= s * 1000 && x.a < (s + 1) * 1000).map(x => x.l);
+      const n = res.lat.filter(x => x.t === NOISY && x.a >= s * 1000 && x.a < (s + 1) * 1000).map(x => x.l);
+      perSec.push([s, pct(o, 0.99), pct(n, 0.99)]);
+    }
+    const planA = res.lat.filter(x => x.t % 2 === 0 && inWin(x)).map(x => x.l), planB = res.lat.filter(x => x.t % 2 === 1 && x.t !== NOISY && inWin(x)).map(x => x.l);
+    return { p99o: pct(others, 0.99), p99n: pct(noisy, 0.99), p99A: pct(planA, 0.99), p99B: pct(planB, 0.99), rej: res.rej, perSec, demand: 960 + spike, cap: workers * 100 };
+  }
+
+  // ---------- gráfico ----------
+  const svg = $("chartSvg"), tip = $("tip"), W = 720, Hh = 280, L = 56, R = 20, Tp = 12, B = 36;
+  const x = (s) => L + s / 29 * (W - L - R);
+  const ly = (v) => Math.log10(Math.max(1, v)), Y0 = 0, Y1 = 4.5;
+  const y = (v) => Tp + (1 - (ly(v) - Y0) / (Y1 - Y0)) * (Hh - Tp - B);
+  let data = [];
+  function draw() {
+    let g = "";
+    [[1, "1 ms"], [10, "10 ms"], [100, "100 ms"], [1000, "1 s"], [10000, "10 s"]].forEach(([v, t]) => { g += `<line class="gridl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-t" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${t}</text>`; });
+    [0, 5, 10, 15, 20, 25, 29].forEach(s => g += `<text class="axis-t" x="${x(s)}" y="${Hh - B + 16}" text-anchor="middle">${s} s</text>`);
+    g += `<text class="axis-t" x="${(L + W - R) / 2}" y="${Hh - 2}" text-anchor="middle">segundo de chegada (pico do tenant 5 entre 10 e 20 s)</text>`;
+    g += `<rect x="${x(10)}" y="${Tp}" width="${x(20) - x(10)}" height="${Hh - Tp - B}" fill="var(--warn-soft)" opacity="0.45"/>`;
+    const line = (idx, col) => { const pts = data.filter(d => !isNaN(d[idx])); if (!pts.length) return ""; return `<path d="${pts.map((d, i) => (i ? "L" : "M") + x(d[0]) + " " + y(d[idx])).join(" ")}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; };
+    g += line(1, "var(--s-ok)") + line(2, "var(--s-rej)");
+    g += `<line id="xh" x1="0" x2="0" y1="${Tp}" y2="${Hh - B}" stroke="var(--muted)" stroke-width="1" style="opacity:0"/>`;
+    g += `<rect id="hit" x="${L}" y="${Tp}" width="${W - L - R}" height="${Hh - Tp - B}" fill="transparent"/>`;
+    svg.innerHTML = g;
+  }
+  let cur = -1;
+  function show(i) {
+    if (!data.length) return;
+    cur = i; const d = data[i], xh = svg.querySelector("#xh");
+    xh.setAttribute("x1", x(d[0])); xh.setAttribute("x2", x(d[0])); xh.style.opacity = 1;
+    tip.innerHTML = `<b>chegadas em ${d[0]}–${d[0] + 1} s</b><br>p99 outros: ${isNaN(d[1]) ? "—" : fmt(d[1]) + " ms"}<br>p99 barulhento: ${isNaN(d[2]) ? "—" : fmt(d[2]) + " ms"}`;
+    const box = svg.getBoundingClientRect(), host = $("chart").getBoundingClientRect(), sc = box.width / W;
+    let left = box.left - host.left + x(d[0]) * sc + 12; if (left + 200 > host.width) left -= 220;
+    tip.style.left = left + "px"; tip.style.top = (box.top - host.top + 30) + "px"; tip.style.opacity = 1;
+  }
+  function hide() { const xh = svg.querySelector("#xh"); if (xh) xh.style.opacity = 0; tip.style.opacity = 0; }
+  svg.addEventListener("pointermove", (e) => { const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W; show(Math.max(0, Math.min(29, Math.round((px - L) / (W - L - R) * 29)))); });
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); show(Math.max(0, Math.min(29, (cur < 0 ? 10 : cur) + (e.key === "ArrowRight" ? 1 : -1)))); } if (e.key === "Escape") hide(); });
+
+  const names = { fifo: "FIFO única", fair: "fila por tenant (rodízio)", quota: "FIFO + cota", bulk: "bulkhead 8 + 8" };
+  function runUI() {
+    const pol = $("pol").value, spike = +$("spk").value, w = +$("wk").value;
+    const r = simulate(pol, spike, w);
+    data = r.perSec; draw();
+    $("sO").textContent = pol === "bulk" ? `A ${fmt(r.p99A, 0)} · B ${fmt(r.p99B, 0)} ms` : isNaN(r.p99o) ? "—" : fmt(r.p99o) + " ms";
+    $("sN").textContent = isNaN(r.p99n) ? "—" : fmt(r.p99n) + " ms";
+    $("sR").textContent = r.rej.toLocaleString("pt-BR");
+    $("sC").textContent = `${r.cap.toLocaleString("pt-BR")} × ${r.demand.toLocaleString("pt-BR")}/s`;
+    const bad = (pol === "bulk" ? r.p99B : r.p99o) > 500;
+    $("msg").className = "msg " + (bad ? "bad" : "ok");
+    $("msg").innerHTML = pol === "bulk" ? `Bulkhead: plano A (sem o barulhento) com p99 de <b>${fmt(r.p99A)} ms</b>; os outros tenants do plano B, que dividem os 8 workers com ele, <b>${fmt(r.p99B)} ms</b>.`
+      : `${names[pol]}: p99 dos outros no pico = <b>${fmt(r.p99o)} ms</b>.` + (r.rej ? ` ${r.rej.toLocaleString("pt-BR")} requisições recusadas na entrada.` : "");
+    return r;
+  }
+  $("run").addEventListener("click", () => { $("cmpOut").innerHTML = ""; runUI(); });
+  $("cmp").addEventListener("click", () => {
+    const spike = +$("spk").value, w = +$("wk").value;
+    const rows = ["fifo", "fair", "quota", "bulk"].map(p => { const r = simulate(p, spike, w); return `<tr><td>${names[p]}</td><td>${p === "bulk" ? "A " + fmt(r.p99A) + " · B " + fmt(r.p99B) : fmt(r.p99o)} ms</td><td>${fmt(r.p99n)} ms</td><td>${r.rej.toLocaleString("pt-BR")}</td></tr>`; }).join("");
+    $("cmpOut").innerHTML = `<div class="table-wrap"><table class="num"><thead><tr><th>Política</th><th>p99 outros</th><th>p99 barulhento</th><th>Recusadas</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    runUI();
+  });
+  $("spk").addEventListener("input", () => { $("spkOut").textContent = (+$("spk").value).toLocaleString("pt-BR") + " req/s"; });
+  $("wk").addEventListener("input", () => { $("wkOut").textContent = $("wk").value; });
+
+  // ---------- shuffle sharding ----------
+  const N = 16, K = 4, sr = rng(7);
+  const pick = () => { const s = new Set(); while (s.size < K) s.add(Math.floor(sr() * N)); return s; };
+  const poison = pick();
+  function drawWorkers(mine) {
+    $("workers").innerHTML = Array.from({ length: N }, (_, i) => `<div class="wk ${poison.has(i) ? "poison" : ""} ${mine && mine.has(i) ? "mine" : ""}" aria-label="worker ${i}${poison.has(i) ? " derrubado" : ""}${mine && mine.has(i) ? ", do tenant" : ""}">${i}</div>`).join("");
+  }
+  drawWorkers(null);
+  function drawOne() {
+    const mine = pick(); let shared = 0; mine.forEach(i => { if (poison.has(i)) shared++; });
+    drawWorkers(mine);
+    $("ssMsg").className = "msg " + (shared === K ? "bad" : shared > 0 ? "warn" : "ok");
+    $("ssMsg").textContent = shared === K ? "Os 4 workers do tenant são os do venenoso: fora do ar (1 em 1.820 com N=16, k=4)." : shared > 0 ? `Divide ${shared} de 4 workers com o venenoso: degradado, mas servido pelos ${K - shared} que sobraram.` : "Nenhum worker em comum: não sente nada.";
+    return shared;
+  }
+  $("draw").addEventListener("click", drawOne);
+  $("draw1k").addEventListener("click", () => {
+    let full = 0, part = 0; for (let i = 0; i < 10000; i++) { const m = pick(); let s = 0; m.forEach(j => { if (poison.has(j)) s++; }); if (s === K) full++; else if (s > 0) part++; }
+    $("ssMsg").className = "msg idle";
+    $("ssMsg").textContent = `10 mil tenants: ${full} fora do ar (${fmt(100 * full / 10000, 2)}%; teoria 0,05%), ${fmt(100 * part / 10000)}% degradados. Com sharding simples em 4 células, seriam 25% fora do ar.`;
+  });
+
+  window.tenantSim = { simulate, run: () => runUI(), drawOne, poison: () => [...poison] };
+  runUI();
+})();
+</script>

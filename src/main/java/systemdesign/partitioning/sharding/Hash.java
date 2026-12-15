@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets;
  * para a mesma chave, em qualquer versão) e ESPALHAR bem chaves parecidas ("pedido:1001", "pedido:1002").
  * {@code String.hashCode()} não serve: muda de comportamento entre linguagens e agrupa chaves vizinhas.
  *
- * A página docs/29-sharding.html usa exatamente a mesma função em JavaScript (Math.imul).
+ * A página docs/partitioning/29-sharding.html usa exatamente a mesma função em JavaScript (Math.imul).
  */
 final class Hash {
 

@@ -8,7 +8,7 @@ import java.util.function.Consumer;
 
 /**
  * Demo do web crawler em 9 cenários, sobre uma web sintética (nada é buscado na internet).
- * Acompanhe a saída junto com docs/51-web-crawler.html.
+ * Acompanhe a saída junto com docs/casestudies/51-web-crawler.html.
  */
 public class CrawlerDemo {
 

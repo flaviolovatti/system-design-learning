@@ -11,7 +11,7 @@ import java.util.Random;
 
 /**
  * Demo de autenticação: sessão no servidor × token assinado (JWT), em 8 cenários.
- * Acompanhe a saída junto com docs/67-session-vs-jwt.html.
+ * Acompanhe a saída junto com docs/traffic/67-session-vs-jwt.html.
  *
  * Tudo roda com relógio simulado e sementes fixas. As latências do store são um modelo declarado
  * em {@link SessionStore}; o custo de validar um JWT é medido de verdade nesta máquina.

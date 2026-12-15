@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Token Bucket Rate Limiter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: coluna única de ~980px; simulador ao vivo no topo, depois arquitetura → fluxo → código → escala → entrevista. */
+:root {
+  --bg: #F1F4F7;
+  --surface: #FFFFFF;
+  --fg: #16212C;
+  --muted: #5A6776;
+  --line: #D3DAE2;
+  --accent: #B87400;       /* âmbar: a cor dos tokens */
+  --accent-soft: #F7E9CA;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --code-bg: #E9EDF2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E141B; --surface: #161F29; --fg: #E3E8ED; --muted: #93A0AE; --line: #2A3643;
+    --accent: #F0A92E; --accent-soft: #3A2C10; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #111921; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E141B; --surface: #161F29; --fg: #E3E8ED; --muted: #93A0AE; --line: #2A3643;
+  --accent: #F0A92E; --accent-soft: #3A2C10; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #111921; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 28px; padding: 24px;
+}
+@media (max-width: 760px) { .sim { grid-template-columns: minmax(0, 1fr); } }
+.bucket-col { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.bucket {
+  width: 220px; min-height: 200px; padding: 14px 12px;
+  border: 3px solid var(--fg); border-top: none; border-radius: 0 0 26px 26px;
+  display: flex; flex-wrap: wrap-reverse; align-content: flex-start; justify-content: center; gap: 8px;
+  position: relative;
+}
+.bucket::before { content: ""; position: absolute; top: -3px; left: -14px; right: -14px; height: 3px; background: var(--fg); border-radius: 2px; }
+.tok { width: 30px; height: 30px; border-radius: 50%; border: 2px dashed var(--line); }
+.tok.full { background: var(--accent); border: 2px solid var(--accent); box-shadow: inset 0 -3px 0 rgba(0,0,0,.18); }
+.tok.part { border: 2px solid var(--accent); }
+.readout { font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: center; }
+.readout strong { font-size: 2rem; font-weight: 600; display: block; line-height: 1.1; }
+.readout span { color: var(--muted); font-size: 0.8rem; }
+.drip { font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); text-align: center; }
+
+.panel { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px 20px; }
+.control label { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); }
+.control label output { font-family: var(--font-mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+button {
+  font: 500 0.9rem var(--font-body); padding: 9px 16px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--fg); background: var(--fg); color: var(--surface);
+}
+button.ghost { background: transparent; color: var(--fg); border-color: var(--line); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a1200; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stats { display: flex; gap: 20px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.stats b { font-size: 1.15rem; }
+.stats .s-ok b { color: var(--ok); } .stats .s-bad b { color: var(--bad); }
+canvas { width: 100%; height: 90px; display: block; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.chart-label { font-size: 0.75rem; color: var(--muted); font-family: var(--font-mono); }
+.log { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.8rem; display: flex; flex-direction: column; gap: 4px; min-height: 9.5em; font-variant-numeric: tabular-nums; }
+.log li { display: flex; gap: 10px; align-items: baseline; }
+.log .t { color: var(--muted); width: 6.5ch; text-align: right; flex: none; }
+.pill { padding: 0 7px; border-radius: 999px; font-weight: 600; flex: none; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.log .empty { color: var(--muted); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.5; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.5; }
+svg .group { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; stroke-dasharray: 6 4; }
+svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fill: var(--bad); }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+
+/* ---------- Código ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 820px) { .split { grid-template-columns: minmax(0, 1fr); } }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: -6px; }
+summary { cursor: pointer; font-weight: 500; }
+details p, details ul { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details ul { padding-left: 20px; margin-bottom: 0; }
+
+.run { display: flex; flex-direction: column; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Série rate limiting">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="01-rate-limiter-token-bucket.html" aria-current="page">01 · Token bucket</a>
+    <a href="02-rate-limiter-sliding-window.html">02 · Sliding window</a>
+    <a href="03-rate-limiter-leaky-bucket.html">03 · Leaky bucket</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 01 · rate limiting</span>
+  <h1>Token Bucket Rate Limiter</h1>
+  <p class="lede">Cada cliente tem um balde com no máximo <em>capacidade</em> tokens. Tokens pingam no balde a uma <em>taxa</em> fixa. Cada requisição gasta um token; sem token, a resposta é <code>429 Too Many Requests</code>. A capacidade define o tamanho da rajada permitida e a taxa define a vazão média.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Brinque com o balde</h2>
+  <p>Esta simulação usa a mesma lógica de <code>TokenBucket.tryConsume()</code>: refill preguiçoso, consumo atômico e cálculo do <code>Retry-After</code>. Os valores iniciais são os do Cenário 1 do <code>TokenBucketDemo</code> (capacidade 5, taxa 1 token/s).</p>
+
+  <div class="sim">
+    <div class="bucket-col">
+      <div class="readout"><strong id="tokNum">5,00</strong><span>tokens no balde</span></div>
+      <div class="bucket" id="bucket" aria-hidden="true"></div>
+      <div class="drip" id="drip">balde cheio, refill parado no teto</div>
+    </div>
+
+    <div class="panel">
+      <div class="controls">
+        <div class="control">
+          <label for="cap">Capacidade (rajada máx.) <output id="capOut">5</output></label>
+          <input type="range" id="cap" min="1" max="15" step="1" value="5">
+        </div>
+        <div class="control">
+          <label for="rate">Taxa de refill <output id="rateOut">1 token/s</output></label>
+          <input type="range" id="rate" min="0.5" max="5" step="0.5" value="1">
+        </div>
+        <div class="control">
+          <label for="traffic">Tráfego contínuo do cliente <output id="trafficOut">2 req/s</output></label>
+          <input type="range" id="traffic" min="0.5" max="8" step="0.5" value="2">
+        </div>
+      </div>
+      <div class="buttons">
+        <button type="button" id="one">Enviar 1 requisição</button>
+        <button type="button" id="burst" class="ghost">Rajada de 10</button>
+        <button type="button" id="flow" class="ghost" aria-pressed="false">Ligar tráfego contínuo</button>
+        <button type="button" id="reset" class="ghost">Reiniciar</button>
+      </div>
+      <div class="stats">
+        <span class="s-ok">200 liberadas <b id="okN">0</b></span>
+        <span class="s-bad">429 negadas <b id="badN">0</b></span>
+      </div>
+      <div>
+        <canvas id="chart" aria-label="Nível de tokens nos últimos 30 segundos"></canvas>
+        <div class="chart-label">tokens nos últimos 30 s · linha tracejada = capacidade</div>
+      </div>
+      <ul class="log" id="log" aria-live="polite"><li class="empty">Envie uma requisição para ver as respostas aqui.</li></ul>
+    </div>
+  </div>
+  <p style="color:var(--muted);font-size:.92rem">Experimente: ligue o tráfego contínuo a 2 req/s com taxa de 1 token/s. A rajada inicial passa, e depois o cliente fica limitado a ~1 req/s, que é a vazão média configurada.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Onde o limiter fica</span>
+  <h2 id="arch-h">Arquitetura do exemplo</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 300" role="img" aria-label="A requisição do cliente entra no ApiGateway, o TokenBucketRateLimiter localiza o balde do cliente, o TokenBucket decide; liberada vai ao Backend e volta 200, negada volta 429 sem tocar o backend.">
+        <defs>
+          <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="a-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="a-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+
+        <!-- 200 de volta -->
+        <path class="edge-ok" d="M845 115 V28 H80 V113" marker-end="url(#a-ok)"/>
+        <text class="t-ok" x="462" y="20" text-anchor="middle">200 OK + X-RateLimit-Remaining</text>
+
+        <!-- Cliente -->
+        <rect class="box" x="20" y="115" width="120" height="60" rx="8"/>
+        <text class="t-title" x="80" y="141" text-anchor="middle">Cliente</text>
+        <text class="t-small" x="80" y="160" text-anchor="middle">alice · bob</text>
+
+        <!-- Gateway -->
+        <rect class="group" x="190" y="50" width="540" height="190" rx="12"/>
+        <text class="t-accent" x="206" y="72">ApiGateway.handle()</text>
+
+        <rect class="box" x="215" y="92" width="220" height="126" rx="8"/>
+        <text class="t-mono" x="325" y="116" text-anchor="middle" font-weight="600">TokenBucketRateLimiter</text>
+        <text class="t-small" x="325" y="138" text-anchor="middle">ConcurrentHashMap: chave → balde</text>
+        <text class="t-mono" x="325" y="166" text-anchor="middle">"alice" → TokenBucket</text>
+        <text class="t-mono" x="325" y="190" text-anchor="middle">"bob"   → TokenBucket</text>
+
+        <rect class="box-accent" x="495" y="92" width="210" height="126" rx="8"/>
+        <text class="t-mono" x="600" y="116" text-anchor="middle" font-weight="600">TokenBucket</text>
+        <text class="t-small" x="600" y="138" text-anchor="middle">synchronized tryConsume(n)</text>
+        <text class="t-mono" x="600" y="164" text-anchor="middle">1. refill()</text>
+        <text class="t-mono" x="600" y="184" text-anchor="middle">2. tokens ≥ n ?</text>
+        <text class="t-mono" x="600" y="204" text-anchor="middle">3. consome ou nega</text>
+
+        <!-- Backend -->
+        <rect class="box" x="790" y="115" width="110" height="60" rx="8"/>
+        <text class="t-title" x="845" y="141" text-anchor="middle">Backend</text>
+        <text class="t-small" x="845" y="160" text-anchor="middle">serviço protegido</text>
+
+        <!-- Arestas -->
+        <line class="edge" x1="140" y1="145" x2="213" y2="145" marker-end="url(#a)"/>
+        <text class="t-small" x="177" y="136" text-anchor="middle">GET /orders</text>
+        <line class="edge" x1="435" y1="155" x2="493" y2="155" marker-end="url(#a)"/>
+        <text class="t-small" x="464" y="146" text-anchor="middle">chave</text>
+        <line class="edge-ok" x1="705" y1="145" x2="788" y2="145" marker-end="url(#a-ok)"/>
+        <text class="t-ok" x="746" y="136" text-anchor="middle">liberada</text>
+
+        <path class="edge-bad" d="M600 218 V268 H80 V177" marker-end="url(#a-bad)"/>
+        <text class="t-bad" x="340" y="290" text-anchor="middle">429 Too Many Requests + Retry-After (backend nem é chamado)</text>
+      </svg>
+    </div>
+    <figcaption>O limiter fica na borda, antes do backend. Uma requisição negada custa só uma consulta em memória: o serviço protegido nunca a recebe. Cada cliente (chave) tem um balde próprio, então o abuso de <code>alice</code> não afeta <code>bob</code> (Cenário 2).</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="flow-h">
+  <span class="eyebrow">Dentro de tryConsume()</span>
+  <h2 id="flow-h">Fluxo de uma requisição</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 250" role="img" aria-label="Fluxo: requisição chega, refill calcula tokens novos pelo tempo decorrido, se houver tokens suficientes consome e retorna 200, senão calcula o tempo de espera e retorna 429.">
+        <defs>
+          <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="b-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="b-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+
+        <rect class="box" x="10" y="100" width="120" height="50" rx="8"/>
+        <text class="t-title" x="70" y="121" text-anchor="middle">requisição</text>
+        <text class="t-mono" x="70" y="139" text-anchor="middle">tryConsume(n)</text>
+
+        <line class="edge" x1="130" y1="125" x2="163" y2="125" marker-end="url(#b)"/>
+
+        <rect class="box-accent" x="165" y="95" width="230" height="60" rx="8"/>
+        <text class="t-accent" x="280" y="114" text-anchor="middle">PASSO 1 · REFILL()</text>
+        <text class="t-mono" x="280" y="134" text-anchor="middle">Δt = agora − último</text>
+        <text class="t-mono" x="280" y="149" text-anchor="middle">min(cap, tokens + Δt·taxa)</text>
+
+        <line class="edge" x1="395" y1="125" x2="418" y2="125" marker-end="url(#b)"/>
+
+        <polygon class="box" points="480,78 542,125 480,172 418,125"/>
+        <text class="t-accent" x="480" y="120" text-anchor="middle">PASSO 2</text>
+        <text class="t-mono" x="480" y="137" text-anchor="middle">tokens ≥ n ?</text>
+
+        <!-- sim -->
+        <path class="edge-ok" d="M480 78 V40 H578" marker-end="url(#b-ok)"/>
+        <text class="t-ok" x="490" y="62">sim</text>
+        <rect class="box" x="580" y="15" width="180" height="50" rx="8"/>
+        <text class="t-accent" x="670" y="35" text-anchor="middle">PASSO 3A · CONSOME</text>
+        <text class="t-mono" x="670" y="53" text-anchor="middle">tokens −= n</text>
+        <line class="edge-ok" x1="760" y1="40" x2="798" y2="40" marker-end="url(#b-ok)"/>
+        <rect class="box-ok" x="800" y="15" width="110" height="50" rx="8"/>
+        <text class="t-ok" x="855" y="36" text-anchor="middle">200</text>
+        <text class="t-small" x="855" y="53" text-anchor="middle">liberada</text>
+
+        <!-- não -->
+        <path class="edge-bad" d="M480 172 V210 H578" marker-end="url(#b-bad)"/>
+        <text class="t-bad" x="490" y="196">não</text>
+        <rect class="box" x="580" y="185" width="180" height="50" rx="8"/>
+        <text class="t-accent" x="670" y="205" text-anchor="middle">PASSO 3B · NEGA</text>
+        <text class="t-mono" x="670" y="223" text-anchor="middle">espera = (n−tokens)/taxa</text>
+        <line class="edge-bad" x1="760" y1="210" x2="798" y2="210" marker-end="url(#b-bad)"/>
+        <rect class="box-bad" x="800" y="185" width="110" height="50" rx="8"/>
+        <text class="t-bad" x="855" y="206" text-anchor="middle">429</text>
+        <text class="t-small" x="855" y="223" text-anchor="middle">Retry-After</text>
+      </svg>
+    </div>
+    <figcaption>Os três passos rodam dentro do mesmo <code>synchronized</code>. Se refill, verificação e consumo fossem separados, duas threads poderiam ler <code>tokens = 1</code> ao mesmo tempo e ambas passar. O Cenário 4 prova isso: 200 tentativas em 8 threads e exatamente 50 liberadas.</figcaption>
+  </figure>
+
+  <div class="split">
+    <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+      <span class="file-tag">src/main/java/systemdesign/ratelimiting/tokenbucket/TokenBucket.java</span>
+<pre><span class="k">public synchronized</span> Decision tryConsume(<span class="k">int</span> permits) {
+    <span class="hl">refill();                <span class="c">// passo 1</span></span>
+
+    <span class="k">if</span> (tokens &gt;= permits) {  <span class="c">// passo 2</span>
+        <span class="hl">tokens -= permits;   <span class="c">// passo 3a</span></span>
+        <span class="k">return</span> Decision.allow((<span class="k">long</span>) Math.floor(tokens));
+    }
+
+    <span class="c">// passo 3b: quando haverá tokens suficientes?</span>
+    <span class="k">double</span> missing = permits - tokens;
+    <span class="k">long</span> waitNanos = (<span class="k">long</span>) Math.ceil(
+        missing / refillTokensPerSecond * NANOS_PER_SECOND);
+    <span class="k">return</span> Decision.deny((<span class="k">long</span>) Math.floor(tokens),
+                         Duration.ofNanos(waitNanos));
+}</pre>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+      <span class="file-tag">refill preguiçoso: sem thread, sem timer</span>
+<pre><span class="k">private void</span> refill() {
+    <span class="k">long</span> now = clock.nanoTime();     <span class="c">// relógio monotônico</span>
+    <span class="k">long</span> elapsed = now - lastRefillNanos;
+    <span class="k">if</span> (elapsed &lt;= 0) <span class="k">return</span>;
+
+    <span class="k">double</span> newTokens = elapsed / NANOS_PER_SECOND
+                     * refillTokensPerSecond;
+    <span class="hl">tokens = Math.min(capacity, tokens + newTokens);</span>
+    lastRefillNanos = now;
+}
+
+<span class="c">// Estado por balde: apenas 2 números.</span>
+<span class="c">// double tokens;  long lastRefillNanos;</span>
+<span class="c">// Um milhão de clientes ociosos = zero CPU.</span></pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="files-h">
+  <span class="eyebrow">Mapa do código</span>
+  <h2 id="files-h">Quem faz o quê</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Arquivo</th><th>Papel no fluxo</th><th>Por que existe</th></tr></thead>
+      <tbody>
+        <tr><td><code>ApiGateway</code></td><td>Recebe a requisição, consulta o limiter e devolve 200 ou 429 com os headers <code>X-RateLimit-*</code> e <code>Retry-After</code>.</td><td>Mostra onde o limiter vive num sistema real: na borda, antes do backend.</td></tr>
+        <tr><td><code>TokenBucketRateLimiter</code></td><td>Acha ou cria o balde da chave com <code>computeIfAbsent</code>.</td><td>Isolamento por cliente. O <code>ConcurrentHashMap</code> garante um único balde por chave mesmo sob concorrência.</td></tr>
+        <tr class="us"><td><code>TokenBucket</code></td><td>O algoritmo: refill preguiçoso, decisão e cálculo da espera.</td><td>O coração do exemplo. Estado mínimo e operação O(1).</td></tr>
+        <tr><td><code>Decision</code></td><td>Record com <code>allowed</code>, <code>remainingTokens</code> e <code>retryAfter</code>.</td><td>Devolve informação suficiente para o cliente se comportar bem (backoff).</td></tr>
+        <tr><td><code>Clock</code> / <code>FakeClock</code></td><td>Fornecem o tempo.</td><td>Testes determinísticos sem <code>Thread.sleep</code>, e uso de relógio monotônico.</td></tr>
+        <tr><td><code>TokenBucketDemo</code></td><td>4 cenários: rajada e reposição, isolamento por cliente, requisições com peso e concorrência.</td><td>Ponto de entrada executável.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="run">
+    <h3>Saída real do Cenário 1</h3>
+<pre>t=  0.0s  alice req #5  -&gt; 200 OK  {Limit=5, Remaining=0}
+t=  0.0s  alice req #6  -&gt; 429     {Limit=5, Remaining=0, Retry-After=1}   <span class="c">← balde vazio</span>
+t=  2.5s  » Passaram 2,5s -&gt; pingaram 2,5 tokens
+t=  2.5s  alice req #8  -&gt; 200 OK  {Remaining=1}
+t=  2.5s  alice req #9  -&gt; 200 OK  {Remaining=0}                          <span class="c">← sobra 0,5 token</span>
+t=  2.5s  alice req #10 -&gt; 429     {Retry-After=1}                         <span class="c">← falta 0,5 → 0,5s → arredonda p/ 1s</span>
+t= 62.5s  » Ocioso por 60s: o balde enche só até 5, não acumula 60
+t= 62.5s  alice req #16 -&gt; 429                                             <span class="c">← 6ª da rajada</span></pre>
+    <p style="font-size:.92rem;color:var(--muted)">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/ratelimiting/tokenbucket/TokenBucketDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=01</code>. <code>Clock</code>, <code>FakeClock</code>, <code>Decision</code> e <code>ApiGateway</code> ficam em <code>src/main/java/systemdesign/ratelimiting/common/</code>, compartilhados com os outros exemplos de rate limiting.</p>
+  </div>
+</section>
+
+<section aria-labelledby="algo-h">
+  <span class="eyebrow">Comparando algoritmos</span>
+  <h2 id="algo-h">Token bucket e as alternativas</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Algoritmo</th><th>Rajadas</th><th>Memória por cliente</th><th>Precisão</th><th>Onde aparece</th></tr></thead>
+      <tbody>
+        <tr><td>Fixed window</td><td>Sim, até 2× o limite na virada da janela</td><td>1 contador</td><td>Baixa nas bordas</td><td>Implementações simples com <code>INCR</code> + <code>EXPIRE</code></td></tr>
+        <tr><td>Sliding window log</td><td>Não</td><td>O(n) timestamps</td><td>Exata</td><td>Volume baixo, quando a exatidão importa</td></tr>
+        <tr><td>Sliding window counter</td><td>Suavizadas</td><td>2 contadores</td><td>Aproximação boa</td><td>Cloudflare</td></tr>
+        <tr class="us"><td>Token bucket</td><td>Sim, limitadas pela capacidade</td><td>2 números</td><td>Boa</td><td>AWS API Gateway, Stripe, Guava <code>RateLimiter</code></td></tr>
+        <tr><td>Leaky bucket</td><td>Não: a saída tem vazão constante</td><td>Fila ou contador</td><td>Boa</td><td>NGINX <code>limit_req</code>, traffic shaping</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Token bucket é a escolha padrão quando o tráfego legítimo vem em rajadas (um app que abre e dispara 10 chamadas) mas a média precisa ser controlada. Os dois parâmetros têm significado direto: <strong>capacidade</strong> é quanto de rajada você tolera e <strong>taxa</strong> é a vazão sustentada.</p>
+</section>
+
+<section aria-labelledby="dist-h">
+  <span class="eyebrow">Escalando</span>
+  <h2 id="dist-h">De um processo para N instâncias</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 300" role="img" aria-label="Comparação: com baldes locais, três instâncias dão ao cliente três vezes a cota; com Redis compartilhado e script Lua atômico, a cota é global.">
+        <defs>
+          <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+        <!-- Esquerda: local -->
+        <text class="t-accent" x="20" y="24">LOCAL (ESTE CÓDIGO)</text>
+        <rect class="box" x="150" y="40" width="140" height="40" rx="8"/>
+        <text class="t-title" x="220" y="65" text-anchor="middle">Load balancer</text>
+        <line class="edge" x1="190" y1="80" x2="85" y2="128" marker-end="url(#c)"/>
+        <line class="edge" x1="220" y1="80" x2="220" y2="128" marker-end="url(#c)"/>
+        <line class="edge" x1="250" y1="80" x2="355" y2="128" marker-end="url(#c)"/>
+        <rect class="box" x="20" y="130" width="120" height="66" rx="8"/>
+        <text class="t-title" x="80" y="154" text-anchor="middle">Instância A</text>
+        <rect class="box-accent" x="45" y="164" width="70" height="22" rx="4"/>
+        <text class="t-mono" x="80" y="179" text-anchor="middle">alice: 5</text>
+        <rect class="box" x="160" y="130" width="120" height="66" rx="8"/>
+        <text class="t-title" x="220" y="154" text-anchor="middle">Instância B</text>
+        <rect class="box-accent" x="185" y="164" width="70" height="22" rx="4"/>
+        <text class="t-mono" x="220" y="179" text-anchor="middle">alice: 5</text>
+        <rect class="box" x="300" y="130" width="120" height="66" rx="8"/>
+        <text class="t-title" x="360" y="154" text-anchor="middle">Instância C</text>
+        <rect class="box-accent" x="325" y="164" width="70" height="22" rx="4"/>
+        <text class="t-mono" x="360" y="179" text-anchor="middle">alice: 5</text>
+        <text class="t-bad" x="220" y="236" text-anchor="middle">alice consegue 3 × 5 = 15 req de rajada</text>
+        <text class="t-small" x="220" y="256" text-anchor="middle">cada instância conta sozinha</text>
+
+        <line class="divider" x1="460" y1="10" x2="460" y2="290"/>
+
+        <!-- Direita: distribuído -->
+        <text class="t-accent" x="490" y="24">DISTRIBUÍDO</text>
+        <rect class="box" x="630" y="40" width="140" height="40" rx="8"/>
+        <text class="t-title" x="700" y="65" text-anchor="middle">Load balancer</text>
+        <line class="edge" x1="670" y1="80" x2="565" y2="118" marker-end="url(#c)"/>
+        <line class="edge" x1="700" y1="80" x2="700" y2="118" marker-end="url(#c)"/>
+        <line class="edge" x1="730" y1="80" x2="835" y2="118" marker-end="url(#c)"/>
+        <rect class="box" x="500" y="120" width="120" height="44" rx="8"/>
+        <text class="t-title" x="560" y="147" text-anchor="middle">Instância A</text>
+        <rect class="box" x="640" y="120" width="120" height="44" rx="8"/>
+        <text class="t-title" x="700" y="147" text-anchor="middle">Instância B</text>
+        <rect class="box" x="780" y="120" width="120" height="44" rx="8"/>
+        <text class="t-title" x="840" y="147" text-anchor="middle">Instância C</text>
+        <line class="edge" x1="560" y1="164" x2="660" y2="213" marker-end="url(#c)"/>
+        <line class="edge" x1="700" y1="164" x2="700" y2="213" marker-end="url(#c)"/>
+        <line class="edge" x1="840" y1="164" x2="740" y2="213" marker-end="url(#c)"/>
+        <text class="t-small" x="770" y="192">EVALSHA</text>
+        <rect class="box-accent" x="600" y="215" width="200" height="50" rx="8"/>
+        <text class="t-title" x="700" y="236" text-anchor="middle">Redis</text>
+        <text class="t-mono" x="700" y="254" text-anchor="middle">rl:alice → {tokens, ts}</text>
+        <text class="t-ok" x="700" y="288" text-anchor="middle">cota global correta: 5</text>
+      </svg>
+    </div>
+    <figcaption>O algoritmo não muda; muda onde mora o estado. O par <code>(tokens, ts)</code> vai para o Redis, e refill, verificação e consumo rodam num script Lua. O Redis executa scripts de forma atômica, então ele faz o papel do <code>synchronized</code>.</figcaption>
+  </figure>
+
+<pre><span class="c">-- KEYS[1] = "rl:alice"   ARGV = capacidade, taxa (tokens/s), permits</span>
+<span class="k">local</span> cap, rate, n = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+<span class="k">local</span> t   = redis.call(<span class="k">"TIME"</span>)                         <span class="c">-- relógio do Redis: evita clock skew entre instâncias</span>
+<span class="k">local</span> now = t[1] * 1000 + math.floor(t[2] / 1000)
+<span class="k">local</span> b   = redis.call(<span class="k">"HMGET"</span>, KEYS[1], <span class="k">"tokens"</span>, <span class="k">"ts"</span>)
+<span class="k">local</span> tokens = tonumber(b[1]) <span class="k">or</span> cap                    <span class="c">-- chave inexistente = balde cheio</span>
+<span class="k">local</span> ts     = tonumber(b[2]) <span class="k">or</span> now
+
+tokens = math.min(cap, tokens + (now - ts) / 1000 * rate)    <span class="c">-- passo 1: refill</span>
+<span class="k">local</span> allowed = tokens &gt;= n                                <span class="c">-- passo 2</span>
+<span class="k">if</span> allowed <span class="k">then</span> tokens = tokens - n <span class="k">end</span>                   <span class="c">-- passo 3a</span>
+
+redis.call(<span class="k">"HSET"</span>, KEYS[1], <span class="k">"tokens"</span>, tokens, <span class="k">"ts"</span>, now)
+redis.call(<span class="k">"PEXPIRE"</span>, KEYS[1], math.ceil(cap / rate * 1000)) <span class="c">-- após esse tempo estaria cheio: pode sumir</span>
+<span class="k">return</span> { allowed <span class="k">and</span> 1 <span class="k">or</span> 0, math.floor(tokens) }</pre>
+
+  <div class="notes">
+    <div class="note"><h3>Memória</h3><p>O mapa do exemplo nunca é limpo. Um balde ocioso por <code>capacidade ÷ taxa</code> segundos já estaria cheio, então pode ser descartado e recriado sem mudar o comportamento. É isso que o <code>PEXPIRE</code> faz.</p></div>
+    <div class="note"><h3>Se o Redis cair</h3><p><strong>Fail open</strong> (deixa passar) protege a disponibilidade. <strong>Fail closed</strong> (bloqueia) protege o backend. APIs públicas costumam fazer fail open com um limite local de emergência.</p></div>
+    <div class="note"><h3>Latência</h3><p>Cada requisição ganha um round-trip ao Redis (~1 ms). Para cortar isso, há abordagens híbridas: cada instância pega um lote de tokens do Redis e consome localmente.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Onde você colocaria o rate limiter?</summary>
+      <p>Na borda: API gateway, load balancer ou um middleware antes da lógica de negócio. Rejeitar cedo é barato. Limites mais finos (por exemplo, por operação cara) podem ficar também dentro do serviço.</p></details>
+    <details><summary>Limitar por qual chave?</summary>
+      <p>Depende da ameaça: API key ou userId para clientes autenticados, IP para tráfego anônimo (cuidado com NAT, onde muitos usuários compartilham um IP), ou uma combinação como <code>userId + endpoint</code>. É comum ter várias camadas de limite ao mesmo tempo.</p></details>
+    <details><summary>O que o cliente recebe quando é limitado?</summary>
+      <p><code>429 Too Many Requests</code> com <code>Retry-After</code>, e em toda resposta os headers <code>X-RateLimit-Limit</code> e <code>X-RateLimit-Remaining</code> (existe um rascunho IETF padronizando como <code>RateLimit</code> e <code>RateLimit-Policy</code>). Com isso o cliente faz backoff em vez de insistir.</p></details>
+    <details><summary>Como escolher capacidade e taxa?</summary>
+      <p>Taxa = vazão sustentada que o backend aguenta por cliente (ou que o plano comercial vende). Capacidade = maior rajada legítima observada, por exemplo as chamadas que um app faz ao abrir. Ajuste com métricas de 429 por cliente.</p></details>
+    <details><summary>Como garantir que duas requisições simultâneas não gastem o mesmo token?</summary>
+      <p>Refill, verificação e consumo precisam ser uma única operação atômica: <code>synchronized</code> num processo, script Lua no Redis em sistemas distribuídos. Um <code>GET</code> seguido de <code>SET</code> separados tem race condition.</p></details>
+    <details><summary>Por que <code>nanoTime</code> e não <code>currentTimeMillis</code>?</summary>
+      <p><code>currentTimeMillis</code> é o relógio de parede e pode pular para trás ou para frente (NTP, ajustes manuais). Um salto para frente criaria tokens do nada. <code>nanoTime</code> é monotônico. No caso distribuído, use o relógio do próprio Redis (<code>TIME</code>) para que instâncias com relógios diferentes não briguem.</p></details>
+    <details><summary>E se eu precisar de "10 por segundo E 1000 por dia"?</summary>
+      <p>Use dois baldes por cliente (capacidade 10 com taxa 10/s, e capacidade 1000 com taxa 1000/86400s) e libere só se ambos tiverem token. Consuma dos dois na mesma operação atômica.</p></details>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 2) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  const s = {
+    cap: 5, rate: 1, tokens: 5,
+    last: performance.now(), t0: performance.now(),
+    ok: 0, bad: 0, flow: false, flowRate: 2, flowAcc: 0, lastFrame: performance.now(),
+    hist: [], lastSample: 0, logEmpty: true
+  };
+
+  // Mesma lógica de TokenBucket.java
+  function refill(now) {
+    const dt = (now - s.last) / 1000;
+    if (dt > 0) { s.tokens = Math.min(s.cap, s.tokens + dt * s.rate); s.last = now; }
+  }
+  function tryConsume(n = 1) {
+    refill(performance.now());
+    if (s.tokens >= n) { s.tokens -= n; return { ok: true, rem: Math.floor(s.tokens) }; }
+    const wait = (n - s.tokens) / s.rate;
+    return { ok: false, rem: Math.floor(s.tokens), retry: Math.ceil(wait), waitMs: Math.ceil(wait * 1000) };
+  }
+
+  function send() {
+    const d = tryConsume(1);
+    d.ok ? s.ok++ : s.bad++;
+    $("okN").textContent = s.ok; $("badN").textContent = s.bad;
+    const log = $("log");
+    if (s.logEmpty) { log.innerHTML = ""; s.logEmpty = false; }
+    const li = document.createElement("li");
+    const t = (performance.now() - s.t0) / 1000;
+    li.innerHTML = `<span class="t">${fmt(t, 1)}s</span>` +
+      (d.ok
+        ? `<span class="pill ok">200</span><span>restam ${d.rem}</span>`
+        : `<span class="pill bad">429</span><span>Retry-After: ${d.retry}s <span style="color:var(--muted)">(falta ${d.waitMs} ms)</span></span>`);
+    log.prepend(li);
+    while (log.children.length > 8) log.lastChild.remove();
+  }
+
+  // Balde
+  const bucket = $("bucket");
+  function renderBucket() {
+    const full = Math.floor(s.tokens + 1e-9);
+    const frac = s.tokens - full;
+    let html = "";
+    for (let i = 0; i < s.cap; i++) {
+      if (i < full) html += '<div class="tok full"></div>';
+      else if (i === full && frac > 0.001) {
+        const p = Math.round(frac * 100);
+        html += `<div class="tok part" style="background:conic-gradient(var(--accent) ${p}%, transparent 0)"></div>`;
+      } else html += '<div class="tok"></div>';
+    }
+    bucket.innerHTML = html;
+    $("tokNum").textContent = fmt(s.tokens);
+    $("drip").textContent = s.tokens >= s.cap
+      ? "balde cheio, refill parado no teto"
+      : `próximo token em ${fmt((1 - (s.tokens % 1 || 0)) / s.rate, 1)} s`;
+  }
+
+  // Gráfico
+  const canvas = $("chart"), ctx = canvas.getContext("2d");
+  function drawChart(now) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const cs = getComputedStyle(document.documentElement);
+    const accent = cs.getPropertyValue("--accent").trim(), line = cs.getPropertyValue("--muted").trim();
+    const span = 30000, pad = 6;
+    const maxY = Math.max(s.cap, 1);
+    const y = (v) => h - pad - (v / maxY) * (h - pad * 2);
+    const x = (t) => w - ((now - t) / span) * w;
+    ctx.strokeStyle = line; ctx.globalAlpha = 0.5; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, y(s.cap)); ctx.lineTo(w, y(s.cap)); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    const pts = s.hist.filter(p => now - p.t <= span);
+    if (pts.length < 2) return;
+    ctx.beginPath();
+    pts.forEach((p, i) => i ? ctx.lineTo(x(p.t), y(p.v)) : ctx.moveTo(x(p.t), y(p.v)));
+    ctx.lineTo(x(pts[pts.length - 1].t), h); ctx.lineTo(x(pts[0].t), h); ctx.closePath();
+    ctx.fillStyle = accent; ctx.globalAlpha = 0.15; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.beginPath();
+    pts.forEach((p, i) => i ? ctx.lineTo(x(p.t), y(p.v)) : ctx.moveTo(x(p.t), y(p.v)));
+    ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.stroke();
+    const lp = pts[pts.length - 1];
+    ctx.beginPath(); ctx.arc(x(lp.t) - 3, y(lp.v), 3.5, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill();
+  }
+
+  function frame(now) {
+    if (s.flow) {
+      s.flowAcc += (now - s.lastFrame) / 1000 * s.flowRate;
+      while (s.flowAcc >= 1) { s.flowAcc -= 1; send(); }
+    }
+    s.lastFrame = now;
+    refill(now);
+    if (now - s.lastSample > 100) { s.hist.push({ t: now, v: s.tokens }); s.lastSample = now; if (s.hist.length > 400) s.hist.shift(); }
+    renderBucket();
+    drawChart(now);
+    requestAnimationFrame(frame);
+  }
+
+  // Controles
+  $("cap").addEventListener("input", (e) => {
+    refill(performance.now());
+    s.cap = +e.target.value; s.tokens = Math.min(s.tokens, s.cap);
+    $("capOut").textContent = s.cap;
+  });
+  $("rate").addEventListener("input", (e) => {
+    refill(performance.now());
+    s.rate = +e.target.value;
+    $("rateOut").textContent = fmt(s.rate, s.rate % 1 ? 1 : 0) + " token/s";
+  });
+  $("traffic").addEventListener("input", (e) => {
+    s.flowRate = +e.target.value;
+    $("trafficOut").textContent = fmt(s.flowRate, s.flowRate % 1 ? 1 : 0) + " req/s";
+  });
+  $("one").addEventListener("click", send);
+  $("burst").addEventListener("click", () => { for (let i = 0; i < 10; i++) send(); });
+  $("flow").addEventListener("click", (e) => {
+    s.flow = !s.flow; s.flowAcc = 0;
+    e.currentTarget.setAttribute("aria-pressed", String(s.flow));
+    e.currentTarget.textContent = s.flow ? "Desligar tráfego contínuo" : "Ligar tráfego contínuo";
+  });
+  $("reset").addEventListener("click", () => {
+    const now = performance.now();
+    Object.assign(s, { tokens: s.cap, last: now, t0: now, ok: 0, bad: 0, hist: [], logEmpty: true });
+    $("okN").textContent = 0; $("badN").textContent = 0;
+    $("log").innerHTML = '<li class="empty">Envie uma requisição para ver as respostas aqui.</li>';
+  });
+
+  renderBucket();
+  requestAnimationFrame(frame);
+})();
+</script>

@@ -13,7 +13,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: leaderboard em tempo real, em 7 cenários.
- * Acompanhe a saída junto com docs/36-leaderboard.html.
+ * Acompanhe a saída junto com docs/casestudies/36-leaderboard.html.
  */
 public class LeaderboardDemo {
 

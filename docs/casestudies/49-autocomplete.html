@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Autocomplete</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33–36, 41–42, 49).
+   Caixa de busca ao vivo no topo (trie com top-10 por nó, debounce, filtro, busca em alta); depois a conta → arquitetura →
+   três estruturas → frescor e decaimento → cache de prefixos → shards → filtro → peças do caderno → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 260px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Caixa de busca ---------- */
+.searchbox { position: relative; }
+.searchbox input[type="text"] { width: 100%; font-size: 1.05rem; padding: 12px 14px; }
+.sugs { list-style: none; margin: 6px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); display: flex; flex-direction: column; gap: 2px; min-height: 2.6em; }
+.sugs li { padding: 6px 10px; border-radius: 6px; font-family: var(--font-mono); font-size: 0.85rem; display: flex; justify-content: space-between; gap: 10px; cursor: pointer; overflow-wrap: anywhere; }
+.sugs li:hover, .sugs li:focus-visible { background: var(--accent-soft); outline: none; }
+.sugs li .n { color: var(--muted); font-size: 0.74rem; white-space: nowrap; }
+.sugs li.blocked { color: var(--bad); background: var(--bad-soft); }
+.sugs li.fresh { box-shadow: inset 3px 0 0 var(--warn); }
+.sugs li.empty { color: var(--muted); cursor: default; font-family: var(--font-body); }
+.path { display: flex; flex-wrap: wrap; gap: 4px; font-family: var(--font-mono); font-size: 0.74rem; }
+.path span { padding: 1px 6px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); }
+.path span.last { border-color: var(--accent); background: var(--accent-soft); }
+.reqlog { font-family: var(--font-mono); font-size: 0.74rem; color: var(--muted); min-height: 1.4em; overflow-wrap: anywhere; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html" aria-current="page">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador de jobs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 49 · estudo de caso</span>
+  <h1>Autocomplete</h1>
+  <p class="lede">A cada tecla, a caixa de busca mostra as buscas mais populares que começam com o que foi digitado, em poucos milissegundos. Parece um <code>LIKE 'rec%' ORDER BY contagem</code>, mas com uma requisição por tecla e centenas de milhares de requisições por segundo, a consulta precisa estar pronta antes de ser feita. O desenho clássico: uma <strong>trie</strong> em que cada nó já guarda as k mais populares da sua subárvore, construída fora do caminho a partir dos logs de busca e trocada de uma vez. O resto é conta: <strong>debounce</strong> no navegador, <strong>cache</strong> dos prefixos curtos, <strong>decaimento</strong> para o que está em alta e um filtro para o que não pode aparecer.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma caixa de busca, ao vivo</h2>
+  <p>A trie abaixo tem as mesmas 20.266 buscas da demo, em português, sem acento. A popularidade é a esperada pelo modelo (não a sorteada), então a ordem pode diferir um pouco da saída do Java em buscas quase empatadas. Digite e veja o que a trie faz a cada tecla.</p>
+  <div class="sim">
+    <div class="searchbox">
+      <label class="group-label" for="q">Buscar</label>
+      <input type="text" id="q" autocomplete="off" spellcheck="false" placeholder="experimente: rec, pi, como h, fi" aria-describedby="msg" aria-controls="sugs">
+      <ul class="sugs" id="sugs" role="listbox" aria-label="Sugestões"></ul>
+    </div>
+    <div class="params">
+      <div><label for="deb">debounce no navegador</label><select id="deb"><option value="0">desligado (uma requisição por tecla)</option><option value="150" selected>150 ms</option><option value="300">300 ms</option></select></div>
+      <div><label for="filt">buscas proibidas</label><select id="filt"><option value="build" selected>filtradas na construção</option><option value="off">sem filtro (aparecem em vermelho)</option></select></div>
+      <div><label for="rank">ordenação</label><select id="rank"><option value="normal" selected>popularidade de sempre</option><option value="total">"final da copa 2026" explodiu há 1 h · contagem de 30 dias</option><option value="decay">"final da copa 2026" explodiu há 1 h · meia-vida de 1 h</option></select></div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Digite na caixa. Cada tecla desce um nó na trie; a lista de sugestões já está pronta nele.</div>
+    <div>
+      <span class="group-label">Caminho na trie (o último nó guarda o top-10)</span>
+      <div class="path" id="path"></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">teclas</span><span class="n" id="sK">0</span></div>
+      <div class="stat"><span class="l">requisições enviadas</span><span class="n" id="sR">0</span></div>
+      <div class="stat"><span class="l">nós olhados com top-10 pronto</span><span class="n" id="sT">0</span></div>
+      <div class="stat"><span class="l">percorrendo a subárvore</span><span class="n" id="sS">0</span></div>
+      <div class="stat"><span class="l">varrendo todas as buscas</span><span class="n" id="sV">20.266</span></div>
+    </div>
+    <div class="reqlog" id="reqlog" aria-live="polite"></div>
+    <div class="row"><button type="button" id="clear">Limpar</button></div>
+  </div>
+  <p class="hint">Tente: (1) digite <code>receita de bolo de ce</code> devagar e depressa: com debounce de 150 ms, digitando rápido, a maior parte das teclas não vira requisição. (2) Digite <code>c</code>: sem o top-10 pronto, a trie teria que percorrer mais de 30 mil nós. (3) Tire o filtro e digite <code>como h</code>. (4) Escolha "final da copa 2026" e digite <code>f</code> nos dois modos de ordenação.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Saída real do AutocompleteDemo · Cenário 2</span>
+  <h2 id="est-h">Primeiro, a conta: uma requisição por tecla</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>100 mil sessões simuladas · premissa de 1 bilhão de buscas por dia</th><th>Requisições por busca</th><th>Média por segundo</th><th>Pico (2×)</th><th>Espera extra</th></tr></thead>
+      <tbody>
+        <tr><td>Uma requisição por tecla</td><td>14,23</td><td>164.647</td><td>329.294</td><td>0 ms</td></tr>
+        <tr><td>Debounce de 100 ms</td><td>13,34</td><td>154.348</td><td>308.697</td><td>100 ms</td></tr>
+        <tr class="us"><td>Debounce de 150 ms</td><td>8,89</td><td>102.947</td><td>205.893</td><td>150 ms</td></tr>
+        <tr><td>Debounce de 300 ms</td><td>2,59</td><td>29.980</td><td>59.961</td><td>300 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O que a sessão simula</h3><p>A pessoa sorteia uma busca pela popularidade e digita até ela aparecer entre as 5 sugestões. A busca completa tem 29,1 caracteres em média; a pessoa digita 14,2 e clica. O intervalo entre teclas fica entre 90 e 220 ms, com uma pausa de 300 a 900 ms em 12% das teclas.</p></div>
+    <div class="note"><h3>Debounce</h3><p>A requisição só sai depois de alguns ms sem tecla nova. Com 100 ms quase nada muda, porque o intervalo entre teclas costuma passar disso; com 150 ms, um terço some; com 300 ms, 82%, ao custo de a sugestão aparecer 300 ms depois da última tecla.</p></div>
+    <div class="note"><h3>A ordem de grandeza</h3><p>Cem mil a trezentas mil requisições por segundo, cada uma esperando resposta em dezenas de ms. Não dá para consultar um banco a cada tecla: a resposta tem que estar pronta, em memória e, de preferência, em cache.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">A arquitetura</span>
+  <h2 id="arch-h">Dois caminhos: montar fora, responder rápido</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Caminho offline: logs de busca alimentam uma contagem por janela, que passa por um filtro e decaimento e vira a construção da trie com top-k; o snapshot imutável é publicado e os servidores de sugestão trocam o ponteiro. Caminho online: o navegador, com debounce e cache local, pede a uma CDN ou cache de prefixos, que pede ao serviço de sugestões com a trie em memória, dividido em shards e réplicas.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">OFFLINE · A CADA POUCOS MINUTOS</text>
+<rect class="sbox-soft" x="20" y="40" width="130" height="52" rx="8"/><text class="t-title" x="85" y="62" text-anchor="middle">logs de busca</text><text class="t-small" x="85" y="80" text-anchor="middle">o que foi buscado</text>
+<line class="edge" x1="150" y1="66" x2="186" y2="66" marker-end="url(#a1)"/>
+<rect class="sbox" x="188" y="40" width="150" height="52" rx="8"/><text class="t-title" x="263" y="62" text-anchor="middle">contar por janela</text><text class="t-small" x="263" y="80" text-anchor="middle">lote ou stream</text>
+<line class="edge" x1="338" y1="66" x2="374" y2="66" marker-end="url(#a1)"/>
+<rect class="sbox" x="376" y="40" width="150" height="52" rx="8"/><text class="t-title" x="451" y="62" text-anchor="middle">filtro + decaimento</text><text class="t-small" x="451" y="80" text-anchor="middle">bloqueio, meia-vida</text>
+<line class="edge" x1="526" y1="66" x2="562" y2="66" marker-end="url(#a1)"/>
+<rect class="sbox-acc" x="564" y="40" width="160" height="52" rx="8"/><text class="t-title" x="644" y="62" text-anchor="middle">trie com top-k</text><text class="t-small" x="644" y="80" text-anchor="middle">snapshot imutável</text>
+<path class="edge-acc" d="M724 66 C 800 66, 810 170, 760 200" marker-end="url(#a2)"/><text class="t-small" x="822" y="112">publica e</text><text class="t-small" x="822" y="128">troca o</text><text class="t-small" x="822" y="144">ponteiro</text>
+<line class="divider" x1="20" y1="150" x2="900" y2="150"/>
+<text class="t-accent" x="20" y="176">ONLINE · A CADA TECLA</text>
+<rect class="sbox-soft" x="20" y="196" width="170" height="60" rx="8"/><text class="t-title" x="105" y="218" text-anchor="middle">navegador</text><text class="t-small" x="105" y="236" text-anchor="middle">debounce + cache local</text>
+<line class="edge" x1="190" y1="226" x2="256" y2="226" marker-end="url(#a1)"/><text class="t-mono" x="223" y="218" text-anchor="middle">"rec"</text>
+<rect class="sbox" x="258" y="196" width="190" height="60" rx="8"/><text class="t-title" x="353" y="218" text-anchor="middle">CDN / cache de prefixos</text><text class="t-small" x="353" y="236" text-anchor="middle">prefixos curtos e quentes</text>
+<line class="edge" x1="448" y1="226" x2="514" y2="226" marker-end="url(#a1)"/><text class="t-small" x="481" y="218" text-anchor="middle">erro</text>
+<rect class="sbox-acc" x="516" y="196" width="240" height="60" rx="8"/><text class="t-title" x="636" y="218" text-anchor="middle">serviço de sugestões</text><text class="t-small" x="636" y="236" text-anchor="middle">trie em memória · shards e réplicas</text>
+<text class="t-small" x="20" y="286">Montar a trie é pesado e raro; ler é leve e o tempo todo. Separar os dois deixa a leitura sem lock e sem surpresa.</text>
+</svg>
+    </div>
+    <figcaption>Offline, os logs de busca são contados por janela (em lote, com <a href="../dataprocessing/43-mapreduce.html">MapReduce</a>, ou em <a href="../dataprocessing/37-stream-windows-watermarks.html">stream</a>), filtrados e ponderados por recência; o resultado é uma trie com o top-k de cada nó, publicada como um snapshot imutável. Online, o navegador espera uma pausa na digitação, a <a href="../traffic/45-cdn-edge-cache.html">CDN</a> ou um cache responde os prefixos quentes, e o resto chega ao serviço, que só desce alguns nós em memória.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="ds-h">
+  <span class="eyebrow">Saída real do AutocompleteDemo · Cenários 1 e 3</span>
+  <h2 id="ds-h">Três jeitos de responder, e por que pré-calcular</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>20 mil prefixos reais das sessões</th><th>Itens olhados (média)</th><th>p99</th><th>Tempo médio*</th></tr></thead>
+      <tbody>
+        <tr><td>Varrer todas as buscas</td><td>20.266</td><td>20.266</td><td>89,9 µs</td></tr>
+        <tr><td>Trie, percorrendo a subárvore</td><td>4.232</td><td>31.160</td><td>54,4 µs</td></tr>
+        <tr class="us"><td>Trie com top-10 em cada nó</td><td>10</td><td>28</td><td>0,15 µs</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">* Tempo medido nesta máquina, com a JIT aquecida; varia de uma execução para outra. As duas tries deram a mesma resposta nos 20.000 prefixos. No pior caso, o prefixo <code>c</code>, a subárvore tem 31.159 nós; com o top-10 pronto, a consulta olha 1 nó.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 320" role="img" aria-label="Trecho da trie real: a raiz, o nó r com restaurante em sao paulo, receita de bolo de chocolate e restaurante em rio de janeiro; abaixo de re, três filhos: rec com receitas de bolo, res com restaurantes e rem com remédios para dengue e gripe. Cada nó guarda as mais populares da sua subárvore.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="400" y="14" width="120" height="30" rx="6"/><text class="t-mono" x="460" y="33" text-anchor="middle">raiz</text>
+<line class="edge" x1="460" y1="44" x2="460" y2="62" marker-end="url(#b1)"/>
+<rect class="sbox" x="290" y="64" width="340" height="80" rx="8"/><text class="t-title" x="306" y="84">"r" · "re"</text>
+<text class="t-mono" x="306" y="102">1 restaurante em sao paulo (24.254)</text><text class="t-mono" x="306" y="118">2 receita de bolo de chocolate (14.878)</text><text class="t-mono" x="306" y="134">3 restaurante em rio de janeiro (12.920)</text>
+<line class="edge" x1="350" y1="144" x2="160" y2="176" marker-end="url(#b1)"/><line class="edge" x1="460" y1="144" x2="460" y2="176" marker-end="url(#b1)"/><line class="edge" x1="570" y1="144" x2="760" y2="176" marker-end="url(#b1)"/>
+<rect class="sbox-acc" x="20" y="178" width="290" height="84" rx="8"/><text class="t-title" x="34" y="198">"rec"</text>
+<text class="t-mono" x="34" y="216">1 receita de bolo de chocolate</text><text class="t-mono" x="34" y="232">2 receita de bolo de chocolate facil</text><text class="t-mono" x="34" y="248">3 receita de bolo de cenoura</text>
+<rect class="sbox" x="320" y="178" width="290" height="84" rx="8"/><text class="t-title" x="334" y="198">"res"</text>
+<text class="t-mono" x="334" y="216">1 restaurante em sao paulo</text><text class="t-mono" x="334" y="232">2 restaurante em rio de janeiro</text><text class="t-mono" x="334" y="248">3 restaurante em sao paulo aberto…</text>
+<rect class="sbox" x="620" y="178" width="280" height="84" rx="8"/><text class="t-title" x="634" y="198">"rem"</text>
+<text class="t-mono" x="634" y="216">1 remedio para dengue</text><text class="t-mono" x="634" y="232">2 remedio para dengue em criancas</text><text class="t-mono" x="634" y="248">3 remedio para gripe</text>
+<text class="t-small" x="20" y="296">Cada nó guarda os ids das mais populares da sua subárvore (aqui, as 3 primeiras de 10). A consulta só desce |prefixo| nós e copia a lista.</text>
+</svg>
+    </div>
+    <figcaption>Um trecho da trie da demo, com as contagens reais do log de 5 milhões de buscas. A lista de <code>rec</code> é o melhor do que existe abaixo dele, calculada uma vez na construção. Quem digita <code>rec</code> recebe a lista sem que a árvore abaixo seja visitada.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Trie.java · construção (pós-ordem)</span>
+<pre><span class="k">private void</span> computeTop(Node n) {
+    List&lt;Integer&gt; cand = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">if</span> (n.terminal &gt;= 0) cand.add(n.terminal);
+    <span class="k">for</span> (Node c : n.kids) {
+        computeTop(c);         <span class="c">// filhos primeiro</span>
+        <span class="k">for</span> (<span class="k">int</span> id : c.top) cand.add(id);
+    }
+    cand.sort(<span class="k">this</span>::compare); <span class="c">// contagem, texto</span>
+    <span class="hl">n.top = primeiros k de cand;</span>
+}</pre>
+      <span class="file-tag">Trie.java · consulta</span>
+<pre>Result topK(String prefix, <span class="k">int</span> want) {
+    Node n = find(prefix, steps);      <span class="c">// desce |prefix| nós</span>
+    <span class="hl"><span class="k">return</span> n.top[0..want];</span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 · alguém quer "receita de bolo de cenoura facil"</span>
+<pre>"r"   → restaurante em sao paulo | receita de bolo
+        de chocolate | restaurante em rio de janeiro | …
+        (as mesmas sugestões por mais 1 tecla)
+"rec" → receita de bolo de chocolate | … facil |
+        receita de bolo de cenoura | … rapido | …
+        (as mesmas sugestões por mais 8 teclas)
+"receita de b" → … | receita de bolo de chocolate fit
+        (as mesmas sugestões por mais 8 teclas)
+<span class="hl">"receita de bolo de ce" → receita de bolo de cenoura |</span>
+<span class="hl">        receita de bolo de cenoura facil | …  ← 1 clique</span>
+
+21 teclas em vez de 32: 34% menos digitação</pre>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+        <div class="note"><h3>Memória</h3><p>A trie da demo tem 187.186 nós e guarda 337.321 ids nos top-10, só 1,8 por nó: os nós fundos têm uma busca só embaixo. Pelo modelo de 40 B por nó, 8 B por filho e 4 B por id, são 9 MB sem os top-10 e 10 MB com eles.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="fr-h">
+  <span class="eyebrow">Saída real do AutocompleteDemo · Cenários 4 e 5</span>
+  <h2 id="fr-h">Frescor: o que está em alta precisa aparecer</h2>
+  <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>"final da copa 2026" explode: minuto em que entra no top-5</th><th>"fin"</th><th>"fi"</th><th>"f"</th></tr></thead>
+        <tbody>
+          <tr><td>Total de 30 dias, snapshot a cada 60 min</td><td>60 min</td><td><span class="pill bad">&gt; 24 h</span></td><td><span class="pill bad">&gt; 24 h</span></td></tr>
+          <tr><td>Total de 30 dias, tempo real</td><td>1 min</td><td><span class="pill bad">&gt; 24 h</span></td><td><span class="pill bad">&gt; 24 h</span></td></tr>
+          <tr class="us"><td>Meia-vida de 1 h, snapshot a cada 10 min</td><td>10 min</td><td>30 min</td><td>60 min</td></tr>
+          <tr><td>Meia-vida de 1 h, tempo real</td><td>1 min</td><td>30 min</td><td>53 min</td></tr>
+        </tbody>
+      </table>
+  </div>
+  <div class="notes">
+      <div class="note"><h3>O modelo</h3><p>700 mil buscas por minuto. As buscas antigas mantêm a taxa de sempre e têm 30 dias de histórico; a nova sobe de 0 a 0,3% de todas as buscas em 60 minutos. As contas são feitas a partir das taxas, sem sorteio. Nenhuma busca antiga começa com <code>fin</code>: ali, só o snapshot atrasa.</p></div>
+      <div class="note"><h3>Contar tudo não serve</h3><p>Com a contagem total, a novidade precisa vencer um mês de histórico das buscas que já estão lá: em <code>f</code>, não entra no mesmo dia, mesmo com atualização em tempo real.</p></div>
+      <div class="note"><h3>Decaimento</h3><p>Com meia-vida de 1 hora, cada busca vale metade a cada hora que passa, e o placar mede o ritmo recente. A reconstrução periódica só soma o atraso do período: 60 contra 53 minutos em <code>f</code>.</p></div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 5 · atualizar ao vivo × reconstruir</span>
+<pre>200.000 buscas aplicadas uma a uma:
+  30,1 nós no caminho por busca
+  <span class="hl">0,08 listas de top-10 alteradas por busca</span>
+  0,56 µs por busca*
+reconstruir a trie inteira: 19 ms*
+(* medido nesta máquina, varia)</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que snapshot</h3><p>Atualizar ao vivo é barato por busca, mas escreve na mesma árvore que recebe centenas de milhares de leituras por segundo: precisa de locks ou de estruturas concorrentes. Reconstruir um snapshot imutável fora do caminho e trocar o ponteiro de uma vez deixa a leitura sem lock e torna fácil voltar à versão anterior.</p></div>
+      <div class="note"><h3>Os dois juntos</h3><p>É comum combinar: um snapshot a cada poucos minutos com o grosso, e uma camada pequena em tempo real só para as buscas que estão explodindo agora, mesclada na resposta.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ca-h">
+  <span class="eyebrow">Saída real do AutocompleteDemo · Cenário 6</span>
+  <h2 id="ca-h">Cache: os prefixos curtos são poucos e quentes</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>889.459 requisições, 18.121 prefixos distintos</th><th>Acertos</th></tr></thead>
+        <tbody>
+          <tr><td>LRU com 100 prefixos</td><td>18,9%</td></tr>
+          <tr class="us"><td>LRU com 1.000 prefixos</td><td>70,9%</td></tr>
+          <tr><td>LRU com 10.000 prefixos</td><td>96,6%</td></tr>
+          <tr><td>LRU com 100.000 prefixos</td><td>98,0%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que funciona</h3><p>Só existem 50 prefixos distintos de até 2 letras, e eles são 13,4% das requisições. Os prefixos médios também se repetem, porque as buscas populares concentram a digitação. Um cache com 1.000 prefixos já responde 71%.</p></div>
+      <div class="note"><h3>Onde pôr o cache</h3><p>No navegador (a mesma pessoa apaga e redigita), na <a href="../traffic/45-cdn-edge-cache.html">CDN</a> (a resposta de <code>rec</code> é igual para todo mundo, se não houver personalização) e na frente do serviço, como o <a href="../caching/09-lru-cache.html">LRU do exemplo 09</a>. O TTL curto é o que limita o frescor.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sh-h">
+  <span class="eyebrow">Saída real do AutocompleteDemo · Cenário 7</span>
+  <h2 id="sh-h">Dividir em shards: a primeira letra não é uniforme</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>8 shards, as mesmas requisições</th><th>Maior shard ÷ média</th></tr></thead>
+        <tbody>
+          <tr><td>Trie por faixa da primeira letra (a–c, d–f, …)</td><td><span class="pill bad">2,35</span></td></tr>
+          <tr><td>Trie por faixas de 2 letras, medidas</td><td>1,25</td></tr>
+          <tr class="us"><td>Tabela prefixo → top-10, shard pelo hash</td><td>1,34</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O piso das faixas</h3><p>O prefixo <code>re</code> (restaurante, receita, remédio) sozinho é 14,6% das requisições, e a média por shard é 12,5%: nenhuma divisão por 2 letras fica abaixo de 1,16. As faixas medidas chegam perto disso, mas precisam ser recalculadas quando a carga muda (o <a href="../partitioning/29-sharding.html">split dinâmico do exemplo 29</a>).</p></div>
+      <div class="note"><h3>Ou virar chave-valor</h3><p>Se a resposta de cada prefixo já está pronta, a trie pode virar uma tabela <code>prefixo → top-10</code>, e o hash do prefixo espalha quase tão bem sem medir nada. O prefixo mais quente, <code>p</code>, é 1,8% das requisições: nenhum shard divide um prefixo, então os quentes pedem réplicas e cache.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="fi-h">
+  <span class="eyebrow">Saída real do AutocompleteDemo · Cenário 8</span>
+  <h2 id="fi-h">O que não pode aparecer</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>64 buscas proibidas ("como hackear", "como clonar") · 18.121 prefixos pedidos</th><th>Prefixos afetados</th></tr></thead>
+        <tbody>
+          <tr><td>Sem filtro: mostram uma sugestão proibida</td><td><span class="pill bad">33</span></td></tr>
+          <tr><td>Filtrar na consulta, guardando 10 por nó: lista curta</td><td>1</td></tr>
+          <tr><td>Filtrar na consulta, guardando 15 por nó: lista curta</td><td>0</td></tr>
+          <tr class="us"><td>Filtrar na construção</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Na consulta</h3><p>Tirar as proibidas depois de ler o top-10 deixa a lista curta quando elas ocupavam as primeiras posições. Guardar folga (15 para mostrar 10) zerou o problema aqui, mas não há garantia: num prefixo dominado por buscas proibidas, nenhuma folga basta.</p></div>
+      <div class="note"><h3>Na construção</h3><p>A lista de bloqueio entra no mesmo pipeline que conta as buscas, e as proibidas nem chegam à trie. Uma lista urgente (um nome que não pode aparecer hoje) ainda pode ser aplicada na consulta, como segunda barreira.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="mo-h">
+  <span class="eyebrow">Além da demo</span>
+  <h2 id="mo-h">Erros de digitação, personalização e idioma</h2>
+  <div class="notes">
+    <div class="note"><h3>Erros de digitação</h3><p>"recieta" não está na trie. As saídas comuns: aceitar prefixos a até 1 edição de distância (busca na trie com orçamento de edições, ou um autômato de Levenshtein, como no Lucene), ou indexar também variações frequentes vistas nos logs ("recieta" → "receita").</p></div>
+    <div class="note"><h3>Personalização e região</h3><p>Misturar o top global com o histórico recente da pessoa e com o que está em alta na cidade dela. A parte pessoal é pequena e pode ficar no próprio navegador; a regional é uma trie por região. O preço é cachear menos: a resposta de <code>rec</code> deixa de ser igual para todos.</p></div>
+    <div class="note"><h3>Acentos e idioma</h3><p>A chave é normalizada (minúsculas, sem acento) para que <code>previsão</code> e <code>previsao</code> caiam no mesmo nó, mas a sugestão mostra o texto bonito. É a mesma análise de texto do <a href="../storage/39-inverted-index.html">índice invertido</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="map-h">
+  <span class="eyebrow">Juntando as peças</span>
+  <h2 id="map-h">O que cada exemplo do caderno resolve aqui</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Problema</th><th>Peça</th><th>Exemplo</th></tr></thead>
+      <tbody>
+        <tr><td>Contar bilhões de buscas por janela</td><td>lote ou stream</td><td><a href="../dataprocessing/43-mapreduce.html">43 · MapReduce</a>, <a href="../dataprocessing/37-stream-windows-watermarks.html">37 · janelas</a></td></tr>
+        <tr><td>Achar o que está explodindo sem guardar tudo</td><td>heavy hitters</td><td><a href="../storage/23-hyperloglog-count-min.html">23 · Count-Min Sketch</a></td></tr>
+        <tr><td>Responder os prefixos quentes</td><td>cache LRU e borda</td><td><a href="../caching/09-lru-cache.html">09 · cache LRU</a>, <a href="../traffic/45-cdn-edge-cache.html">45 · CDN</a></td></tr>
+        <tr><td>Dividir a trie entre servidores</td><td>faixas medidas ou hash</td><td><a href="../partitioning/29-sharding.html">29 · sharding</a></td></tr>
+        <tr><td>Normalizar o texto</td><td>análise de texto</td><td><a href="../storage/39-inverted-index.html">39 · índice invertido</a></td></tr>
+        <tr><td>Robôs martelando o serviço</td><td>rate limiting</td><td><a href="../ratelimiting/01-rate-limiter-token-bucket.html">01 · token bucket</a></td></tr>
+        <tr><td>Ranking com top-N</td><td>conjunto ordenado</td><td><a href="36-leaderboard.html">36 · leaderboard</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Buscadores e lojas</h3><p>Google, Bing e grandes lojas descrevem publicamente o mesmo esqueleto: sugestões montadas offline a partir dos logs, com sinais de recência e de região, e uma camada que remove o que viola as políticas. Os detalhes internos não são públicos.</p></div>
+    <div class="note"><h3>Elasticsearch e OpenSearch</h3><p>O <em>completion suggester</em> guarda as sugestões num autômato finito (FST) em memória, montado por segmento, com pesos e suporte a erros de digitação. É o "top-k pré-calculado" pronto para usar.</p></div>
+    <div class="note"><h3>Redis</h3><p>Um sorted set por prefixo (<code>ZADD</code> e <code>ZREVRANGE</code>) é a versão chave-valor do top-k por nó, e o <code>ZINCRBY</code> dá a atualização ao vivo, como no <a href="36-leaderboard.html">leaderboard</a>. O RediSearch também tem um dicionário de sugestões (<code>FT.SUGADD</code>, <code>FT.SUGGET</code>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Como conduzir a entrevista</h2>
+  <div>
+    <details><summary>Por onde começar?</summary>
+      <p>Pela conta: uma requisição por tecla multiplica o tráfego de busca por 10 ou mais, e a latência aceitável é de dezenas de ms. Isso descarta consultar um banco a cada tecla e leva a respostas pré-calculadas em memória, com debounce no cliente e cache.</p></details>
+    <details><summary>Que estrutura de dados?</summary>
+      <p>Uma trie, mas não a ingênua: percorrer a subárvore de <code>c</code> são dezenas de milhares de nós. Guarde em cada nó o top-k da subárvore, calculado na construção; a consulta desce |prefixo| nós e copia a lista. O custo é memória (k ids por nó) e uma construção mais cara.</p></details>
+    <details><summary>Como manter atualizado?</summary>
+      <p>Contar os logs por janela, aplicar decaimento por tempo (para o que está em alta subir) e reconstruir um snapshot imutável a cada poucos minutos, trocado atomicamente nos servidores. Se for preciso reagir em segundos, uma camada pequena em tempo real para as buscas que estão explodindo, mesclada na resposta.</p></details>
+    <details><summary>Como escalar?</summary>
+      <p>Debounce no cliente, cache dos prefixos (no navegador, na CDN e no servidor), réplicas da trie para leitura e, se não couber num nó, shards: por faixas de prefixo medidas pela carga, ou uma tabela prefixo → top-k dividida por hash. Prefixos quentes não se dividem: pedem réplicas e cache.</p></details>
+    <details><summary>E as sugestões que não podem aparecer?</summary>
+      <p>Filtrar na construção, no mesmo pipeline da contagem, e manter uma lista de bloqueio urgente aplicada na consulta. Filtrar só na consulta deixa listas curtas, a menos que se guarde folga.</p></details>
+    <details><summary>Personalização?</summary>
+      <p>Misturar o top global com o histórico da pessoa (que pode ficar no navegador) e com o que está em alta na região. Cada camada a mais reduz o que pode ser cacheado para todos, então vale medir o ganho.</p></details>
+    <details><summary>O que pode dar errado?</summary>
+      <p>Um snapshot ruim (com um termo ofensivo) publicado para todos: por isso a troca é atômica e reversível. Um prefixo quente derrubando um shard: réplicas e cache. Robôs gerando buscas para empurrar um termo para as sugestões: contar pessoas distintas em vez de buscas, e rate limiting.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/autocomplete/AutocompleteDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=49</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const fmt = (n) => Math.round(n).toLocaleString("pt-BR");
+
+  // ---------- o mesmo vocabulário do QueryLog.java ----------
+  const CITIES = ["sao paulo","rio de janeiro","brasilia","salvador","fortaleza","belo horizonte","manaus","curitiba","recife","goiania","porto alegre","belem","guarulhos","campinas","sao luis","maceio","campo grande","sao goncalo","teresina","joao pessoa","sao bernardo do campo","duque de caxias","natal","santo andre","osasco","ribeirao preto","uberlandia","sorocaba","contagem","aracaju","feira de santana","cuiaba","joinville","juiz de fora","londrina","aparecida de goiania","niteroi","porto velho","ananindeua","serra","caxias do sul","florianopolis","macapa","vila velha","mogi das cruzes","sao jose dos campos","santos","diadema","jaboatao","betim","campina grande","olinda","carapicuiba","piracicaba","montes claros","jundiai","maringa","bauru","anapolis","vitoria"];
+  const CATS = [
+    [5.0, "%s %s %s", [["previsao do tempo","vai chover em","temperatura em"], CITIES, ["","hoje","amanha","fim de semana","agora","proximos dias"]]],
+    [4.0, "%s em %s %s", [["restaurante","pizzaria","farmacia","mercado","hamburgueria","academia","padaria","hotel","pet shop","dentista","oficina mecanica","barbearia","cinema","pousada","salao de beleza","lavanderia","cafeteria","sorveteria","bar","acougue"], CITIES, ["","aberto agora","24 horas","barato","delivery","bem avaliado","com estacionamento","para criancas"]]],
+    [3.0, "%s %s %s", [["preco do","comprar","capa para","carregador para","review do","pelicula para","ficha tecnica do","bateria do"], ["iphone 15","iphone 16","galaxy s24","galaxy a55","moto g84","redmi note 13","poco x6","iphone 14","galaxy a15","moto g54","notebook dell","notebook lenovo","macbook air","ipad","kindle","smart tv samsung","tv lg 55","fone jbl","airpods","playstation 5","xbox series s","nintendo switch","apple watch","galaxy watch","echo dot","monitor gamer","mouse gamer","teclado mecanico","cadeira gamer","impressora hp"], ["","usado","barato","novo","promocao","2026","black friday"]]],
+    [2.5, "%s %s %s", [["receita de","como fazer"], ["bolo de chocolate","bolo de cenoura","pao caseiro","frango assado","lasanha","pudim","brigadeiro","strogonoff","panqueca","coxinha","torta de limao","arroz","feijao","pizza caseira","escondidinho","mousse de maracuja","sopa de legumes","moqueca","farofa","pao de queijo","omelete","salpicao","bolo de fuba","quindim","cuscuz"], ["","facil","rapido","fit","na airfryer","simples","sem gluten","de liquidificador","vegano","caseiro"]]],
+    [2.0, "%s %s %s", [["vaga de","emprego de","salario de","curso de"], ["motorista","auxiliar administrativo","vendedor","enfermeiro","professor","recepcionista","estagio","programador","analista de dados","operador de caixa","eletricista","cozinheiro","jovem aprendiz","atendente","auxiliar de limpeza","tecnico de enfermagem","designer","contador","engenheiro civil","seguranca"], CITIES]],
+    [1.6, "%s %s %s", [["passagem para","voo para","hotel em","o que fazer em","pacote para","onibus para"], ["sao paulo","rio de janeiro","salvador","fortaleza","recife","natal","maceio","florianopolis","gramado","foz do iguacu","porto seguro","buenos aires","lisboa","orlando","santiago","paris","nova york","cancun","porto de galinhas","bonito","jericoacoara","fernando de noronha","campos do jordao","ubatuba","balneario camboriu"], ["","barata","em janeiro","em julho","no carnaval","com criancas","promocao"]]],
+    [1.4, "%s %s %s", [["jogo do","resultado do","escalacao do","proximo jogo do","onde assistir jogo do","noticias do"], ["flamengo","corinthians","palmeiras","sao paulo","vasco","gremio","internacional","cruzeiro","atletico mineiro","santos","botafogo","fluminense","bahia","fortaleza","athletico paranaense","sport","ceara","vitoria","coritiba","goias"], ["","hoje","ao vivo","amanha","ontem"]]],
+    [1.2, "%s %s %s", [["como limpar","como tirar","como trocar","como consertar","como instalar"], ["sofa","tenis branco","geladeira","air fryer","microondas","chuveiro","torneira","tela do celular","mancha de roupa","fogao","maquina de lavar","ar condicionado","colchao","tapete","vidro","panela queimada","pneu","resistencia do chuveiro","fechadura","lampada"], ["","em casa","sozinho","rapido","sem gastar"]]],
+    [1.0, "%s %s %s", [["sintomas de","remedio para","tratamento para","o que e"], ["dengue","gripe","covid","sinusite","rinite","ansiedade","enxaqueca","gastrite","pressao alta","diabetes","colesterol alto","infeccao urinaria","dor nas costas","insonia","alergia","conjuntivite","anemia","labirintite","tendinite","candidiase"], ["","em criancas","em idosos","natural","rapido"]]],
+    [0.25, "%s %s %s", [["como hackear","como clonar"], ["whatsapp","instagram","wifi","celular","facebook","cartao","conta de banco","email"], ["","de graca","pelo celular","sem programa"]]],
+  ];
+  const BLOCKED = ["como hackear", "como clonar"];
+  const isBlocked = (q) => BLOCKED.some(b => q.startsWith(b));
+  const w = (i) => 1 / Math.pow(i + 1, 0.9);
+  const merged = new Map();
+  for (const [cw, f, [A, B, C]] of CATS) {
+    A.forEach((a, i) => B.forEach((b, j) => C.forEach((c, k) => {
+      const q = f.replace("%s", a).replace("%s", b).replace("%s", c).trim().replace(/ +/g, " ");
+      merged.set(q, (merged.get(q) || 0) + cw * w(i) * w(j) * w(k));
+    })));
+  }
+  const entries = [...merged.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  const total = entries.reduce((s, e) => s + e[1], 0);
+  const TEXT = entries.map(e => e[0]);
+  const SHARE = entries.map(e => e[1] / total);
+  const N = TEXT.length;
+  const FRESH = "final da copa 2026";
+
+  // ---------- pontuação conforme a ordenação (mesmo modelo do cenário 4) ----------
+  const PER_MIN = 700000, HIST = 30 * 24 * 60, HALF = 60, PLATEAU = 0.003 * PER_MIN;
+  function freshScore(decay) {
+    let s = 0;
+    for (let t = 1; t <= 60; t++) { const r = Math.min(1, t / 60) * PLATEAU; s = decay ? s * Math.pow(0.5, 1 / HALF) + r : s + r; }
+    return s;
+  }
+  function scores(mode) {
+    const sc = SHARE.map(x => x * 5000000);           // contagem esperada no log de 5 milhões
+    if (mode === "normal") return { sc, fresh: null };
+    const unit = mode === "total" ? PER_MIN * (HIST + 60) : PER_MIN * HALF / Math.LN2;
+    const base = SHARE.map(x => x * unit);
+    return { sc: base, fresh: freshScore(mode === "decay") };
+  }
+
+  // ---------- trie com top-10 por nó ----------
+  const K = 10;
+  let root, score, nodes;
+  function build() {
+    const mode = $("rank").value, filt = $("filt").value;
+    const s = scores(mode);
+    score = s.sc.slice();
+    const ids = [];
+    for (let i = 0; i < N; i++) if (filt === "off" || !isBlocked(TEXT[i])) ids.push(i);
+    if (s.fresh != null) { score.push(s.fresh); ids.push(N); }
+    root = { k: new Map(), t: -1, top: [], size: 1 };
+    nodes = 1;
+    for (const id of ids) {
+      const q = id === N ? FRESH : TEXT[id];
+      let n = root;
+      for (const ch of q) {
+        let c = n.k.get(ch);
+        if (!c) { c = { k: new Map(), t: -1, top: [], size: 1 }; n.k.set(ch, c); nodes++; }
+        n = c;
+      }
+      n.t = id;
+    }
+    const cmp = (a, b) => score[b] - score[a] || (txt(a) < txt(b) ? -1 : 1);
+    (function rec(n) {
+      const cand = n.t >= 0 ? [n.t] : [];
+      for (const c of n.k.values()) { rec(c); n.size += c.size; cand.push(...c.top); }
+      cand.sort(cmp);
+      n.top = cand.slice(0, K);
+    })(root);
+  }
+  const txt = (id) => id === N ? FRESH : TEXT[id];
+
+  // ---------- caixa de busca ----------
+  let keys = 0, reqs = 0, timer = null, sentLog = [];
+  function lookup(p) {
+    let n = root, steps = 0;
+    const path = [];
+    for (const ch of p) { n = n && n.k.get(ch); steps++; path.push(ch === " " ? "␣" : ch); if (!n) break; }
+    return { n, steps, path };
+  }
+  function render() {
+    const p = $("q").value.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    const r = p ? lookup(p) : { n: null, steps: 0, path: [] };
+    const sug = r.n ? r.n.top.slice(0, 5) : [];
+    $("sugs").innerHTML = !p ? '<li class="empty">comece a digitar</li>' : sug.length ? sug.map(id => {
+      const t = txt(id);
+      const cls = [isBlocked(t) ? "blocked" : "", id === N ? "fresh" : ""].join(" ");
+      return `<li role="option" tabindex="0" class="${cls}" data-t="${esc(t)}"><span>${esc(t.slice(0, p.length))}<b>${esc(t.slice(p.length))}</b></span><span class="n">${id === N ? "em alta" : fmt(score[id]) + (($("rank").value === "normal") ? " buscas" : "")}</span></li>`;
+    }).join("") : '<li class="empty">nenhuma busca começa assim</li>';
+    $("path").innerHTML = r.path.map((c, i) => `<span class="${i === r.path.length - 1 ? "last" : ""}">${esc(c)}</span>`).join("") || '<span class="last">raiz</span>';
+    $("sK").textContent = fmt(keys);
+    $("sR").textContent = fmt(reqs);
+    $("sT").textContent = p ? fmt(r.steps) : "0";
+    $("sS").textContent = p && r.n ? fmt(r.steps + r.n.size) : p ? fmt(r.steps) : "0";
+    $("reqlog").textContent = sentLog.length ? "requisições: " + sentLog.slice(-12).map(s => `"${s}"`).join(" · ") : "";
+    let msg = "Digite na caixa. Cada tecla desce um nó na trie; a lista de sugestões já está pronta nele.", cls = "idle";
+    if (p && r.n) {
+      msg = `<b>${fmt(r.steps)} nós</b> descidos e a lista copiada. Sem o top-10 pronto, a trie desceria os mesmos nós e percorreria a subárvore inteira: <b>${fmt(r.steps + r.n.size)} nós</b>.`;
+      if (sug.some(id => isBlocked(txt(id)))) { msg = "Sem filtro, buscas proibidas aparecem como sugestão. Filtrando na construção, elas nem entram na trie."; cls = "bad"; }
+      else if (sug.includes(N)) { msg = `"final da copa 2026" está entre as sugestões de <code>${esc(p)}</code>: o placar com meia-vida mede o ritmo recente.`; cls = "ok"; }
+      else if ($("rank").value === "total" && FRESH.startsWith(p)) { msg = `Com a contagem de 30 dias, "final da copa 2026" não aparece em <code>${esc(p)}</code>: um mês de histórico pesa mais que uma hora de alta.`; cls = "warn"; }
+    }
+    $("msg").className = "msg " + cls; $("msg").innerHTML = msg;
+  }
+  function send() { const p = $("q").value; if (p) { reqs++; sentLog.push(p); } render(); }
+  $("q").addEventListener("input", () => {
+    keys++;
+    const d = +$("deb").value;
+    if (timer) clearTimeout(timer);
+    if (d === 0) send(); else { timer = setTimeout(send, d); render(); }
+  });
+  $("sugs").addEventListener("click", (e) => { const li = e.target.closest("li[data-t]"); if (li) { $("q").value = li.dataset.t; render(); } });
+  $("sugs").addEventListener("keydown", (e) => { if (e.key === "Enter") { const li = e.target.closest("li[data-t]"); if (li) { $("q").value = li.dataset.t; render(); } } });
+  const reset = () => { keys = 0; reqs = 0; sentLog = []; if (timer) clearTimeout(timer); render(); };
+  $("clear").addEventListener("click", () => { $("q").value = ""; reset(); });
+  ["filt", "rank"].forEach(id => $(id).addEventListener("change", () => { build(); render(); }));
+  $("deb").addEventListener("change", reset);
+  build();
+  render();
+
+  // para testes por script: digita uma tecla por vez, com o intervalo dado, e devolve o estado
+  window.acSim = {
+    type(str) { $("q").value = ""; reset(); const d = +$("deb").value; for (const ch of str) { $("q").value += ch; $("q").dispatchEvent(new Event("input")); if (d > 0 && timer) { clearTimeout(timer); timer = null; } } if (d > 0) send(); return this.state(); },   // digitação rápida: com debounce, só a última tecla vira requisição
+    state() { return { suggestions: [...document.querySelectorAll("#sugs li[data-t]")].map(li => li.dataset.t), keys, reqs, topSteps: $("sT").textContent, subtree: $("sS").textContent, nodes }; }
+  };
+})();
+</script>

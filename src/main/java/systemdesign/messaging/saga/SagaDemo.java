@@ -19,7 +19,7 @@ import java.util.function.Consumer;
 
 /**
  * Demo do padrão saga em 6 cenários.
- * Acompanhe a saída junto com docs/15-saga.html.
+ * Acompanhe a saída junto com docs/messaging/15-saga.html.
  */
 public class SagaDemo {
 

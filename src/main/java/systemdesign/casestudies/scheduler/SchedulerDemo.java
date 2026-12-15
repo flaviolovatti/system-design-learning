@@ -15,7 +15,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: agendador distribuído de jobs (cron distribuído), em 8 cenários.
- * Acompanhe a saída junto com docs/50-distributed-scheduler.html.
+ * Acompanhe a saída junto com docs/casestudies/50-distributed-scheduler.html.
  */
 public class SchedulerDemo {
 

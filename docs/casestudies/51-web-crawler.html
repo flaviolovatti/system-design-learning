@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Web Crawler</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (tokens da página 25).
+   Crawler ao vivo no topo; depois estimativas → arquitetura → politeness → URL vista → conteúdo repetido → armadilhas → prioridade → máquinas → sites lentos → recrawl → peças do caderno → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+.host { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-family: var(--font-mono); font-size: 0.68rem; display: flex; flex-direction: column; gap: 2px; min-width: 0; transition: background .15s, border-color .15s; }
+.host b { font-size: 0.72rem; overflow-wrap: anywhere; }
+.host .bar { height: 4px; background: var(--bg); border-radius: 2px; overflow: hidden; }
+.host .bar i { display: block; height: 100%; background: var(--accent); }
+.host.hit { border-color: var(--accent); }
+.host.hot { background: var(--bad-soft); border-color: var(--bad); }
+.host.trap { border-style: dashed; }
+.host.slow b::after { content: " · lento"; color: var(--warn); font-weight: 400; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.stat.bad .n { color: var(--bad); }
+.log { list-style: none; margin: 0; padding: 8px 10px; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; background: var(--bg); border-radius: 10px; max-height: 11em; overflow-y: auto; }
+.log li { overflow-wrap: anywhere; }
+.log li.dup { color: var(--warn); }
+.log li.trap { color: var(--bad); }
+.log li.to { color: var(--muted); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11px; fill: var(--muted); }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 11.5px; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 11.5px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.4; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.8; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.4; stroke-dasharray: 5 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-bad { fill: var(--bad); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador de jobs</a>
+    <a href="51-web-crawler.html" aria-current="page">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 51 · estudos de caso</span>
+  <h1>Web Crawler</h1>
+  <p class="lede">A ideia cabe numa frase: busque uma página, guarde, pegue os links e repita. O difícil é o resto. Não derrubar os sites que você visita. Não buscar a mesma página escrita de cinco jeitos. Não guardar o mesmo texto mil vezes. Não cair num calendário que tem "próximo dia" para sempre. Buscar primeiro o que importa. Dividir o trabalho entre máquinas sem que duas martelem o mesmo site. Tudo isto roda aqui sobre uma <strong>web sintética</strong> gerada pela demo: nenhuma página real é buscada.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um crawler pequeno, ao vivo</h2>
+  <p>Uma web de 26 sites. Há grandes, pequenos, dois lentos e duas armadilhas: um calendário infinito e uma loja que põe <code>?sid=</code> em todo link. Ligue e desligue as peças e veja o que muda. Cada quadro é um site; fica vermelho quando recebe mais de uma requisição no mesmo segundo.</p>
+  <div class="sim">
+    <div class="row">
+      <button type="button" class="solid" id="play">Pausar</button>
+      <select id="speed" aria-label="Velocidade"><option value="1">1×</option><option value="4" selected>4×</option><option value="12">12×</option></select>
+      <select id="fetchers" aria-label="Fetchers"><option value="4">4 fetchers</option><option value="8" selected>8 fetchers</option><option value="16">16 fetchers</option></select>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="row">
+      <button type="button" data-opt="polite" aria-pressed="true">Fila por host (1 s)</button>
+      <button type="button" data-opt="normalize" aria-pressed="true">Normalizar URL</button>
+      <button type="button" data-opt="sid" aria-pressed="true">Remover ?sid</button>
+      <button type="button" data-opt="cap" aria-pressed="false">Máx. 30 páginas por host</button>
+      <button type="button" data-opt="timeout" aria-pressed="false">Timeout de 3 s</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Rodando com fila por host e URLs normalizadas.</div>
+    <div class="hosts" id="hosts" aria-label="Sites"></div>
+    <div class="stats">
+      <div class="stat"><span class="l">tempo simulado</span><span class="n" id="sT">0 s</span></div>
+      <div class="stat"><span class="l">buscas</span><span class="n" id="sF">0</span></div>
+      <div class="stat"><span class="l">páginas reais</span><span class="n" id="sR">0</span></div>
+      <div class="stat" id="stDup"><span class="l">buscas repetidas</span><span class="n" id="sD">0</span></div>
+      <div class="stat" id="stTrap"><span class="l">em armadilhas</span><span class="n" id="sA">0</span></div>
+      <div class="stat" id="stHot"><span class="l">pior host (req/s)</span><span class="n" id="sH">0</span></div>
+      <div class="stat"><span class="l">URLs na fila</span><span class="n" id="sQ">0</span></div>
+      <div class="stat"><span class="l">timeouts</span><span class="n" id="sO">0</span></div>
+    </div>
+    <ul class="log" id="log" aria-label="Últimas buscas"></ul>
+  </div>
+  <p class="hint">Tente: (1) desligue a fila por host: os quadros ficam vermelhos e o pior host passa de 1 req/s. (2) Desligue "Normalizar URL": as buscas repetidas disparam, porque <code>#comentarios</code> e <code>SITE3</code> parecem páginas novas. (3) Desligue "Remover ?sid" e espere: a loja vira um poço sem fundo. (4) Com as armadilhas abertas, ligue o máximo por host: a fila para de crescer. (5) Com 4 fetchers, ligue e desligue o timeout e veja os sites lentos prendendo fetchers.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 1</span>
+  <h2 id="est-h">Estimativas: 1 bilhão de páginas por mês</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Grandeza</th><th>Valor</th></tr></thead>
+        <tbody>
+          <tr><td>Páginas por segundo (média · pico 3×)</td><td>386 · 1.157</td></tr>
+          <tr><td>Banda, com 100 KB por página</td><td>38,6 MB/s (309 Mbit/s)</td></tr>
+          <tr><td>HTML guardado por mês, sem compressão</td><td>100 TB</td></tr>
+          <tr><td>URLs conhecidas (10 links por página)</td><td>10 bilhões</td></tr>
+          <tr><td>Lembrar todas num HashSet (~100 B cada)</td><td><span class="pill bad">1.000 GB</span></td></tr>
+          <tr class="us"><td>Num Bloom filter de 1% (exemplo 17)</td><td><span class="pill ok">12 GB</span></td></tr>
+          <tr><td>Hosts buscados ao mesmo tempo, a 1 req/s por host</td><td>≥ 386</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Premissas declaradas</h3><p>100 KB por página e 10 links novos por página buscada são números redondos para estimar, não medidas da web real. O que importa é a ordem de grandeza.</p></div>
+      <div class="note"><h3>A conta que muda o desenho</h3><p>A vazão não vem de buscar rápido um site, e sim de buscar centenas de sites ao mesmo tempo. A politeness transforma "páginas por segundo" em "hosts em paralelo".</p></div>
+      <div class="note"><h3>A web desta demo</h3><p>1.500 sites, 42.327 páginas reais, espelhos, quase duplicatas, robots.txt, sites lentos e duas armadilhas infinitas. Tudo gerado e determinístico.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="arch-h">As peças de um crawler</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="Arquitetura: sementes entram na fronteira, que tem filas de prioridade na frente e uma fila por host atrás. Os fetchers pegam um host liberado, resolvem o DNS em cache e buscam a página com timeout. O parser extrai links e texto. Os links passam pelo filtro de URL: normalizar, robots.txt, já vi (Bloom filter) e limites por host e profundidade; os que sobram voltam para a fronteira. O texto passa pela deduplicação de conteúdo (hash e simhash) antes de ir para o armazenamento.">
+<defs>
+<marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-soft" x="20" y="40" width="100" height="40" rx="8"/><text class="t-title" x="70" y="65" text-anchor="middle">sementes</text>
+<line class="edge" x1="120" y1="60" x2="158" y2="60" marker-end="url(#c1)"/>
+<rect class="sbox-acc" x="160" y="20" width="250" height="140" rx="10"/><text class="t-title" x="285" y="40" text-anchor="middle">fronteira</text>
+<text class="t-small" x="172" y="60">filas de prioridade (o que importa mais)</text>
+<rect class="sbox" x="172" y="66" width="70" height="16" rx="3"/><rect class="sbox" x="248" y="66" width="70" height="16" rx="3"/><rect class="sbox" x="324" y="66" width="70" height="16" rx="3"/>
+<text class="t-small" x="172" y="102">uma fila por host (politeness)</text>
+<rect class="sbox" x="172" y="108" width="52" height="16" rx="3"/><text class="t-mono" x="198" y="120" text-anchor="middle" style="font-size:9px">site3</text>
+<rect class="sbox" x="230" y="108" width="52" height="16" rx="3"/><text class="t-mono" x="256" y="120" text-anchor="middle" style="font-size:9px">site9</text>
+<rect class="sbox" x="288" y="108" width="52" height="16" rx="3"/><text class="t-mono" x="314" y="120" text-anchor="middle" style="font-size:9px">site27</text>
+<rect class="sbox" x="346" y="108" width="52" height="16" rx="3"/><text class="t-mono" x="372" y="120" text-anchor="middle" style="font-size:9px">…</text>
+<text class="t-small" x="172" y="146">host liberado = 1 s depois da última busca</text>
+<line class="edge" x1="410" y1="90" x2="458" y2="90" marker-end="url(#c1)"/>
+<rect class="sbox" x="460" y="50" width="150" height="80" rx="10"/><text class="t-title" x="535" y="72" text-anchor="middle">fetchers</text><text class="t-small" x="535" y="90" text-anchor="middle">centenas em paralelo</text><text class="t-small" x="535" y="106" text-anchor="middle">DNS em cache</text><text class="t-small" x="535" y="122" text-anchor="middle">timeout</text>
+<line class="edge" x1="610" y1="90" x2="658" y2="90" marker-end="url(#c1)"/>
+<rect class="sbox" x="660" y="60" width="110" height="60" rx="10"/><text class="t-title" x="715" y="86" text-anchor="middle">parser</text><text class="t-small" x="715" y="104" text-anchor="middle">links + texto</text>
+<line class="edge" x1="770" y1="80" x2="808" y2="60" marker-end="url(#c1)"/><text class="t-small" x="775" y="56">texto</text>
+<rect class="sbox" x="810" y="30" width="96" height="60" rx="8"/><text class="t-title" x="858" y="52" text-anchor="middle">conteúdo</text><text class="t-small" x="858" y="68" text-anchor="middle">hash exato</text><text class="t-small" x="858" y="82" text-anchor="middle">+ simhash</text>
+<line class="edge" x1="858" y1="90" x2="858" y2="128" marker-end="url(#c1)"/>
+<rect class="sbox-soft" x="810" y="130" width="96" height="36" rx="8"/><text class="t-small" x="858" y="152" text-anchor="middle">armazenamento</text>
+<path class="edge-acc" d="M715 120 C 715 200, 700 230, 640 240" marker-end="url(#c2)"/><text class="t-small" x="722" y="180">links</text>
+<rect class="sbox-acc" x="300" y="210" width="340" height="100" rx="10"/><text class="t-title" x="470" y="230" text-anchor="middle">filtro de URL</text>
+<text class="t-mono" x="314" y="252">1 normalizar   (#, maiúsculas, :80, ordem, ?sid)</text>
+<text class="t-mono" x="314" y="270">2 robots.txt   (o site proíbe?)</text>
+<text class="t-mono" x="314" y="288">3 já vi?       (Bloom filter)</text>
+<text class="t-mono" x="314" y="306">4 limites      (por host, profundidade)</text>
+<path class="edge-acc" d="M300 260 C 220 260, 200 200, 240 162" marker-end="url(#c2)"/><text class="t-small" x="150" y="304">o que sobra volta</text>
+</svg>
+    </div>
+    <figcaption>O laço é simples; cada caixa existe por causa de um problema. A fronteira decide o quê e quando buscar: prioridade na frente, uma fila por host atrás. O filtro de URL decide o que nem entra na fila. A deduplicação de conteúdo decide o que não vale guardar de novo. Esse desenho de filas de frente e de trás é o do Mercator (1999).</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="pol-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 2</span>
+  <h2 id="pol-h">Politeness: não derrubar quem você visita</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>20 mil buscas, 200 fetchers</th><th>Tempo</th><th>Págs/s</th><th>Pior host (req/s)</th><th>Hosts com &gt; 1 req/s</th><th>Violações</th></tr></thead>
+      <tbody>
+        <tr><td>Fila global única</td><td>56,0 s</td><td>357</td><td><span class="pill bad">157</span></td><td>1.328</td><td>13.532</td></tr>
+        <tr class="us"><td>Fila por host, 1 s entre buscas</td><td>73,2 s</td><td>273</td><td><span class="pill ok">1</span></td><td>0</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Crawler.java · ao terminar uma busca</span>
+<pre><span class="c">// o host volta a poder receber, mas só daqui a 1 s</span>
+busy.remove(key);
+<span class="hl">nextAllowed.put(key, d.at() + cfg.hostDelayMs);</span>
+<span class="k">if</span> (!queues.get(key).isEmpty()) {
+    waiting.add(<span class="k">new</span> Wake(d.at() + cfg.hostDelayMs, key));
+    waitingKeys.add(key);
+}</pre>
+      <p class="hint">Um tropeço na primeira versão: quando a fila do host esvaziava, o próximo link descoberto para ele era liberado na hora. A demo media 320 violações com a "politeness ligada". Agora o intervalo vale mesmo quando a fila estava vazia.</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que uma fila global martela</h3><p>70% dos links de uma página apontam para o próprio site. Numa fila FIFO única, as URLs de um site chegam juntas, e os 200 fetchers as pegam juntas: 157 requisições num segundo para um único host.</p></div>
+      <div class="note"><h3>O custo é pequeno</h3><p>Com uma fila por host, a vazão caiu de 357 para 273 páginas por segundo. É o preço de nunca bater duas vezes no mesmo site em menos de 1 s. A vazão vem de ter muitos hosts liberados ao mesmo tempo.</p></div>
+      <div class="note"><h3>Na prática</h3><p>O intervalo costuma ser proporcional ao tempo de resposta do site (se ele demorou 2 s, espere mais), e o crawler respeita o <code>Crawl-delay</code> e os códigos 429/503 com backoff (exemplos 01 e 08).</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="url-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 3</span>
+  <h2 id="url-h">"Já vi esta URL?": normalizar antes de lembrar</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>20 mil buscas</th><th>Páginas reais</th><th>Buscas repetidas</th><th>URLs descobertas</th><th>Memória</th><th>Puladas por falso positivo</th></tr></thead>
+      <tbody>
+        <tr><td>Sem normalizar, HashSet</td><td><span class="pill bad">12.098</span></td><td><span class="pill bad">7.716</span></td><td>35.564</td><td>4,6 MB</td><td>0</td></tr>
+        <tr><td>Normalizando, HashSet</td><td>19.695</td><td>0</td><td>26.061</td><td>3,4 MB</td><td>0</td></tr>
+        <tr class="us"><td>Normalizando, Bloom 1%</td><td>19.695</td><td>0</td><td>26.047</td><td><span class="pill ok">35 KB</span></td><td>22</td></tr>
+        <tr><td>Normalizando, Bloom 10%</td><td>19.704</td><td>0</td><td>25.640</td><td>18 KB</td><td><span class="pill warn">585</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">UrlNormalizer.java</span>
+<pre>HTTP://Site3.Example:80/artigo/7?ref=home&amp;lang=pt#comentarios
+<span class="hl">→ http://site3.example/artigo/7?lang=pt&amp;ref=home</span>
+
+<span class="c">// minúsculas no esquema e no host (o caminho, não)</span>
+<span class="c">// sem porta padrão e sem #fragmento</span>
+<span class="c">// parâmetros em ordem alfabética</span>
+<span class="c">// sem sid=, sessionid=, utm_*</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Sujeira de HTML real</h3><p>Sem normalizar, 7.716 das 20 mil buscas foram a mesma página escrita de outro jeito. O orçamento acaba antes e só 12.098 páginas reais são buscadas.</p></div>
+      <div class="note"><h3>Bloom filter: perder um pouco, caber na memória</h3><p>O HashSet guarda cada URL inteira; o <a href="../storage/17-bloom-filter.html">Bloom filter</a> guarda bits. Num falso positivo ele diz "já vi" e a página nunca é buscada: 22 com 1%, 585 com 10%. Para um crawler da web, perder algumas é aceitável; ficar sem memória, não. Os 3,4 MB do HashSet são uma estimativa (40 bytes + 2 por caractere).</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="dup-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 4</span>
+  <h2 id="dup-h">Conteúdo repetido: espelhos e quase duplicatas</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>20 mil buscas</th><th>Páginas guardadas</th><th>Iguais puladas</th><th>Quase iguais puladas</th><th>Fusões erradas</th><th>Repetidas guardadas</th><th>Comparações simhash</th></tr></thead>
+      <tbody>
+        <tr><td>Guardar tudo</td><td>19.695</td><td>0</td><td>0</td><td>0</td><td><span class="pill bad">1.036</span></td><td>0</td></tr>
+        <tr><td>Hash exato</td><td>19.321</td><td>374</td><td>0</td><td>0</td><td><span class="pill warn">662</span></td><td>0</td></tr>
+        <tr class="us"><td>Hash + simhash</td><td>18.980</td><td>374</td><td>341</td><td><span class="pill ok">0</span></td><td>321</td><td>18.241</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Entre as páginas buscadas, há 18.659 textos realmente distintos. "Repetidas guardadas" é quanto cada estratégia ficou acima disso.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">SimHash.java</span>
+<pre><span class="k">int</span>[] votes = <span class="k">new int</span>[64];
+<span class="k">for</span> (String t : tokens) {               <span class="c">// cada palavra vota</span>
+    <span class="k">long</span> h = hash64(t);
+    <span class="k">for</span> (<span class="k">int</span> b = 0; b &lt; 64; b++)
+        votes[b] += ((h &gt;&gt;&gt; b) &amp; 1) == 1 ? 1 : -1;
+}
+<span class="c">// bit = 1 onde a maioria votou 1</span>
+<span class="hl"><span class="k">if</span> (Long.bitCount(a ^ b) &lt;= 3) <span class="c">// quase iguais</span></span></pre>
+      <p class="hint">Para não comparar com todas as páginas: duas impressões a até 3 bits têm pelo menos um dos 4 blocos de 16 bits idêntico. Cada página foi comparada, em média, com 1 candidata.</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Espelhos: hash exato</h3><p>Um site que repete o texto de outro tem o mesmo conteúdo, letra por letra. Um hash do texto inteiro pega todos os 374.</p></div>
+      <div class="note"><h3>Quase duplicatas: simhash</h3><p>A mesma notícia em 4 páginas, cada uma com outra data no rodapé, muda o hash exato por completo. O simhash muda poucos bits. Com distância ≤ 3 de 64 (o limiar que o Google descreveu para páginas da web em 2007), pegou 341, sem nenhuma fusão errada. 321 escaparam: 6 palavras trocadas em 300 às vezes mudam mais de 3 bits.</p></div>
+      <div class="note"><h3>Outro tropeço medido</h3><p>Na primeira versão, o simhash fazia 552 "fusões erradas". As sementes de texto de faixas diferentes se sobrepunham, e o <code>java.util.Random</code> com sementes vizinhas gera textos parecidos. Corrigido, foram para 0.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="trap-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 5</span>
+  <h2 id="trap-h">Armadilhas: páginas que nunca acabam</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Orçamento de 120 mil buscas</th><th>Buscas</th><th>Páginas reais</th><th>Em armadilhas</th><th>/privado/</th><th>Terminou?</th></tr></thead>
+      <tbody>
+        <tr><td>Sem proteção (ignora robots e ?sid)</td><td>120.000</td><td>41.234</td><td><span class="pill bad">76.631</span></td><td>1.628</td><td><span class="pill bad">não</span></td></tr>
+        <tr><td>+ robots.txt e remover ?sid</td><td>120.000</td><td>41.234</td><td><span class="pill bad">78.259</span></td><td>0</td><td><span class="pill bad">não</span></td></tr>
+        <tr><td>+ no máximo 2.000 páginas por host</td><td>41.114</td><td>38.418</td><td>2.200</td><td>0</td><td><span class="pill ok">sim, em 2.714 s</span></td></tr>
+        <tr class="us"><td>+ profundidade máxima 25</td><td>39.183</td><td>38.418</td><td>269</td><td>0</td><td><span class="pill ok">sim, em 2.714 s</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Duas armadilhas</h3><p>A loja põe <code>?sid=</code> novo em todo link: cada visita cria URLs "inéditas" do mesmo produto. Remover o parâmetro resolve. O calendário tem "próximo dia" para sempre: cada página é nova de verdade, e nenhuma normalização ajuda.</p></div>
+    <div class="note"><h3>Limites por site</h3><p>Sem limites, o crawler termina as 41 mil páginas reais e continua para sempre no calendário. Um teto de páginas por host faz a fila esvaziar; a profundidade máxima corta o calendário ainda antes.</p></div>
+    <div class="note"><h3>Todo limite tem preço</h3><p>Com 2.000 páginas por host, os sites maiores que isso ficam incompletos: 38.418 páginas reais em vez de 41.234. E quem decide quando o crawl termina é o maior site, a 1 busca por segundo. Na prática, os limites são por site e ajustados com o tempo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prio-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 6</span>
+  <h2 id="prio-h">O que buscar primeiro</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Das 423 páginas mais linkadas (1% do topo)</th><th>1.000</th><th>2.500</th><th>5.000</th><th>10.000</th></tr></thead>
+        <tbody>
+          <tr><td>BFS (ordem de chegada)</td><td>39,5%</td><td>63,1%</td><td>81,1%</td><td>95,3%</td></tr>
+          <tr class="us"><td>Prioridade (links vistos)</td><td>46,3%</td><td>68,1%</td><td>81,8%</td><td>96,7%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Uma aproximação barata do PageRank</h3><p>Contar quantos links já vimos para cada URL e buscar primeiro as mais citadas traz as páginas importantes um pouco antes: 46% contra 40% depois de mil buscas.</p></div>
+      <div class="note"><h3>Por que o ganho é modesto aqui</h3><p>O BFS já começa pelas homes, que são as páginas mais linkadas desta web sintética. O ganho cresce quando a web tem mais lixo, e quando a prioridade também considera atualidade e qualidade do site.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="dist-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 7</span>
+  <h2 id="dist-h">Várias máquinas: o host inteiro mora numa só</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>8 máquinas, politeness local a cada uma</th><th>Violações</th><th>Pior host (req/s)</th><th>Hosts com &gt; 1 req/s</th><th>Buscas por máquina (máx/média)</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>hash(host) % 8</td><td><span class="pill ok">0</span></td><td>1</td><td>0</td><td>1,14</td></tr>
+        <tr><td>hash(url) % 8</td><td><span class="pill bad">11.858</span></td><td><span class="pill bad">8</span></td><td>1.364</td><td>1,02</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com o hash da URL, as páginas de um site se espalham pelas 8 máquinas, e cada uma respeita o intervalo só do seu lado: o site recebe até 8 requisições por segundo. Com o hash do host, o host inteiro mora numa máquina e a politeness continua local e correta. O preço é um pouco de desequilíbrio (1,14 contra 1,02), porque alguns hosts são enormes. Ao adicionar máquinas, um <a href="../partitioning/04-consistent-hashing.html">consistent hashing</a> ou slots fixos (<a href="../partitioning/29-sharding.html">exemplo 29</a>) evitam reembaralhar todos os hosts.</p>
+</section>
+
+<section aria-labelledby="slow-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 8</span>
+  <h2 id="slow-h">Sites lentos prendem fetchers</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>5% dos sites respondem em 20 a 40 s</th><th>Tempo</th><th>Págs/s</th><th>Timeouts</th><th>Fetchers presos em lentos</th></tr></thead>
+        <tbody>
+          <tr><td>Timeout de 60 s</td><td>103,3 s</td><td><span class="pill bad">194</span></td><td>0</td><td>23,5%</td></tr>
+          <tr><td>Timeout de 10 s</td><td>73,2 s</td><td>273</td><td>305</td><td>20,8%</td></tr>
+          <tr class="us"><td>Timeout de 3 s</td><td>63,8 s</td><td>314</td><td>379</td><td>8,9%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Um fetcher parado custa ~100 buscas</h3><p>Esperar 40 s por um site lento prende um fetcher que faria umas 100 buscas nesse tempo, com respostas típicas de 350 ms. Com timeout de 3 s, a vazão sobe de 194 para 314 páginas por segundo.</p></div>
+      <div class="note"><h3>O que fazer com quem estourou</h3><p>Aqui as páginas que estouram o timeout só são contadas. Num crawler real, voltam para a fila mais tarde, com <a href="../resilience/08-retry-backoff.html">backoff</a>, e o host fica com um intervalo maior.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="re-h">
+  <span class="eyebrow">Saída real do CrawlerDemo · Cenário 9</span>
+  <h2 id="re-h">Recrawl: quanto revisitar cada página</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>100 mil páginas, 50 mil buscas/dia</th><th>Atualizadas</th></tr></thead>
+        <tbody>
+          <tr><td>Uniforme (cada página a cada 2 dias)</td><td>61,6% <span class="hint">(Monte Carlo: 60,6%)</span></td></tr>
+          <tr><td>Proporcional à taxa de mudança</td><td><span class="pill bad">18,7%</span></td></tr>
+          <tr class="us"><td>Ótima (multiplicador de Lagrange)</td><td><span class="pill ok">66,2%</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O modelo</h3><p>Cada página muda como um processo de Poisson, de 1 vez por ano a 1 por hora. Visitada a cada I dias, fica atualizada uma fração <code>(1 − e^(−λI)) / (λI)</code> do tempo. A simulação Monte Carlo confere a fórmula (60,6% × 61,6%).</p></div>
+      <div class="note"><h3>O intuitivo é o pior</h3><p>Visitar mais quem muda mais gasta quase todo o orçamento em páginas que mudam a toda hora e nunca ficam atualizadas: 18,7%. A política ótima desiste de 18.061 páginas rápidas demais e reforça as do meio. A uniforme fica perto dela e é simples (Cho e Garcia-Molina, 2003).</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="parts-h">
+  <span class="eyebrow">Peças do caderno</span>
+  <h2 id="parts-h">O que este crawler reaproveita</h2>
+  <div class="notes">
+    <div class="note"><h3>Bloom filter · <a href="../storage/17-bloom-filter.html">17</a></h3><p>"Já vi esta URL?" para bilhões de URLs em memória, aceitando perder algumas.</p></div>
+    <div class="note"><h3>Sharding · <a href="../partitioning/04-consistent-hashing.html">04</a> e <a href="../partitioning/29-sharding.html">29</a></h3><p>Dividir hosts entre máquinas, e redividir quando entra uma máquina nova.</p></div>
+    <div class="note"><h3>Rate limit e retries · <a href="../ratelimiting/01-rate-limiter-token-bucket.html">01</a> e <a href="../resilience/08-retry-backoff.html">08</a></h3><p>A politeness é um rate limit por host; 429/503 e timeouts pedem backoff com jitter.</p></div>
+    <div class="note"><h3>Fila e log · <a href="../messaging/13-dead-letter-queue.html">13</a> e <a href="../messaging/22-partitioned-log.html">22</a></h3><p>A fronteira em disco, URLs que falham sempre indo para uma fila de descarte, e páginas buscadas publicadas num log para quem processa depois.</p></div>
+    <div class="note"><h3>Índice invertido · <a href="../storage/39-inverted-index.html">39</a></h3><p>O destino típico do texto guardado: um índice de busca.</p></div>
+    <div class="note"><h3>Timing wheel · <a href="../messaging/31-timing-wheel.html">31</a></h3><p>"Libere este host daqui a 1 s" para milhões de hosts é exatamente o problema de milhões de timers.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção e ética</h2>
+  <div class="notes">
+    <div class="note"><h3>Googlebot e buscadores</h3><p>Crawlers distribuídos com fronteira priorizada, politeness por host, respeito ao robots.txt e recrawl conforme a importância e a frequência de mudança de cada página. Os detalhes internos não são públicos.</p></div>
+    <div class="note"><h3>Common Crawl</h3><p>Um projeto aberto que publica, periodicamente, bilhões de páginas no formato WARC, usado em pesquisa e em treino de modelos.</p></div>
+    <div class="note"><h3>Apache Nutch e Scrapy</h3><p>Nutch é um crawler distribuído sobre Hadoop, com fronteira em lotes (gerar, buscar, analisar, atualizar). Scrapy é um framework em Python para crawls menores, com throttling automático por domínio.</p></div>
+    <div class="note"><h3>Ética</h3><p>Respeitar o robots.txt e o <code>Crawl-delay</code>, identificar o crawler no User-Agent com um contato, recuar diante de 429/503, não contornar logins ou paywalls, e lembrar que dados pessoais em páginas públicas continuam sujeitos a leis como a LGPD.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Desenhe um web crawler para 1 bilhão de páginas por mês.</summary>
+      <p>Estime: ~400 páginas/s em média, ~40 MB/s de banda, ~100 TB de HTML por mês, bilhões de URLs conhecidas. Fronteira com filas de prioridade e uma fila por host; fetchers em paralelo com DNS em cache e timeout; parser; filtro de URL (normalizar, robots, Bloom filter, limites); deduplicação de conteúdo; armazenamento. Distribua por hash do host.</p></details>
+    <details><summary>Como garantir que o crawler não sobrecarrega um site?</summary>
+      <p>Uma fila por host e no máximo uma requisição por vez, com intervalo mínimo entre elas, proporcional ao tempo de resposta. Respeitar robots.txt e Crawl-delay e recuar com backoff em 429/503. Com várias máquinas, cada host fica numa máquina só (hash do host); senão, cada uma respeita o intervalo só do seu lado.</p></details>
+    <details><summary>Como evitar buscar a mesma URL duas vezes?</summary>
+      <p>Normalizar (minúsculas no host, sem fragmento, sem porta padrão, parâmetros ordenados, sem parâmetros de sessão) e checar num conjunto de URLs vistas. Em escala, um Bloom filter: alguns falsos positivos (páginas nunca buscadas) em troca de caber na memória.</p></details>
+    <details><summary>E páginas com o mesmo conteúdo em URLs diferentes?</summary>
+      <p>Hash do conteúdo para cópias exatas (espelhos). Para quase iguais (rodapé com data, anúncios), uma impressão como o simhash: textos parecidos ficam a poucos bits de distância; indexar por blocos encontra os vizinhos sem comparar com tudo.</p></details>
+    <details><summary>O que são armadilhas de crawler e como se proteger?</summary>
+      <p>Sites que geram URLs infinitas: calendários com "próximo dia", ids de sessão na URL, filtros combinatórios. Proteções: remover parâmetros de sessão, limitar profundidade e páginas por host, detectar padrões repetitivos na URL e conteúdo quase idêntico em sequência.</p></details>
+    <details><summary>Como decidir o que buscar primeiro e quando revisitar?</summary>
+      <p>Prioridade por importância estimada (links recebidos, PageRank, qualidade do site) e atualidade. Para revisitar, estimar a taxa de mudança de cada página. Visitar proporcionalmente à taxa é contraintuitivamente ruim; a alocação ótima desiste das que mudam rápido demais, e a uniforme fica perto dela.</p></details>
+    <details><summary>O que acontece quando uma máquina do crawler cai?</summary>
+      <p>Os hosts dela precisam ir para outra. Com a fronteira persistida (em disco ou num log), a nova dona retoma de onde parou, rebuscando no máximo o que estava em andamento. Consistent hashing ou slots fixos evitam mover os hosts das outras máquinas.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/crawler/CrawlerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=51</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => n.toLocaleString("pt-BR");
+
+  // ---------- a web do simulador (menor que a da demo, mesma ideia) ----------
+  const SITES = [
+    { h: "site0.example", n: 60 }, { h: "site1.example", n: 45 }, { h: "site2.example", n: 40 }, { h: "site3.example", n: 30 },
+    { h: "site4.example", n: 25 }, { h: "site5.example", n: 20, slow: true }, { h: "site6.example", n: 18 }, { h: "site7.example", n: 15 },
+    { h: "site8.example", n: 14 }, { h: "site9.example", n: 12 }, { h: "site10.example", n: 12, slow: true }, { h: "site11.example", n: 10 },
+    { h: "site12.example", n: 10 }, { h: "site13.example", n: 9 }, { h: "site14.example", n: 8 }, { h: "site15.example", n: 8 },
+    { h: "site16.example", n: 7 }, { h: "site17.example", n: 6 }, { h: "site18.example", n: 6 }, { h: "site19.example", n: 5 },
+    { h: "site20.example", n: 5 }, { h: "site21.example", n: 4 }, { h: "site22.example", n: 4 }, { h: "site23.example", n: 3 },
+    { h: "agenda-infinita.example", trap: "cal" }, { h: "loja-com-sessao.example", trap: "sid" }];
+  const hashStr = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const rng = (seed) => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const normalSites = SITES.filter(s => !s.trap);
+  const weight = normalSites.map((s, i) => 1 / (i + 1));
+  const wsum = weight.reduce((a, b) => a + b, 0);
+  const pickSite = (r) => { let x = r() * wsum; for (let i = 0; i < weight.length; i++) { x -= weight[i]; if (x <= 0) return i; } return 0; };
+  const pageUrl = (s, p) => p === 0 ? `http://${normalSites[s].h}/` : `http://${normalSites[s].h}/artigo/${p}?lang=pt&ref=home`;
+  function dirty(u, r) {
+    const x = r();
+    if (x < 0.15) return u + "#comentarios";
+    if (x < 0.25) return u.replace("http://site", "http://SITE");
+    if (x < 0.32) return u.replace("?lang=pt&ref=home", "?ref=home&lang=pt");
+    return u;
+  }
+  /** id real da página (para medir), como canonicalOf no Java */
+  function canonical(raw) {
+    let u = raw.toLowerCase().split("#")[0];
+    const host = u.slice(7).split("/")[0];
+    if (host === "agenda-infinita.example") return host + "#" + (u.match(/dia=(-?\d+)/) || [0, "?"])[1];
+    if (host === "loja-com-sessao.example") return host + "#" + (u.match(/produto\/(\d+)/) || [0, "?"])[1];
+    const s = normalSites.findIndex(x => x.h === host); if (s < 0) return null;
+    const path = u.slice(7 + host.length);
+    if (path === "/" || path === "") return host + "#0";
+    const m = path.match(/^\/artigo\/(\d+)/); return m && +m[1] < normalSites[s].n ? host + "#" + m[1] : null;
+  }
+  function fetchPage(url) {
+    const r = rng(hashStr(url));
+    const c = canonical(url); if (!c) return { status: 404, latency: 80, links: [] };
+    const host = c.split("#")[0], id = c.split("#")[1];
+    if (host === "agenda-infinita.example") return { status: 200, latency: 200 + r() * 200, links: [`http://${host}/agenda?dia=${+id + 1}`], canonical: c, trap: true };
+    if (host === "loja-com-sessao.example") return { status: 200, latency: 200 + r() * 200, canonical: c, trap: true,
+      links: [0, 1, 2].map(i => `http://${host}/produto/${(+id + i * 7) % 40}?sid=${Math.floor(r() * 1e9).toString(16)}`) };
+    const s = normalSites.findIndex(x => x.h === host), p = +id;
+    const pr = rng(hashStr(c)), links = [], n = 4 + Math.floor(pr() * 5);
+    for (let i = 0; i < n; i++) {
+      if (pr() < 0.7) links.push(dirty(pageUrl(s, pr() < 0.3 ? 0 : Math.floor(pr() * normalSites[s].n)), pr));
+      else { const t = pickSite(pr); links.push(dirty(pageUrl(t, pr() < 0.5 ? 0 : Math.floor(pr() * Math.min(5, normalSites[t].n))), pr)); }
+    }
+    if (p === 0 && s === 2) links.push("http://agenda-infinita.example/agenda?dia=1");
+    if (p === 0 && s === 3) links.push("http://loja-com-sessao.example/produto/1?sid=a1b2");
+    return { status: 200, latency: normalSites[s].slow ? 8000 + r() * 4000 : 200 + r() * 400, links, canonical: c };
+  }
+  function normalize(url, stripSid) {
+    let u = url.split("#")[0];
+    const i = u.indexOf("://"), scheme = u.slice(0, i).toLowerCase(), rest = u.slice(i + 3), sl = rest.indexOf("/");
+    let host = (sl < 0 ? rest : rest.slice(0, sl)).toLowerCase(); const pq = sl < 0 ? "/" : rest.slice(sl);
+    host = host.replace(/:80$/, "");
+    const [path, q = ""] = pq.split("?");
+    const params = q.split("&").filter(Boolean).filter(p => !stripSid || !/^(sid|sessionid|utm_)/.test(p)).sort();
+    return `${scheme}://${host}${path}${params.length ? "?" + params.join("&") : ""}`;
+  }
+  const hostOf = (u) => u.slice(u.indexOf("://") + 3).split("/")[0].split(":")[0].toLowerCase();
+
+  // ---------- o crawler (mesma lógica do Crawler.java, simplificada) ----------
+  const opt = { polite: true, normalize: true, sid: true, cap: false, timeout: false };
+  let t, queues, order, seen, real, perHost, hostState, free, inflight, st, log, fetchers;
+  function reset() {
+    t = 0; queues = new Map(); order = []; seen = new Set(); real = new Set(); perHost = new Map(); inflight = []; log = [];
+    hostState = new Map(SITES.map(s => [s.h, { next: 0, busy: false, hits: [], fetched: 0 }]));
+    fetchers = +$("fetchers").value; free = fetchers;
+    st = { fetches: 0, dup: 0, trap: 0, worst: 0, timeouts: 0 };
+    for (let s = 0; s < 6; s++) discover(pageUrl(s, 0));
+    render();
+  }
+  function keyFor(u) { return opt.polite ? hostOf(u) : "*"; }
+  function discover(raw) {
+    const url = opt.normalize ? normalize(raw, opt.sid) : raw;
+    if (seen.has(url)) return;
+    const host = hostOf(url);
+    if (opt.cap && (perHost.get(host) || 0) >= 30) return;
+    seen.add(url); perHost.set(host, (perHost.get(host) || 0) + 1);
+    const k = keyFor(url);
+    if (!queues.has(k)) { queues.set(k, []); order.push(k); }
+    queues.get(k).push(url);
+  }
+  function nextReady() {
+    if (!opt.polite) return (queues.get("*") || []).length ? "*" : null;
+    let best = null;
+    for (const k of order) {                      // o host liberado há mais tempo (rodízio justo)
+      const q = queues.get(k), hs = hostState.get(k);
+      if (!q.length || hs.busy || hs.next > t) continue;
+      if (!best || hostState.get(best).next > hs.next) best = k;
+    }
+    return best;
+  }
+  function start(k) {
+    const url = queues.get(k).shift(), host = hostOf(url), hs = hostState.get(host);
+    const page = fetchPage(url), timedOut = opt.timeout && page.latency > 3000;
+    const took = timedOut ? 3000 : page.latency;
+    if (opt.polite) hs.busy = true;
+    hs.hits.push(t); hs.hits = hs.hits.filter(x => x > t - 1000); hs.fetched++;
+    st.worst = Math.max(st.worst, hs.hits.length);
+    st.fetches++; free--;
+    inflight.push({ at: t + took, url, host, page, timedOut });
+  }
+  function complete(f) {
+    free++;
+    const hs = hostState.get(f.host);
+    if (opt.polite) { hs.busy = false; hs.next = f.at + 1000; }
+    let cls = "", text = "";
+    if (f.timedOut) { st.timeouts++; cls = "to"; text = "timeout"; }
+    else if (f.page.status !== 200) { text = "404"; }
+    else {
+      if (real.has(f.page.canonical)) { st.dup++; cls = "dup"; text = "repetida"; }
+      else { real.add(f.page.canonical); text = "nova"; }
+      if (f.page.trap) { st.trap++; cls = "trap"; text += " · armadilha"; }
+      f.page.links.forEach(discover);              // repetida ou não, o crawler só sabe depois de baixar: os links valem
+    }
+    log.unshift({ cls, s: `t=${(f.at / 1000).toFixed(1).replace(".", ",")} s  ${f.url}  → ${text}` }); log.length = Math.min(log.length, 30);
+  }
+  function step(ms) {
+    const end = t + ms;
+    while (t < end) {
+      t += 50;
+      inflight.sort((a, b) => a.at - b.at);
+      while (inflight.length && inflight[0].at <= t) complete(inflight.shift());
+      let k;
+      while (free > 0 && (k = nextReady()) !== null) start(k);
+    }
+  }
+
+  // ---------- desenho ----------
+  function render() {
+    $("hosts").innerHTML = SITES.map(s => {
+      const hs = hostState.get(s.h), recent = hs.hits.filter(x => x > t - 1000).length;
+      const total = s.trap ? null : s.n, done = [...real].filter(c => c.startsWith(s.h + "#")).length;
+      const cls = ["host", recent > 1 ? "hot" : recent ? "hit" : "", s.trap ? "trap" : "", s.slow ? "slow" : ""].join(" ");
+      const detail = s.trap ? `${fmt(done)} páginas · ∞` : `${done}/${total}`;
+      const w = s.trap ? Math.min(100, done) : Math.round(100 * done / total);
+      return `<div class="${cls}" title="${s.h}"><b>${s.h.replace(".example", "")}</b><span>${detail}</span><span class="bar"><i style="width:${w}%"></i></span></div>`;
+    }).join("");
+    const q = [...queues.values()].reduce((a, x) => a + x.length, 0);
+    $("sT").textContent = Math.floor(t / 1000) + " s";
+    $("sF").textContent = fmt(st.fetches);
+    $("sR").textContent = fmt([...real].filter(c => c.startsWith("site")).length);
+    $("sD").textContent = fmt(st.dup); $("stDup").className = "stat" + (st.dup > 20 ? " bad" : "");
+    $("sA").textContent = fmt(st.trap); $("stTrap").className = "stat" + (st.trap > 30 ? " bad" : "");
+    $("sH").textContent = st.worst; $("stHot").className = "stat" + (st.worst > 1 ? " bad" : "");
+    $("sQ").textContent = fmt(q);
+    $("sO").textContent = fmt(st.timeouts);
+    $("log").innerHTML = log.slice(0, 12).map(l => `<li class="${l.cls}">${l.s.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</li>`).join("");
+  }
+
+  // ---------- controles ----------
+  let running = true, last = null, speed = 4;
+  function loop(ts) {
+    if (running && last != null) { step(Math.min(250, ts - last) * speed); render(); }
+    last = ts; requestAnimationFrame(loop);
+  }
+  const msgs = {
+    polite: ["Fila por host ligada: no máximo uma busca por vez em cada site, com 1 s entre elas.", "Fila global única: os fetchers pegam as URLs na ordem, e as de um mesmo site chegam juntas. Veja os quadros vermelhos."],
+    normalize: ["URLs normalizadas antes de perguntar \"já vi?\".", "Sem normalizar: #comentarios, SITE em maiúsculas e parâmetros trocados viram páginas \"novas\". Veja as buscas repetidas."],
+    sid: ["Parâmetro ?sid= removido: a loja tem 40 produtos e acaba.", "?sid= mantido: cada visita à loja gera URLs inéditas do mesmo produto, para sempre."],
+    cap: ["No máximo 30 páginas por host: as armadilhas param de crescer (e o site0, com 60 páginas, fica incompleto).", "Sem limite por host."],
+    timeout: ["Timeout de 3 s: os sites lentos (8 a 12 s) deixam de prender fetchers; as páginas deles são perdidas.", "Sem timeout: cada busca em site lento prende um fetcher por 8 a 12 s."]
+  };
+  document.querySelectorAll("[data-opt]").forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.opt; opt[k] = !opt[k]; b.setAttribute("aria-pressed", String(opt[k]));
+    const warn = (k === "cap" || k === "timeout") ? !opt[k] : !opt[k];
+    $("msg").className = "msg " + (opt[k] ? "ok" : warn ? "warn" : "idle"); $("msg").textContent = msgs[k][opt[k] ? 0 : 1] + " Recomeçando o crawl.";
+    reset();
+  }));
+  $("play").addEventListener("click", () => { running = !running; $("play").textContent = running ? "Pausar" : "Continuar"; last = null; });
+  $("speed").addEventListener("change", () => { speed = +$("speed").value; });
+  $("fetchers").addEventListener("change", reset);
+  $("reset").addEventListener("click", reset);
+  reset();
+  requestAnimationFrame(loop);
+  // avança o tempo simulado sem animação (para testes pelo console)
+  window.crawlSim = { advance(ms) { step(ms); render(); }, stats: () => ({ ...st, real: [...real].filter(c => c.startsWith("site")).length, queue: [...queues.values()].reduce((a, x) => a + x.length, 0) }), opt };
+})();
+</script>

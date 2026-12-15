@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Two-Phase Commit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–16, 20).
+   Protocolo ao vivo no topo (coordenador + 3 participantes, falhas injetáveis); depois sequência → voto NÃO e timeout → em dúvida → bloqueio → recuperação → custo → 2PC × Saga → alternativas → produção → entrevista. */
+:root {
+  --bg: #F3F4EF;
+  --surface: #FFFFFF;
+  --fg: #1C2114;
+  --muted: #5F6652;
+  --line: #DADDCF;
+  --accent: #5E7A16;
+  --accent-soft: #E6EED3;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEEE5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+    --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+  --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.actors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) { .actors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .actors { grid-template-columns: minmax(0, 1fr); } }
+.actor { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.actor.coord { border-color: var(--accent); }
+.actor.down { background: var(--bad-soft); border-color: var(--bad); }
+.actor h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.state { font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); align-self: flex-start; }
+.state.prepared { background: var(--warn-soft); color: var(--warn); }
+.state.commit { background: var(--ok-soft); color: var(--ok); }
+.state.abort { background: var(--bad-soft); color: var(--bad); }
+.state.down { background: var(--bad); color: #fff; }
+.kv { font-family: var(--font-mono); font-size: 0.74rem; display: flex; justify-content: space-between; gap: 6px; }
+.lock { font-family: var(--font-mono); font-size: 0.72rem; color: var(--warn); font-weight: 600; min-height: 1.2em; }
+.plog { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.68rem; display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.plog li { padding: 1px 5px; border-radius: 4px; background: var(--bg); }
+.plog-label { font-size: 0.68rem; color: var(--muted); }
+.trace { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 2px; max-height: 14em; overflow-y: auto; background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+.trace li.lost { color: var(--bad); }
+.trace li.disk { color: var(--accent); }
+.trace li.crash { color: var(--bad); font-weight: 600; }
+.trace li.info { color: var(--muted); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .lane { stroke: var(--line); stroke-width: 1.5; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg .lockbar { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.2; }
+svg .disk { fill: var(--accent); }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html" aria-current="page">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html">22 · Log particionado</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 20 · mensageria e transações</span>
+  <h1>Two-Phase Commit</h1>
+  <p class="lede">Um pedido precisa reservar estoque, cobrar o cartão e agendar a entrega, cada parte num banco diferente, e tudo ou nada pode acontecer. A <a href="15-saga.html">Saga</a> aceita que cada parte faça commit sozinha e desfaz com compensações. O <strong>two-phase commit (2PC)</strong> faz o contrário: um coordenador pergunta a todos "você consegue?", cada um trava os dados e promete, e só então manda todos fazerem commit juntos. É atomicidade de verdade entre bancos. O preço: locks presos durante o protocolo e, se o coordenador cair na hora errada, participantes que não podem nem continuar nem desistir.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">O protocolo, ao vivo</h2>
+  <p>Escolha uma falha (ou nenhuma) e inicie um pedido de R$ 120 (a conta começa com R$ 1.000). O tempo está desacelerado: cada mensagem leva ~0,6 s e cada gravação no log (fsync), ~0,4 s.</p>
+  <div class="sim">
+    <div>
+      <span class="group-label">Falha para a próxima transação</span>
+      <div class="row">
+        <select id="fault" aria-label="Falha">
+          <option value="none">nenhuma (caminho feliz)</option>
+          <option value="no">pagamento vota NÃO (pedido maior que o saldo)</option>
+          <option value="downBefore">entrega fora do ar antes de votar</option>
+          <option value="pCrash">pagamento cai depois de votar SIM</option>
+          <option value="cBefore">coordenador cai antes de gravar a decisão</option>
+          <option value="cAfter">coordenador grava COMMIT, avisa só o estoque e cai</option>
+        </select>
+        <button type="button" class="solid" id="start">Iniciar pedido</button>
+        <button type="button" id="coop" aria-pressed="false">Terminação cooperativa</button>
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" id="other">Outro cliente compra o sku-42</button>
+      <button type="button" id="upC">Religar coordenador</button>
+      <button type="button" id="upP">Religar participantes</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Inicie um pedido.</div>
+    <div class="actors" id="actors"></div>
+    <ul class="trace" id="trace" aria-label="Mensagens e gravações"></ul>
+  </div>
+  <p class="hint">Tente: (1) caminho feliz, e repare no instante em que o coordenador grava COMMIT: a partir dali a transação vai acontecer. (2) "Coordenador cai antes de gravar a decisão": os três ficam em dúvida, com o sku-42 travado; tente outro cliente comprando. Ligue a terminação cooperativa e veja que não adianta. Religue o coordenador. (3) "Grava COMMIT e cai" com e sem terminação cooperativa.</p>
+</section>
+
+<section aria-labelledby="seq-h">
+  <span class="eyebrow">Saída real do TwoPhaseCommitDemo · Cenário 1</span>
+  <h2 id="seq-h">Duas fases, e o ponto sem volta no meio</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 420" role="img" aria-label="Diagrama de sequência. Fase 1: o coordenador manda PREPARE ao estoque, pagamento e entrega; cada um trava o dado, grava PREPARED no log e vota SIM. O coordenador grava COMMIT no log: é o ponto de commit. Fase 2: manda COMMIT; cada participante grava COMMIT, aplica, solta o lock e manda ack. O coordenador grava END. Os locks ficam presos do PREPARE até o COMMIT.">
+<defs>
+<marker id="q1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="q2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-acc" x="40" y="14" width="140" height="32" rx="8"/><text class="t-title" x="110" y="35" text-anchor="middle">coordenador</text>
+<rect class="sbox" x="330" y="14" width="140" height="32" rx="8"/><text class="t-title" x="400" y="35" text-anchor="middle">estoque</text>
+<rect class="sbox" x="530" y="14" width="140" height="32" rx="8"/><text class="t-title" x="600" y="35" text-anchor="middle">pagamento</text>
+<rect class="sbox" x="730" y="14" width="140" height="32" rx="8"/><text class="t-title" x="800" y="35" text-anchor="middle">entrega</text>
+<line class="lane" x1="110" y1="46" x2="110" y2="410"/><line class="lane" x1="400" y1="46" x2="400" y2="410"/><line class="lane" x1="600" y1="46" x2="600" y2="410"/><line class="lane" x1="800" y1="46" x2="800" y2="410"/>
+<text class="t-accent" x="8" y="76">FASE 1</text>
+<line class="edge" x1="110" y1="70" x2="396" y2="80" marker-end="url(#q1)"/><line class="edge" x1="110" y1="70" x2="596" y2="80" marker-end="url(#q1)"/><line class="edge" x1="110" y1="70" x2="796" y2="80" marker-end="url(#q1)"/>
+<text class="t-mono" x="200" y="68">PREPARE</text>
+<rect class="lockbar" x="392" y="84" width="16" height="230" rx="3"/><rect class="lockbar" x="592" y="84" width="16" height="230" rx="3"/><rect class="lockbar" x="792" y="84" width="16" height="230" rx="3"/>
+<text class="t-warn" x="414" y="262">lock em sku-42</text><text class="t-warn" x="614" y="262">lock em conta-ana</text><text class="t-warn" x="814" y="262">lock em slot</text>
+<circle class="disk" cx="400" cy="104" r="5"/><circle class="disk" cx="600" cy="104" r="5"/><circle class="disk" cx="800" cy="104" r="5"/>
+<text class="t-small" x="414" y="108">grava PREPARED</text><text class="t-small" x="614" y="108">grava PREPARED</text><text class="t-small" x="814" y="108">grava PREPARED</text>
+<line class="edge" x1="396" y1="128" x2="114" y2="140" marker-end="url(#q1)"/><line class="edge" x1="596" y1="128" x2="114" y2="140" marker-end="url(#q1)"/><line class="edge" x1="796" y1="128" x2="114" y2="140" marker-end="url(#q1)"/>
+<text class="t-mono" x="230" y="128">voto SIM</text>
+<circle class="disk" cx="110" cy="170" r="6"/>
+<rect class="sbox-acc" x="122" y="156" width="240" height="30" rx="6"/><text class="t-mono" x="132" y="175">grava COMMIT ← ponto de commit</text>
+<text class="t-small" x="414" y="152">em dúvida: votou SIM,</text><text class="t-small" x="414" y="166">não sabe a decisão</text>
+<text class="t-accent" x="8" y="214">FASE 2</text>
+<line class="edge-acc" x1="110" y1="208" x2="396" y2="218" marker-end="url(#q2)"/><line class="edge-acc" x1="110" y1="208" x2="596" y2="218" marker-end="url(#q2)"/><line class="edge-acc" x1="110" y1="208" x2="796" y2="218" marker-end="url(#q2)"/>
+<text class="t-mono" x="200" y="206" style="fill:var(--accent)">COMMIT</text>
+<circle class="disk" cx="400" cy="300" r="5"/><circle class="disk" cx="600" cy="300" r="5"/><circle class="disk" cx="800" cy="300" r="5"/>
+<text class="t-small" x="414" y="296">grava COMMIT, aplica,</text><text class="t-small" x="414" y="310">solta o lock</text>
+<line class="edge" x1="396" y1="330" x2="114" y2="342" marker-end="url(#q1)"/><line class="edge" x1="596" y1="330" x2="114" y2="342" marker-end="url(#q1)"/><line class="edge" x1="796" y1="330" x2="114" y2="342" marker-end="url(#q1)"/>
+<text class="t-mono" x="250" y="330">ack</text>
+<text class="t-mono" x="122" y="372">grava END (pode esquecer)</text>
+<text class="t-small" x="8" y="402">12 mensagens · 7 fsyncs · 10,2 ms até o END (rede 1 ms, fsync 2 ms)</text>
+</svg>
+    </div>
+    <figcaption>Fase 1: cada participante confere se consegue, trava os dados, grava PREPARED no log e vota. Ao votar SIM, promete que vai conseguir aplicar se mandarem, mesmo depois de um crash, e perde o direito de desistir. Entre o voto e a decisão, está <strong>em dúvida</strong>. A decisão só existe quando o coordenador a grava no log: esse é o ponto de commit. Fase 2: todos aplicam e soltam os locks.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Participant.java · prepare</span>
+<pre><span class="k">if</span> (holder != <span class="k">null</span> &amp;&amp; !holder.equals(tx))
+    { vote(tx, <span class="k">false</span>, key + <span class="k">" travada"</span>); <span class="k">return</span>; }
+<span class="k">if</span> (saldo + delta &lt; 0)
+    { vote(tx, <span class="k">false</span>, <span class="k">"insuficiente"</span>); <span class="k">return</span>; }
+locks.put(op.key(), tx);  <span class="c">// trava antes de prometer</span>
+<span class="hl">sim.fsync(name, <span class="k">"PREPARED "</span> + tx, () -&gt; vote(tx, <span class="k">true</span>, <span class="k">null</span>));</span></pre>
+      <span class="file-tag">Coordinator.java · decide</span>
+<pre><span class="c">// o registro no log É a decisão; depois dele, não há volta</span>
+<span class="hl">sim.fsync(name, d + <span class="k">" "</span> + tx, () -&gt; {</span>
+    log.add(<span class="k">new</span> String[]{<span class="k">"DECISION"</span>, tx, d, ...});
+    sendDecision(tx, commit);  <span class="c">// reenvia até confirmarem</span>
+});</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do TwoPhaseCommitDemo (rede 1 ms, fsync 2 ms)</span>
+<pre>t=  0,0  coordenador inicia tx-1
+t=  1,0  coordenador → estoque, pagamento, entrega: PREPARE
+t=  3,0  os três gravam no log: PREPARED tx-1
+t=  4,1  os três → coordenador: voto SIM
+<span class="hl">t=  6,1  coordenador grava COMMIT tx-1 ← ponto de commit</span>
+t=  7,2  coordenador → os três: COMMIT tx-1
+t=  9,2  os três gravam no log: COMMIT tx-1
+t= 10,2  os três → coordenador: ack
+t= 10,2  coordenador: END
+
+estoque sku-42 = 4 · conta-ana = 80 · slot-terça = 2
+12 mensagens · 7 fsyncs · 10,2 ms</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ab-h">
+  <span class="eyebrow">Saída real do TwoPhaseCommitDemo · Cenários 2 e 3</span>
+  <h2 id="ab-h">Antes de votar SIM, qualquer um pode desistir</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 2 · pedido de R$ 300 com R$ 200 na conta</span>
+<pre>t=2,1  pagamento → coordenador: <span class="hl">voto NÃO (conta-ana insuficiente (200))</span>
+t=4,0  estoque, entrega → coordenador: voto SIM
+t=4,1  coordenador grava no log: ABORT tx-2
+t=5,2  coordenador → os três: ABORT
+t=7,1  estoque, entrega gravam ABORT e soltam os locks
+estado: nada mudou em lugar nenhum</pre>
+      <p class="hint">Diferente da Saga, não há compensação: nada foi aplicado antes da decisão, então desfazer é só soltar os locks.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 3 · entrega fora do ar, timeout de 2 s</span>
+<pre>t=   1,0  coordenador → entrega: PREPARE  (perdida)
+t=   4,1  estoque, pagamento → coordenador: voto SIM
+t=2000,0  <span class="hl">coordenador: timeout esperando [entrega] → ABORT</span>
+t=2006,1  estoque e pagamento soltam os locks
+t=5003,0  entrega volta, recebe o ABORT reenviado, confirma
+locks presos por 2.004 ms esperando o voto</pre>
+      <p class="hint">Sem voto, o coordenador presume NÃO. É seguro (ninguém prometeu nada que não vá acontecer), só custa o timeout com os dados travados.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="dz-h">
+  <span class="eyebrow">Saída real do TwoPhaseCommitDemo · Cenário 4</span>
+  <h2 id="dz-h">Em dúvida: votou SIM e caiu</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">o pagamento cai logo depois de votar SIM e volta em t = 5 s</span>
+<pre>t=   3,0  pagamento grava PREPARED tx-4 e vota SIM
+t=   3,0  ✕ pagamento CAI (perde locks e memória; o log fica)
+t=   6,1  coordenador grava COMMIT tx-4
+t=   7,2  coordenador → pagamento: COMMIT  (perdida)
+t=1007,1  … reenvia a cada 1 s (perdidas)
+t=5000,0  <span class="hl">↻ pagamento relê o log: EM DÚVIDA sobre [tx-4]</span>
+t=5001,0  pagamento → coordenador: qual a decisão da tx-4?
+t=5002,0  coordenador → pagamento: COMMIT tx-4
+t=5004,0  pagamento grava COMMIT e aplica: conta-ana = 80</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O log decide o que fazer ao voltar</h3><p>PREPARED sem COMMIT nem ABORT: está em dúvida. O participante retoma os locks (a promessa continua valendo) e pergunta. Sem PREPARED: nunca prometeu nada, pode esquecer a transação.</p></div>
+      <div class="note"><h3>Não pode decidir sozinho</h3><p>Votou SIM e não sabe o resultado. Se abortasse por conta própria, e o coordenador tivesse decidido COMMIT (como decidiu), estoque e entrega teriam aplicado e ele não: atomicidade quebrada. Só resta esperar a resposta.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="bl-h">
+  <span class="eyebrow">Saída real do TwoPhaseCommitDemo · Cenário 5</span>
+  <h2 id="bl-h">O problema do 2PC: o coordenador cai e todos esperam</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">coordenador cai com os 3 votos SIM, antes de gravar a decisão; volta em t = 30 s</span>
+<pre>t=    4,1  os três → coordenador: voto SIM
+t=    4,1  ✕ coordenador CAI antes de gravar a decisão
+t= 1000,9  estoque → coordenador: qual a decisão?  (perdida)
+t= 1000,9  estoque → entrega: você sabe a decisão?
+t= 1001,9  entrega → estoque: também estou em dúvida
+t= 1001,9  <span class="hl">estoque → coordenador-2: voto NÃO (sku-42 travada pela tx-5)</span>
+           … (616 mensagens parecidas, por 29 s)
+t=30000,0  ↻ coordenador relê o log: nenhuma decisão pendente
+t=30002,0  coordenador → os três: ABORT (presumed abort)
+t=30004,0  os três gravam ABORT e soltam os locks
+
+sku-42 travado por 30,0 s
+29 de 29 compras de outros clientes recusadas</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Bloqueante</h3><p>Os três prometeram e nenhum sabe a decisão. Não podem commitar (o coordenador pode ter decidido abortar) nem abortar (pode ter decidido commitar). Perguntar uns aos outros não ajuda, porque estão todos na mesma situação. Os locks ficam presos até o coordenador voltar.</p></div>
+      <div class="note"><h3>O estrago se espalha</h3><p>Enquanto isso, o sku-42 está travado. Toda outra transação que precise dele, mesmo de outro coordenador, recebe NÃO. Um coordenador fora do ar por 30 s vira 30 s de indisponibilidade para um produto inteiro.</p></div>
+      <div class="note"><h3>Presumed abort</h3><p>Ao voltar sem nenhuma decisão no log, a resposta é ABORT. Por isso o coordenador não precisa gravar nada antes de decidir: a ausência de registro já é uma resposta.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="rc-h">
+  <span class="eyebrow">Saída real do TwoPhaseCommitDemo · Cenário 6</span>
+  <h2 id="rc-h">Depois do ponto de commit, a transação vai acontecer</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">coordenador grava COMMIT, avisa só o estoque e cai; volta em t = 30 s</span>
+<pre>t=    6,1  coordenador grava COMMIT tx-6  ← ponto de commit
+t=    6,2  ✕ coordenador CAI
+t=    9,0  estoque grava COMMIT (recebeu a única mensagem)
+t= 1001,0  entrega, pagamento → estoque: você sabe a decisão?
+t= 1002,0  <span class="hl">estoque → entrega, pagamento: COMMIT (tx-6)</span>
+t= 1004,0  entrega e pagamento gravam COMMIT
+t=30000,0  ↻ coordenador relê o log: reenviar [COMMIT tx-6]
+t=30002,1  todos confirmam → END</pre>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Em dúvida até descobrir a decisão</th><th>Pagamento</th><th>Entrega</th></tr></thead>
+        <tbody>
+          <tr><td>Só perguntando ao coordenador</td><td><span class="pill bad">30,0 s</span></td><td><span class="pill bad">30,0 s</span></td></tr>
+          <tr class="us"><td>Com terminação cooperativa</td><td><span class="pill ok">1,0 s</span></td><td><span class="pill ok">1,0 s</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>A decisão gravada sobrevive ao crash: ao voltar, o coordenador relê o log e reenvia COMMIT até todos confirmarem. Enquanto isso, um participante em dúvida pode perguntar aos outros: se algum já sabe a decisão, ele a repete. A terminação cooperativa resolve este caso, mas não o anterior, em que ninguém sabe.</p>
+</section>
+
+<section aria-labelledby="co-h">
+  <span class="eyebrow">Saída real do TwoPhaseCommitDemo · Cenário 7</span>
+  <h2 id="co-h">O preço: locks presos durante o protocolo</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>fsync de 2 ms, 20 pedidos em sequência</th><th>Latência do 2PC</th><th>Lock preso por</th><th>Máx. pedidos/s no mesmo item</th></tr></thead>
+      <tbody>
+        <tr><td>Mesma zona (0,5 ms por mensagem)</td><td>8,1 ms</td><td>7,0 ms</td><td>142</td></tr>
+        <tr><td>Zonas vizinhas (5 ms)</td><td>26,8 ms</td><td>16,3 ms</td><td>61</td></tr>
+        <tr><td>Outra região (40 ms)</td><td>172,1 ms</td><td>88,2 ms</td><td><span class="pill bad">11</span></td></tr>
+        <tr class="us"><td>Banco só (estimativa: 1 fsync)</td><td>2,0 ms</td><td>2,0 ms</td><td>500</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Num banco só, o lock de uma linha dura um fsync. No 2PC, dura do PREPARE ao COMMIT: três fsyncs (PREPARED, a decisão, COMMIT) e duas mensagens (o voto e a decisão), no mínimo. Num item disputado, como o último exemplar de um produto, só uma transação por vez segura o lock: entre regiões, isso limita o item a uns 11 pedidos por segundo.</p>
+</section>
+
+<section aria-labelledby="vs-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="vs-h">2PC × Saga</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Two-phase commit</th><th><a href="15-saga.html">Saga</a></th></tr></thead>
+      <tbody>
+        <tr><td>Atomicidade</td><td>tudo ou nada, de verdade</td><td>eventual: passos já feitos são desfeitos por compensação</td></tr>
+        <tr><td>Isolamento</td><td>sim: os dados ficam travados até a decisão</td><td>não: outros veem os estados intermediários</td></tr>
+        <tr><td>Disponibilidade</td><td>bloqueia se o coordenador cair entre as fases</td><td>cada passo é local; não trava ninguém</td></tr>
+        <tr><td>Latência e vazão</td><td>locks presos por 2 mensagens e 3 fsyncs; ruim entre regiões</td><td>cada passo faz commit sozinho, na hora</td></tr>
+        <tr><td>Requisito</td><td>todos falam o mesmo protocolo (XA, PREPARE TRANSACTION)</td><td>cada serviço expõe a ação e a compensação</td></tr>
+        <tr><td>Uso típico</td><td>dentro de um sistema que controla todas as partes (banco distribuído, fila + banco)</td><td>entre microsserviços e com APIs externas</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Entre microsserviços, o 2PC quase nunca é a escolha: exige que todos os serviços e bancos participem do mesmo protocolo, acopla a disponibilidade de todos ao coordenador e não funciona com uma API de pagamento externa. Dentro de um banco distribuído, que controla coordenador e participantes e replica o coordenador, ele é o padrão.</p>
+</section>
+
+<section aria-labelledby="alt-h">
+  <span class="eyebrow">Além do 2PC clássico</span>
+  <h2 id="alt-h">Como tirar o bloqueio</h2>
+  <div class="notes">
+    <div class="note"><h3>Coordenador replicado</h3><p>A raiz do bloqueio é o coordenador ser um único nó. Se a decisão é gravada num grupo replicado por consenso (o <a href="../partitioning/11-raft-consensus.html">Raft</a> do exemplo 11, ou Paxos), um novo líder continua de onde o anterior parou. É o que o Spanner, o CockroachDB e o YugabyteDB fazem: 2PC entre grupos replicados.</p></div>
+    <div class="note"><h3>Three-phase commit</h3><p>Acrescenta uma fase (PRE-COMMIT) para que, sem o coordenador, os participantes consigam decidir juntos. Funciona contra crashes, mas não contra partições de rede, e custa mais uma ida e volta. Quase não é usado.</p></div>
+    <div class="note"><h3>Evitar a transação distribuída</h3><p>Muitas vezes dá para redesenhar: manter os dados que precisam ser atômicos no mesmo banco, usar a <a href="14-exactly-once.html">transactional outbox</a> para publicar eventos junto com a escrita local, ou aceitar uma Saga.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>XA e JTA</h3><p>O padrão XA define a interface entre um gerenciador de transações e os recursos (bancos, filas). Em Java, a JTA usa XA para fazer um commit atômico entre, por exemplo, um banco e um broker JMS. Os recursos ficam em dúvida se o gerenciador cair, exatamente como aqui.</p></div>
+    <div class="note"><h3>PostgreSQL e MySQL</h3><p><code>PREPARE TRANSACTION 'tx-1'</code> é a fase 1 e <code>COMMIT PREPARED 'tx-1'</code> a fase 2 no Postgres (desligado por padrão: <code>max_prepared_transactions = 0</code>). Uma transação preparada esquecida segura locks e impede o vacuum. O MySQL tem <code>XA START/PREPARE/COMMIT</code>.</p></div>
+    <div class="note"><h3>Kafka</h3><p>As transações do Kafka (base do exactly-once do <a href="14-exactly-once.html">exemplo 14</a>) seguem a mesma ideia: o transaction coordinator grava PREPARE_COMMIT no seu log replicado e depois escreve os marcadores de commit em cada partição.</p></div>
+    <div class="note"><h3>Bancos distribuídos</h3><p>Spanner, CockroachDB, TiDB e YugabyteDB usam 2PC para transações que tocam várias partições, com o estado da transação replicado por consenso, para que a queda de um nó não deixe ninguém em dúvida por muito tempo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Como funciona o two-phase commit?</summary>
+      <p>Fase 1: o coordenador manda PREPARE; cada participante verifica se consegue, trava os dados, grava PREPARED no log e vota SIM ou NÃO. Se todos votarem SIM, o coordenador grava COMMIT no log (ponto de commit); senão, ABORT. Fase 2: manda a decisão; cada participante aplica ou descarta, grava, solta os locks e confirma.</p></details>
+    <details><summary>Qual é o ponto de commit e por que ele importa?</summary>
+      <p>É a gravação da decisão no log durável do coordenador. Antes dele, a transação ainda pode abortar; depois, vai acontecer, mesmo que o coordenador caia: ao voltar, ele relê o log e reenvia a decisão até todos confirmarem.</p></details>
+    <details><summary>Por que o 2PC é chamado de bloqueante?</summary>
+      <p>Um participante que votou SIM não pode mais decidir sozinho. Se o coordenador cair antes de comunicar a decisão, o participante fica em dúvida, segurando os locks, até o coordenador voltar. Se todos estão em dúvida, nem perguntando uns aos outros eles conseguem resolver.</p></details>
+    <details><summary>O que acontece se um participante cai?</summary>
+      <p>Antes de votar SIM: o coordenador espera o timeout e aborta. Depois de votar SIM: ao voltar, ele acha PREPARED no log sem a decisão, retoma os locks e pergunta ao coordenador (ou aos outros participantes) qual foi a decisão.</p></details>
+    <details><summary>2PC ou Saga entre microsserviços?</summary>
+      <p>Quase sempre Saga. O 2PC exige que todos os serviços participem do mesmo protocolo, prende locks durante chamadas de rede e acopla a disponibilidade de todos ao coordenador. A Saga troca isolamento e atomicidade imediata por compensações, mas cada passo é local e não bloqueia ninguém.</p></details>
+    <details><summary>Como os bancos distribuídos modernos usam 2PC sem o bloqueio?</summary>
+      <p>Replicando o coordenador e os participantes com consenso (Paxos ou Raft). A decisão é gravada num grupo replicado; se o líder cai, outro membro do grupo assume com o mesmo log e continua o protocolo. Spanner e CockroachDB funcionam assim.</p></details>
+    <details><summary>O que é presumed abort?</summary>
+      <p>Uma otimização: se o coordenador não tem registro de uma transação, responde ABORT. Assim ele não precisa gravar nada antes de decidir, e uma decisão de ABORT não precisa ser forçada para o disco nem confirmada por todos.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/twophasecommit/TwoPhaseCommitDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=20</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- mesmo protocolo do Coordinator.java / Participant.java, em tempo desacelerado ----------
+  const LAT = 600, FSYNC = 400, TIMEOUT = 4000, ASK = 2000, RESEND = 2000;
+  let t, queue, seq, trace, txSeq, coopOn, timer, C, P, otherSeq;
+
+  const actor = (name, data) => ({ name, up: true, data, log: [], locks: {}, prepared: {}, coordOf: {}, crashAfterVote: false });
+  function reset() {
+    t = 0; queue = []; seq = 0; trace = []; txSeq = 0; otherSeq = 0;
+    C = { name: "coordenador", up: true, log: [], txs: {}, crashPoint: "none" };
+    P = { estoque: actor("estoque", { "sku-42": 5 }), pagamento: actor("pagamento", { "conta-ana": 1000 }), entrega: actor("entrega", { "slot-terça": 3 }) };
+    say("idle", "Inicie um pedido.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const log = (s, cls = "") => trace.push({ t, s, cls });
+  const after = (d, fn) => queue.push({ at: t + d, seq: seq++, fn });
+  const isUp = (n) => n === "coordenador" ? C.up : n === "cliente" ? true : P[n].up;
+
+  function send(from, to, what, fn) {
+    if (!isUp(from)) return;
+    after(LAT, () => { if (!isUp(to)) { log(`${from} → ${to}: ${what} (perdida: ${to} fora do ar)`, "lost"); return; } log(`${from} → ${to}: ${what}`); fn(); });
+  }
+  function fsync(who, rec, fn) { after(FSYNC, () => { if (!isUp(who)) return; log(`${who} grava no log: ${rec}`, "disk"); fn(); }); }
+
+  // participante
+  function prepare(p, tx, op, coord) {
+    p.coordOf[tx] = coord;
+    const holder = p.locks[op.key];
+    if (holder && holder !== tx) return vote(p, tx, false, `${op.key} travada pela ${holder}`);
+    if ((p.data[op.key] || 0) + op.delta < 0) return vote(p, tx, false, `${op.key} insuficiente (${p.data[op.key]})`);
+    p.locks[op.key] = tx; p.prepared[tx] = op;
+    fsync(p.name, `PREPARED ${tx}`, () => { p.log.push(["PREPARED", tx, op.key, op.delta, coord]); vote(p, tx, true); if (p.crashAfterVote) { p.crashAfterVote = false; crashP(p); } });
+  }
+  function vote(p, tx, yes, why) { const c = p.coordOf[tx]; send(p.name, c, yes ? `voto SIM (${tx})` : `voto NÃO (${why})`, () => onVote(c, tx, p.name, yes)); }
+  function decision(p, tx, commit, coord) {
+    if (coord) p.coordOf[tx] = p.coordOf[tx] || coord;
+    const op = p.prepared[tx];
+    if (!op) return ack(p, tx);
+    delete p.prepared[tx];
+    fsync(p.name, `${commit ? "COMMIT" : "ABORT"} ${tx}`, () => {
+      p.log.push([commit ? "COMMIT" : "ABORT", tx]);
+      if (commit) p.data[op.key] += op.delta;
+      delete p.locks[op.key];
+      ack(p, tx);
+    });
+  }
+  function ack(p, tx) { const c = p.coordOf[tx]; if (c) send(p.name, c, `ack (${tx})`, () => onAck(c, tx, p.name)); }
+  const outcome = (p, tx) => { const r = p.log.find(r => r[1] === tx && r[0] !== "PREPARED"); return r ? r[0] : null; };
+  function ask(p, tx) {
+    if (!p.up || !p.prepared[tx]) return;
+    send(p.name, p.coordOf[tx], `qual a decisão da ${tx}?`, () => onQuery(tx, p));
+    if (coopOn) Object.values(P).filter(o => o !== p).forEach(o => send(p.name, o.name, `você sabe a decisão da ${tx}?`, () => {
+      const d = outcome(o, tx);
+      if (d) send(o.name, p.name, `${d} (${tx})`, () => decision(p, tx, d === "COMMIT"));
+      else if (o.prepared[tx]) send(o.name, p.name, `também estou em dúvida`, () => { });
+    }));
+    after(ASK, () => ask(p, tx));
+  }
+  function crashP(p) { p.up = false; p.locks = {}; p.prepared = {}; log(`✕ ${p.name} CAI (perde a memória; o log fica)`, "crash"); }
+  function recoverP(p) {
+    if (p.up) return;
+    p.up = true;
+    const pending = {};
+    p.log.forEach(r => { if (r[0] === "PREPARED") pending[r[1]] = r; else delete pending[r[1]]; });
+    const ids = Object.keys(pending);
+    log(`↻ ${p.name} volta e relê o log: ${ids.length ? "EM DÚVIDA sobre " + ids.join(", ") : "nada pendente"}`, "info");
+    ids.forEach(tx => { const r = pending[tx]; p.locks[r[2]] = tx; p.prepared[tx] = { key: r[2], delta: r[3] }; p.coordOf[tx] = r[4]; ask(p, tx); });
+  }
+
+  // coordenador (o "cliente" é um segundo coordenador, sem falhas, para as compras de outros clientes)
+  const coords = {};
+  function coordObj(name) { return name === "coordenador" ? C : coords[name]; }
+  function begin(cname, tx, ops) {
+    const c = coordObj(cname);
+    c.txs[tx] = { ops, votes: {}, acks: new Set(), decision: null, parts: Object.keys(ops) };
+    log(`${cname} inicia ${tx}`, "info");
+    for (const [pn, op] of Object.entries(ops)) send(cname, pn, `PREPARE ${tx} (${op.key} ${op.delta})`, () => prepare(P[pn], tx, op, cname));
+    after(TIMEOUT, () => { const s = c.txs[tx]; if (isUp(cname) && s && s.decision == null) { log(`${cname}: timeout esperando votos → ABORT`, "info"); decide(cname, tx, false); } });
+  }
+  function onVote(cname, tx, from, yes) {
+    const s = coordObj(cname).txs[tx]; if (!s || s.decision != null) return;
+    s.votes[from] = yes;
+    if (!yes) decide(cname, tx, false); else if (Object.keys(s.votes).length === s.parts.length) decide(cname, tx, true);
+  }
+  function decide(cname, tx, commit) {
+    const c = coordObj(cname), s = c.txs[tx]; s.decision = commit;
+    if (cname === "coordenador" && commit && C.crashPoint === "before") { crashC(); return; }
+    const d = commit ? "COMMIT" : "ABORT";
+    fsync(cname, `${d} ${tx}${commit ? "  ← ponto de commit" : ""}`, () => {
+      c.log.push(["DECISION", tx, d, s.parts]);
+      if (cname === "coordenador" && commit && C.crashPoint === "after") {
+        send(cname, s.parts[0], `${d} ${tx}`, () => decision(P[s.parts[0]], tx, true, cname));
+        after(50, crashC); return;
+      }
+      sendDecision(cname, tx, commit);
+    });
+  }
+  function sendDecision(cname, tx, commit) {
+    const c = coordObj(cname), s = c.txs[tx]; if (!isUp(cname) || !s) return;
+    s.parts.filter(p => !s.acks.has(p)).forEach(p => send(cname, p, `${commit ? "COMMIT" : "ABORT"} ${tx}`, () => decision(P[p], tx, commit, cname)));
+    after(RESEND, () => { const cur = c.txs[tx]; if (cur && cur.acks.size < cur.parts.length) sendDecision(cname, tx, commit); });
+  }
+  function onAck(cname, tx, from) {
+    const c = coordObj(cname), s = c.txs[tx]; if (!s) return;
+    s.acks.add(from);
+    if (s.acks.size === s.parts.length) {
+      delete c.txs[tx]; c.log.push(["END", tx]); log(`${cname}: todos confirmaram ${tx} → END`, "info");
+      if (cname === "coordenador") say(s.decision ? "ok" : "warn", `${tx} terminou com <b>${s.decision ? "COMMIT" : "ABORT"}</b>.`);
+      else say(s.decision ? "ok" : "bad", s.decision ? `Compra do outro cliente (${tx}) confirmada.` : `Compra do outro cliente (${tx}) <b>recusada</b>: o sku-42 está travado por outra transação.`);
+    }
+  }
+  function onQuery(tx, p) {
+    const c = coordObj(p.coordOf[tx]), dec = c.log.find(r => r[0] === "DECISION" && r[1] === tx);
+    if (dec) return send(c.name, p.name, `${dec[2]} ${tx}`, () => decision(p, tx, dec[2] === "COMMIT", c.name));
+    const s = c.txs[tx];
+    if (s && s.decision == null) return decide(c.name, tx, false);
+    if (!s) send(c.name, p.name, `ABORT ${tx} (presumed abort)`, () => decision(p, tx, false, c.name));
+  }
+  function crashC() { C.up = false; C.txs = {}; log("✕ coordenador CAI (perde a memória; o log fica)", "crash"); }
+  function recoverC() {
+    if (C.up) return;
+    C.up = true;
+    const ended = new Set(C.log.filter(r => r[0] === "END").map(r => r[1]));
+    const pend = C.log.filter(r => r[0] === "DECISION" && !ended.has(r[1]));
+    log(`↻ coordenador volta e relê o log: ${pend.length ? "reenviar " + pend.map(r => r[2] + " " + r[1]).join(", ") : "nenhuma decisão pendente"}`, "info");
+    say(pend.length ? "ok" : "warn", pend.length ? `Coordenador de volta: achou <b>${pend.map(r => r[2] + " " + r[1]).join(", ")}</b> no log e reenvia a decisão.` : "Coordenador de volta, sem nenhuma decisão no log: quem perguntar recebe <b>ABORT</b> (presumed abort).");
+    pend.forEach(r => { C.txs[r[1]] = { ops: {}, votes: {}, acks: new Set(), decision: r[2] === "COMMIT", parts: r[3] }; sendDecision("coordenador", r[1], r[2] === "COMMIT"); });
+  }
+
+  // ---------- laço ----------
+  function tick() {
+    t += 50;
+    queue.sort((a, b) => a.at - b.at || a.seq - b.seq);
+    while (queue.length && queue[0].at <= t) queue.shift().fn();
+    render();
+  }
+
+  function render() {
+    const cState = !C.up ? ["down", "FORA DO AR"] : Object.keys(C.txs).length ? ["prepared", Object.values(C.txs).some(s => s.decision != null) ? "decidiu, avisando" : "esperando votos"] : ["", "ocioso"];
+    const pState = (p) => {
+      if (!p.up) return ["down", "FORA DO AR"];
+      if (Object.keys(p.prepared).length) return ["prepared", "PREPARED · em dúvida"];
+      const last = p.log[p.log.length - 1];
+      return last ? (last[0] === "COMMIT" ? ["commit", "COMMIT"] : last[0] === "ABORT" ? ["abort", "ABORT"] : ["prepared", "PREPARED"]) : ["", "ocioso"];
+    };
+    const logList = (rows) => rows.slice(-4).map(r => `<li>${esc(r.filter(x => typeof x !== "object").slice(0, 3).join(" "))}</li>`).join("") || "<li>vazio</li>";
+    let h = `<div class="actor coord ${C.up ? "" : "down"}"><h3>coordenador</h3><span class="state ${cState[0]}">${cState[1]}</span><span class="plog-label">log durável</span><ul class="plog">${logList(C.log)}</ul></div>`;
+    for (const p of Object.values(P)) {
+      const st = pState(p), [k, v] = Object.entries(p.data)[0], lk = Object.entries(p.locks).map(([key, tx]) => `🔒 ${key} (${tx})`).join(" ");
+      h += `<div class="actor ${p.up ? "" : "down"}"><h3>${p.name}</h3><span class="state ${st[0]}">${st[1]}</span><span class="kv"><span>${k}</span><b>${v}</b></span><span class="lock">${lk}</span><span class="plog-label">log durável</span><ul class="plog">${logList(p.log)}</ul></div>`;
+    }
+    $("actors").innerHTML = h;
+    $("trace").innerHTML = trace.slice(-40).map(e => `<li class="${e.cls}">t=${(e.t / 1000).toFixed(1).replace(".", ",")} s  ${esc(e.s)}</li>`).join("");
+    $("trace").scrollTop = 1e6;
+  }
+
+  $("start").addEventListener("click", () => {
+    if (!C.up) { say("bad", "O coordenador está fora do ar. Religue-o primeiro."); return; }
+    const f = $("fault").value, tx = "tx-" + (++txSeq);
+    C.crashPoint = f === "cBefore" ? "before" : f === "cAfter" ? "after" : "none";
+    if (f === "downBefore") P.entrega.up = false, log("✕ entrega está fora do ar", "crash");
+    if (f === "pCrash") P.pagamento.crashAfterVote = true;
+    const price = f === "no" ? P.pagamento.data["conta-ana"] + 100 : 120;
+    begin("coordenador", tx, { estoque: { key: "sku-42", delta: -1 }, pagamento: { key: "conta-ana", delta: -price }, entrega: { key: "slot-terça", delta: -1 } });
+    if (f === "cBefore" || f === "cAfter") Object.values(P).forEach(p => after(LAT * 2 + FSYNC + ASK, () => ask(p, tx)));
+    const msgs = { none: "Pedido iniciado. Acompanhe as duas fases.", no: `Pedido de R$ ${P.pagamento.data["conta-ana"] + 100} com R$ ${P.pagamento.data["conta-ana"]} na conta: o pagamento vai votar NÃO.`, downBefore: "A entrega está fora do ar: o coordenador vai esperar o timeout (4 s aqui).",
+      pCrash: "O pagamento vai cair logo depois de votar SIM. Religue os participantes depois que o coordenador decidir.",
+      cBefore: "O coordenador vai cair com os 3 votos SIM, antes de gravar a decisão. Tente outro cliente comprando o sku-42.", cAfter: "O coordenador vai gravar COMMIT, avisar só o estoque e cair." };
+    say(f === "none" ? "idle" : "warn", msgs[f]);
+  });
+  $("coop").addEventListener("click", (e) => { coopOn = !coopOn; e.currentTarget.setAttribute("aria-pressed", String(coopOn)); });
+  $("other").addEventListener("click", () => {
+    const name = "cliente";
+    coords[name] = coords[name] || { name, up: true, log: [], txs: {} };
+    begin(name, "compra-" + (++otherSeq), { estoque: { key: "sku-42", delta: -1 } });
+  });
+  $("upC").addEventListener("click", recoverC);
+  $("upP").addEventListener("click", () => Object.values(P).forEach(recoverP));
+  $("reset").addEventListener("click", reset);
+
+  coopOn = false;
+  reset();
+  timer = setInterval(tick, 50);
+  // avança o tempo simulado sem esperar (útil para testar a página pelo console)
+  window.twoPcSim = { advance(ms) { for (let i = 0; i < ms / 50; i++) tick(); } };
+})();
+</script>

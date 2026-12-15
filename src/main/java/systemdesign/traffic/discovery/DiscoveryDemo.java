@@ -9,7 +9,7 @@ import java.util.Random;
 
 /**
  * Demo de service discovery e balanceamento global em 7 cenários.
- * Acompanhe a saída junto com docs/46-service-discovery.html.
+ * Acompanhe a saída junto com docs/traffic/46-service-discovery.html.
  *
  * Todos os tempos são simulados. Falha = a requisição foi para um endereço que não responde (processo morto,
  * IP que não existe mais, região fora do ar) ou estava em andamento quando o processo morreu. Não há retentativa:

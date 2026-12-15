@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pub/sub com fan-out</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–16, 20, 80).
+   Tópico ao vivo no topo (3 assinaturas com filtro, ritmo e política de fila); depois arquitetura → fila × tópico →
+   fan-out na escrita × leitura → índice de filtros → assinante lento → push × pull → prazo de ack → ordem por chave →
+   consumidores numa assinatura (gráfico) → SNS+SQS × Pub/Sub × Kafka → como o mercado usa (casos) →
+   tecnologias e configurações → produção → entrevista (básicas / aprofundamento / follow-ups).
+   Cores do gráfico validadas com o validador do dataviz (todos os pares, claro e escuro):
+   claro #5E7A16 / #1F6FB2 / #A8326B sobre #FFFFFF; escuro #88A83E / #5AA3E0 / #E06A9C sobre #191D13. */
+:root {
+  --bg: #F3F4EF;
+  --surface: #FFFFFF;
+  --fg: #1C2114;
+  --muted: #5F6652;
+  --line: #DADDCF;
+  --accent: #5E7A16;
+  --accent-soft: #E6EED3;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEEE5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+    --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+  --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.actors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) { .actors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .actors { grid-template-columns: minmax(0, 1fr); } }
+.actor { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.actor.coord { border-color: var(--accent); }
+.actor.down { background: var(--bad-soft); border-color: var(--bad); }
+.actor h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.state { font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); align-self: flex-start; }
+.state.prepared { background: var(--warn-soft); color: var(--warn); }
+.state.commit { background: var(--ok-soft); color: var(--ok); }
+.state.abort { background: var(--bad-soft); color: var(--bad); }
+.state.down { background: var(--bad); color: #fff; }
+.kv { font-family: var(--font-mono); font-size: 0.74rem; display: flex; justify-content: space-between; gap: 6px; }
+.lock { font-family: var(--font-mono); font-size: 0.72rem; color: var(--warn); font-weight: 600; min-height: 1.2em; }
+.plog { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.68rem; display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.plog li { padding: 1px 5px; border-radius: 4px; background: var(--bg); }
+.plog-label { font-size: 0.68rem; color: var(--muted); }
+.trace { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 2px; max-height: 14em; overflow-y: auto; background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+.trace li.lost { color: var(--bad); }
+.trace li.disk { color: var(--accent); }
+.trace li.crash { color: var(--bad); font-weight: 600; }
+.trace li.info { color: var(--muted); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .lane { stroke: var(--line); stroke-width: 1.5; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg .lockbar { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.2; }
+svg .disk { fill: var(--accent); }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+td.param code { white-space: nowrap; }
+@media (max-width: 520px) { td.param code { white-space: normal; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- específicos do 80 ---------- */
+.subs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .subs { grid-template-columns: minmax(0, 1fr); } }
+.sub { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sub.warn { border-color: var(--warn); }
+.sub.bad { border-color: var(--bad); }
+.sub h3 { font-size: 0.98rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.sub label { font-size: 0.75rem; color: var(--muted); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sub .ctl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.bar { height: 10px; border-radius: 999px; background: var(--bg); overflow: hidden; border: 1px solid var(--line); }
+.bar > span { display: block; height: 100%; background: var(--accent); width: 0; }
+.sub.warn .bar > span { background: var(--warn); }
+.sub.bad .bar > span { background: var(--bad); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.stat { background: var(--bg); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat b { font-family: var(--font-mono); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 0.74rem; color: var(--muted); }
+.ctlrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; }
+.ctlrow label { font-size: 0.8rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; color: var(--fg); }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; font-family: var(--font-mono); }
+.s1 { --c: #5E7A16; } .s2 { --c: #1F6FB2; } .s3 { --c: #A8326B; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .s1 { --c: #88A83E; } :root:not([data-theme="light"]) .s2 { --c: #5AA3E0; } :root:not([data-theme="light"]) .s3 { --c: #E06A9C; } }
+:root[data-theme="dark"] .s1 { --c: #88A83E; } :root[data-theme="dark"] .s2 { --c: #5AA3E0; } :root[data-theme="dark"] .s3 { --c: #E06A9C; }
+.chart .ln { fill: none; stroke: var(--c); stroke-width: 2; }
+.chart .dot { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.85rem; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 18px; height: 0; border-top: 2px solid var(--c); display: inline-block; }
+.legend i.dash { border-top-style: dashed; }
+table.num td:not(:first-child) { white-space: nowrap; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 0.8rem; box-shadow: 0 4px 14px rgba(0,0,0,.12); opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; }
+.tip.on { opacity: 1; }
+table.cfg { min-width: 960px; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
+    <a href="15-saga.html">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html" aria-current="page">80 · Pub/sub</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 80 · mensageria</span>
+  <h1>Pub/sub com fan-out e filtros</h1>
+  <p class="lede">Um pedido criado interessa ao estoque, ao e-mail, ao antifraude e ao analytics. Com uma <strong>fila</strong>, cada mensagem vai para um consumidor só. Com um <strong>tópico</strong>, cada <em>assinatura</em> recebe a sua cópia e anda no seu ritmo. Parece simples, até aparecerem as perguntas de verdade: copiar na escrita ou guardar um log só? Avaliar 10.000 filtros por mensagem? O que fazer com o assinante que não acompanha? Push ou pull? E por que toda entrega é "pelo menos uma vez"?</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">O tópico, ao vivo</h2>
+  <p>Um publicador manda eventos com dois atributos: <code>tipo</code> (pedido 50%, pagamento 30%, cadastro 20%) e <code>regiao</code> (sul, sudeste, nordeste, um terço cada). Cada assinatura tem filtro, ritmo de consumo e uma fila própria. A política vale para todas as filas: teto de 1.000 mensagens, ou idade de 30 s no caso da DLQ. O tempo é simulado em passos de 100 ms.</p>
+  <div class="sim">
+    <div class="ctlrow">
+      <label>Publicador
+        <select id="rate" aria-label="Taxa de publicação">
+          <option value="20">20 msg/s</option><option value="50">50 msg/s</option><option value="100" selected>100 msg/s</option><option value="200">200 msg/s</option>
+        </select></label>
+      <label>Quando uma fila não acompanha
+        <select id="policy" aria-label="Política de fila">
+          <option value="retain">reter tudo (sem teto)</option>
+          <option value="drop">teto 1.000, descarta a mais velha</option>
+          <option value="dlq">expira &gt; 30 s para a DLQ</option>
+          <option value="block">teto 1.000, freia o publicador</option>
+        </select></label>
+      <label>Velocidade
+        <select id="speed" aria-label="Velocidade">
+          <option value="1">1× (tempo real)</option><option value="4" selected>4×</option><option value="10">10×</option>
+        </select></label>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="play">Pausar</button>
+      <button type="button" id="burst">Rajada de 1.000</button>
+      <button type="button" id="preset">Cenário 4 do demo</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Rodando.</div>
+    <div class="stats" id="stats"></div>
+    <div class="subs" id="subs"></div>
+  </div>
+  <p class="hint">Tente: (1) "Cenário 4 do demo": estoque e e-mail a 100/s e analytics a 20/s, sem filtros. Com "reter tudo", aos 60 s a fila do analytics tem 4.800 mensagens e as outras duas, zero, como no Java. (2) Troque a política para "freia o publicador": o analytics lento passa a ditar o ritmo de todos. Nas outras políticas, o simulador fica a cerca de 20 mensagens do Java (3.802 descartadas contra 3.820), porque publica e consome a cada 100 ms e o demo, a cada segundo. (3) Volte para 100/s, dê ao analytics o filtro <code>tipo = cadastro</code> (cerca de 20 msg/s) e ritmo de 50/s: a fila esvazia. Filtrar no broker reduz o que cada assinante precisa engolir.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura · classes do pacote</span>
+  <h2 id="arch-h">Do publicador ao consumidor, cinco peças</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 940 330" role="img" aria-label="Arquitetura. O publicador chama publish no tópico (FanoutTopic). O tópico consulta o índice de filtros (Filter.Index) e copia a mensagem para cada assinatura que aceita: estoque, e-mail e analytics. Cada assinatura (Subscription) tem fila, teto e política: reter, descartar ou DLQ. Os consumidores recebem por push ou pull (Delivery), confirmam com ack dentro do prazo (AckDeadline); sem ack, a mensagem volta para a fila. Dentro de uma assinatura, vários workers dividem o trabalho (ConsumerGroups) e a chave de ordenação limita a uma mensagem em voo por chave (Ordering).">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox" x="14" y="140" width="120" height="54" rx="10"/>
+<text class="t-title" x="74" y="164" text-anchor="middle">publicador</text>
+<text class="t-mono" x="74" y="182" text-anchor="middle">publish(m)</text>
+<line class="edge" x1="134" y1="167" x2="186" y2="167" marker-end="url(#a1)"/>
+<rect class="sbox-acc" x="190" y="96" width="190" height="142" rx="12"/>
+<text class="t-accent" x="204" y="118">FANOUTTOPIC</text>
+<text class="t-title" x="204" y="140">tópico "pedidos"</text>
+<rect class="sbox" x="204" y="152" width="162" height="70" rx="8"/>
+<text class="t-mono" x="214" y="172">Filter.Index</text>
+<text class="t-small" x="214" y="190">âncora "tipo=pedido"</text>
+<text class="t-small" x="214" y="208">→ só candidatos</text>
+<rect class="sbox" x="470" y="20" width="200" height="74" rx="10"/>
+<text class="t-title" x="482" y="42">estoque · tipo = pedido</text>
+<rect class="lockbar" x="482" y="54" width="120" height="12" rx="3"/>
+<text class="t-small" x="482" y="84">fila própria · teto · política</text>
+<rect class="sbox" x="470" y="128" width="200" height="74" rx="10"/>
+<text class="t-title" x="482" y="150">e-mail · tudo</text>
+<rect class="lockbar" x="482" y="162" width="40" height="12" rx="3"/>
+<text class="t-small" x="482" y="192">Subscription</text>
+<rect class="sbox" x="470" y="236" width="200" height="74" rx="10" style="stroke:var(--bad)"/>
+<text class="t-title" x="482" y="258">analytics · lento</text>
+<rect class="lockbar" x="482" y="270" width="176" height="12" rx="3" style="fill:var(--bad-soft);stroke:var(--bad)"/>
+<text class="t-small" x="482" y="300">cheia: reter, descartar ou DLQ</text>
+<path class="edge-acc" d="M380 150 C 420 150, 430 57, 466 57" marker-end="url(#a2)"/>
+<path class="edge-acc" d="M380 167 C 420 167, 430 165, 466 165" marker-end="url(#a2)"/>
+<path class="edge-acc" d="M380 184 C 420 184, 430 273, 466 273" marker-end="url(#a2)"/>
+<text class="t-mono" x="200" y="260">1 msg → N cópias</text>
+<rect class="sbox" x="746" y="20" width="180" height="74" rx="10"/>
+<text class="t-title" x="758" y="42">workers do estoque</text>
+<text class="t-mono" x="758" y="62">pull em lote</text>
+<text class="t-small" x="758" y="82">Delivery · ConsumerGroups</text>
+<rect class="sbox" x="746" y="128" width="180" height="74" rx="10"/>
+<text class="t-title" x="758" y="150">endpoint HTTP</text>
+<text class="t-mono" x="758" y="170">push + controle</text>
+<text class="t-small" x="758" y="190">Delivery</text>
+<rect class="sbox" x="746" y="236" width="180" height="74" rx="10"/>
+<text class="t-title" x="758" y="258">job de analytics</text>
+<text class="t-mono" x="758" y="278">ack no prazo</text>
+<text class="t-small" x="758" y="298">AckDeadline · Ordering</text>
+<line class="edge" x1="670" y1="57" x2="742" y2="57" marker-end="url(#a1)"/>
+<line class="edge" x1="670" y1="165" x2="742" y2="165" marker-end="url(#a1)"/>
+<line class="edge" x1="670" y1="273" x2="742" y2="273" marker-end="url(#a1)"/>
+<path class="edge" d="M742 290 C 712 318, 700 318, 672 296" marker-end="url(#a1)" stroke-dasharray="4 3"/>
+<text class="t-small" x="676" y="326">sem ack no prazo: volta</text>
+</svg>
+    </div>
+    <figcaption>Cada caixa é uma classe de <code>src/main/java/systemdesign/messaging/pubsub</code>. O isolamento mora na <code>Subscription</code>: cada uma tem fila, teto e política próprios, então um assinante lento enche a sua fila sem atrasar as outras.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="c1-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 1</span>
+  <h2 id="c1-h">Fila divide o trabalho; tópico multiplica o evento</h2>
+  <p>900 eventos "pedido criado". Numa fila com 3 consumidores, cada um processa 300 e cada evento é tratado uma vez. Num tópico com 3 assinaturas (estoque, e-mail, analytics), cada assinatura recebe as 900: são 2.700 cópias. Os dois modelos se combinam: dentro da assinatura "e-mail", 3 workers dividem as 900 cópias em 300 / 300 / 300.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>modelo</th><th>quem recebe</th><th>processamentos</th></tr></thead>
+    <tbody>
+      <tr><td>fila, 3 consumidores</td><td>300 / 300 / 300</td><td>900</td></tr>
+      <tr class="us"><td>tópico, 3 assinaturas</td><td>900 / 900 / 900</td><td>2.700</td></tr>
+      <tr><td>assinatura "e-mail", 3 workers</td><td>300 / 300 / 300</td><td>900</td></tr>
+    </tbody>
+  </table></div>
+  <p>Regra prática: <strong>assinatura = um interessado</strong> (um serviço, um propósito); <strong>workers dentro dela = escala</strong>. Dois serviços na mesma assinatura dividiriam os eventos e cada um veria só uma parte.</p>
+</section>
+
+<section aria-labelledby="c2-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 2</span>
+  <h2 id="c2-h">Copiar na escrita ou guardar um log só?</h2>
+  <p>Há duas formas de entregar a mesma mensagem a N assinaturas. <strong>Fan-out na escrita</strong> (estilo SNS → filas SQS): a publicação grava uma cópia em cada fila. <strong>Fan-out na leitura</strong> (estilo Kafka): uma cópia num log, e cada assinante guarda só um offset. Premissas: 10.000 mensagens de 1 KB e, no caso filtrado, cada assinatura quer um <code>tipo</code> de 10 (10% das mensagens).</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 900 230" role="img" aria-label="Comparação. À esquerda, fan-out na escrita: uma mensagem vira três cópias, uma em cada fila de assinatura, e o filtro é aplicado na escrita. À direita, fan-out na leitura: a mensagem é gravada uma vez no log; três assinantes leem com offsets próprios, 7, 4 e 2, e cada um filtra o que leu.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="14" y="22">FAN-OUT NA ESCRITA · FanoutTopic</text>
+<rect class="sbox-acc" x="14" y="90" width="90" height="44" rx="8"/><text class="t-title" x="59" y="117" text-anchor="middle">msg</text>
+<g>
+<rect class="sbox" x="200" y="40" width="200" height="36" rx="8"/><text class="t-mono" x="212" y="63">fila A ■ ■ ■ ■ ■</text>
+<rect class="sbox" x="200" y="94" width="200" height="36" rx="8"/><text class="t-mono" x="212" y="117">fila B ■ ■ ■</text>
+<rect class="sbox" x="200" y="148" width="200" height="36" rx="8"/><text class="t-mono" x="212" y="171">fila C ■ ■ ■ ■ ■ ■ ■</text>
+</g>
+<line class="edge" x1="104" y1="105" x2="196" y2="58" marker-end="url(#b1)"/>
+<line class="edge" x1="104" y1="112" x2="196" y2="112" marker-end="url(#b1)"/>
+<line class="edge" x1="104" y1="119" x2="196" y2="166" marker-end="url(#b1)"/>
+<text class="t-small" x="14" y="212">N cópias gravadas; o filtro roda na escrita</text>
+<text class="t-accent" x="470" y="22">FAN-OUT NA LEITURA · LogTopic</text>
+<rect class="sbox-acc" x="470" y="90" width="90" height="44" rx="8"/><text class="t-title" x="515" y="117" text-anchor="middle">msg</text>
+<line class="edge" x1="560" y1="112" x2="600" y2="112" marker-end="url(#b1)"/>
+<g class="t-mono">
+<rect class="sbox" x="604" y="94" width="280" height="36" rx="8"/>
+<text x="616" y="117">0 1 2 3 4 5 6 7 8 9 …</text>
+</g>
+<line class="edge" x1="660" y1="62" x2="660" y2="92" marker-end="url(#b1)"/><text class="t-mono" x="626" y="56">B: off 2</text>
+<line class="edge" x1="720" y1="62" x2="720" y2="92" marker-end="url(#b1)"/><text class="t-mono" x="700" y="56">C: off 4</text>
+<line class="edge" x1="810" y1="162" x2="810" y2="132" marker-end="url(#b1)"/><text class="t-mono" x="786" y="178">A: off 7</text>
+<text class="t-small" x="470" y="212">1 cópia + N offsets; cada um lê tudo e filtra</text>
+</svg>
+    </div>
+  </figure>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>caso</th><th>assinaturas</th><th>gravadas (escrita)</th><th>armazenado (escrita)</th><th>armazenado (log)</th><th>lidas no log</th><th>entregues úteis</th></tr></thead>
+    <tbody>
+      <tr><td>sem filtro</td><td>1</td><td>10.000</td><td>9,8 MB</td><td>9,8 MB</td><td>10.000</td><td>10.000</td></tr>
+      <tr><td>sem filtro</td><td>10</td><td>100.000</td><td>97,7 MB</td><td>9,8 MB</td><td>100.000</td><td>100.000</td></tr>
+      <tr class="us"><td>sem filtro</td><td>100</td><td>1.000.000</td><td>976,6 MB</td><td>9,8 MB</td><td>1.000.000</td><td>1.000.000</td></tr>
+      <tr><td>filtro 10%</td><td>1</td><td>1.008</td><td>1,0 MB</td><td>9,8 MB</td><td>10.000</td><td>1.008</td></tr>
+      <tr><td>filtro 10%</td><td>10</td><td>10.000</td><td>9,8 MB</td><td>9,8 MB</td><td>100.000</td><td>10.000</td></tr>
+      <tr class="us"><td>filtro 10%</td><td>100</td><td>100.000</td><td>97,7 MB</td><td>9,8 MB</td><td>1.000.000</td><td>100.000</td></tr>
+    </tbody>
+  </table></div>
+  <p>Armazenamento: o log não cresce com o número de assinantes (9,8 MB com 1 ou com 100); as filas crescem linearmente (976,6 MB com 100). Filtro: na escrita, ele corta 90% das cópias; no log, o consumidor ainda lê 1.000.000 de registros para aproveitar 100.000. A saída da rede sempre multiplica: com a premissa de 1.000 msg/s de 1 KB, sem filtro, 1 assinatura gera 88,5 GB/dia de saída, 10 geram 884,7 GB/dia e 50 geram 4.423,7 GB/dia.</p>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">FanoutTopic.java</span>
+<pre><span class="k">public void</span> publish(Message m) {
+    published++;
+    <span class="k">for</span> (Subscription s : subs) {
+        filterEvaluations++;
+        <span class="k">if</span> (!s.filter.matches(m.attrs())) <span class="k">continue</span>;
+<span class="hl">        s.offer(m);          <span class="c">// uma cópia por assinatura</span></span>
+        copiesWritten++;
+    }
+}</pre></div>
+    <div class="codecol"><span class="file-tag">LogTopic.java</span>
+<pre><span class="k">public</span> List&lt;Message&gt; read(String name, Filter f, <span class="k">int</span> max) {
+    <span class="k">int</span> off = offsets.get(name);
+    List&lt;Message&gt; out = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">int</span> end = Math.min(log.size(), off + max);
+    <span class="k">for</span> (<span class="k">int</span> i = off; i &lt; end; i++) {
+<span class="hl">        recordsRead++;       <span class="c">// lê tudo...</span></span>
+<span class="hl">        <span class="k">if</span> (f.matches(log.get(i).attrs())) out.add(log.get(i));</span>
+    }
+    offsets.put(name, end);  <span class="c">// ...e só avança o offset</span>
+    <span class="k">return</span> out;
+}</pre></div>
+  </div>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 3</span>
+  <h2 id="c3-h">10.000 filtros por mensagem: indexe</h2>
+  <p>Com 10.000 assinaturas (cada uma filtra um <code>tipo</code> de 20 e, metade delas, também uma <code>regiao</code> de 5), avaliar todos os filtros em cada publicação dá 10.000 avaliações por mensagem: 20.000.000 para 2.000 mensagens. O índice guarda cada assinatura sob <strong>um predicado âncora</strong> (<code>tipo=t7</code>). Na publicação, ele só olha as assinaturas cujas âncoras batem com algum atributo da mensagem e confere o resto do filtro nelas.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estratégia</th><th>avaliações</th><th>por mensagem</th><th>entregas</th></tr></thead>
+    <tbody>
+      <tr><td>varredura</td><td>20.000.000</td><td>10.000</td><td>597.625</td></tr>
+      <tr class="us"><td>índice por âncora</td><td>1.000.964</td><td>500</td><td>597.625</td></tr>
+    </tbody>
+  </table></div>
+  <p>Mesmas 597.625 entregas, com 20× menos trabalho na publicação. A âncora boa é o predicado mais seletivo; um filtro só com "não é igual a" ou faixas numéricas precisa de outro tipo de índice (árvore de intervalos, por exemplo) ou cai na varredura.</p>
+  <div class="codecol"><span class="file-tag">Filter.java · Index.match</span>
+<pre><span class="k">public</span> List&lt;Integer&gt; match(Map&lt;String, String&gt; attrs) {
+    List&lt;Integer&gt; out = <span class="k">new</span> ArrayList&lt;&gt;(noFilter);
+    <span class="k">for</span> (<span class="k">var</span> a : attrs.entrySet()) {
+<span class="hl">        List&lt;Integer&gt; cands = byAnchor.get(a.getKey() + "=" + a.getValue());</span>
+        <span class="k">if</span> (cands == <span class="k">null</span>) <span class="k">continue</span>;
+        <span class="k">for</span> (<span class="k">int</span> id : cands) {
+            evaluations++;
+            <span class="k">if</span> (filters.get(id).matches(attrs)) out.add(id);
+        }
+    }
+    <span class="k">return</span> out;
+}</pre></div>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 4</span>
+  <h2 id="c4-h">O assinante lento não pode travar os outros</h2>
+  <p>O publicador manda 100/s por 60 s. As assinaturas A e B consomem 100/s; C só consome 20/s. Cada assinatura tem fila própria. A pergunta é o que fazer quando a fila de C cresce.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>política para C</th><th>publicadas</th><th>recusadas</th><th>A</th><th>B</th><th>C</th><th>fila C</th><th>perdidas C</th><th>idade máx. em C</th></tr></thead>
+    <tbody>
+      <tr><td>reter tudo (sem teto)</td><td>6.000</td><td>0</td><td>6.000</td><td>6.000</td><td>1.200</td><td>4.800</td><td>0</td><td>48,2 s</td></tr>
+      <tr><td>teto 1.000, descarta a mais velha</td><td>6.000</td><td>0</td><td>6.000</td><td>6.000</td><td>1.200</td><td>980</td><td>3.820</td><td>10,0 s</td></tr>
+      <tr><td>expira &gt; 30 s para a DLQ</td><td>6.000</td><td>0</td><td>6.000</td><td>6.000</td><td>1.200</td><td>2.980</td><td>1.820 (DLQ)</td><td>30,0 s</td></tr>
+      <tr class="us"><td>teto 1.000, freia o publicador</td><td>2.180</td><td>3.820</td><td>2.180</td><td>2.180</td><td>1.200</td><td>980</td><td>0</td><td>48,2 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>Nas três primeiras linhas, A e B recebem as 6.000 mensagens: o problema de C fica em C. A diferença é só o que C perde. Reter guarda tudo, mas a mensagem mais velha entregue tem 48,2 s. Descartar mantém C "fresco" (no máximo 10,0 s) ao preço de 3.820 mensagens. A DLQ guarda as 1.820 vencidas para reprocessar depois. Já <strong>frear o publicador</strong> pelo mais lento derruba A e B de 6.000 para 2.180 mensagens recebidas e recusa 3.820 publicações: o lento contamina todos. Backpressure global é o que o pub/sub existe para evitar. O freio certo é por assinatura (crescer o consumidor, avisar o dono) ou um limite de taxa no publicador por outro motivo.</p>
+  <div class="codecol"><span class="file-tag">Subscription.java</span>
+<pre><span class="k">public void</span> offer(Message m) {
+<span class="hl">    <span class="k">if</span> (full() &amp;&amp; policy == OverflowPolicy.DROP_OLDEST) {</span>
+        Message old = queue.pollFirst();
+        storedBytes -= old.bytes();
+        dropped++;
+    }
+    queue.addLast(m);
+    storedBytes += m.bytes();
+    enqueued++;
+}</pre></div>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 5</span>
+  <h2 id="c5-h">Push ou pull?</h2>
+  <p>Um consumidor com um worker leva 20 ms por mensagem (capacidade de 50/s). As chegadas são Poisson por 60 s, a 5/s (folga) e a 45/s (90% da capacidade). Quatro modos: push sem controle de fluxo (o consumidor ocupado responde 503 e o broker tenta de novo com backoff exponencial de 100 ms até 10 s); push com no máximo 1 mensagem pendente; pull curto (lote de 10; se vier vazio, espera 500 ms); pull longo (lote de 10; o broker segura a requisição até chegar algo, por até 20 s). A latência vai da publicação ao início do processamento.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>modo</th><th>carga</th><th>mensagens</th><th>envios</th><th>recusas</th><th>consultas</th><th>vazias</th><th>p50</th><th>p99</th></tr></thead>
+    <tbody>
+      <tr><td>push sem controle</td><td>5/s</td><td>296</td><td>334</td><td>38</td><td>—</td><td>—</td><td>0 ms</td><td>300 ms</td></tr>
+      <tr><td>push com 1 pendente</td><td>5/s</td><td>296</td><td>296</td><td>0</td><td>—</td><td>—</td><td>0 ms</td><td>24 ms</td></tr>
+      <tr><td>pull curto</td><td>5/s</td><td>296</td><td>126</td><td>—</td><td>235</td><td>109</td><td>238 ms</td><td>495 ms</td></tr>
+      <tr><td>pull longo</td><td>5/s</td><td>296</td><td>292</td><td>—</td><td>292</td><td>0</td><td>0 ms</td><td>24 ms</td></tr>
+      <tr class="us"><td>push sem controle</td><td>45/s</td><td>2.645</td><td>10.877</td><td>8.232</td><td>—</td><td>—</td><td>300 ms</td><td>52.700 ms</td></tr>
+      <tr><td>push com 1 pendente</td><td>45/s</td><td>2.645</td><td>2.645</td><td>0</td><td>—</td><td>—</td><td>49 ms</td><td>214 ms</td></tr>
+      <tr><td>pull curto</td><td>45/s</td><td>2.645</td><td>347</td><td>—</td><td>362</td><td>15</td><td>333 ms</td><td>598 ms</td></tr>
+      <tr><td>pull longo</td><td>45/s</td><td>2.645</td><td>1.184</td><td>—</td><td>1.184</td><td>0</td><td>49 ms</td><td>214 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p>Push sem controle de fluxo é o pior caso perto da capacidade: 10.877 envios para 2.645 mensagens, 8.232 recusas, e o backoff empurra o p99 para 52,7 s. Com controle de fluxo (o broker só manda a próxima quando chega o ack), push e pull longo ficam iguais: p50 de 49 ms e p99 de 214 ms. No pull, "envios" são as respostas que trouxeram mensagens. O pull curto paga o intervalo de espera na latência (p50 de 238 ms com carga baixa) e faz consultas vazias (109 de 235). Push é cômodo para endpoints HTTP e cargas baixas; pull dá ao consumidor o controle do ritmo e do tamanho do lote.</p>
+</section>
+
+<section aria-labelledby="c6-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 6</span>
+  <h2 id="c6-h">At-least-once: o prazo de ack gera duplicatas</h2>
+  <p>A entrega empresta a mensagem ao consumidor por um prazo. Sem ack no prazo, o broker a entrega de novo, mesmo que o primeiro consumidor ainda esteja trabalhando. Premissas: 1.000 mensagens, 4 workers, prazo de 10 s; 95% levam 2 s e 5% levam 15 s. O broker aceita o ack de qualquer cópia, e o efeito é aplicado antes do ack.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 900 200" role="img" aria-label="Linha do tempo. O worker 1 recebe a mensagem em 0 s e leva 15 s. O prazo de ack vence em 10 s e o broker entrega a mesma mensagem ao worker 2, que também leva 15 s. Em 15 s o worker 1 aplica o efeito e confirma; em 25 s o worker 2 aplica o efeito de novo: duplicata. Com renovação do prazo, o worker 1 estende o prazo a cada passo e não há reentrega.">
+<line class="lane" x1="120" y1="60" x2="880" y2="60"/><line class="lane" x1="120" y1="120" x2="880" y2="120"/>
+<text class="t-title" x="14" y="64">worker 1</text><text class="t-title" x="14" y="124">worker 2</text>
+<rect class="sbox-acc" x="120" y="48" width="420" height="24" rx="5"/><text class="t-mono" x="130" y="64">processa 15 s</text>
+<rect class="lockbar" x="400" y="108" width="420" height="24" rx="5"/><text class="t-mono" x="410" y="124">mesma mensagem, mais 15 s</text>
+<line class="edge" x1="400" y1="30" x2="400" y2="170" stroke-dasharray="4 3"/><text class="t-warn" x="406" y="26">prazo vence (10 s): reentrega</text>
+<text class="t-ok" x="546" y="94">15 s: efeito + ack</text>
+<text class="t-bad" x="700" y="154">25 s: efeito de novo</text>
+<g class="t-small"><text x="120" y="190">0 s</text><text x="390" y="190">10 s</text><text x="530" y="190">15 s</text><text x="810" y="190">25 s</text></g>
+</svg>
+    </div>
+  </figure>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>caso</th><th>execuções</th><th>reentregas</th><th>duplicatas</th><th>efeitos sem dedup</th><th>efeitos com dedup</th><th>tempo</th></tr></thead>
+    <tbody>
+      <tr><td>prazo fixo, sem quedas</td><td>1.047</td><td>47</td><td>47</td><td>1.047</td><td>1.000</td><td>828,1 s</td></tr>
+      <tr><td>renova o prazo enquanto processa</td><td>1.000</td><td>0</td><td>0</td><td>1.000</td><td>1.000</td><td>654,1 s</td></tr>
+      <tr class="us"><td>renova o prazo, 2% caem antes do ack</td><td>1.019</td><td>19</td><td>19</td><td>1.019</td><td>1.000</td><td>667,1 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com prazo fixo, cada mensagem lenta é reentregue e executada duas vezes: 47 duplicatas, e a fila leva 828,1 s para esvaziar em vez de 654,1 s, porque os workers refazem trabalho. Renovar o prazo enquanto processa (o <code>modifyAckDeadline</code> do Google Pub/Sub, o <code>ChangeMessageVisibility</code> do SQS) zera as reentregas por lentidão. Mas um worker que cai depois de aplicar o efeito e antes do ack sempre gera duplicata: 19 aqui. Nenhum prazo resolve isso. Quem resolve é o consumidor idempotente: uma tabela de ids aplicados reduz os efeitos a exatamente 1.000 nos três casos (veja <a href="14-exactly-once.html">exactly-once</a>).</p>
+  <div class="codecol"><span class="file-tag">AckDeadline.java</span>
+<pre><span class="c">// 1) prazos vencidos voltam para a fila</span>
+<span class="k">for</span> (Lease l : leases) {
+    <span class="k">if</span> (l.expired || acked[l.msg] || now &lt; l.deadline) <span class="k">continue</span>;
+    l.expired = <span class="k">true</span>;
+<span class="hl">    ready.addFirst(l.msg);   <span class="c">// reentrega volta logo, na frente da fila</span></span>
+    redeliveries++;
+}
+...
+<span class="c">// 3) renovação da lease de quem ainda está trabalhando</span>
+<span class="k">if</span> (extendLease) {
+<span class="hl">    <span class="k">for</span> (Lease l : holding) <span class="k">if</span> (l != <span class="k">null</span> &amp;&amp; !l.expired) l.deadline = now + deadlineMs;</span>
+}</pre></div>
+</section>
+
+<section aria-labelledby="c7-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 7</span>
+  <h2 id="c7-h">Ordem por chave custa paralelismo</h2>
+  <p>Eventos de pedidos (seq 1 a 5: criado, pago, …), publicados em rajadas de 2 pedidos intercalados. 4 workers, de 5 a 50 ms por evento. "Fora de ordem" = a chave teve algum evento aplicado depois de um evento mais novo da mesma chave. Com chave de ordenação, o broker deixa no máximo uma mensagem da chave em voo; a próxima só sai depois do ack.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>fluxo</th><th>modo</th><th>mensagens</th><th>chaves fora de ordem</th><th>esvazia em</th></tr></thead>
+    <tbody>
+      <tr><td>200 chaves × 5</td><td>sem chave</td><td>1.000</td><td>148 de 200</td><td>7,1 s</td></tr>
+      <tr><td>200 chaves × 5</td><td>com chave de ordenação</td><td>1.000</td><td>0 de 200</td><td>7,1 s</td></tr>
+      <tr><td>+ pedido-0 com 505 eventos</td><td>sem chave</td><td>1.500</td><td>107 de 200</td><td>10,4 s</td></tr>
+      <tr class="us"><td>+ pedido-0 com 505 eventos</td><td>com chave de ordenação</td><td>1.500</td><td>0 de 200</td><td>13,8 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com 200 chaves bem distribuídas, ordenar sai de graça: os mesmos 7,1 s, e 148 chaves deixam de chegar embaralhadas. Com uma chave quente (pedido-0 com 505 eventos), a ordem custa caro: 13,8 s contra 10,4 s, porque os 505 eventos de pedido-0 passam um por vez. É o limite de vazão por chave que todo sistema com ordem por chave tem.</p>
+  <div class="codecol"><span class="file-tag">Ordering.java</span>
+<pre><span class="c">// primeira mensagem da fila cuja chave não tem nada em voo</span>
+Set&lt;String&gt; blocked = <span class="k">new</span> HashSet&lt;&gt;(inFlight);
+<span class="k">for</span> (<span class="k">var</span> it = queue.iterator(); it.hasNext(); ) {
+    <span class="k">int</span> id = it.next();
+    String k = evs.get(id).key();
+<span class="hl">    <span class="k">if</span> (!blocked.contains(k)) { pick = id; it.remove(); <span class="k">break</span>; }</span>
+    blocked.add(k);  <span class="c">// a fila preserva a ordem da chave: não pule eventos dela</span>
+}</pre></div>
+</section>
+
+<section aria-labelledby="c8-h">
+  <span class="eyebrow">Saída real do PubSubDemo · Cenário 8</span>
+  <h2 id="c8-h">Vários consumidores na mesma assinatura</h2>
+  <p>6.000 mensagens de 10 ms cada. No <strong>log particionado</strong> (estilo Kafka), cada uma das 6 partições pertence a um consumidor do grupo (atribuição round-robin). Na <strong>fila compartilhada</strong> (estilo SQS ou Pub/Sub sem chave de ordenação), qualquer consumidor pega qualquer mensagem. Com chaves uniformes, as partições recebem 991, 987, 951, 999, 1.038 e 1.034 mensagens. Com 30% numa chave quente, a partição dela recebe 2.530 e as outras, de 675 a 728.</p>
+  <figure>
+    <div class="chart" id="chart">
+      <div class="legend" aria-hidden="true">
+        <span class="s1"><i></i>fila compartilhada</span>
+        <span class="s2"><i></i>log, chaves uniformes</span>
+        <span class="s3"><i class="dash"></i>log, 30% numa chave quente</span>
+      </div>
+      <svg id="chartsvg" viewBox="0 0 640 300" role="img" aria-label="Tempo para esvaziar 6.000 mensagens conforme o número de consumidores. Fila compartilhada: 60; 30; 15; 10; 7,5 e 5 s com 1, 2, 4, 6, 8 e 12 consumidores. Log com chaves uniformes: 60; 30,2; 20,3; 10,4; 10,4 e 10,4 s. Log com 30% numa chave quente: 60; 39,1; 32,2; 25,3; 25,3 e 25,3 s."></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <figcaption>Tempo para esvaziar a assinatura (s) por número de consumidores. Acima de 6 consumidores, o log deixa 2 ociosos (com 8) ou 6 (com 12) e a curva fica plana; com a chave quente, ela já fica plana em 25,3 s, o tempo da partição quente sozinha.</figcaption>
+  </figure>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>consumidores</th><th>fila compartilhada</th><th>log, uniforme</th><th>log, chave quente</th><th>ociosos no log</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>60,0 s</td><td>60,0 s</td><td>60,0 s</td><td>0</td></tr>
+      <tr><td>2</td><td>30,0 s</td><td>30,2 s</td><td>39,1 s</td><td>0</td></tr>
+      <tr><td>4</td><td>15,0 s</td><td>20,3 s</td><td>32,2 s</td><td>0</td></tr>
+      <tr><td>6</td><td>10,0 s</td><td>10,4 s</td><td>25,3 s</td><td>0</td></tr>
+      <tr><td>8</td><td>7,5 s</td><td>10,4 s</td><td>25,3 s</td><td>2</td></tr>
+      <tr class="us"><td>12</td><td>5,0 s</td><td>10,4 s</td><td>25,3 s</td><td>6</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com 4 consumidores e 6 partições, dois consumidores ficam com duas partições: 20,3 s em vez de 15,0 s. O log troca escala por ordem: dentro da partição, a ordem é garantida de graça e o estado do consumidor é só um offset. A fila compartilhada escala até o último consumidor, mas para ter ordem precisa de chave de ordenação (cenário 7) e guarda ack por mensagem.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <h2 id="cmp-h">SNS + SQS × Google Pub/Sub × Kafka</h2>
+  <p>Os três resolvem "um evento, vários interessados", com escolhas diferentes. A tabela resume o comportamento de base de cada um; detalhes de limites e versões mudam, então confira a documentação antes de decidir.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>aspecto</th><th>SNS + SQS</th><th>Google Pub/Sub</th><th>Kafka</th></tr></thead>
+    <tbody>
+      <tr><td>fan-out</td><td>na escrita: o tópico SNS entrega a cada fila SQS assinante</td><td>na escrita (lógica): cada assinatura recebe todas as mensagens do tópico</td><td>na leitura: um log por partição, cada grupo de consumidores com seus offsets</td></tr>
+      <tr><td>filtro</td><td>política de filtro na assinatura SNS (atributos ou corpo)</td><td>filtro por atributos definido na assinatura</td><td>no consumidor (ou num stream processor que grava outro tópico)</td></tr>
+      <tr><td>entrega</td><td>SQS: pull, com long polling de até 20 s</td><td>pull, streaming pull ou push para endpoint HTTP</td><td>pull (poll) pelo consumidor</td></tr>
+      <tr><td>confirmação</td><td>apagar a mensagem dentro do visibility timeout; estende com <code>ChangeMessageVisibility</code></td><td>ack dentro do prazo; estende com <code>modifyAckDeadline</code></td><td>commit do offset (por partição, não por mensagem)</td></tr>
+      <tr><td>ordem</td><td>filas FIFO, por <code>MessageGroupId</code></td><td>chave de ordenação (ordering key) na assinatura com ordem habilitada</td><td>por partição (mesma chave → mesma partição)</td></tr>
+      <tr><td>falhas repetidas</td><td>DLQ via redrive policy (<code>maxReceiveCount</code>)</td><td>dead-letter topic com número máximo de tentativas</td><td>sem DLQ nativa no consumidor; padrão de tópico de retry/DLQ feito pela aplicação</td></tr>
+      <tr><td>retenção</td><td>até a mensagem ser apagada ou vencer o período de retenção da fila</td><td>mensagens não confirmadas ficam retidas por um período configurável</td><td>por tempo ou tamanho, independente de alguém ter lido; permite reler (replay)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Casos públicos e bem conhecidos, descritos em blogs de engenharia, papers e na documentação dos próprios fornecedores. O foco é a escolha de desenho e o motivo; detalhes de escala mudam com o tempo, então trate qualquer número de empresa como ordem de grandeza.</p>
+  <div class="cases">
+    <article class="case">
+      <span class="who">LinkedIn · origem do Kafka</span>
+      <h3>Um log no lugar de N integrações ponto a ponto</h3>
+      <p><b>Problema:</b> cada sistema (busca, grafo social, Hadoop, monitoramento) tinha um conector próprio para cada fonte de dados; o número de integrações crescia como fontes × destinos.</p>
+      <p><b>Escolha:</b> fan-out na leitura. Um log particionado e retido por tempo, em que cada consumidor guarda o próprio offset. O texto de referência é "The Log: What every software engineer should know about real-time data's unifying abstraction", de Jay Kreps (2013).</p>
+      <p><b>Trade-off:</b> uma cópia para todos e replay de graça, como o log do cenário 2; em troca, filtrar é problema do consumidor e o paralelismo fica preso ao número de partições (cenário 8).</p>
+    </article>
+    <article class="case">
+      <span class="who">AWS · padrão de referência</span>
+      <h3>SNS → várias filas SQS</h3>
+      <p><b>Problema:</b> um evento (pedido criado) interessa a cobrança, estoque e e-mail, e cada um precisa falhar e escalar sem afetar os outros.</p>
+      <p><b>Escolha:</b> fan-out na escrita. O tópico SNS entrega uma cópia a cada fila SQS assinante, com política de filtro na assinatura para cortar cópias inúteis. É o cenário "fanout" descrito na própria documentação da AWS.</p>
+      <p><b>Trade-off:</b> isolamento total por fila (cada uma com visibility timeout, DLQ e workers próprios, como no cenário 4), mas cada nova assinatura multiplica armazenamento e custo de requisições (cenário 2) e não há replay do passado.</p>
+    </article>
+    <article class="case">
+      <span class="who">Segment · Centrifuge</span>
+      <h3>O destino lento não pode atrasar os outros</h3>
+      <p><b>Problema:</b> entregar eventos de clientes a centenas de APIs de terceiros. Com uma fila única, quando um destino ficava lento ou fora do ar, as retentativas dele entupiam a fila e atrasavam todos.</p>
+      <p><b>Escolha:</b> isolar a fila por destino (e por cliente), com retentativa e prazo próprios. O sistema foi descrito no blog de engenharia da Segment em 2018, com o nome Centrifuge.</p>
+      <p><b>Trade-off:</b> é exatamente a lição do cenário 4: isolar por assinante custa mais estado e mais filas, mas impede que o mais lento dite o ritmo do resto.</p>
+    </article>
+    <article class="case">
+      <span class="who">Uber · Kafka em grande escala</span>
+      <h3>Retry e DLQ em tópicos separados; proxy de consumo</h3>
+      <p><b>Problema:</b> no Kafka não existe DLQ por mensagem, e uma mensagem que falha trava o offset da partição. Além disso, o paralelismo de consumo fica limitado ao número de partições.</p>
+      <p><b>Escolha:</b> o blog de engenharia da Uber descreve tópicos de retentativa em camadas e um tópico de dead letter, montados pela aplicação. Descreve também um proxy de consumo que lê do Kafka e entrega por push (gRPC) aos serviços, com mais concorrência que o número de partições.</p>
+      <p><b>Trade-off:</b> a ordem por partição deixa de ser garantida para as mensagens desviadas ou processadas em paralelo, a troca do cenário 7. Em compensação, uma mensagem ruim não para a fila.</p>
+    </article>
+    <article class="case">
+      <span class="who">Netflix · Keystone</span>
+      <h3>Roteamento de eventos para muitos destinos</h3>
+      <p><b>Problema:</b> eventos dos serviços precisam chegar a vários destinos (armazenamento analítico, busca, processamento em tempo real), cada um com seu ritmo.</p>
+      <p><b>Escolha:</b> o pipeline Keystone, descrito no blog de tecnologia da Netflix, coleta eventos em Kafka e usa roteadores por destino, que filtram e encaminham.</p>
+      <p><b>Trade-off:</b> combina as duas formas: um log de entrada compartilhado (leitura) e uma saída por destino (escrita lógica). Com isso, um destino atrasado vira problema dele, e o filtro sai do produtor.</p>
+    </article>
+    <article class="case">
+      <span class="who">Google Cloud Pub/Sub · produto</span>
+      <h3>Ordem e exatamente uma vez como opções, não padrão</h3>
+      <p><b>Problema:</b> clientes pediam ordem por entidade e menos duplicatas sem reescrever os consumidores.</p>
+      <p><b>Escolha:</b> ordering keys, que precisam ser habilitadas na assinatura, e entrega exatamente uma vez por assinatura, também opcional. Ambas restringem como o serviço paraleliza e reentrega.</p>
+      <p><b>Trade-off:</b> cada opção custa vazão ou latência. Por isso a idempotência no consumidor (cenário 6) continua sendo a recomendação para efeitos colaterais externos.</p>
+    </article>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>SQS</td><td class="param"><code>VisibilityTimeout</code></td><td>prazo de ack: até quando a mensagem fica invisível depois de recebida (cenário 6)</td><td>30 s</td><td>menor que o tempo de processamento gera duplicatas; estenda com <code>ChangeMessageVisibility</code> em vez de subir para horas</td></tr>
+      <tr><td>SQS</td><td class="param"><code>ReceiveMessageWaitTimeSeconds</code></td><td>pull longo: espera até chegar mensagem antes de responder vazio (cenário 5)</td><td>0 (curto); máximo 20 s</td><td>deixar em 0 gera muitas consultas vazias, que são cobradas</td></tr>
+      <tr><td>SQS</td><td class="param"><code>RedrivePolicy</code> (<code>maxReceiveCount</code>)</td><td>após N recebimentos sem apagar, move para a DLQ (cenário 4)</td><td>sem DLQ</td><td>N baixo demais com timeout curto manda mensagens boas para a DLQ</td></tr>
+      <tr><td>SQS FIFO</td><td class="param"><code>MessageGroupId</code>, <code>MessageDeduplicationId</code></td><td>ordem por grupo (cenário 7) e deduplicação do envio numa janela curta</td><td>—</td><td>um único group id serializa tudo: é a chave quente do cenário 7</td></tr>
+      <tr><td>SNS</td><td class="param"><code>FilterPolicy</code>, <code>FilterPolicyScope</code></td><td>filtro na assinatura, por atributos ou pelo corpo (cenário 3)</td><td>atributos</td><td>publicar sem os atributos usados no filtro faz a assinatura não receber nada</td></tr>
+      <tr><td>SNS</td><td class="param"><code>RawMessageDelivery</code></td><td>entrega o corpo original à fila, sem o envelope JSON do SNS</td><td>desligado</td><td>consumidor esperando um formato e recebendo o outro</td></tr>
+      <tr><td>Pub/Sub</td><td class="param"><code>ackDeadlineSeconds</code></td><td>prazo de ack da assinatura (cenário 6)</td><td>10 s; máximo 600 s</td><td>as bibliotecas cliente estendem o prazo sozinhas; quem usa a API crua precisa chamar <code>modifyAckDeadline</code></td></tr>
+      <tr><td>Pub/Sub</td><td class="param"><code>enableMessageOrdering</code> + ordering key</td><td>ordem por chave (cenário 7)</td><td>desligado</td><td>publicar com chave numa assinatura sem ordem não ordena nada; uma chave quente limita a vazão</td></tr>
+      <tr><td>Pub/Sub</td><td class="param"><code>filter</code></td><td>filtro por atributos definido na assinatura (cenário 3)</td><td>sem filtro</td><td>mensagens filtradas são confirmadas automaticamente; não espere vê-las depois</td></tr>
+      <tr><td>Pub/Sub</td><td class="param"><code>deadLetterPolicy</code> (<code>maxDeliveryAttempts</code>)</td><td>envia a um tópico de dead letter após N tentativas</td><td>sem DLQ</td><td>o agente de serviço do Pub/Sub precisa de permissão de publicar no tópico de dead letter e de assinar a assinatura de origem; sem isso, nada é encaminhado</td></tr>
+      <tr><td>Pub/Sub (cliente)</td><td class="param">flow control: <code>maxOutstandingMessages</code>, <code>maxOutstandingBytes</code></td><td>teto de mensagens em processamento no cliente (o controle de fluxo do cenário 5)</td><td>depende da linguagem</td><td>sem teto, o cliente puxa mais do que processa e os prazos vencem</td></tr>
+      <tr><td>Kafka (tópico)</td><td class="param"><code>retention.ms</code>, <code>retention.bytes</code></td><td>quanto tempo ou espaço o log guarda, independente de leitura (cenário 2)</td><td>7 dias; sem limite de bytes</td><td>um consumidor parado mais que a retenção perde mensagens sem erro visível</td></tr>
+      <tr><td>Kafka (consumidor)</td><td class="param"><code>max.poll.interval.ms</code>, <code>max.poll.records</code></td><td>tempo máximo entre polls antes de sair do grupo; tamanho do lote</td><td>300.000 ms; 500</td><td>lote grande com processamento lento estoura o intervalo, causa rebalanceamento e reprocessa o lote</td></tr>
+      <tr><td>Kafka (consumidor)</td><td class="param"><code>session.timeout.ms</code></td><td>em quanto tempo sem heartbeat o consumidor é dado como morto</td><td>45 s (a partir do 3.0)</td><td>baixo demais causa rebalanceamentos em pausas de GC</td></tr>
+      <tr><td>Kafka (consumidor)</td><td class="param"><code>enable.auto.commit</code>, <code>auto.offset.reset</code></td><td>commit automático do offset; onde começar sem offset salvo</td><td>true; <code>latest</code></td><td>auto commit confirma antes de processar e perde mensagens numa queda; <code>latest</code> faz um grupo novo ignorar o histórico</td></tr>
+      <tr><td>Kafka (consumidor)</td><td class="param"><code>partition.assignment.strategy</code></td><td>como as partições se dividem no grupo (cenário 8)</td><td>varia por versão</td><td>estratégias "eager" param o grupo inteiro a cada rebalanceamento; <code>CooperativeStickyAssignor</code> move só o necessário</td></tr>
+      <tr><td>Kafka (produtor)</td><td class="param"><code>acks</code>, <code>enable.idempotence</code></td><td>durabilidade da escrita e eliminação de duplicatas de retry do produtor</td><td><code>all</code>; true (a partir do 3.0)</td><td>idempotência do produtor não deduplica no consumidor; o cenário 6 continua valendo</td></tr>
+      <tr><td>RabbitMQ</td><td class="param">exchange <code>fanout</code> / <code>topic</code> / <code>headers</code></td><td>fan-out na escrita: o exchange copia para cada fila ligada, com filtro por routing key ou cabeçalho</td><td>—</td><td>fila sem consumidor continua acumulando cópias</td></tr>
+      <tr><td>RabbitMQ</td><td class="param"><code>basic.qos</code> (prefetch)</td><td>quantas mensagens sem ack o broker empurra para cada consumidor (controle de fluxo do push)</td><td>sem limite</td><td>sem prefetch, um consumidor recebe tudo e os outros ficam ociosos</td></tr>
+      <tr><td>RabbitMQ</td><td class="param"><code>x-max-length</code> + <code>x-overflow</code>, <code>x-dead-letter-exchange</code></td><td>teto da fila e o que fazer quando enche: descartar o mais velho, recusar publicação ou mandar para DLX (cenário 4)</td><td>sem teto; <code>drop-head</code></td><td><code>reject-publish</code> numa fila compartilhada freia o publicador para todos</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Alerte pela idade, não pelo tamanho</h3><p>"Idade da mensagem mais velha não confirmada" diz quanto o assinante está atrasado em tempo, que é o que o negócio sente. 4.800 mensagens podem ser 48 s ou 2 horas, dependendo da taxa.</p></div>
+    <div class="note"><h3>Uma assinatura por serviço</h3><p>Dois serviços na mesma assinatura dividem as mensagens. Escala é com mais workers dentro dela; um novo interessado ganha uma assinatura nova.</p></div>
+    <div class="note"><h3>Idempotência sempre</h3><p>Prazo de ack, quedas, retries do publicador e rebalanceamentos geram duplicatas. Chave de idempotência na mensagem e uma tabela de ids aplicados no consumidor, como no cenário 6.</p></div>
+    <div class="note"><h3>Contrato do evento</h3><p>Com muitos assinantes, mudar o formato é mudar a API de todos. Versione o esquema e evolua de forma compatível (campos novos opcionais).</p></div>
+    <div class="note"><h3>Mensagem pequena, carga por referência</h3><p>A amplificação multiplica bytes por assinatura. Para cargas grandes, publique um ponteiro (id ou URL do objeto) e deixe quem precisar buscar.</p></div>
+    <div class="note"><h3>Retenção maior que o pior atraso</h3><p>Dimensione a retenção pelo maior atraso possível de um consumidor: um fim de semana parado, um deploy que falhou. Num log, passar da retenção é perda silenciosa; numa fila, a mensagem simplesmente expira.</p></div>
+    <div class="note"><h3>Planeje o reprocessamento</h3><p>Reprocessar da DLQ ou reler o log a partir de um offset é uma operação de rotina. Tenha ferramenta e runbook para isso, e consumidores idempotentes, antes de precisar.</p></div>
+    <div class="note"><h3>Publicação atômica com o banco</h3><p>Gravar no banco e publicar no tópico são duas operações. Use outbox: grave o evento na mesma transação e um relay publica depois.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <p>Cada resposta traz a versão curta, o follow-up que o entrevistador costuma fazer em seguida e o erro mais comum na resposta.</p>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Qual a diferença entre fila e tópico?</summary>
+    <p>Na fila, os consumidores competem: cada mensagem é processada por um. No tópico, cada assinatura recebe uma cópia e consome no seu ritmo. Dentro de uma assinatura, vários workers voltam a competir, como numa fila: 900 eventos dão 900 processamentos numa fila e 2.700 cópias num tópico com 3 assinaturas (cenário 1).</p>
+    <p class="fu"><b>Follow-up:</b> "dois serviços diferentes podem ler da mesma assinatura?" Podem, mas vão dividir as mensagens entre si; cada serviço interessado precisa da própria assinatura.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que escalar um assinante é criar outra assinatura. Isso duplica o processamento; o certo é pôr mais workers dentro da mesma.</p></details>
+  <details><summary>Push ou pull?</summary>
+    <p>Pull dá ao consumidor o controle do ritmo e do lote, e o pull longo evita consultas vazias sem perder latência. Push serve para endpoints HTTP e cargas baixas, desde que haja controle de fluxo. Sem ele, perto da capacidade, o cenário 5 tem 8.232 recusas e p99 de 52,7 s; com controle de fluxo, 214 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o consumidor for uma função serverless?" O broker faz push e a escala vem do número de instâncias; o teto de concorrência passa a ser o controle de fluxo.</p>
+    <p class="pit"><b>Erro comum:</b> achar que push é mais rápido por natureza. A latência de um pull longo é a mesma; a diferença é quem decide o ritmo.</p></details>
+  <details><summary>Por que pub/sub é "pelo menos uma vez"? Dá para ter exatamente uma vez?</summary>
+    <p>Porque o ack pode se perder ou chegar depois do prazo, e o broker prefere reentregar a perder. Entrega exatamente uma vez entre sistemas independentes não existe de graça. O que se obtém é efeito exatamente uma vez, com consumidor idempotente (deduplicação por id) ou com o resultado gravado na mesma transação que o offset. No cenário 6, a deduplicação deixa os efeitos em 1.000 nos três casos.</p>
+    <p class="fu"><b>Follow-up:</b> "o Kafka não tem exactly-once?" Tem, dentro do Kafka: produtor idempotente mais transações, de tópico para tópico. Se o efeito sai do Kafka (um e-mail, uma cobrança), a idempotência volta a ser sua.</p>
+    <p class="pit"><b>Erro comum:</b> prometer exatamente uma vez só com configuração do broker, sem falar do efeito colateral no consumidor.</p></details>
+  <details><summary>Quando não usar pub/sub?</summary>
+    <p>Quando quem chama precisa da resposta para continuar (validar um pagamento antes de confirmar o pedido), quando há um único consumidor e a fila basta, ou quando o fluxo exige uma ordem global estrita entre entidades diferentes.</p>
+    <p class="fu"><b>Follow-up:</b> "como saber se um evento foi processado por todos?" Não se sabe pelo tópico: é preciso um estado de conclusão explícito (saga, eventos de resposta) ou monitorar o atraso de cada assinatura.</p>
+    <p class="pit"><b>Erro comum:</b> usar eventos como RPC disfarçado, com o publicador esperando uma resposta num tópico de volta sem prazo nem correlação.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Fan-out na escrita ou na leitura?</summary>
+    <p>Na escrita, cada assinatura tem fila e acks próprios, e o filtro corta cópias, mas o armazenamento cresce com o número de assinaturas: 976,6 MB com 100 no cenário 2. Na leitura, o log guarda uma cópia (9,8 MB), cada assinante guarda só um offset e reler o passado é natural. Em troca, quem filtra lê tudo: 1.000.000 de registros lidos para entregar 100.000, e a escala do consumo fica limitada pelas partições.</p>
+    <p class="fu"><b>Follow-up:</b> "e com milhares de assinantes, cada um querendo 1%?" O fan-out na leitura desperdiça leitura; filtre na escrita, ou grave tópicos derivados por um processador de streams.</p>
+    <p class="pit"><b>Erro comum:</b> tratar Kafka e SNS+SQS como intercambiáveis, sem citar replay, retenção e custo por assinatura.</p></details>
+  <details><summary>Como avaliar filtros com milhares de assinaturas?</summary>
+    <p>Não varra: indexe cada filtro por um predicado de igualdade seletivo e avalie só os candidatos. No cenário 3, as avaliações caem de 10.000 para 500 por mensagem (20.000.000 para 1.000.964 no total), com as mesmas entregas.</p>
+    <p class="fu"><b>Follow-up:</b> "e filtros com intervalo ou prefixo?" Indexe por um campo de igualdade quando existir e avalie o resto só nos candidatos; filtros sem nenhum campo de igualdade ficam numa lista sempre avaliada.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o custo do filtro escala com mensagens × assinaturas e propor só "filtrar no consumidor".</p></details>
+  <details><summary>Um assinante está lento. O que você faz?</summary>
+    <p>Isola: fila e teto por assinatura, alerta pela idade da mensagem mais velha, mais workers para ele, e uma decisão entre reter (atraso), descartar (perda, para dados que envelhecem) ou mandar para a DLQ. Nunca freie o publicador pelo mais lento: no cenário 4, isso derruba os outros de 6.000 para 2.180 mensagens.</p>
+    <p class="fu"><b>Follow-up:</b> "e se ele ficar lento por horas?" Garanta retenção para o pior atraso e planeje o reprocessamento; num log, passar da retenção é perda silenciosa.</p>
+    <p class="pit"><b>Erro comum:</b> alertar pelo tamanho da fila. 4.800 mensagens podem ser 48 s ou duas horas; o que importa é a idade.</p></details>
+  <details><summary>Como garantir ordem e ainda escalar?</summary>
+    <p>Ordem só por chave (pedido, conta), não global. Chaves bem distribuídas mantêm o paralelismo: 7,1 s com e sem ordem no cenário 7. Uma chave quente vira gargalo serial (13,8 s contra 10,4 s) e às vezes precisa ser dividida ou ter a ordem relaxada.</p>
+    <p class="fu"><b>Follow-up:</b> "e quando uma mensagem da chave falha?" Ou a chave para até resolver (ordem preservada, atraso), ou a mensagem vai para a DLQ e as seguintes passam (ordem quebrada). É uma decisão de negócio.</p>
+    <p class="pit"><b>Erro comum:</b> pedir ordem global; ela obriga um único consumidor e mata a escala.</p></details>
+  <details><summary>Como escolher o número de partições?</summary>
+    <p>Partições são o teto de paralelismo dentro de um grupo de consumidores: no cenário 8, com 6 partições, o tempo para de cair em 10,4 s, e consumidores a mais ficam ociosos. Dimensione pela vazão de pico dividida pela vazão de um consumidor, com folga para crescer.</p>
+    <p class="fu"><b>Follow-up:</b> "dá para aumentar depois?" Dá, mas a função chave → partição muda e chaves novas podem cair em outra partição: a ordem por chave fica quebrada durante a transição.</p>
+    <p class="pit"><b>Erro comum:</b> criar milhares de partições "por garantia". Cada uma custa arquivos, memória e tempo de failover e de rebalanceamento.</p></details>
+  <details><summary>Como publicar o evento junto com a gravação no banco?</summary>
+    <p>Com outbox: grave o evento numa tabela na mesma transação do dado, e um relay (polling ou CDC) publica e marca como enviado. Isso troca "talvez nunca publique" por "pode publicar duas vezes", que a idempotência resolve.</p>
+    <p class="fu"><b>Follow-up:</b> "por que não publicar depois do commit?" Se o processo cai entre o commit e a publicação, o evento se perde; publicar antes do commit cria eventos de dados que nunca existiram.</p>
+    <p class="pit"><b>Erro comum:</b> propor transação distribuída (2PC) entre banco e broker; poucos brokers suportam, e o custo raramente compensa.</p></details>
+
+  <h3 class="iv-group">Follow-ups que o entrevistador costuma puxar</h3>
+  <details><summary>Como você evolui o formato de um evento com 30 assinantes?</summary>
+    <p>Trate o evento como API pública: esquema versionado num registro, só mudanças compatíveis (campos novos opcionais, nunca renomear ou mudar tipo) e, para mudanças incompatíveis, um tópico ou versão nova publicados em paralelo até todos migrarem.</p>
+    <p class="fu"><b>Follow-up:</b> "como saber quem usa o campo que você quer remover?" Pelo registro de assinaturas e donos, e por contrato; sem esse inventário, não se remove.</p>
+    <p class="pit"><b>Erro comum:</b> confiar que todos atualizam o consumidor no mesmo deploy.</p></details>
+  <details><summary>A mensagem tem 5 MB. E agora?</summary>
+    <p>Publique um ponteiro (id ou URL do objeto no armazenamento) e deixe quem precisa buscar. A amplificação multiplica bytes por assinatura, e brokers têm limites de tamanho de mensagem.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o objeto mudar antes de o assinante ler?" Use objetos imutáveis e versionados; o ponteiro aponta para uma versão.</p>
+    <p class="pit"><b>Erro comum:</b> subir o limite de tamanho do broker em vez de mudar o desenho.</p></details>
+  <details><summary>Como você monitora um sistema pub/sub?</summary>
+    <p>Por assinatura: idade da mensagem mais velha não confirmada (ou consumer lag em tempo), taxa de entrada × saída, tamanho e taxa de entrada da DLQ e taxa de reentrega. Do lado do publicador: erros e latência de publicação.</p>
+    <p class="fu"><b>Follow-up:</b> "qual alerta acorda alguém de madrugada?" Idade acima do que o negócio tolera na assinatura crítica, e DLQ crescendo; tamanho de fila sozinho não.</p>
+    <p class="pit"><b>Erro comum:</b> monitorar só o broker (CPU, disco) e não o atraso de cada consumidor.</p></details>
+  <details><summary>Um rebalanceamento está causando duplicatas e pausas. Por quê?</summary>
+    <p>Quando o grupo muda (deploy, consumidor lento que estoura o intervalo máximo entre polls), as partições trocam de dono, e o que foi processado mas não teve o offset confirmado é reprocessado pelo novo dono. Em estratégias "eager", o grupo inteiro para durante a troca.</p>
+    <p class="fu"><b>Follow-up:</b> "como reduzir?" Lotes menores ou processamento mais rápido dentro de <code>max.poll.interval.ms</code>, atribuição cooperativa, membership estática em deploys e commit do offset logo depois de processar.</p>
+    <p class="pit"><b>Erro comum:</b> subir os timeouts indefinidamente; isso só atrasa a detecção de consumidores realmente mortos.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado (sem relógio de parede), sementes fixas e mensagens de 1 KB quando o tamanho importa. São números do modelo, não de um broker real.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/pubsub/PubSubDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=80</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+const nf = (v) => Math.round(v).toLocaleString("pt-BR");
+const sec = (ms) => (ms / 1000).toFixed(1).replace(".", ",") + " s";
+
+// ---------- simulador: mesmo modelo do FanoutTopic + Subscription, em passos de 100 ms ----------
+const CAP = 1000, MAX_AGE = 30000, STEP = 100;
+const FILTERS = { all: ["tudo", null], pedido: ["tipo = pedido", ["tipo", "pedido"]], pagamento: ["tipo = pagamento", ["tipo", "pagamento"]],
+  cadastro: ["tipo = cadastro", ["tipo", "cadastro"]], sul: ["regiao = sul", ["regiao", "sul"]] };
+const RATES = [0, 10, 20, 50, 100, 200];
+let S;
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function fresh(subs) {
+  S = { t: 0, rnd: rng(80), id: 0, pubCredit: 0, published: 0, rejected: 0, copies: 0,
+    subs: subs.map(([name, filter, rate]) => ({ name, filter, rate, q: [], recv: 0, dropped: 0, dlq: 0, credit: 0 })) };
+}
+function defaults() { return [["estoque", "pedido", 50], ["e-mail", "all", 100], ["analytics", "all", 20]]; }
+fresh(defaults());
+
+function makeMsg() {
+  const r = S.rnd(), g = S.rnd();
+  return { id: S.id++, at: S.t, tipo: r < 0.5 ? "pedido" : r < 0.8 ? "pagamento" : "cadastro", regiao: g < 1 / 3 ? "sul" : g < 2 / 3 ? "sudeste" : "nordeste" };
+}
+function publish(m, policy) {
+  if (policy === "block" && S.subs.some(s => s.q.length >= CAP)) { S.rejected++; return; }
+  S.published++;
+  for (const s of S.subs) {
+    const f = FILTERS[s.filter][1];
+    if (f && m[f[0]] !== f[1]) continue;
+    if (policy === "drop" && s.q.length >= CAP) { s.q.shift(); s.dropped++; }
+    s.q.push(m); S.copies++;
+  }
+}
+function step() {
+  const policy = $("policy").value;
+  S.pubCredit += +$("rate").value * STEP / 1000;
+  while (S.pubCredit >= 1) { S.pubCredit--; publish(makeMsg(), policy); }
+  S.t += STEP;
+  for (const s of S.subs) {
+    if (policy === "dlq") while (s.q.length && S.t - s.q[0].at > MAX_AGE) { s.q.shift(); s.dlq++; }
+    s.credit += s.rate * STEP / 1000;
+    while (s.credit >= 1 && s.q.length) { s.q.shift(); s.recv++; s.credit--; }
+    if (!s.q.length) s.credit = Math.min(s.credit, 1);
+  }
+}
+function advance(ms) { for (let k = 0; k < ms; k += STEP) step(); render(); }
+
+function render() {
+  const policy = $("policy").value;
+  $("stats").innerHTML = [
+    ["tempo simulado", sec(S.t)], ["publicadas", nf(S.published)], ["recusadas", nf(S.rejected)],
+    ["cópias gravadas", nf(S.copies)], ["cópias por publicação", S.published ? (S.copies / S.published).toFixed(2).replace(".", ",") : "—"]
+  ].map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("");
+  S.subs.forEach((s, i) => {
+    const el = $("sub" + i);
+    const age = s.q.length ? S.t - s.q[0].at : 0;
+    const lost = s.dropped + s.dlq;
+    el.className = "sub" + ((policy === "block" && s.q.length >= CAP) || (s.q.length >= CAP && policy !== "retain") || lost ? " bad" : s.q.length > 200 ? " warn" : "");
+    el.querySelector(".bar > span").style.width = Math.min(100, s.q.length / CAP * 100) + "%";
+    el.querySelector(".nums").innerHTML =
+      `<span class="kv"><span>na fila</span><b>${nf(s.q.length)}</b></span>` +
+      `<span class="kv"><span>recebidas</span><b>${nf(s.recv)}</b></span>` +
+      `<span class="kv"><span>${policy === "dlq" ? "para a DLQ" : "descartadas"}</span><b>${nf(lost)}</b></span>` +
+      `<span class="kv"><span>mais velha na fila</span><b>${sec(age)}</b></span>`;
+  });
+  const m = $("msg");
+  const slow = S.subs.reduce((a, b) => (b.q.length > a.q.length ? b : a));
+  const lostTot = S.subs.reduce((a, s) => a + s.dropped + s.dlq, 0);
+  if (policy === "block" && S.rejected > 0) {
+    m.className = "msg bad";
+    m.textContent = `O publicador está freado pela fila de ${slow.name}: ${nf(S.rejected)} publicações recusadas, e todas as assinaturas recebem menos, não só a lenta.`;
+  } else if (lostTot > 0) {
+    m.className = "msg warn";
+    m.textContent = policy === "dlq"
+      ? `${slow.name} não acompanha: ${nf(lostTot)} mensagens passaram de 30 s e foram para a DLQ. As outras assinaturas seguem normais.`
+      : `${slow.name} não acompanha: ${nf(lostTot)} mensagens descartadas para manter o teto de 1.000. As outras assinaturas seguem normais.`;
+  } else if (slow.q.length > 200) {
+    m.className = "msg warn";
+    m.textContent = `A fila de ${slow.name} cresce: ${nf(slow.q.length)} mensagens, a mais velha com ${sec(S.t - slow.q[0].at)}. As outras assinaturas não sentem.`;
+  } else {
+    m.className = "msg ok";
+    m.textContent = "Todas as assinaturas acompanham o publicador.";
+  }
+}
+function buildSubs() {
+  $("subs").innerHTML = S.subs.map((s, i) => `
+    <div class="sub" id="sub${i}">
+      <h3>${s.name}</h3>
+      <div class="ctl">
+        <label>filtro<select data-i="${i}" data-k="filter" aria-label="Filtro de ${s.name}">${Object.entries(FILTERS).map(([k, v]) => `<option value="${k}"${k === s.filter ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label>
+        <label>consome<select data-i="${i}" data-k="rate" aria-label="Ritmo de ${s.name}">${RATES.map(r => `<option value="${r}"${r === s.rate ? " selected" : ""}>${r}/s</option>`).join("")}</select></label>
+      </div>
+      <div class="bar" aria-hidden="true"><span></span></div>
+      <div class="nums"></div>
+    </div>`).join("");
+  $("subs").querySelectorAll("select").forEach(sel => sel.addEventListener("change", () => {
+    const s = S.subs[+sel.dataset.i];
+    if (sel.dataset.k === "rate") s.rate = +sel.value; else s.filter = sel.value;
+    render();
+  }));
+  render();
+}
+let running = true, last = performance.now(), acc = 0;
+function loop(now) {
+  const dt = Math.min(200, now - last); last = now;
+  if (running) { acc += dt * +$("speed").value; while (acc >= STEP) { step(); acc -= STEP; } render(); }
+  requestAnimationFrame(loop);
+}
+$("play").addEventListener("click", () => { running = !running; $("play").textContent = running ? "Pausar" : "Continuar"; });
+$("reset").addEventListener("click", () => { fresh(S.subs.map(s => [s.name, s.filter, s.rate])); buildSubs(); });
+$("burst").addEventListener("click", () => { const p = $("policy").value; for (let k = 0; k < 1000; k++) publish(makeMsg(), p); render(); });
+$("preset").addEventListener("click", () => {
+  $("rate").value = "100"; $("policy").value = "retain";
+  fresh([["estoque", "all", 100], ["e-mail", "all", 100], ["analytics", "all", 20]]); buildSubs();
+});
+$("policy").addEventListener("change", render);
+buildSubs();
+requestAnimationFrame(loop);
+window.pubsubSim = {
+  advance, pause() { running = false; $("play").textContent = "Continuar"; },
+  state: () => ({ t: S.t, published: S.published, rejected: S.rejected, copies: S.copies,
+    subs: S.subs.map(s => ({ name: s.name, queue: s.q.length, recv: s.recv, dropped: s.dropped, dlq: s.dlq })) }),
+  preset: () => $("preset").click(),
+  set(k, v) { $(k).value = String(v); render(); }
+};
+
+// ---------- gráfico do cenário 8 ----------
+const X = [1, 2, 4, 6, 8, 12];
+const SERIES = [
+  { cls: "s1", name: "fila compartilhada", y: [60, 30, 15, 10, 7.5, 5] },
+  { cls: "s2", name: "log, chaves uniformes", y: [60, 30.2, 20.3, 10.4, 10.4, 10.4] },
+  { cls: "s3", name: "log, chave quente", y: [60, 39.1, 32.2, 25.3, 25.3, 25.3], dash: "6 4" }
+];
+const W = 640, H = 300, L = 44, R = 150, T = 14, B = 36;
+const sx = (x) => L + (x / 12) * (W - L - R), sy = (y) => T + (1 - y / 60) * (H - T - B);
+let g = "";
+for (const y of [0, 15, 30, 45, 60]) g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${sy(y)}" y2="${sy(y)}"/><text class="axis" x="${L - 8}" y="${sy(y) + 4}" text-anchor="end">${y} s</text>`;
+for (const x of X) g += `<text class="axis" x="${sx(x)}" y="${H - B + 18}" text-anchor="middle">${x}</text>`;
+g += `<text class="axis" x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">consumidores</text>`;
+const endY = SERIES.map(s => sy(s.y[s.y.length - 1]));
+for (let i = 1; i < endY.length; i++) if (Math.abs(endY[i] - endY[i - 1]) < 14) endY[i] = endY[i - 1] + 14;  // evita rótulos sobrepostos
+SERIES.forEach((s, i) => {
+  g += `<g class="${s.cls}"><path class="ln" d="${s.y.map((y, j) => (j ? "L" : "M") + sx(X[j]) + " " + sy(y)).join(" ")}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ""}/>`;
+  s.y.forEach((y, j) => g += `<circle class="dot" cx="${sx(X[j])}" cy="${sy(y)}" r="4"/>`);
+  g += `</g><text x="${sx(12) + 10}" y="${endY[i] + 4}" style="font-size:11.5px">${s.name}</text>`;
+});
+g += `<line id="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-width="1" opacity="0"/>`;
+g += `<rect id="hit" x="${L - 20}" y="${T}" width="${W - L - R + 40}" height="${H - T - B}" fill="transparent"/>`;
+$("chartsvg").innerHTML = g;
+const tip = $("tip"), cross = $("cross"), hit = $("hit");
+function show(ev) {
+  const pt = ev.touches ? ev.touches[0] : ev;
+  const box = $("chartsvg").getBoundingClientRect();
+  const vx = (pt.clientX - box.left) / box.width * W;
+  let j = 0; X.forEach((x, k) => { if (Math.abs(sx(x) - vx) < Math.abs(sx(X[j]) - vx)) j = k; });
+  cross.setAttribute("x1", sx(X[j])); cross.setAttribute("x2", sx(X[j])); cross.setAttribute("opacity", "0.6");
+  tip.innerHTML = `<b>${X[j]} consumidor${X[j] > 1 ? "es" : ""}</b><br>` + SERIES.map(s => `${s.name}: ${String(s.y[j]).replace(".", ",")} s`).join("<br>");
+  const cb = $("chart").getBoundingClientRect();
+  const px = box.left - cb.left + sx(X[j]) / W * box.width;
+  tip.style.left = Math.max(8, Math.min(cb.width - 230, px + 12)) + "px";
+  tip.style.top = (box.top - cb.top + 20) + "px";
+  tip.classList.add("on");
+}
+hit.addEventListener("mousemove", show); hit.addEventListener("touchstart", show, { passive: true });
+hit.addEventListener("mouseleave", () => { tip.classList.remove("on"); cross.setAttribute("opacity", "0"); });
+})();
+</script>

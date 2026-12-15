@@ -14,7 +14,7 @@ import java.util.Random;
 
 /**
  * Demo da B+tree em 7 cenários.
- * Acompanhe a saída junto com docs/30-btree.html.
+ * Acompanhe a saída junto com docs/storage/30-btree.html.
  */
 public class BTreeDemo {
 

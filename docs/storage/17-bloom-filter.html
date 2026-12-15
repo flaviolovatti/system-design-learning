@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bloom Filter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17–18).
+   Filtro ao vivo no topo; depois como funciona → código → dimensionamento (gráfico k) → filtro cheio → disco poupado → remoção → união → variantes → produção → entrevista.
+   Gráfico: teoria (acento) × medido (laranja), paleta validada com o validador do dataviz nas duas superfícies. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+input[type="text"] {
+  font: 500 0.95rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 160px; max-width: 260px;
+}
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.bits { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; max-width: 560px; }
+.bit {
+  height: 38px; border-radius: 6px; min-width: 0; border: 1px solid var(--line); background: var(--bg);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-mono);
+  transition: background .2s, border-color .2s;
+}
+.bit .v { font-size: 0.85rem; font-weight: 600; line-height: 1; color: var(--muted); }
+.bit .i { font-size: 0.6rem; color: var(--muted); line-height: 1.4; }
+.bit.on { background: var(--accent-soft); border-color: var(--accent); }
+.bit.on .v { color: var(--fg); }
+.bit.hit { box-shadow: 0 0 0 2px var(--accent); }
+.bit.miss { box-shadow: 0 0 0 2px var(--bad); background: var(--bad-soft); border-color: var(--bad); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-family: var(--font-body); font-size: 1.25rem; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-family: var(--font-mono); font-size: 0.76rem; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-idx { font-family: var(--font-mono); font-size: 9.5px; fill: var(--muted); }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .cell0 { fill: var(--bg); stroke: var(--line); stroke-width: 1; }
+svg .cell1 { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.8; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-bad { fill: var(--bad); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; background: var(--accent); border-radius: 1px; }
+.key-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--s2); }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.95rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html" aria-current="page">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 17 · armazenamento</span>
+  <h1>Bloom Filter</h1>
+  <p class="lede">Antes de ir ao disco, ao banco ou a outro serviço perguntar "esta chave existe?", dá para consultar uma estrutura na memória que responde de dois jeitos: <strong>"com certeza não"</strong> ou <strong>"talvez"</strong>. Ela nunca erra no "não" e erra no "talvez" numa taxa que você escolhe, por exemplo 1%. O preço é baixo: <strong>cerca de 10 bits por elemento</strong>, seja a chave um e-mail ou uma URL de 2 KB. É o que faz o Cassandra e o RocksDB não abrirem arquivos à toa.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um filtro pequeno, bit a bit</h2>
+  <p>O filtro abaixo já tem os cinco animais do Cenário 1 da demo, com os mesmos hashes do Java. Adicione e consulte palavras e veja quais bits cada uma usa. Tente consultar <code>hamster</code>.</p>
+
+  <div class="sim">
+    <div class="params">
+      <div><label for="mIn">m, tamanho do array <b id="mOut">32 bits</b></label><input type="range" id="mIn" min="16" max="64" step="8" value="32"></div>
+      <div><label for="kIn">k, número de hashes <b id="kOut">3</b></label><input type="range" id="kIn" min="1" max="6" step="1" value="3"></div>
+    </div>
+    <div>
+      <span class="group-label">Palavra</span>
+      <div class="row">
+        <input type="text" id="word" value="hamster" aria-label="Palavra" autocomplete="off" spellcheck="false">
+        <button type="button" class="solid" id="add">Adicionar</button>
+        <button type="button" class="solid" id="query">Consultar</button>
+        <button type="button" id="add5">Adicionar 5 frutas</button>
+        <button type="button" id="probe">Testar 1.000 palavras ausentes</button>
+        <button type="button" id="reset">Recomeçar</button>
+      </div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Os 5 animais já estão no filtro. Consulte uma palavra.</div>
+    <div class="bits" id="bits" aria-label="Array de bits"></div>
+    <div class="stats">
+      <div class="stat"><span class="l">elementos (n)</span><span class="n" id="sN">5</span></div>
+      <div class="stat"><span class="l">bits ligados</span><span class="n" id="sX">—</span></div>
+      <div class="stat"><span class="l">falso positivo esperado</span><span class="n" id="sP">—</span></div>
+      <div class="stat"><span class="l">medido (1.000 ausentes)</span><span class="n" id="sM">—</span></div>
+    </div>
+    <div><span class="group-label">No filtro</span><div class="chips" id="chips"></div></div>
+  </div>
+  <p class="hint">Tente: (1) consulte <code>tartaruga</code>: um dos bits está em 0, então ela com certeza não está. (2) Consulte <code>hamster</code>: os três bits estão em 1, ligados por gato, peixe e coelho, e a resposta é um falso positivo. (3) Adicione frutas até passar de 50% dos bits ligados e teste 1.000 palavras ausentes: a taxa sobe rápido. (4) Com o filtro cheio, mude o k para 1 e depois para 6: com poucos bits, mais hashes pioram.</p>
+</section>
+
+<section aria-labelledby="how-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="how-h">k bits por elemento, num array compartilhado</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Array de 32 bits depois de adicionar gato, cachorro, peixe, coelho e papagaio. Adicionar gato liga os bits 1, 3 e 18. Consultar tartaruga olha os bits 14, 23 e 0; o 14 e o 23 estão em zero, então tartaruga com certeza não está. Consultar hamster olha os bits 4, 3 e 2, todos ligados por outros animais, e dá falso positivo.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="60" y="22">ADD("GATO") · H(gato) = 3, 18, 1</text>
+<rect class="sbox-acc" x="210" y="34" width="90" height="30" rx="6"/><text class="t-mono" x="255" y="54" text-anchor="middle">gato</text>
+<path class="edge-acc" d="M230 64 C 200 90, 110 90, 97.5 126" marker-end="url(#a1)"/>
+<path class="edge-acc" d="M245 64 C 230 92, 160 92, 147.5 126" marker-end="url(#a1)"/>
+<path class="edge-acc" d="M285 64 C 330 92, 510 92, 522.5 126" marker-end="url(#a1)"/>
+<g id="arr"></g>
+<text class="t-small" x="868" y="150">m = 32</text>
+<text class="t-accent" x="60" y="218">CONSULTAS</text>
+<rect class="sbox-bad" x="520" y="236" width="110" height="30" rx="6"/><text class="t-mono" x="575" y="256" text-anchor="middle">tartaruga</text>
+<path class="edge-bad" d="M545 236 C 520 210, 440 200, 422.5 192" marker-end="url(#a2)"/>
+<path class="edge-bad" d="M610 236 C 630 210, 650 200, 647.5 192" marker-end="url(#a2)"/>
+<text class="t-bad" x="560" y="286">14 e 23 estão em 0 → NÃO está, com certeza</text>
+<rect class="sbox-warn" x="180" y="236" width="100" height="30" rx="6"/><text class="t-mono" x="230" y="256" text-anchor="middle">hamster</text>
+<path class="edge-warn" d="M200 236 C 180 210, 175 200, 172.5 192" marker-end="url(#a3)"/>
+<path class="edge-warn" d="M220 236 C 200 210, 150 200, 147.5 192" marker-end="url(#a3)"/>
+<path class="edge-warn" d="M240 236 C 220 205, 130 200, 122.5 192" marker-end="url(#a3)"/>
+<text class="t-warn" x="60" y="286">4, 3, 2 = 1 (coelho, gato, peixe) → TALVEZ: falso positivo</text>
+</svg>
+    </div>
+    <figcaption>Adicionar liga k bits; consultar olha os mesmos k bits. Os bits são compartilhados: o bit 22 foi ligado por cachorro e por coelho, e o filtro não guarda quem ligou o quê. Por isso, um único bit 0 prova que a chave nunca passou por ali, mas k bits em 1 podem ser coincidência. Um <code>HashSet</code> guardaria as próprias chaves; o filtro guarda só essa sombra delas.</figcaption>
+  </figure>
+  <div class="notes">
+    <div class="note"><h3>Sem falso negativo</h3><p>Bits só são ligados, nunca desligados. Se a chave foi adicionada, os k bits dela estão em 1 para sempre. "Não está" é sempre a resposta certa.</p></div>
+    <div class="note"><h3>Falso positivo controlado</h3><p>Quanto mais bits ligados, maior a chance de uma chave ausente cair só em bits 1. A taxa depende de três números: m (bits), n (elementos) e k (hashes).</p></div>
+    <div class="note"><h3>Não guarda o valor</h3><p>O filtro responde presença, não devolve dados. Ele fica <em>na frente</em> de algo que guarda os dados: um disco, um banco, um cache remoto.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="code-h">
+  <span class="eyebrow">Saída real do BloomFilterDemo · Cenário 1</span>
+  <h2 id="code-h">Duas funções de hash viram k</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">BloomFilter.java</span>
+<pre><span class="k">public void</span> add(String key) {
+    Hashing.positions(key, m, scratch);
+    <span class="k">for</span> (<span class="k">int</span> pos : scratch)
+        words[pos &gt;&gt;&gt; 6] |= 1L &lt;&lt; pos;   <span class="c">// liga o bit</span>
+}
+
+<span class="k">public boolean</span> mightContain(String key) {
+    Hashing.positions(key, m, scratch);
+    <span class="k">for</span> (<span class="k">int</span> pos : scratch)
+        <span class="hl"><span class="k">if</span> ((words[pos &gt;&gt;&gt; 6] &amp; (1L &lt;&lt; pos)) == 0)</span>
+            <span class="hl"><span class="k">return false</span>;   <span class="c">// um bit 0: com certeza não está</span></span>
+    <span class="k">return true</span>;   <span class="c">// todos 1: talvez</span>
+}</pre>
+      <span class="file-tag">Hashing.java · double hashing (Kirsch–Mitzenmacher)</span>
+<pre><span class="k">long</span> h1 = fmix64(fnv1a(bytes, SEED_1));
+<span class="k">long</span> h2 = fmix64(fnv1a(bytes, SEED_2)) | 1;
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; k; i++)
+    <span class="hl">out[i] = (<span class="k">int</span>) Math.floorMod(h1 + i * h2, m);</span></pre>
+      <p class="hint">Calcular k hashes independentes seria caro. Com <code>h1 + i·h2</code>, dois hashes bastam e a taxa de falso positivo é a mesma na prática. Guava, Cassandra e RocksDB fazem assim.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do BloomFilterDemo (m = 32, k = 3)</span>
+<pre>                      0         1         2         3
+add gato       [ 3,18, 1]  ·1·1··············1·············
+add cachorro   [22,11, 0]  11·1·······1······1···1·········
+add peixe      [ 2, 5, 8]  1111·1··1··1······1···1·········
+add coelho     [22,13, 4]  111111··1··1·1····1···1·········
+add papagaio   [31,18, 5]  111111··1··1·1····1···1········1
+
+gato       bits 3=1 18=1 1=1   → TALVEZ → está mesmo
+tartaruga  bits 14=0 23=0 0=1  → <span class="hl">NÃO está (certeza)</span>
+hamster    bits 4=1 3=1 2=1    → TALVEZ → FALSO POSITIVO
+  bit  4 foi ligado por coelho
+  bit  3 foi ligado por gato
+  bit  2 foi ligado por peixe
+
+lobo       bits 22=1 11=1 0=1  → TALVEZ → FALSO POSITIVO
+16 animais testados até achar um.
+Teoria com 5 elementos: 5,2% de chance por consulta.</pre>
+      <p class="hint">"lobo" cai exatamente nos mesmos três bits de "cachorro". Com 32 bits isso é comum; com milhões de bits, raro, mas nunca impossível.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="size-h">
+  <span class="eyebrow">Saída real do BloomFilterDemo · Cenários 2 e 3</span>
+  <h2 id="size-h">Dimensionando: quantos bits e quantos hashes</h2>
+  <div class="formula">
+    <div>p ≈ (1 − e<sup>−kn/m</sup>)<sup>k</sup> <span>  taxa de falso positivo com n elementos</span></div>
+    <div>m = −n · ln p / (ln 2)² <span>  bits para atingir p (≈ 1,44 · log₂(1/p) bits por elemento)</span></div>
+    <div>k = (m/n) · ln 2 <span>  hashes que minimizam p para esse m</span></div>
+  </div>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Alvo (100 mil e-mails)</th><th>m (bits)</th><th>Bits/elem.</th><th>k</th><th>Tamanho</th><th>Teoria</th><th>Medido (1 mi ausentes)</th></tr></thead>
+      <tbody>
+        <tr><td>10%</td><td>479.253</td><td>4,8</td><td>3</td><td>58,5 KB</td><td>10,071%</td><td>10,001%</td></tr>
+        <tr class="us"><td>1%</td><td>958.506</td><td>9,6</td><td>7</td><td>117,0 KB</td><td>1,004%</td><td>0,990%</td></tr>
+        <tr><td>0,1%</td><td>1.437.759</td><td>14,4</td><td>10</td><td>175,5 KB</td><td>0,100%</td><td>0,107%</td></tr>
+        <tr><td>0,01%</td><td>1.917.012</td><td>19,2</td><td>13</td><td>234,0 KB</td><td>0,010%</td><td>0,009%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Os mesmos 100 mil e-mails ocupam 2,9 MB só de texto, sem contar a estrutura de um <code>HashSet</code>. O filtro de 1% ocupa 117 KB, 25 vezes menos, e cada redução de 10 vezes no falso positivo custa só mais 4,8 bits por elemento.</p>
+
+  <figure>
+    <div class="chart" id="chart">
+      <div class="legend" aria-hidden="true"><span><i class="key-line"></i>teoria (fórmula acima)</span><span><i class="key-dot"></i>medido em 1 milhão de consultas</span></div>
+      <svg id="chartSvg" viewBox="0 0 720 300" tabindex="0" role="img" aria-label="Taxa de falso positivo em função de k, com 8 bits por elemento. Cai de 11,75% com k = 1 até o mínimo de 2,16% com k = 6 e volta a subir até 4,83% com k = 12. As medições coincidem com a teoria."></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <figcaption>Cenário 3: com o tamanho fixo (100 mil elementos, 8 bits cada), um hash só desperdiça bits, e muitos hashes enchem o array. O mínimo fica em k = (m/n)·ln 2 ≈ 5,5, quando cerca de metade dos bits está ligada. Os pontos medidos caem em cima da curva: o hash da demo distribui como a fórmula supõe. Use as setas do teclado no gráfico para percorrer os valores.</figcaption>
+  </figure>
+  <details><summary>Ver os dados do gráfico em tabela</summary>
+    <div class="table-wrap"><table class="num" id="chartTable"><thead><tr><th>k</th><th>Teoria</th><th>Medido</th><th>Bits ligados</th></tr></thead><tbody></tbody></table></div>
+  </details>
+</section>
+
+<section aria-labelledby="full-h">
+  <span class="eyebrow">Saída real do BloomFilterDemo · Cenário 4</span>
+  <h2 id="full-h">O filtro não avisa que lotou</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Adicionados (filtro para 10 mil a 1%)</th><th>Bits ligados</th><th>Medido</th><th>n estimado</th></tr></thead>
+        <tbody>
+          <tr><td>5.000</td><td>30,6%</td><td>0,03%</td><td>5.011</td></tr>
+          <tr class="us"><td>10.000 (capacidade)</td><td>51,7%</td><td>0,98%</td><td>9.975</td></tr>
+          <tr><td>20.000</td><td>76,7%</td><td><span class="pill warn">15,59%</span></td><td>19.937</td></tr>
+          <tr><td>50.000</td><td>97,4%</td><td><span class="pill bad">82,98%</span></td><td>49.850</td></tr>
+          <tr><td>100.000</td><td>99,9%</td><td><span class="pill bad">99,56%</span></td><td>101.002</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Degrada em silêncio</h3><p>Com o dobro da capacidade, o falso positivo vai de 1% para 15%. Com 10 vezes, o filtro responde "talvez" para quase tudo e deixa de servir. Nada quebra, nada dá erro.</p></div>
+      <div class="note"><h3>Monitorar pelos bits</h3><p>A fração de bits ligados diz quanto o filtro encheu, e dá até para estimar n a partir dela: <code>n ≈ −(m/k)·ln(1 − X/m)</code>. A estimativa acerta com folga, como mostra a última coluna.</p></div>
+      <div class="note"><h3>Saídas</h3><p>Dimensionar para o crescimento esperado; reconstruir o filtro maior a partir dos dados de origem (o filtro não guarda as chaves, então não dá para "redimensionar"); ou usar um filtro escalável, que empilha filtros novos quando o atual enche.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="disk-h">
+  <span class="eyebrow">Saída real do BloomFilterDemo · Cenário 5</span>
+  <h2 id="disk-h">O uso clássico: não ir ao disco à toa</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 230" role="img" aria-label="200 mil consultas de nome de usuário chegam ao Bloom filter na memória, de 117 KB. 177.956 recebem 'não está' e voltam sem tocar o disco. 22.044 recebem 'talvez' e vão ao disco: 20.186 encontram o usuário e 1.858 são falsos positivos, leituras desperdiçadas.">
+<defs>
+<marker id="d1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="d2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="d3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-soft" x="20" y="80" width="140" height="56" rx="8"/><text class="t-title" x="90" y="104" text-anchor="middle">get(nome)</text><text class="t-small" x="90" y="122" text-anchor="middle">200.000 consultas</text>
+<line class="edge" x1="160" y1="108" x2="228" y2="108" marker-end="url(#d1)"/>
+<rect class="sbox-acc" x="230" y="70" width="170" height="76" rx="10"/><text class="t-title" x="315" y="98" text-anchor="middle">Bloom filter</text><text class="t-small" x="315" y="116" text-anchor="middle">memória · 117 KB</text><text class="t-small" x="315" y="132" text-anchor="middle">~0,001 ms</text>
+<path class="edge-acc" d="M315 70 C 315 40, 380 30, 438 30" marker-end="url(#d2)"/>
+<text class="t-mono" x="444" y="26">"não está" · 177.956</text><text class="t-small" x="444" y="44">devolve vazio sem tocar o disco (89%)</text>
+<line class="edge" x1="400" y1="118" x2="568" y2="118" marker-end="url(#d1)"/>
+<text class="t-mono" x="484" y="110" text-anchor="middle">"talvez" · 22.044</text>
+<rect class="sbox" x="570" y="80" width="150" height="76" rx="10"/><text class="t-title" x="645" y="108" text-anchor="middle">disco</text><text class="t-small" x="645" y="126" text-anchor="middle">100 mil perfis</text><text class="t-small" x="645" y="142" text-anchor="middle">~0,1 a 10 ms</text>
+<line class="edge" x1="720" y1="100" x2="768" y2="100" marker-end="url(#d1)"/><text class="t-ok" x="774" y="96">20.186 achados</text><text class="t-small" x="774" y="112">o nome está em uso</text>
+<line class="edge-warn" x1="720" y1="140" x2="768" y2="140" marker-end="url(#d3)"/><text class="t-warn" x="774" y="144">1.858 à toa</text><text class="t-small" x="774" y="160">falsos positivos</text>
+<text class="t-small" x="20" y="200">sem o filtro: 200.000 leituras de disco, 179.814 delas para nomes que não existem</text>
+</svg>
+    </div>
+    <figcaption>90% das consultas de "este nome está livre?" são para nomes que não existem. Sem filtro, todas vão ao disco. Com um filtro de 1% na frente, só vão as que existem mais 1% das que não existem: de 179.814 leituras desperdiçadas para 1.858, com 117 KB de memória.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">GuardedStore.java</span>
+<pre><span class="k">public void</span> put(String key, String value) {
+    disk.put(key, value);
+    <span class="hl">filter.add(key);  <span class="c">// toda escrita passa pelo filtro</span></span>
+}
+
+<span class="k">public</span> String get(String key) {
+    <span class="k">if</span> (!filter.mightContain(key))
+        <span class="k">return null</span>;          <span class="c">// certeza: disco poupado</span>
+    diskReads++;
+    <span class="k">return</span> disk.get(key);   <span class="c">// pode não estar: falso positivo</span>
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Onde vale a pena</h3><p>Quando a maioria das consultas é para chaves que não existem e a consulta "de verdade" é cara: disco, rede, outro serviço. Se quase toda chave consultada existe, o filtro só acrescenta trabalho.</p></div>
+      <div class="note"><h3>O filtro precisa ver toda escrita</h3><p>Se uma chave entra no disco por um caminho que não passa pelo filtro (uma importação, outro serviço), o filtro diz "não está" para algo que está: o falso negativo que ele não deveria ter.</p></div>
+      <div class="note"><h3>Próximo exemplo</h3><p>Numa <a href="18-lsm-tree.html">LSM tree</a>, os dados ficam espalhados em vários arquivos imutáveis (SSTables). Ler uma chave poderia abrir todos. Cada arquivo tem o seu Bloom filter, e só são abertos os que dizem "talvez".</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="rm-h">
+  <span class="eyebrow">Saída real do BloomFilterDemo · Cenário 6</span>
+  <h2 id="rm-h">Remover: o problema dos bits compartilhados</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">10 mil sessões, removendo 1.000</span>
+<pre><span class="c">comum (desligar os k bits de cada removido):</span>
+<span class="hl">3.613 dos 9.000 que ficaram → "não está"</span>
+  ← falsos negativos: os bits eram compartilhados
+
+<span class="c">counting (decrementar contadores):</span>
+0 falsos negativos
+6 dos removidos ainda dão "talvez" (falso positivo normal)
+memória: comum 11,7 KB · counting 46,8 KB (4 bits/posição)
+maior contador usado: 7 de 15
+
+<span class="c">remover algo que NUNCA foi adicionado:</span>
+"nunca-adicionado-104" (dava falso positivo)
+<span class="hl">→ 6 falsos negativos</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">CountingBloomFilter.java</span>
+<pre><span class="k">public void</span> add(String key) {
+    Hashing.positions(key, m, scratch);
+    <span class="k">for</span> (<span class="k">int</span> pos : scratch)
+        <span class="k">if</span> (counters[pos] &lt; MAX) counters[pos]++;
+}
+
+<span class="k">public void</span> remove(String key) {
+    Hashing.positions(key, m, scratch);
+    <span class="k">for</span> (<span class="k">int</span> pos : scratch)
+        <span class="c">// saturado (15) nunca desce: melhor um falso</span>
+        <span class="c">// positivo eterno que um falso negativo</span>
+        <span class="hl"><span class="k">if</span> (counters[pos] &gt; 0 &amp;&amp; counters[pos] &lt; MAX) counters[pos]--;</span>
+}</pre>
+      <p class="hint">O counting filter troca cada bit por um contador de 4 bits: 4 vezes mais memória para poder remover. Mesmo assim, só é seguro remover o que você sabe que adicionou. Remover um falso positivo decrementa contadores de outras chaves.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="un-h">
+  <span class="eyebrow">Saída real do BloomFilterDemo · Cenário 7</span>
+  <h2 id="un-h">União: OR bit a bit</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">dois crawlers com 50 mil URLs cada</span>
+<pre>cada filtro: 117,0 KB
+A OR B encontra todas as 100.000 URLs: sim
+A OR B é bit a bit igual a um filtro que
+  recebeu as duas listas: <span class="hl">sim</span>
+falso positivo da união: 1,01%</pre>
+      <span class="file-tag">BloomFilter.java</span>
+<pre><span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; words.length; i++)
+    u.words[i] = words[i] | other.words[i];</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Barato de distribuir</h3><p>Cada máquina mantém o seu filtro, e juntar é um OR. Mandar 117 KB pela rede custa bem menos que mandar 50 mil URLs. Exige o mesmo m, o mesmo k e a mesma função de hash em todos.</p></div>
+      <div class="note"><h3>Interseção é aproximada</h3><p>O AND de dois filtros contém a interseção, mas tem mais falsos positivos que um filtro construído só com ela. A união é exata, a interseção não.</p></div>
+      <div class="note"><h3>Dimensione para a soma</h3><p>Aqui cada filtro foi criado para 100 mil, o total. Se cada um fosse dimensionado só para os seus 50 mil, a união teria o dobro da carga e o falso positivo subiria para uns 15%, como no cenário 4.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="var-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="var-h">Variantes e alternativas</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Estrutura</th><th>Remove?</th><th>Espaço para p = 1%</th><th>Quando usar</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>Bloom filter</td><td><span class="pill bad">não</span></td><td>9,6 bits/elem. (1,44 · log₂ 1/p)</td><td>o padrão: simples, união por OR, conjunto que só cresce</td></tr>
+        <tr><td>Counting Bloom</td><td><span class="pill ok">sim</span></td><td>~38 bits/elem. (4×)</td><td>precisa remover e a memória sobra</td></tr>
+        <tr><td>Bloom escalável</td><td><span class="pill bad">não</span></td><td>um pouco mais que o Bloom</td><td>n desconhecido: empilha filtros novos, cada um com p menor, quando o atual enche</td></tr>
+        <tr><td>Blocked Bloom</td><td><span class="pill bad">não</span></td><td>um pouco mais que o Bloom</td><td>velocidade: os k bits ficam numa mesma linha de cache (1 acesso à memória em vez de k)</td></tr>
+        <tr><td>Cuckoo filter</td><td><span class="pill ok">sim</span></td><td>menos que o Bloom para p abaixo de ~3%</td><td>precisa remover; guarda impressões digitais curtas numa tabela cuckoo; a inserção pode falhar se encher</td></tr>
+        <tr><td>XOR / binary fuse</td><td><span class="pill bad">não</span></td><td>~1,23 / ~1,13 · log₂ 1/p</td><td>conjunto estático, construído uma vez (como uma SSTable): o menor e mais rápido de consultar</td></tr>
+        <tr><td>HashSet</td><td><span class="pill ok">sim</span></td><td>as chaves inteiras + estrutura</td><td>quando não pode haver falso positivo e o conjunto cabe na memória</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Cassandra, HBase, RocksDB</h3><p>Um filtro por SSTable, consultado antes de abrir o arquivo. No Cassandra, a taxa é configurada por tabela (<code>bloom_filter_fp_chance</code>); no RocksDB, em bits por chave (10 dá cerca de 1%).</p></div>
+    <div class="note"><h3>Redis</h3><p>O módulo RedisBloom (incluído no Redis Stack) oferece <code>BF.RESERVE chave 0.01 1000000</code>, <code>BF.ADD</code> e <code>BF.EXISTS</code>, com expansão automática (filtro escalável) e cuckoo filter (<code>CF.*</code>).</p></div>
+    <div class="note"><h3>Guava</h3><p><code>BloomFilter.create(funnel, n, fpp)</code> dimensiona m e k sozinho e usa o mesmo double hashing desta demo.</p></div>
+    <div class="note"><h3>CDNs e caches</h3><p>A maioria dos objetos pedidos uma vez nunca é pedida de novo. Uma CDN pode guardar no cache só o que aparece pela segunda vez, usando um Bloom filter para lembrar do que já foi visto uma vez, sem gastar disco com ele.</p></div>
+    <div class="note"><h3>PostgreSQL</h3><p>A extensão <code>bloom</code> cria um índice com um filtro por linha, útil para consultas de igualdade em combinações arbitrárias de muitas colunas.</p></div>
+    <div class="note"><h3>Recomendação</h3><p>"Este usuário já viu este artigo?" é uma pergunta com bilhões de pares. Um filtro por usuário responde na memória, e um falso positivo só esconde um artigo que ele não viu, um erro barato.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>O que é um Bloom filter e o que ele garante?</summary>
+      <p>Uma estrutura probabilística de pertencimento: um array de m bits e k hashes. Adicionar liga k bits; consultar verifica se os k estão ligados. Garante zero falso negativo ("não está" é sempre verdade) e uma taxa de falso positivo configurável. Não guarda as chaves, só a presença.</p></details>
+    <details><summary>Como dimensionar para n elementos e taxa p?</summary>
+      <p><code>m = −n·ln p / (ln 2)²</code> e <code>k = (m/n)·ln 2</code>. Na prática: cerca de 9,6 bits por elemento e 7 hashes para 1%; cada 10 vezes a menos de falso positivo custa mais 4,8 bits por elemento. O tamanho não depende do tamanho da chave.</p></details>
+    <details><summary>Por que não dá para remover um elemento?</summary>
+      <p>Os bits são compartilhados entre elementos. Desligar os bits de um pode desligar bits de outros e criar falsos negativos, que quebram a única garantia do filtro. Para remover: counting Bloom filter (contadores no lugar de bits, 4 vezes a memória) ou cuckoo filter. Em ambos, só é seguro remover o que foi adicionado.</p></details>
+    <details><summary>O que acontece se entrarem mais elementos do que o previsto?</summary>
+      <p>O falso positivo cresce rápido (com o dobro da capacidade, de 1% para ~15%) e o filtro não avisa. Monitore a fração de bits ligados, estime n a partir dela, e reconstrua o filtro maior a partir da fonte de dados, ou use um filtro escalável.</p></details>
+    <details><summary>Bloom filter ou HashSet? Ou um cache?</summary>
+      <p>HashSet quando o conjunto cabe na memória e não pode haver falso positivo. Bloom filter quando o conjunto é grande demais, a resposta "talvez" pode ser confirmada numa fonte mais lenta e a maioria das consultas é negativa. Um cache guarda valores de chaves que existem; o filtro acelera justamente as que não existem. São complementares.</p></details>
+    <details><summary>Como uma LSM tree usa Bloom filters?</summary>
+      <p>Os dados ficam em várias SSTables imutáveis; uma leitura teria que procurar em todas, do mais novo ao mais antigo. Cada SSTable tem um filtro na memória; só são abertas as que respondem "talvez". Para chaves que não existem, isso evita quase toda leitura de disco.</p></details>
+    <details><summary>Projete: "este nome de usuário está livre?" para 1 bilhão de contas</summary>
+      <p>Um filtro de 1% para 1 bilhão de nomes tem 9,6 bilhões de bits, cerca de 1,2 GB: cabe na memória de cada servidor de API (ou num Redis com RedisBloom). "Não está" responde na hora que o nome está livre; "talvez" confirma no banco. Todo cadastro novo precisa adicionar no filtro, e o filtro é reconstruído periodicamente a partir do banco para acompanhar o crescimento. A confirmação final ainda é a constraint UNIQUE no banco, porque dois cadastros podem passar pelo filtro ao mesmo tempo.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/bloomfilter/BloomFilterDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=17</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const pct = (x, d = 1) => (x * 100).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d }) + "%";
+
+  // ---------- hash idêntico ao Hashing.java (FNV-1a 64 + fmix64, double hashing) ----------
+  const MASK = (1n << 64n) - 1n, TWO63 = 1n << 63n, TWO64 = 1n << 64n;
+  const enc = new TextEncoder();
+  const fnv = (b, seed) => { let h = seed; for (const x of b) { h ^= BigInt(x); h = (h * 0x100000001b3n) & MASK; } return h; };
+  const fmix = (h) => { h ^= h >> 33n; h = (h * 0xff51afd7ed558ccdn) & MASK; h ^= h >> 33n; h = (h * 0xc4ceb9fe1a85ec53n) & MASK; h ^= h >> 33n; return h; };
+  function positions(key, m, k) {
+    const b = enc.encode(key), h1 = fmix(fnv(b, 0xcbf29ce484222325n)), h2 = fmix(fnv(b, 0x84222325cbf29ce4n)) | 1n, M = BigInt(m), out = [];
+    for (let i = 0; i < k; i++) { const u = (h1 + BigInt(i) * h2) & MASK; const s = u >= TWO63 ? u - TWO64 : u; out.push(Number(((s % M) + M) % M)); }
+    return out;
+  }
+
+  // ---------- diagrama: array do cenário 1 ----------
+  (function drawArray() {
+    const on = new Set([0, 1, 2, 3, 4, 5, 8, 11, 13, 18, 22, 31]);
+    let s = "";
+    for (let i = 0; i < 32; i++) {
+      const x = 60 + i * 25;
+      s += `<rect class="${on.has(i) ? "cell1" : "cell0"}" x="${x + 1}" y="128" width="23" height="36" rx="4"/>`;
+      s += `<text class="t-mono" x="${x + 12.5}" y="151" text-anchor="middle" style="${on.has(i) ? "" : "fill:var(--muted)"}">${on.has(i) ? 1 : 0}</text>`;
+      s += `<text class="t-idx" x="${x + 12.5}" y="180" text-anchor="middle">${i}</text>`;
+    }
+    $("arr").innerHTML = s;
+  })();
+
+  // ---------- simulador ----------
+  const ANIMALS = ["gato", "cachorro", "peixe", "coelho", "papagaio"];
+  const FRUITS = ["maçã", "banana", "uva", "manga", "pera", "kiwi", "caju", "goiaba", "limão", "laranja", "abacaxi", "melão", "melancia", "figo", "jaca",
+    "pitanga", "acerola", "amora", "cereja", "ameixa", "pêssego", "mamão", "maracujá", "carambola", "graviola", "açaí", "jabuticaba", "tangerina", "coco", "abacate"];
+  let m, k, words, bitsArr, last, measured, fruitIdx;
+
+  function rebuild() {
+    bitsArr = new Array(m).fill(0);
+    for (const w of words) for (const p of positions(w, m, k)) bitsArr[p] = 1;
+  }
+  function reset() {
+    m = 32; k = 3; $("mIn").value = 32; $("kIn").value = 3;
+    words = [...ANIMALS]; fruitIdx = 0; last = null; measured = null;
+    rebuild();
+    say("idle", "Os 5 animais já estão no filtro. Consulte uma palavra.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const owners = (p) => words.filter(w => positions(w, m, k).includes(p));
+  const norm = (s) => s.trim().toLowerCase();
+
+  function add(w) {
+    w = norm(w); if (!w) return;
+    const pos = positions(w, m, k);
+    if (!words.includes(w)) words.push(w);
+    pos.forEach(p => bitsArr[p] = 1);
+    last = { pos, kind: "add" }; measured = null;
+    say("ok", `<b>${w}</b> adicionada: bits ${pos.join(", ")} ligados.`);
+  }
+  function query(w) {
+    w = norm(w); if (!w) return;
+    const pos = positions(w, m, k), zeros = pos.filter(p => !bitsArr[p]);
+    last = { pos, kind: "query" };
+    if (zeros.length) say("bad", `<b>${w}</b>: bits ${pos.map(p => p + "=" + bitsArr[p]).join(" ")}. O bit ${zeros[0]} está em 0 → <b>não está, com certeza</b>.`);
+    else if (words.includes(w)) say("ok", `<b>${w}</b>: bits ${pos.join(", ")} todos em 1 → <b>talvez</b>, e está mesmo.`);
+    else say("warn", `<b>${w}</b>: bits ${pos.map(p => p + "=1").join(" ")} → <b>talvez</b>, mas nunca foi adicionada: <b>falso positivo</b>. ` +
+      [...new Set(pos)].map(p => `bit ${p} ← ${owners(p).join(", ")}`).join(" · "));
+  }
+  function probe() {
+    let fp = 0;
+    for (let i = 0; i < 1000; i++) if (positions("ausente-" + i, m, k).every(p => bitsArr[p])) fp++;
+    measured = fp / 1000; last = null;
+    say(measured > 0.1 ? "warn" : "idle", `${fp} de 1.000 palavras que nunca foram adicionadas deram "talvez": <b>${pct(measured)}</b> de falso positivo.`);
+  }
+
+  function render() {
+    $("mOut").textContent = m + " bits"; $("kOut").textContent = k;
+    const hit = new Set(last ? last.pos : []);
+    $("bits").innerHTML = bitsArr.map((b, i) => {
+      const cls = ["bit", b ? "on" : "", hit.has(i) ? (b ? "hit" : "miss") : ""].join(" ");
+      const t = b ? `bit ${i}: ligado por ${owners(i).join(", ")}` : `bit ${i}: 0`;
+      return `<div class="${cls}" title="${t}" aria-label="${t}"><span class="v">${b}</span><span class="i">${i}</span></div>`;
+    }).join("");
+    const X = bitsArr.reduce((a, b) => a + b, 0), n = words.length;
+    $("sN").textContent = n;
+    $("sX").textContent = `${X} / ${m} (${Math.round(100 * X / m)}%)`;
+    $("sP").textContent = pct(Math.pow(X / m, k));
+    $("sM").textContent = measured == null ? "—" : pct(measured);
+    $("chips").innerHTML = words.map(w => `<span class="chip">${w}</span>`).join("");
+  }
+
+  $("add").addEventListener("click", () => { add($("word").value); render(); });
+  $("query").addEventListener("click", () => { query($("word").value); render(); });
+  $("word").addEventListener("keydown", (e) => { if (e.key === "Enter") { query($("word").value); render(); } });
+  $("add5").addEventListener("click", () => {
+    const batch = [];
+    while (batch.length < 5 && fruitIdx < FRUITS.length) { const f = FRUITS[fruitIdx++]; if (!words.includes(f)) { words.push(f); batch.push(f); } }
+    rebuild(); last = null; measured = null;
+    say(batch.length ? "ok" : "idle", batch.length ? `Adicionadas: ${batch.join(", ")}.` : "Acabaram as frutas. Recomece para esvaziar o filtro.");
+    render();
+  });
+  $("probe").addEventListener("click", () => { probe(); render(); });
+  $("reset").addEventListener("click", reset);
+  const onParam = () => { m = +$("mIn").value; k = +$("kIn").value; rebuild(); last = null; measured = null; say("idle", `Filtro reconstruído com m = ${m} e k = ${k} para as mesmas ${words.length} palavras.`); render(); };
+  $("mIn").addEventListener("input", onParam); $("kIn").addEventListener("input", onParam);
+  reset();
+
+  // ---------- gráfico do cenário 3 ----------
+  const DATA = [ // k, teoria, medido, bits ligados (saída real do Cenário 3)
+    [1, 11.75, 11.68, 11.7], [2, 4.89, 4.89, 22.1], [3, 3.06, 3.05, 31.2], [4, 2.40, 2.38, 39.3], [5, 2.17, 2.18, 46.5], [6, 2.16, 2.16, 52.7],
+    [7, 2.29, 2.31, 58.3], [8, 2.55, 2.57, 63.2], [9, 2.92, 2.93, 67.6], [10, 3.42, 3.41, 71.4], [11, 4.05, 4.06, 74.8], [12, 4.83, 4.88, 77.7]];
+  const fmt2 = (v) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) + "%";
+  $("chartTable").querySelector("tbody").innerHTML = DATA.map(d => `<tr${d[0] === 6 ? ' class="us"' : ""}><td>${d[0]}</td><td>${fmt2(d[1])}</td><td>${fmt2(d[2])}</td><td>${d[3].toLocaleString("pt-BR")}%</td></tr>`).join("");
+
+  const svg = $("chartSvg"), tip = $("tip"), W = 720, H = 300, L = 48, R = 24, T = 16, B = 40;
+  const x = (k) => L + (k - 1) / 11 * (W - L - R);
+  const y = (v) => T + (1 - v / 12) * (H - T - B);
+  let g = "";
+  for (const v of [0, 3, 6, 9, 12]) g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-t" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
+  for (const d of DATA) g += `<text class="axis-t" x="${x(d[0])}" y="${H - B + 18}" text-anchor="middle">${d[0]}</text>`;
+  g += `<text class="axis-t" x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">k (número de hashes)</text>`;
+  g += `<line id="xh" class="grid" x1="0" x2="0" y1="${T}" y2="${H - B}" style="stroke:var(--muted);opacity:0"/>`;
+  g += `<path d="${DATA.map((d, i) => (i ? "L" : "M") + x(d[0]) + " " + y(d[1])).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  for (const d of DATA) g += `<circle cx="${x(d[0])}" cy="${y(d[2])}" r="4.5" fill="var(--s2)" stroke="var(--surface)" stroke-width="2"/>`;
+  g += `<text class="axis-t" x="${x(6)}" y="${y(2.16) + 26}" text-anchor="middle" style="fill:var(--fg)">mínimo: 2,16% em k = 6</text>`;
+  g += `<text class="axis-t" x="${x(1) + 12}" y="${y(11.75) - 6}" style="fill:var(--fg)">11,75%</text>`;
+  g += `<rect id="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  svg.innerHTML = g;
+  const xh = svg.querySelector("#xh");
+  let cur = -1;
+  function show(i) {
+    cur = i; const d = DATA[i];
+    xh.setAttribute("x1", x(d[0])); xh.setAttribute("x2", x(d[0])); xh.style.opacity = 1;
+    tip.innerHTML = `<b>k = ${d[0]}</b><br><i style="background:var(--accent)"></i>teoria ${fmt2(d[1])}<br><i style="background:var(--s2)"></i>medido ${fmt2(d[2])}<br>bits ligados ${d[3].toLocaleString("pt-BR")}%`;
+    const box = svg.getBoundingClientRect(), host = $("chart").getBoundingClientRect(), sc = box.width / W;
+    let left = box.left - host.left + x(d[0]) * sc + 12;
+    if (left + 170 > host.width) left -= 190;
+    tip.style.left = left + "px"; tip.style.top = (box.top - host.top + y(d[1]) * sc - 30) + "px"; tip.style.opacity = 1;
+  }
+  function hide() { xh.style.opacity = 0; tip.style.opacity = 0; }
+  svg.addEventListener("pointermove", (e) => {
+    const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W;
+    show(Math.max(0, Math.min(11, Math.round((px - L) / (W - L - R) * 11))));
+  });
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); show(Math.max(0, Math.min(11, (cur < 0 ? 5 : cur) + (e.key === "ArrowRight" ? 1 : -1)))); }
+    if (e.key === "Escape") hide();
+  });
+  svg.addEventListener("focus", () => show(cur < 0 ? 5 : cur));
+})();
+</script>

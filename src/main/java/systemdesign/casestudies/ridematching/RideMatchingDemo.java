@@ -10,7 +10,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: matching de corridas (estilo Uber), em 9 cenários.
- * Acompanhe a saída junto com docs/73-ride-matching.html.
+ * Acompanhe a saída junto com docs/casestudies/73-ride-matching.html.
  *
  * Tudo roda numa cidade sintética (City): 20 × 20 km, um rio com três pontes e um centro quente.
  * As premissas de velocidade, demanda e comportamento estão declaradas nas classes.

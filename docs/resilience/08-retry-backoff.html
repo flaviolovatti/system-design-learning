@@ -1,0 +1,935 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Retry with Backoff</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06 e 07).
+   Comparador de estratégias (efeito manada) no topo; depois esperas → decisão → amplificação → idempotência → deadline → o que repetir → produção → entrevista. */
+:root {
+  --bg: #F3F2F8;
+  --surface: #FFFFFF;
+  --fg: #1B1830;
+  --muted: #5E5A78;
+  --line: #DAD6E8;
+  --grid: #ECEAF3;
+  --accent: #7A3FB5;
+  --accent-soft: #EEE4F8;
+  --s-ok: #7A3FB5;          /* série "aceitas" (validada) */
+  --s-rej: #D9822B;         /* série "recusadas" (validada) */
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEAF3;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45; --grid: #262238;
+    --accent: #C29BF2; --accent-soft: #2B1F42; --s-ok: #A77BE6; --s-rej: #D2843E;
+    --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn-soft: #3A2C10; --code-bg: #141221;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45; --grid: #262238;
+  --accent: #C29BF2; --accent-soft: #2B1F42; --s-ok: #A77BE6; --s-rej: #D2843E;
+  --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn-soft: #3A2C10; --code-bg: #141221;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Comparador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; }
+.control { flex: 1 1 190px; min-width: 0; }
+.control label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { font: 0.9rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); width: 100%; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--fg); background: var(--fg); color: var(--surface);
+}
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.sw.line { height: 0; width: 16px; border-top: 1.5px solid var(--fg); border-radius: 0; }
+.panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; }
+.panel-head .control { flex: 0 1 240px; }
+.kpis { display: flex; flex-wrap: wrap; gap: 4px 18px; font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.kpis b { color: var(--fg); font-weight: 600; }
+.chart-wrap { position: relative; }
+.chart-wrap svg { display: block; width: 100%; height: auto; color: var(--fg); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); border-radius: 8px;
+  padding: 6px 10px; font: 0.76rem/1.45 var(--font-mono); white-space: nowrap; transform: translate(-50%, -100%); z-index: 2;
+}
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-big { font-family: var(--font-mono); font-size: 15px; font-weight: 600; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.6; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; }
+svg .edge-lost { fill: none; stroke: var(--bad); stroke-width: 1.8; stroke-dasharray: 5 4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .life { stroke: var(--line); stroke-width: 1.5; }
+svg .axis { stroke: var(--line); stroke-width: 1; }
+svg .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+svg .dot0 { fill: var(--muted); stroke: var(--surface); stroke-width: 2; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fill: var(--bad); } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html">07 · Bulkhead</a>
+    <a href="08-retry-backoff.html" aria-current="page">08 · Retry com backoff</a>
+    <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 08 · resiliência</span>
+  <h1>Retry with Backoff</h1>
+  <p class="lede">Tentar de novo resolve falhas passageiras, como um pacote perdido, um deploy no meio do caminho ou um pico de um segundo. Mas retry é carga extra, e chega justamente quando o servidor está fraco. Feito errado, ele transforma um soluço de um segundo numa queda longa. Feito certo, ele tem quatro ingredientes: espera crescente com <strong>aleatoriedade</strong>, um <strong>limite</strong> de tentativas e de prazo, um <strong>orçamento</strong>, e operações <strong>idempotentes</strong>.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Efeito manada: compare duas estratégias</h2>
+  <p>Vários clientes mandam uma requisição ao mesmo tempo, e o servidor está fora. Quando ele volta, só aguenta um número limitado de requisições por segundo; acima disso, responde 503 na hora. Cada barra mostra quantas tentativas chegaram ao servidor num intervalo de 250 ms. A linha é a capacidade.</p>
+
+  <div class="sim">
+    <div class="controls">
+      <div class="control">
+        <label for="clients">Clientes <output id="clientsOut">1.000</output></label>
+        <input type="range" id="clients" min="100" max="2000" step="100" value="1000">
+      </div>
+      <div class="control">
+        <label for="outage">Servidor fora por <output id="outageOut">1 s</output></label>
+        <input type="range" id="outage" min="0.5" max="5" step="0.5" value="1">
+      </div>
+      <div class="control">
+        <label for="cap">Capacidade depois que volta <output id="capOut">200 req/s</output></label>
+        <input type="range" id="cap" min="100" max="600" step="50" value="200">
+      </div>
+      <button type="button" id="reroll">Novo sorteio</button>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--s-ok)"></i>aceitas</span>
+      <span><i class="sw" style="background:var(--s-rej)"></i>recusadas (503)</span>
+      <span><i class="sw line"></i>capacidade por 250 ms</span>
+      <span>até 12 tentativas por cliente · base 100 ms · teto 20 s · passe o mouse nas barras</span>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="control"><label for="sa">Estratégia A</label><select id="sa"></select></div>
+        <div class="kpis" id="ka"></div>
+      </div>
+      <div class="chart-wrap" id="wa"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <div class="control"><label for="sb">Estratégia B</label><select id="sb"></select></div>
+        <div class="kpis" id="kb"></div>
+      </div>
+      <div class="chart-wrap" id="wb"></div>
+    </div>
+  </div>
+  <p class="hint">Os dois gráficos usam a mesma escala vertical. Sem jitter, os clientes que falharam juntos voltam juntos: cada onda é muito maior que a capacidade, quase todos recebem 503 e marcam o próximo retry para o mesmo instante. Com jitter, a primeira onda se desfaz e o servidor recebe um fluxo perto do que aguenta. Esta é a mesma simulação do Cenário 2 do Java, com barras de 250 ms em vez de 100 ms.</p>
+</section>
+
+<section aria-labelledby="bo-h">
+  <span class="eyebrow">Saída real do RetryDemo · Cenário 1</span>
+  <h2 id="bo-h">As estratégias de espera</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Estratégia</th><th>Fórmula da espera</th><th>1º</th><th>2º</th><th>3º</th><th>4º</th><th>5º</th><th>6º</th><th>7º</th><th>8º</th></tr></thead>
+      <tbody>
+        <tr><td>Fixo</td><td><code>d</code></td><td>1,0 s</td><td>1,0 s</td><td>1,0 s</td><td>1,0 s</td><td>1,0 s</td><td>1,0 s</td><td>1,0 s</td><td>1,0 s</td></tr>
+        <tr><td>Exponencial</td><td><code>min(cap, base·2ⁿ⁻¹)</code></td><td>100 ms</td><td>200 ms</td><td>400 ms</td><td>800 ms</td><td>1,6 s</td><td>3,2 s</td><td>6,4 s</td><td>12,8 s</td></tr>
+        <tr class="us"><td>Full jitter</td><td><code>aleatório(0, exp)</code></td><td>70 ms</td><td>105 ms</td><td>2 ms</td><td>435 ms</td><td>1,4 s</td><td>3,2 s</td><td>3,4 s</td><td>9,5 s</td></tr>
+        <tr><td>Equal jitter</td><td><code>exp/2 + aleatório(0, exp/2)</code></td><td>55 ms</td><td>170 ms</td><td>372 ms</td><td>760 ms</td><td>1,3 s</td><td>1,9 s</td><td>3,2 s</td><td>12,4 s</td></tr>
+        <tr><td>Decorrelated</td><td><code>min(cap, aleatório(base, anterior·3))</code></td><td>187 ms</td><td>357 ms</td><td>160 ms</td><td>318 ms</td><td>633 ms</td><td>629 ms</td><td>256 ms</td><td>232 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 340" role="img" aria-label="Retries de cinco clientes que falharam juntos. Com espera fixa e exponencial, os pontos dos cinco clientes ficam alinhados verticalmente, ou seja, todos tentam no mesmo instante. Com full jitter e decorrelated, os pontos se espalham no tempo.">
+<text class="t-title" x="20" y="50">Fixo 1 s</text>
+<text class="t-bad" x="20" y="68">sincronizados</text>
+<line class="axis" x1="170" y1="34" x2="900" y2="34"/>
+<circle class="dot0" cx="170" cy="34" r="3.5"/>
+<circle class="dot" cx="378.6" cy="34" r="3.5"/>
+<circle class="dot" cx="587.1" cy="34" r="3.5"/>
+<circle class="dot" cx="795.7" cy="34" r="3.5"/>
+<line class="axis" x1="170" y1="44" x2="900" y2="44"/>
+<circle class="dot0" cx="170" cy="44" r="3.5"/>
+<circle class="dot" cx="378.6" cy="44" r="3.5"/>
+<circle class="dot" cx="587.1" cy="44" r="3.5"/>
+<circle class="dot" cx="795.7" cy="44" r="3.5"/>
+<line class="axis" x1="170" y1="54" x2="900" y2="54"/>
+<circle class="dot0" cx="170" cy="54" r="3.5"/>
+<circle class="dot" cx="378.6" cy="54" r="3.5"/>
+<circle class="dot" cx="587.1" cy="54" r="3.5"/>
+<circle class="dot" cx="795.7" cy="54" r="3.5"/>
+<line class="axis" x1="170" y1="64" x2="900" y2="64"/>
+<circle class="dot0" cx="170" cy="64" r="3.5"/>
+<circle class="dot" cx="378.6" cy="64" r="3.5"/>
+<circle class="dot" cx="587.1" cy="64" r="3.5"/>
+<circle class="dot" cx="795.7" cy="64" r="3.5"/>
+<line class="axis" x1="170" y1="74" x2="900" y2="74"/>
+<circle class="dot0" cx="170" cy="74" r="3.5"/>
+<circle class="dot" cx="378.6" cy="74" r="3.5"/>
+<circle class="dot" cx="587.1" cy="74" r="3.5"/>
+<circle class="dot" cx="795.7" cy="74" r="3.5"/>
+<text class="t-title" x="20" y="122">Exponencial</text>
+<text class="t-bad" x="20" y="140">sincronizados</text>
+<line class="axis" x1="170" y1="106" x2="900" y2="106"/>
+<circle class="dot0" cx="170" cy="106" r="3.5"/>
+<circle class="dot" cx="190.9" cy="106" r="3.5"/>
+<circle class="dot" cx="232.6" cy="106" r="3.5"/>
+<circle class="dot" cx="316.0" cy="106" r="3.5"/>
+<circle class="dot" cx="482.9" cy="106" r="3.5"/>
+<circle class="dot" cx="816.6" cy="106" r="3.5"/>
+<line class="axis" x1="170" y1="116" x2="900" y2="116"/>
+<circle class="dot0" cx="170" cy="116" r="3.5"/>
+<circle class="dot" cx="190.9" cy="116" r="3.5"/>
+<circle class="dot" cx="232.6" cy="116" r="3.5"/>
+<circle class="dot" cx="316.0" cy="116" r="3.5"/>
+<circle class="dot" cx="482.9" cy="116" r="3.5"/>
+<circle class="dot" cx="816.6" cy="116" r="3.5"/>
+<line class="axis" x1="170" y1="126" x2="900" y2="126"/>
+<circle class="dot0" cx="170" cy="126" r="3.5"/>
+<circle class="dot" cx="190.9" cy="126" r="3.5"/>
+<circle class="dot" cx="232.6" cy="126" r="3.5"/>
+<circle class="dot" cx="316.0" cy="126" r="3.5"/>
+<circle class="dot" cx="482.9" cy="126" r="3.5"/>
+<circle class="dot" cx="816.6" cy="126" r="3.5"/>
+<line class="axis" x1="170" y1="136" x2="900" y2="136"/>
+<circle class="dot0" cx="170" cy="136" r="3.5"/>
+<circle class="dot" cx="190.9" cy="136" r="3.5"/>
+<circle class="dot" cx="232.6" cy="136" r="3.5"/>
+<circle class="dot" cx="316.0" cy="136" r="3.5"/>
+<circle class="dot" cx="482.9" cy="136" r="3.5"/>
+<circle class="dot" cx="816.6" cy="136" r="3.5"/>
+<line class="axis" x1="170" y1="146" x2="900" y2="146"/>
+<circle class="dot0" cx="170" cy="146" r="3.5"/>
+<circle class="dot" cx="190.9" cy="146" r="3.5"/>
+<circle class="dot" cx="232.6" cy="146" r="3.5"/>
+<circle class="dot" cx="316.0" cy="146" r="3.5"/>
+<circle class="dot" cx="482.9" cy="146" r="3.5"/>
+<circle class="dot" cx="816.6" cy="146" r="3.5"/>
+<text class="t-title" x="20" y="194">Full jitter</text>
+<text class="t-ok" x="20" y="212">espalhados</text>
+<line class="axis" x1="170" y1="178" x2="900" y2="178"/>
+<circle class="dot0" cx="170" cy="178" r="3.5"/>
+<circle class="dot" cx="186.5" cy="178" r="3.5"/>
+<circle class="dot" cx="200.0" cy="178" r="3.5"/>
+<circle class="dot" cx="279.1" cy="178" r="3.5"/>
+<circle class="dot" cx="355.6" cy="178" r="3.5"/>
+<circle class="dot" cx="650.5" cy="178" r="3.5"/>
+<line class="axis" x1="170" y1="188" x2="900" y2="188"/>
+<circle class="dot0" cx="170" cy="188" r="3.5"/>
+<circle class="dot" cx="187.3" cy="188" r="3.5"/>
+<circle class="dot" cx="215.5" cy="188" r="3.5"/>
+<circle class="dot" cx="218.4" cy="188" r="3.5"/>
+<circle class="dot" cx="317.7" cy="188" r="3.5"/>
+<circle class="dot" cx="649.1" cy="188" r="3.5"/>
+<circle class="dot" cx="861.8" cy="188" r="3.5"/>
+<line class="axis" x1="170" y1="198" x2="900" y2="198"/>
+<circle class="dot0" cx="170" cy="198" r="3.5"/>
+<circle class="dot" cx="171.3" cy="198" r="3.5"/>
+<circle class="dot" cx="179.6" cy="198" r="3.5"/>
+<circle class="dot" cx="191.5" cy="198" r="3.5"/>
+<circle class="dot" cx="270.7" cy="198" r="3.5"/>
+<circle class="dot" cx="471.0" cy="198" r="3.5"/>
+<circle class="dot" cx="681.4" cy="198" r="3.5"/>
+<line class="axis" x1="170" y1="208" x2="900" y2="208"/>
+<circle class="dot0" cx="170" cy="208" r="3.5"/>
+<circle class="dot" cx="184.4" cy="208" r="3.5"/>
+<circle class="dot" cx="189.8" cy="208" r="3.5"/>
+<circle class="dot" cx="250.9" cy="208" r="3.5"/>
+<circle class="dot" cx="304.1" cy="208" r="3.5"/>
+<circle class="dot" cx="309.5" cy="208" r="3.5"/>
+<line class="axis" x1="170" y1="218" x2="900" y2="218"/>
+<circle class="dot0" cx="170" cy="218" r="3.5"/>
+<circle class="dot" cx="175.6" cy="218" r="3.5"/>
+<circle class="dot" cx="197.3" cy="218" r="3.5"/>
+<circle class="dot" cx="227.1" cy="218" r="3.5"/>
+<circle class="dot" cx="265.9" cy="218" r="3.5"/>
+<circle class="dot" cx="593.0" cy="218" r="3.5"/>
+<text class="t-title" x="20" y="266">Decorrelated</text>
+<text class="t-ok" x="20" y="284">espalhados</text>
+<line class="axis" x1="170" y1="250" x2="900" y2="250"/>
+<circle class="dot0" cx="170" cy="250" r="3.5"/>
+<circle class="dot" cx="199.2" cy="250" r="3.5"/>
+<circle class="dot" cx="227.6" cy="250" r="3.5"/>
+<circle class="dot" cx="263.2" cy="250" r="3.5"/>
+<circle class="dot" cx="350.0" cy="250" r="3.5"/>
+<circle class="dot" cx="560.9" cy="250" r="3.5"/>
+<circle class="dot" cx="689.8" cy="250" r="3.5"/>
+<circle class="dot" cx="766.9" cy="250" r="3.5"/>
+<circle class="dot" cx="788.0" cy="250" r="3.5"/>
+<circle class="dot" cx="809.1" cy="250" r="3.5"/>
+<circle class="dot" cx="841.0" cy="250" r="3.5"/>
+<circle class="dot" cx="884.8" cy="250" r="3.5"/>
+<line class="axis" x1="170" y1="260" x2="900" y2="260"/>
+<circle class="dot0" cx="170" cy="260" r="3.5"/>
+<circle class="dot" cx="199.6" cy="260" r="3.5"/>
+<circle class="dot" cx="251.3" cy="260" r="3.5"/>
+<circle class="dot" cx="339.2" cy="260" r="3.5"/>
+<circle class="dot" cx="444.9" cy="260" r="3.5"/>
+<circle class="dot" cx="696.0" cy="260" r="3.5"/>
+<line class="axis" x1="170" y1="270" x2="900" y2="270"/>
+<circle class="dot0" cx="170" cy="270" r="3.5"/>
+<circle class="dot" cx="224.2" cy="270" r="3.5"/>
+<circle class="dot" cx="288.7" cy="270" r="3.5"/>
+<circle class="dot" cx="348.3" cy="270" r="3.5"/>
+<circle class="dot" cx="516.6" cy="270" r="3.5"/>
+<circle class="dot" cx="705.6" cy="270" r="3.5"/>
+<line class="axis" x1="170" y1="280" x2="900" y2="280"/>
+<circle class="dot0" cx="170" cy="280" r="3.5"/>
+<circle class="dot" cx="206.7" cy="280" r="3.5"/>
+<circle class="dot" cx="229.9" cy="280" r="3.5"/>
+<circle class="dot" cx="269.9" cy="280" r="3.5"/>
+<circle class="dot" cx="335.0" cy="280" r="3.5"/>
+<circle class="dot" cx="391.1" cy="280" r="3.5"/>
+<circle class="dot" cx="443.0" cy="280" r="3.5"/>
+<circle class="dot" cx="520.2" cy="280" r="3.5"/>
+<circle class="dot" cx="554.8" cy="280" r="3.5"/>
+<circle class="dot" cx="610.9" cy="280" r="3.5"/>
+<circle class="dot" cx="696.0" cy="280" r="3.5"/>
+<circle class="dot" cx="718.1" cy="280" r="3.5"/>
+<circle class="dot" cx="770.7" cy="280" r="3.5"/>
+<circle class="dot" cx="863.7" cy="280" r="3.5"/>
+<line class="axis" x1="170" y1="290" x2="900" y2="290"/>
+<circle class="dot0" cx="170" cy="290" r="3.5"/>
+<circle class="dot" cx="207.3" cy="290" r="3.5"/>
+<circle class="dot" cx="265.9" cy="290" r="3.5"/>
+<circle class="dot" cx="352.1" cy="290" r="3.5"/>
+<circle class="dot" cx="578.2" cy="290" r="3.5"/>
+<line class="axis" x1="170" y1="318" x2="900" y2="318"/>
+<text class="t-small" x="170.0" y="334" text-anchor="middle">0 s</text>
+<text class="t-small" x="274.3" y="334" text-anchor="middle">0,5 s</text>
+<text class="t-small" x="378.6" y="334" text-anchor="middle">1 s</text>
+<text class="t-small" x="482.9" y="334" text-anchor="middle">1,5 s</text>
+<text class="t-small" x="587.1" y="334" text-anchor="middle">2 s</text>
+<text class="t-small" x="691.4" y="334" text-anchor="middle">2,5 s</text>
+<text class="t-small" x="795.7" y="334" text-anchor="middle">3 s</text>
+<text class="t-small" x="900.0" y="334" text-anchor="middle">3,5 s</text>
+<text class="t-small" x="20" y="334">ponto cinza = falha inicial</text>
+</svg>
+    </div>
+    <figcaption>Cinco clientes que falharam no mesmo instante. Cada linha fina é um cliente, e cada ponto é um retry. No fixo e no exponencial, os pontos ficam empilhados na vertical: todos voltam no mesmo milissegundo. Com jitter, eles se espalham. As fórmulas são do artigo <em>Exponential Backoff And Jitter</em> (Marc Brooker, AWS, 2015).</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Cenário 2 · estratégia</th><th>Conseguiram</th><th>Tentativas (trabalho total)</th><th>Maior onda após a volta</th><th>Mediana</th><th>Último</th></tr></thead>
+      <tbody>
+        <tr><td>Sem espera</td><td><span class="pill bad">0 / 1.000</span></td><td>12.000</td><td>0</td><td>—</td><td>—</td></tr>
+        <tr><td>Fixo 1 s</td><td><span class="pill bad">220 / 1.000</span></td><td>10.900</td><td>1.000</td><td>6,0 s</td><td>11,0 s</td></tr>
+        <tr><td>Exponencial</td><td><span class="pill bad">160 / 1.000</span></td><td>11.440</td><td>1.000</td><td>25,5 s</td><td>85,5 s</td></tr>
+        <tr class="us"><td>Full jitter</td><td><span class="pill ok">1.000 / 1.000</span></td><td>7.074</td><td>145</td><td>3,5 s</td><td>21,2 s</td></tr>
+        <tr><td>Equal jitter</td><td><span class="pill ok">1.000 / 1.000</span></td><td>6.857</td><td>259</td><td>4,5 s</td><td>11,7 s</td></tr>
+        <tr><td>Decorrelated</td><td><span class="pill ok">991 / 1.000</span></td><td>6.621</td><td>199</td><td>3,4 s</td><td>11,6 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Capacidade de 20 requisições por 100 ms. "Maior onda" conta as tentativas que chegam numa janela de 100 ms depois que o servidor volta. Sem espera, os clientes gastam as 12 tentativas durante a queda e desistem antes de o servidor voltar.</p>
+</section>
+
+<section aria-labelledby="dec-h">
+  <span class="eyebrow">O mecanismo</span>
+  <h2 id="dec-h">O que o Retrier decide a cada falha</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 390" role="img" aria-label="Fluxo de decisão do Retrier: depois de uma falha, verifica se o erro é retentável, se ainda há tentativas, calcula a espera, verifica se a espera cabe no deadline e se há orçamento; só então dorme e tenta de novo. Cada verificação negativa encerra com falha.">
+<defs><marker id="f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="f2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="box-soft" x="20" y="20" width="210" height="44" rx="8"/>
+<text class="t-title" x="125" y="47" text-anchor="middle">tentativa n falhou</text>
+<line class="edge" x1="230" y1="42" x2="278" y2="42" marker-end="url(#f1)"/>
+<rect class="box" x="280" y="20" width="330" height="44" rx="8"/>
+<text class="t-mono" x="296" y="47">1 · o erro é retentável?</text>
+<line class="edge" x1="445" y1="64" x2="445" y2="80" marker-end="url(#f1)"/>
+<text class="t-small" x="453" y="76">sim</text>
+<line class="edge-bad" x1="610" y1="42" x2="648" y2="42" marker-end="url(#f2)"/>
+<text class="t-bad" x="656" y="46">não → falha já (400, cartão recusado)</text>
+<rect class="box" x="280" y="82" width="330" height="44" rx="8"/>
+<text class="t-mono" x="296" y="109">2 · ainda há tentativas?</text>
+<line class="edge" x1="445" y1="126" x2="445" y2="142" marker-end="url(#f1)"/>
+<text class="t-small" x="453" y="138">sim</text>
+<line class="edge-bad" x1="610" y1="104" x2="648" y2="104" marker-end="url(#f2)"/>
+<text class="t-bad" x="656" y="108">não → falha: acabaram as tentativas</text>
+<rect class="box" x="280" y="144" width="330" height="44" rx="8"/>
+<text class="t-mono" x="296" y="171">3 · espera = backoff (ou Retry-After, se maior)</text>
+<line class="edge" x1="445" y1="188" x2="445" y2="204" marker-end="url(#f1)"/>
+<rect class="box" x="280" y="206" width="330" height="44" rx="8"/>
+<text class="t-mono" x="296" y="233">4 · a espera cabe no deadline?</text>
+<line class="edge" x1="445" y1="250" x2="445" y2="266" marker-end="url(#f1)"/>
+<text class="t-small" x="453" y="262">sim</text>
+<line class="edge-bad" x1="610" y1="228" x2="648" y2="228" marker-end="url(#f2)"/>
+<text class="t-bad" x="656" y="232">não → falha agora, sem dormir à toa</text>
+<rect class="box" x="280" y="268" width="330" height="44" rx="8"/>
+<text class="t-mono" x="296" y="295">5 · há orçamento de retry?</text>
+<line class="edge" x1="445" y1="312" x2="445" y2="328" marker-end="url(#f1)"/>
+<text class="t-small" x="453" y="324">sim</text>
+<line class="edge-bad" x1="610" y1="290" x2="648" y2="290" marker-end="url(#f2)"/>
+<text class="t-bad" x="656" y="294">não → falha: evita a tempestade</text>
+<rect class="box-accent" x="280" y="330" width="330" height="44" rx="8"/>
+<text class="t-mono" x="296" y="357">6 · dorme e tenta de novo</text>
+<path class="edge-acc" d="M280 352 H125 V66" marker-end="url(#f3)"/>
+<text class="t-small" x="133" y="344">tentativa n+1</text>
+<text class="t-small" x="133" y="200">se der certo,</text><text class="t-small" x="133" y="216">retorna o resultado</text>
+<defs><marker id="f3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+</svg>
+    </div>
+    <figcaption>Cinco perguntas antes de cada retry, nesta ordem. A ordem importa: não faz sentido gastar orçamento num erro que não é retentável, nem dormir 2 s para depois descobrir que o prazo já acabou.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Retrier.java · execute()</span>
+<pre><span class="k">if</span> (!cfg.retryOn().test(e)) <span class="k">throw</span> first;          <span class="c">// 1</span>
+<span class="k">if</span> (attempt &gt;= cfg.maxAttempts()) <span class="k">throw</span> first;     <span class="c">// 2</span>
+
+Duration delay = cfg.backoff().next(attempt, previous);   <span class="c">// 3</span>
+<span class="k">if</span> (e <span class="k">instanceof</span> RetryAfterException ra
+        &amp;&amp; ra.retryAfter().compareTo(delay) &gt; 0)
+    delay = ra.retryAfter();
+
+<span class="k">if</span> (cfg.deadline() != <span class="k">null</span>                          <span class="c">// 4</span>
+        &amp;&amp; elapsed + delay.toMillis() &gt; cfg.deadline().toMillis())
+    <span class="k">throw</span> first;
+<span class="hl"><span class="k">if</span> (cfg.budget() != <span class="k">null</span> &amp;&amp; !cfg.budget().tryWithdraw())   <span class="c">// 5</span></span>
+    <span class="k">throw</span> first;
+
+time.sleep(delay);                                        <span class="c">// 6</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Backoff.java · full jitter</span>
+<pre><span class="k">static</span> Backoff fullJitter(Duration base, Duration cap,
+                          RandomGenerator rng) {
+    <span class="k">return</span> (n, prev) -&gt;
+        <span class="hl">Duration.ofMillis(rng.nextLong(exp(base, cap, n) + 1));</span>
+}
+
+<span class="c">// min(cap, base × 2^(n−1)), sem overflow</span>
+<span class="k">private static long</span> exp(Duration base, Duration cap, <span class="k">int</span> n) {
+    <span class="k">long</span> shift = Math.min(n - 1, 30);
+    <span class="k">return</span> Math.min(cap.toMillis(), base.toMillis() &lt;&lt; shift);
+}</pre>
+      <p class="hint">O <code>first.addSuppressed(e)</code> (no código completo) guarda todas as falhas: quem recebe a exceção final vê a primeira causa e as seguintes, o que ajuda muito a depurar.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="amp-h">
+  <span class="eyebrow">Saída real do RetryDemo · Cenário 3</span>
+  <h2 id="amp-h">Amplificação: retries se multiplicam entre camadas</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="Usuário chama Edge, que chama A, que chama B, que chama C, que está fora. Com 3 tentativas em cada camada, C recebe 27 chamadas por requisição. Com orçamento de 10% em cada camada, cada salto acrescenta no máximo cerca de 10%, e C recebe 1,4 chamada por requisição.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="28">3 TENTATIVAS EM TODAS AS CAMADAS</text>
+<rect class="box-soft" x="20" y="40" width="130" height="50" rx="8"/>
+<text class="t-title" x="85" y="63" text-anchor="middle">Usuário</text>
+<line class="edge-bad" x1="150" y1="65" x2="198" y2="65" marker-end="url(#a1)"/>
+<text class="t-bad" x="174" y="57" text-anchor="middle" style="font-size:12px">1×</text>
+<rect class="box" x="200" y="40" width="130" height="50" rx="8"/>
+<text class="t-title" x="265" y="63" text-anchor="middle">Edge</text>
+<line class="edge-bad" x1="330" y1="65" x2="378" y2="65" marker-end="url(#a1)"/>
+<text class="t-bad" x="354" y="57" text-anchor="middle" style="font-size:12px">3×</text>
+<rect class="box" x="380" y="40" width="130" height="50" rx="8"/>
+<text class="t-title" x="445" y="63" text-anchor="middle">A</text>
+<line class="edge-bad" x1="510" y1="65" x2="558" y2="65" marker-end="url(#a1)"/>
+<text class="t-bad" x="534" y="57" text-anchor="middle" style="font-size:12px">9×</text>
+<rect class="box" x="560" y="40" width="130" height="50" rx="8"/>
+<text class="t-title" x="625" y="63" text-anchor="middle">B</text>
+<line class="edge-bad" x1="690" y1="65" x2="738" y2="65" marker-end="url(#a1)"/>
+<text class="t-bad" x="714" y="57" text-anchor="middle" style="font-size:15px">27×</text>
+<rect class="box-bad" x="740" y="40" width="130" height="50" rx="8"/>
+<text class="t-title" x="805" y="63" text-anchor="middle">C</text>
+<text class="t-bad" x="805" y="80" text-anchor="middle">fora</text>
+<text class="t-accent" x="20" y="138">3 TENTATIVAS + ORÇAMENTO DE 10% POR CAMADA</text>
+<rect class="box-soft" x="20" y="150" width="130" height="50" rx="8"/>
+<text class="t-title" x="85" y="173" text-anchor="middle">Usuário</text>
+<line class="edge-ok" x1="150" y1="175" x2="198" y2="175" marker-end="url(#a2)"/>
+<text class="t-ok" x="174" y="167" text-anchor="middle" style="font-size:12px">1×</text>
+<rect class="box" x="200" y="150" width="130" height="50" rx="8"/>
+<text class="t-title" x="265" y="173" text-anchor="middle">Edge</text>
+<line class="edge-ok" x1="330" y1="175" x2="378" y2="175" marker-end="url(#a2)"/>
+<text class="t-ok" x="354" y="167" text-anchor="middle" style="font-size:12px">≤ +10%</text>
+<rect class="box" x="380" y="150" width="130" height="50" rx="8"/>
+<text class="t-title" x="445" y="173" text-anchor="middle">A</text>
+<line class="edge-ok" x1="510" y1="175" x2="558" y2="175" marker-end="url(#a2)"/>
+<text class="t-ok" x="534" y="167" text-anchor="middle" style="font-size:12px">≤ +10%</text>
+<rect class="box" x="560" y="150" width="130" height="50" rx="8"/>
+<text class="t-title" x="625" y="173" text-anchor="middle">B</text>
+<line class="edge-ok" x1="690" y1="175" x2="738" y2="175" marker-end="url(#a2)"/>
+<text class="t-ok" x="714" y="167" text-anchor="middle" style="font-size:15px">1,4×</text>
+<rect class="box-bad" x="740" y="150" width="130" height="50" rx="8"/>
+<text class="t-title" x="805" y="173" text-anchor="middle">C</text>
+<text class="t-bad" x="805" y="190" text-anchor="middle">fora</text>
+<text class="t-small" x="20" y="244">chamadas por requisição de usuário em cada salto</text>
+</svg>
+    </div>
+    <figcaption>Cada camada acha que está sendo gentil com "só 3 tentativas". Mas as tentativas se multiplicam: o serviço C, que já está fora, recebe 27 chamadas por requisição de usuário, e a recuperação fica mais difícil a cada camada.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Configuração (1.000 requisições de usuário, C fora)</th><th>Chamadas a C</th><th>Por requisição</th></tr></thead>
+      <tbody>
+        <tr><td>3 tentativas em todas as camadas</td><td>27.000</td><td><span class="pill bad">27,0×</span></td></tr>
+        <tr><td>3 tentativas só na borda (Edge)</td><td>3.000</td><td>3,0×</td></tr>
+        <tr class="us"><td>3 tentativas em todas, com orçamento de 10% em cada camada</td><td>1.361</td><td><span class="pill ok">1,4×</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">RetryBudget.java</span>
+<pre><span class="c">// cada requisição ORIGINAL deposita "ratio" tokens</span>
+<span class="k">public synchronized void</span> deposit() {
+    tokens = Math.min(maxTokens, tokens + ratio);
+}
+
+<span class="c">// cada RETRY gasta 1 token</span>
+<span class="k">public synchronized boolean</span> tryWithdraw() {
+    <span class="k">if</span> (tokens &gt;= 1) { tokens -= 1; granted++; <span class="k">return true</span>; }
+    denied++;
+    <span class="hl"><span class="k">return false</span>;     <span class="c">// sem saldo: não repete</span></span>
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>É o token bucket de novo</h3><p>O orçamento é o algoritmo do <a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a> aplicado aos retries: com <code>ratio = 0,1</code>, no longo prazo há no máximo 1 retry a cada 10 requisições. Num dia normal sempre há saldo; numa falha geral, o saldo acaba e o serviço para de se repetir.</p></div>
+      <div class="note"><h3>Ou retry numa camada só</h3><p>A alternativa sem orçamento: só uma camada faz retry, normalmente a mais próxima do usuário ou a que sabe se a operação é idempotente. As camadas internas falham rápido e repassam o erro.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="idem-h">
+  <span class="eyebrow">Saída real do RetryDemo · Cenário 4</span>
+  <h2 id="idem-h">Idempotência: retry sem cobrar duas vezes</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 335" role="img" aria-label="Sem chave: o cliente manda a cobrança, o Payments cobra, a resposta se perde, o cliente repete e o Payments cobra de novo. Com chave de idempotência: na repetição, o Payments reconhece a chave e devolve o mesmo recibo sem cobrar.">
+<defs><marker id="i1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="20">SEM CHAVE DE IDEMPOTÊNCIA</text>
+<rect class="box" x="35" y="32" width="110" height="32" rx="6"/>
+<text class="t-title" x="90" y="53" text-anchor="middle">Cliente</text>
+<line class="life" x1="90" y1="64" x2="90" y2="300"/>
+<rect class="box" x="295" y="32" width="110" height="32" rx="6"/>
+<text class="t-title" x="350" y="53" text-anchor="middle">Payments</text>
+<line class="life" x1="350" y1="64" x2="350" y2="300"/>
+<line class="edge" x1="90" y1="90" x2="346" y2="90" marker-end="url(#i1)"/>
+<text class="t-mono" x="220.0" y="83" text-anchor="middle">POST /charge</text>
+<rect class="box-ok" x="290" y="100" width="120" height="24" rx="5"/>
+<text class="t-mono" x="350" y="116" text-anchor="middle">cobra R$ 100</text>
+<line class="edge-lost" x1="350" y1="146" x2="180" y2="146"/>
+<text class="t-bad" x="230" y="151" text-anchor="middle" style="font-size:16px">✕</text>
+<text class="t-small" x="250.0" y="139" text-anchor="middle">resposta se perde na rede</text>
+<text class="t-small" x="98" y="176">timeout: cobrou ou não?</text>
+<line class="edge" x1="90" y1="204" x2="346" y2="204" marker-end="url(#i1)"/>
+<text class="t-mono" x="220.0" y="197" text-anchor="middle">retry: POST /charge</text>
+<rect class="box-bad" x="290" y="214" width="120" height="24" rx="5"/>
+<text class="t-mono" x="350" y="230" text-anchor="middle">cobra R$ 100</text>
+<line class="edge" x1="350" y1="262" x2="94" y2="262" marker-end="url(#i1)"/>
+<text class="t-mono" x="220.0" y="255" text-anchor="middle">200 · recibo</text>
+<text class="t-bad" x="220.0" y="322" text-anchor="middle">cliente cobrado 2 vezes</text>
+<line class="divider" x1="460" y1="10" x2="460" y2="325"/>
+<text class="t-accent" x="480" y="20">COM IDEMPOTENCY-KEY</text>
+<rect class="box" x="495" y="32" width="110" height="32" rx="6"/>
+<text class="t-title" x="550" y="53" text-anchor="middle">Cliente</text>
+<line class="life" x1="550" y1="64" x2="550" y2="300"/>
+<rect class="box" x="755" y="32" width="110" height="32" rx="6"/>
+<text class="t-title" x="810" y="53" text-anchor="middle">Payments</text>
+<line class="life" x1="810" y1="64" x2="810" y2="300"/>
+<line class="edge" x1="550" y1="90" x2="806" y2="90" marker-end="url(#i1)"/>
+<text class="t-mono" x="680.0" y="83" text-anchor="middle">POST /charge · key=7f3a</text>
+<rect class="box-ok" x="750" y="100" width="120" height="24" rx="5"/>
+<text class="t-mono" x="810" y="116" text-anchor="middle">cobra R$ 100</text>
+<line class="edge-lost" x1="810" y1="146" x2="640" y2="146"/>
+<text class="t-bad" x="690" y="151" text-anchor="middle" style="font-size:16px">✕</text>
+<text class="t-small" x="710.0" y="139" text-anchor="middle">resposta se perde na rede</text>
+<text class="t-small" x="558" y="176">timeout: cobrou ou não?</text>
+<line class="edge" x1="550" y1="204" x2="806" y2="204" marker-end="url(#i1)"/>
+<text class="t-mono" x="680.0" y="197" text-anchor="middle">retry: POST /charge · key=7f3a</text>
+<rect class="box-accent" x="715" y="214" width="190" height="24" rx="5"/>
+<text class="t-mono" x="810" y="230" text-anchor="middle">chave conhecida: mesmo recibo</text>
+<line class="edge" x1="810" y1="262" x2="554" y2="262" marker-end="url(#i1)"/>
+<text class="t-mono" x="680.0" y="255" text-anchor="middle">200 · recibo</text>
+<text class="t-ok" x="680.0" y="322" text-anchor="middle">cliente cobrado 1 vez</text>
+</svg>
+    </div>
+    <figcaption>Um timeout não diz se a operação aconteceu. Do ponto de vista do cliente, "o servidor não recebeu" e "o servidor cobrou e a resposta se perdeu" são idênticos. Sem chave, repetir é apostar no primeiro caso. Com a chave, o servidor reconhece a repetição e devolve o resultado guardado.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1.000 pagamentos · 20% das respostas se perdem</th><th>Pedidos cobrados mais de uma vez</th><th>Cobranças a mais</th><th>Respostas devolvidas do registro</th></tr></thead>
+      <tbody>
+        <tr><td>Retry sem chave de idempotência</td><td><span class="pill bad">190</span></td><td>228</td><td>—</td></tr>
+        <tr class="us"><td>Retry com <code>Idempotency-Key</code></td><td><span class="pill ok">0</span></td><td>0</td><td>191</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">RetryDemo.java · PaymentServer.charge()</span>
+<pre><span class="k">if</span> (idempotencyKey != <span class="k">null</span> &amp;&amp; idempotency.containsKey(idempotencyKey)) {
+    replays++;
+    <span class="hl"><span class="k">return</span> idempotency.get(idempotencyKey);   <span class="c">// mesmo recibo, sem cobrar</span></span>
+}
+...
+charges.merge(orderId, 1, Integer::sum);       <span class="c">// o dinheiro sai aqui</span>
+<span class="k">if</span> (idempotencyKey != <span class="k">null</span>) idempotency.put(idempotencyKey, receipt);
+<span class="k">if</span> (rng.nextDouble() &lt; 0.20)
+    <span class="k">throw new</span> TimeoutException(<span class="k">"resposta perdida"</span>);</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Uma chave por operação lógica</h3><p>O cliente gera a chave uma vez por pedido (um UUID) e a reusa em todos os retries. Uma chave nova a cada tentativa não protege nada.</p></div>
+      <div class="note"><h3>Na vida real</h3><p>A chave e o resultado precisam ser gravados na mesma transação que a cobrança, com expiração (a Stripe guarda por 24 h). Duas requisições com a mesma chave chegando juntas precisam de um lock ou de uma constraint única, para só uma processar.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="dl-h">
+  <span class="eyebrow">Saída real do RetryDemo · Cenário 5</span>
+  <h2 id="dl-h">Deadline e Retry-After</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">exponencial com deadline de 1 s, servidor sempre fora</span>
+<pre>t=    0 ms  tentativa 1: 503 → espera 100 ms
+t=  100 ms  tentativa 2: 503 → espera 200 ms
+t=  300 ms  tentativa 3: 503 → espera 400 ms
+t=  700 ms  tentativa 4: 503 → esperar 800 ms
+            <span class="hl">estouraria o deadline de 1000 ms, desiste</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">429 com Retry-After: 2 s, depois aceita</span>
+<pre><span class="c">deadline 5 s:</span>
+t=    0 ms  tentativa 1: 429 → espera 2000 ms
+resultado: OK em t=2.000 ms
+
+<span class="c">deadline 1,5 s:</span>
+t=    0 ms  tentativa 1: 429 → <span class="hl">esperar 2000 ms estouraria</span>
+            <span class="hl">o deadline de 1500 ms, desiste</span>
+resultado: falhou rápido em t=0 ms</pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O prazo é da operação inteira</h3><p>Um timeout por tentativa não basta: 5 tentativas de 2 s mais as esperas viram 15 s para o usuário. O deadline limita o total. Se a próxima espera já estoura o prazo, desistir na hora libera o chamador mais cedo.</p></div>
+    <div class="note"><h3>Propague o deadline</h3><p>Se o usuário tem 2 s, o serviço A, 1,8 s depois de gastar 200 ms, chama B com o que sobra. O gRPC faz isso automaticamente: o deadline viaja com a chamada e cada camada sabe quanto tempo ainda resta.</p></div>
+    <div class="note"><h3>Retry-After é uma ordem</h3><p>Quando o servidor (ou o rate limiter do <a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a>) diz "volte em 2 s", o cliente espera pelo menos isso. Voltar antes só gera mais um 429.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="what-h">
+  <span class="eyebrow">O que repetir</span>
+  <h2 id="what-h">Retentável, não retentável e perigoso</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Categoria</th><th>Exemplos</th><th>O que fazer</th></tr></thead>
+      <tbody>
+        <tr><td><span class="pill ok">retentável</span></td><td>timeout de conexão, conexão recusada ou resetada, <code>503</code>, <code>502</code>, <code>504</code>, <code>429</code> com <code>Retry-After</code>, gRPC <code>UNAVAILABLE</code></td><td>Retry com backoff e jitter, dentro do deadline e do orçamento</td></tr>
+        <tr><td><span class="pill bad">não retentável</span></td><td><code>400</code>, <code>401</code>, <code>403</code>, <code>404</code>, <code>422</code>, "cartão recusado", erro de validação</td><td>Falhar na hora. Repetir dá a mesma resposta e só gasta recursos.</td></tr>
+        <tr><td>depende</td><td><code>500</code> genérico, timeout de leitura num <code>POST</code></td><td>Só repetir se a operação for idempotente (<code>GET</code>, <code>PUT</code>, <code>DELETE</code> bem implementados, ou com chave de idempotência)</td></tr>
+        <tr><td>nunca no retry</td><td><code>CallNotPermittedException</code> do disjuntor, <code>BulkheadFullException</code></td><td>Usar fallback. O disjuntor aberto (<a href="06-circuit-breaker.html">exemplo 06</a>) e o compartimento cheio (<a href="07-bulkhead.html">exemplo 07</a>) já decidiram que não é hora de chamar.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Retry em produção</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">gRPC · service config (retry + orçamento)</span>
+<pre>{
+  <span class="k">"methodConfig"</span>: [{
+    <span class="k">"name"</span>: [{ <span class="k">"service"</span>: <span class="k">"payments.Payments"</span> }],
+    <span class="k">"retryPolicy"</span>: {
+      <span class="k">"maxAttempts"</span>: 3,
+      <span class="k">"initialBackoff"</span>: <span class="k">"0.1s"</span>,
+      <span class="k">"maxBackoff"</span>: <span class="k">"1s"</span>,
+      <span class="k">"backoffMultiplier"</span>: 2,
+      <span class="k">"retryableStatusCodes"</span>: [<span class="k">"UNAVAILABLE"</span>]
+    }
+  }],
+  <span class="hl"><span class="k">"retryThrottling"</span>: { <span class="k">"maxTokens"</span>: 10, <span class="k">"tokenRatio"</span>: 0.1 }</span>
+}</pre>
+      <p class="hint">O <code>retryThrottling</code> do gRPC é um orçamento de retries em tokens, como o <code>RetryBudget</code> deste exemplo. O gRPC também aplica jitter ao backoff automaticamente.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Envoy · retry policy + orçamento</span>
+<pre><span class="k">retry_policy</span>:
+  <span class="k">retry_on</span>: <span class="k">"5xx,reset,connect-failure"</span>
+  <span class="k">num_retries</span>: 2
+  <span class="k">retry_back_off</span>:
+    <span class="k">base_interval</span>: 0.1s
+    <span class="k">max_interval</span>: 1s
+
+<span class="c"># no cluster:</span>
+<span class="k">circuit_breakers</span>:
+  <span class="k">thresholds</span>:
+  - <span class="hl"><span class="k">retry_budget</span>:</span>
+      <span class="k">budget_percent</span>: { <span class="k">value</span>: 20.0 }
+      <span class="k">min_retry_concurrency</span>: 3</pre>
+      <p class="hint">No Resilience4j, o equivalente é o módulo <code>Retry</code> (<code>maxAttempts</code>, <code>waitDuration</code>, <code>retryExceptions</code>, <code>ignoreExceptions</code>) com <code>IntervalFunction.ofExponentialRandomBackoff</code> para exponencial com jitter.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Por que backoff exponencial, e por que só ele não basta?</summary>
+      <p>Espaçar as tentativas dá tempo ao servidor para se recuperar e reduz a carga extra. Mas clientes que falharam juntos calculam as mesmas esperas e voltam juntos, em ondas sincronizadas. O jitter (aleatoriedade) desfaz as ondas. No Cenário 2, o exponencial puro recuperou 16% dos clientes; com full jitter, 100%, e com 38% menos tentativas.</p></details>
+    <details><summary>O que é uma tempestade de retries (retry storm)?</summary>
+      <p>Quando os retries viram a maior parte da carga: o servidor fica lento, os clientes repetem, a carga aumenta, o servidor fica mais lento. Com várias camadas, as tentativas se multiplicam (3 × 3 × 3 = 27). Proteções: orçamento de retries, retry numa camada só, circuit breaker e backoff com jitter.</p></details>
+    <details><summary>Como tornar seguro o retry de uma operação que não é idempotente?</summary>
+      <p>Com uma chave de idempotência: o cliente gera um identificador único por operação lógica e o envia em todas as tentativas; o servidor guarda o resultado associado à chave e, ao ver a mesma chave de novo, devolve o resultado guardado em vez de executar outra vez. Gravar a chave e executar a operação precisam ser atômicos.</p></details>
+    <details><summary>Quantas tentativas configurar?</summary>
+      <p>Poucas: normalmente 2 ou 3 no total. O objetivo é atravessar falhas de milissegundos ou poucos segundos. Falhas mais longas são trabalho do circuit breaker e do fallback, não do retry. O que manda de verdade é o deadline: o número de tentativas só precisa caber nele.</p></details>
+    <details><summary>Retry e circuit breaker: quem fica por fora?</summary>
+      <p>O retry fica por fora do disjuntor, e cada tentativa conta como uma chamada para ele. Quando o disjuntor abre, a exceção dele não é retentável, então o retry para imediatamente. É a ordem padrão do Resilience4j: <code>Retry(CircuitBreaker(Bulkhead(chamada)))</code>.</p></details>
+    <details><summary>Full jitter, equal jitter ou decorrelated?</summary>
+      <p>Na simulação da AWS, full jitter e decorrelated fazem menos trabalho total; equal jitter garante uma espera mínima (metade do exponencial), o que é útil quando esperar quase zero seria inútil. Na prática, full jitter é o padrão recomendado e o mais fácil de explicar. O que importa mesmo é ter jitter.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/retry/RetryDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=08</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const MAX_ATTEMPTS = 12, BASE = 100, CAP = 20000, BIN = 250, SPAN = 30000;
+  const P = { clients: 1000, outage: 1000, cap: 200, seed: 1 };
+  const NAMES = { none: "Sem espera", fixed: "Fixo 1 s", exp: "Exponencial", full: "Full jitter", equal: "Equal jitter", decor: "Decorrelated" };
+
+  function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const expo = (n) => Math.min(CAP, BASE * Math.pow(2, Math.min(n - 1, 30)));
+  function backoff(kind, rnd) {
+    return (n, prev) => {
+      switch (kind) {
+        case "none": return 1;
+        case "fixed": return 1000;
+        case "exp": return expo(n);
+        case "full": return Math.floor(rnd() * (expo(n) + 1));
+        case "equal": { const h = Math.floor(expo(n) / 2); return h + Math.floor(rnd() * (h + 1)); }
+        case "decor": { const up = Math.max(BASE, (prev || BASE) * 3); return Math.min(CAP, BASE + Math.floor(rnd() * (up - BASE + 1))); }
+      }
+    };
+  }
+
+  // Mesma lógica de HerdSimulation.java (aceitação em janelas de 100 ms)
+  function simulate(kind) {
+    const rnd = mulberry32(P.seed * 7919 + kind.length), next = backoff(kind, rnd);
+    const capPer100 = P.cap / 10;
+    const heap = [];
+    const push = (a) => { heap.push(a); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p].t <= heap[i].t) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l].t < heap[m].t) m = l; if (r < heap.length && heap[r].t < heap[m].t) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+    for (let c = 0; c < P.clients; c++) push({ t: 0, n: 1, prev: 0 });
+    const accepted = new Map(), arrivals = new Map();
+    const bins = Array.from({ length: SPAN / BIN }, () => ({ ok: 0, rej: 0 }));
+    let total = 0, late = 0; const done = [];
+    while (heap.length) {
+      const a = pop(); total++;
+      const w = Math.floor(a.t / 100);
+      arrivals.set(w, (arrivals.get(w) || 0) + 1);
+      const ok = a.t >= P.outage && (accepted.get(w) || 0) < capPer100;
+      const b = Math.floor(a.t / BIN);
+      if (b < bins.length) { if (ok) bins[b].ok++; else bins[b].rej++; } else late++;
+      if (ok) { accepted.set(w, (accepted.get(w) || 0) + 1); done.push(a.t); }
+      else if (a.n < MAX_ATTEMPTS) { const d = next(a.n, a.prev); push({ t: a.t + d, n: a.n + 1, prev: d }); }
+    }
+    done.sort((x, y) => x - y);
+    let wave = 0; for (const [w, v] of arrivals) if (w >= P.outage / 100) wave = Math.max(wave, v);
+    return { bins, total, late, ok: done.length, p50: done.length ? done[Math.floor(done.length / 2)] : null, last: done.length ? done[done.length - 1] : null, wave };
+  }
+
+  const fmtN = (n) => n.toLocaleString("pt-BR");
+  const fmtT = (ms) => ms == null ? "—" : ms >= 1000 ? (ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " s" : Math.round(ms) + " ms";
+
+  function niceMax(v) { const steps = [50, 100, 200, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000]; return steps.find(s => s >= v) || Math.ceil(v / 5000) * 5000; }
+
+  function chart(wrap, res, yMax) {
+    const W = 900, H = 220, L = 46, R = 10, T = 12, B = 28, pw = W - L - R, ph = H - T - B;
+    const n = res.bins.length, slot = pw / n, bw = Math.min(24, slot - 2);
+    const y = (v) => T + ph - (v / yMax) * ph;
+    let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tentativas por 250 ms">`;
+    for (let k = 0; k <= 4; k++) {
+      const v = yMax * k / 4, yy = y(v);
+      s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--grid)" stroke-width="1"/>`;
+      s += `<text x="${L - 6}" y="${yy + 4}" text-anchor="end" font-size="10.5" font-family="var(--font-mono)" fill="var(--muted)">${fmtN(Math.round(v))}</text>`;
+    }
+    for (let sec = 0; sec <= SPAN / 1000; sec += 5) {
+      const xx = L + (sec * 1000 / BIN) * slot;
+      s += `<text x="${xx}" y="${H - 8}" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--muted)">${sec} s</text>`;
+    }
+    const outX = L + (P.outage / BIN) * slot;
+    s += `<rect x="${L}" y="${T}" width="${outX - L}" height="${ph}" fill="var(--bad-soft)" opacity="0.6"/>`;
+    s += `<text x="${L + 6}" y="${T + 14}" font-size="10.5" font-family="var(--font-body)" fill="var(--muted)">servidor fora</text>`;
+    res.bins.forEach((b, i) => {
+      const x = L + i * slot + (slot - bw) / 2, tot = b.ok + b.rej;
+      if (!tot) return;
+      const vis = Math.min(tot, yMax), okH = Math.min(b.ok, yMax) / yMax * ph, totH = vis / yMax * ph;
+      const base = T + ph;
+      const r = Math.min(4, bw / 2);
+      if (b.rej > 0 && totH - okH > 2.5) {
+        const top = base - totH, h = totH - okH - (b.ok ? 2 : 0);
+        s += `<path d="M${x} ${top + h} V${top + r} Q${x} ${top} ${x + r} ${top} H${x + bw - r} Q${x + bw} ${top} ${x + bw} ${top + r} V${top + h} Z" fill="var(--s-rej)"/>`;
+      }
+      if (b.ok > 0) {
+        const top = base - okH, isTop = b.rej === 0;
+        s += isTop
+          ? `<path d="M${x} ${base} V${top + r} Q${x} ${top} ${x + r} ${top} H${x + bw - r} Q${x + bw} ${top} ${x + bw} ${top + r} V${base} Z" fill="var(--s-ok)"/>`
+          : `<rect x="${x}" y="${top}" width="${bw}" height="${okH}" fill="var(--s-ok)"/>`;
+      }
+      if (tot > yMax) s += `<text x="${x + bw / 2}" y="${T + 10}" text-anchor="middle" font-size="9" fill="var(--muted)">▲</text>`;
+      s += `<rect class="hit" data-i="${i}" x="${L + i * slot}" y="${T}" width="${slot}" height="${ph}" fill="transparent"/>`;
+    });
+    const capBin = P.cap * BIN / 1000, cy = y(capBin);
+    s += `<line x1="${outX}" x2="${W - R}" y1="${cy}" y2="${cy}" stroke="var(--fg)" stroke-width="1.5"/>`;
+    s += `<text x="${W - R}" y="${cy - 5}" text-anchor="end" font-size="10.5" font-family="var(--font-body)" fill="var(--fg)">capacidade: ${capBin} por 250 ms</text>`;
+    s += `<line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" stroke="var(--line)" stroke-width="1"/>`;
+    s += `</svg><div class="tip" hidden></div>`;
+    wrap.innerHTML = s;
+    const tip = wrap.querySelector(".tip"), svg = wrap.querySelector("svg");
+    wrap.querySelectorAll(".hit").forEach(h => {
+      const show = () => {
+        const i = +h.dataset.i, b = res.bins[i];
+        const box = svg.getBoundingClientRect(), wb = wrap.getBoundingClientRect(), sx = box.width / W;
+        tip.innerHTML = `${fmtT(i * BIN)}–${fmtT((i + 1) * BIN)}<br>tentativas ${fmtN(b.ok + b.rej)}<br>aceitas ${fmtN(b.ok)} · recusadas ${fmtN(b.rej)}`;
+        tip.style.left = (box.left - wb.left + (L + (i + 0.5) * slot) * sx) + "px";
+        tip.style.top = (box.top - wb.top + T * sx) + "px";
+        tip.hidden = false;
+      };
+      h.addEventListener("mouseenter", show);
+      h.addEventListener("mouseleave", () => { tip.hidden = true; });
+    });
+  }
+
+  function kpis(el, r) {
+    el.innerHTML = `<span>conseguiram <b>${fmtN(r.ok)}/${fmtN(P.clients)}</b></span>` +
+      `<span>tentativas <b>${fmtN(r.total)}</b></span>` +
+      `<span>maior onda após a volta <b>${fmtN(r.wave)}</b> <small>/100 ms</small></span>` +
+      `<span>mediana <b>${fmtT(r.p50)}</b></span><span>último <b>${fmtT(r.last)}</b></span>` +
+      (r.late ? `<span>${fmtN(r.late)} tentativas depois de 30 s</span>` : "");
+  }
+
+  for (const id of ["sa", "sb"]) $(id).innerHTML = Object.entries(NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+  $("sa").value = "exp"; $("sb").value = "full";
+
+  function update() {
+    const a = simulate($("sa").value), b = simulate($("sb").value);
+    const peak = Math.max(...a.bins.concat(b.bins).filter((_, i) => true).map(x => x.ok + x.rej).filter((v, i, arr) => true));
+    // a primeira barra (todos em t=0) domina a escala; limite a escala à maior barra depois de 250 ms, com folga
+    const afterFirst = Math.max(1, ...a.bins.slice(1).map(x => x.ok + x.rej), ...b.bins.slice(1).map(x => x.ok + x.rej), P.cap * BIN / 1000 * 1.2);
+    const yMax = niceMax(Math.min(peak, afterFirst * 1.1));
+    chart($("wa"), a, yMax); chart($("wb"), b, yMax);
+    kpis($("ka"), a); kpis($("kb"), b);
+  }
+
+  $("clients").addEventListener("input", e => { P.clients = +e.target.value; $("clientsOut").textContent = fmtN(P.clients); update(); });
+  $("outage").addEventListener("input", e => { P.outage = +e.target.value * 1000; $("outageOut").textContent = e.target.value.replace(".", ",") + " s"; update(); });
+  $("cap").addEventListener("input", e => { P.cap = +e.target.value; $("capOut").textContent = P.cap + " req/s"; update(); });
+  $("sa").addEventListener("change", update); $("sb").addEventListener("change", update);
+  $("reroll").addEventListener("click", () => { P.seed++; update(); });
+  update();
+})();
+</script>

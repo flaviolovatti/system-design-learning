@@ -9,7 +9,7 @@ import java.util.function.Function;
 
 /**
  * Demo de rendezvous hashing, jump hash e maglev, comparados com hash mod N e o anel do exemplo 04.
- * Acompanhe a saída junto com docs/71-rendezvous-jump-hash.html.
+ * Acompanhe a saída junto com docs/partitioning/71-rendezvous-jump-hash.html.
  */
 public class HashingDemo {
 

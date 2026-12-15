@@ -13,7 +13,7 @@ import java.util.Set;
 
 /**
  * Demo do sistema de notificações em 7 cenários.
- * Acompanhe a saída junto com docs/68-notification-system.html.
+ * Acompanhe a saída junto com docs/casestudies/68-notification-system.html.
  */
 public class NotificationsDemo {
 

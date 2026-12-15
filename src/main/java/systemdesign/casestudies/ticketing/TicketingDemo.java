@@ -7,7 +7,7 @@ import java.util.Locale;
 
 /**
  * Estudo de caso: reserva de ingressos, de ponta a ponta, em 8 cenários.
- * Acompanhe a saída junto com docs/42-ticket-booking.html.
+ * Acompanhe a saída junto com docs/casestudies/42-ticket-booking.html.
  */
 public class TicketingDemo {
 

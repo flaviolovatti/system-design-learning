@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cluster de Cache</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento rosa para o tema de cache (tokens do exemplo 09).
+   Simulador do cluster no topo; depois roteamento → chave viral → perda de nó → novo nó → aquecimento → memória → TTL → replicação → conexões → código → produção → entrevista. Gráfico do aquecimento: 4 séries com as cores 1–4 da paleta de referência do dataviz, validadas nas duas superfícies. */
+:root {
+  --bg: #F5F3F4;
+  --surface: #FFFFFF;
+  --fg: #221820;
+  --muted: #6B5A66;
+  --line: #E2D8DE;
+  --accent: #A8326B;
+  --accent-soft: #F7E1EC;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --code-bg: #EFE9EC;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #140F13; --surface: #1E161C; --fg: #EEE6EB; --muted: #A898A3; --line: #34282F;
+    --accent: #EE7FAE; --accent-soft: #3A1729; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #181216; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #140F13; --surface: #1E161C; --fg: #EEE6EB; --muted: #A898A3; --line: #34282F;
+  --accent: #EE7FAE; --accent-soft: #3A1729; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #181216; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+.keys button { font-family: var(--font-mono); font-weight: 600; min-width: 40px; padding: 8px 10px; }
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.last { font-family: var(--font-mono); font-size: 0.85rem; color: var(--muted); min-height: 1.5em; }
+.last b { color: var(--fg); }
+
+.policies { display: flex; flex-direction: column; gap: 12px; }
+.pol { display: grid; grid-template-columns: 170px minmax(0, 1fr) 120px; gap: 14px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+@media (max-width: 720px) { .pol { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+.pol-name { display: flex; flex-direction: column; gap: 0; }
+.pol-name b { font-family: var(--font-display); font-size: 1.05rem; }
+.pol-name span { font-size: 0.78rem; color: var(--muted); }
+.slots { display: flex; gap: 6px; align-items: center; min-width: 0; flex-wrap: wrap; }
+.slot { width: 46px; height: 46px; border-radius: 8px; border: 1.5px dashed var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-mono); font-weight: 600; font-size: 0.95rem; position: relative; }
+.slot.full { border: 1.5px solid var(--fg); background: var(--surface); }
+.slot.hit { border-color: var(--ok); background: var(--ok-soft); }
+.slot.new { border-color: var(--accent); background: var(--accent-soft); }
+.slot small { font-size: 0.62rem; color: var(--muted); font-weight: 400; }
+.edge-label { font-size: 0.7rem; color: var(--muted); font-family: var(--font-mono); white-space: nowrap; }
+.pol-stats { display: flex; flex-direction: column; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.pol-stats strong { font-size: 1.3rem; }
+.pol-stats span { font-size: 0.75rem; color: var(--muted); }
+.res { font-weight: 600; } .res.hit { color: var(--ok); } .res.miss { color: var(--bad); }
+.evicted { font-size: 0.75rem; color: var(--muted); font-family: var(--font-mono); }
+.evicted b { color: var(--bad); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-node { font-family: var(--font-mono); font-weight: 600; font-size: 14px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.6; stroke-dasharray: 4 3; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.6; }
+svg .sentinel { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 3 3; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-faint { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 4 4; }
+svg .life { stroke: var(--line); stroke-width: 1.5; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-faint { fill: var(--muted); } svg .mk-acc { fill: var(--accent); } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fill: var(--bad); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* ---------- Acréscimos do exemplo 78 (base do 77) ---------- */
+:root { --chart: #A8326B; --warn: #A86A12; --warn-soft: #F6EAD6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --chart: #D9609A; --warn: #E2A54A; --warn-soft: #33260F; } }
+:root[data-theme="dark"] { --chart: #D9609A; --warn: #E2A54A; --warn-soft: #33260F; }
+code, pre { font-variant-ligatures: none; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 20px; }
+.controls label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); min-width: 0; }
+.controls output { font-family: var(--font-mono); color: var(--fg); font-size: 0.85rem; }
+select, input[type="range"] { max-width: 100%; width: 100%; }
+select { font: 500 0.9rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+input[type="range"] { accent-color: var(--accent); }
+.verdict { border-radius: 10px; padding: 12px 14px; font-size: 0.95rem; border: 1px solid var(--line); }
+.verdict.ok { background: var(--ok-soft); border-color: var(--ok); }
+.verdict.bad { background: var(--bad-soft); border-color: var(--bad); }
+.verdict b { font-family: var(--font-display); }
+.tl { overflow-x: auto; }
+.tl svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--fg); }
+.log { font-family: var(--font-mono); font-size: 0.76rem; line-height: 1.55; background: var(--code-bg); border-radius: 10px; padding: 12px 14px; max-height: 240px; overflow: auto; margin: 0; }
+.log .bad { color: var(--bad); font-weight: 600; }
+.log .ok { color: var(--ok); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend i { display: inline-block; width: 18px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+svg .band-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.2; }
+svg .band-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.2; }
+svg .band-tomb { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 3 3; }
+svg .band-db { fill: var(--code-bg); stroke: var(--muted); stroke-width: 1.2; }
+svg .ev { fill: var(--surface); stroke: currentColor; stroke-width: 1.6; }
+svg .ev-bad { fill: var(--bad); stroke: var(--surface); stroke-width: 2; }
+svg .ev-ok { fill: var(--ok); stroke: var(--surface); stroke-width: 2; }
+svg .bar { fill: var(--chart); }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+.chart-wrap { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.chart-wrap svg { display: block; width: 100%; height: auto; color: var(--fg); }
+.tip { position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem; padding: 6px 9px; border-radius: 6px; opacity: 0; transition: opacity .1s; max-width: 240px; }
+.tip.on { opacity: 1; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.stat { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.stat strong { font-family: var(--font-display); font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 0.82rem; color: var(--muted); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.node { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--surface); }
+.node.hot { border-color: var(--bad); }
+.node.down { border-style: dashed; opacity: .55; }
+.node.new { border-color: var(--accent); }
+.node header { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-family: var(--font-mono); font-size: 0.8rem; }
+.node header b { font-family: var(--font-display); font-size: 1rem; }
+.meter { position: relative; height: 10px; border-radius: 5px; background: var(--code-bg); overflow: hidden; }
+.meter i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--chart); border-radius: 5px; }
+.meter i.over { background: var(--bad); }
+.meter i.mem { background: var(--muted); opacity: .55; }
+.meter u { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); text-decoration: none; }
+.node small { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dbrow { display: grid; grid-template-columns: 120px minmax(0, 1fr) 150px; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+@media (max-width: 560px) { .dbrow { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
+.dbrow b { font-family: var(--font-display); }
+.dbrow small { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); }
+.key-line { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: 3px; }
+:root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; } }
+:root[data-theme="dark"] { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="78-cache-cluster.html" aria-current="page">78 · Cluster de cache</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 78 · cache</span>
+  <h1>Cluster de cache distribuído</h1>
+  <p class="lede">Um nó de cache não basta: falta memória e falta vazão. A saída é espalhar as chaves por vários nós, e aí surgem perguntas que um cache sozinho não tem. Quem decide em que nó cada chave mora? O que acontece quando uma chave sozinha leva 15% do tráfego? E quando um nó morre, quando entra um nó novo ou quando o cluster inteiro reinicia vazio? Aqui são 8 nós com LRU na frente de um banco que aguenta 15 mil consultas/s, com 100 mil pedidos/s e popularidade Zipf, e cada resposta é medida.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">O cluster ao vivo</h2>
+  <p>A primeira barra de cada nó é a carga em pedidos/s. O traço vertical marca a capacidade do nó, e a barra fica vermelha quando passa dela. A barra cinza mostra a memória ocupada. Use os botões para ver o cluster reagir: uma chave viral, a queda de um nó, um nó novo, um reinício a frio.</p>
+
+  <div class="sim">
+    <div class="controls">
+      <label>Roteamento
+        <select id="routing">
+          <option value="ring">anel, 160 vnodes por nó</option>
+          <option value="slots">16.384 slots + MIGRATE</option>
+          <option value="mod">hash % N</option>
+        </select>
+      </label>
+      <label>Contra a chave viral
+        <select id="mit">
+          <option value="none">nada</option>
+          <option value="replicas">8 cópias com sufixo</option>
+          <option value="l1">L1 de 1 s no cliente</option>
+        </select>
+      </label>
+      <label>Quando um nó cai
+        <select id="fail">
+          <option value="noreplica">sem réplica (remapeia em 2 s)</option>
+          <option value="replica2">réplica assume em 2 s</option>
+          <option value="replica15">réplica assume em 15 s</option>
+        </select>
+      </label>
+      <label>Reinício a frio
+        <select id="warmup">
+          <option value="cold">enche sob tráfego</option>
+          <option value="old">miss lê do cluster antigo</option>
+          <option value="top">pré-carrega 10 mil mais quentes</option>
+          <option value="full">pré-carrega a cópia completa</option>
+        </select>
+      </label>
+    </div>
+    <div class="actions">
+      <button type="button" id="b-viral" aria-pressed="false">Chave viral (15% do tráfego)</button>
+      <button type="button" id="b-kill">Derrubar o nó 3</button>
+      <button type="button" id="b-add">Adicionar o 9º nó</button>
+      <button type="button" id="b-restart">Reiniciar o cluster</button>
+      <button type="button" id="b-reset">Voltar ao início</button>
+      <button type="button" id="b-pause" aria-pressed="false">Pausar</button>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="nodes" id="nodes"></div>
+    <div class="dbrow" id="dbrow"></div>
+    <div class="chart-wrap">
+      <svg id="live" viewBox="0 0 640 170" role="img" aria-label="Consultas por segundo no banco nos últimos 60 segundos"></svg>
+    </div>
+    <div class="legend" aria-hidden="true"><span><i class="key-line" style="background:var(--chart)"></i>consultas/s no banco</span><span><i class="key-line" style="background:var(--bad)"></i>erros/s</span><span><i class="key-line" style="background:var(--muted)"></i>capacidade do banco</span></div>
+    <pre class="log" id="log" aria-live="polite"></pre>
+  </div>
+  <p class="hint">O simulador roda em escala 1:10 (100 mil chaves, 5 mil por nó, 10 mil pedidos/s, nós de 2.500 ops/s, banco de 1.500 consultas/s) e usa um hash FNV no lugar do MD5. A detecção da chave viral é simplificada: as defesas entram 700 ms depois de a chave esquentar, o tempo que a demo mediu. As tabelas abaixo vêm da demo Java em escala cheia.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <h2 id="arch-h">Quem fala com quem</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 760 330" role="img" aria-labelledby="arch-t">
+        <title id="arch-t">Clientes roteiam direto para os nós de cache (ou passam por um proxy); cada nó tem uma réplica; o miss vai ao banco</title>
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+          <marker id="ar-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker>
+          <marker id="ar-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-bad"/></marker>
+        </defs>
+        <text x="20" y="24" class="t-accent">CLIENTES</text>
+        <rect x="20" y="36" width="250" height="150" rx="10" class="box"/>
+        <text x="36" y="60" class="t-title">500 processos da aplicação</text>
+        <text x="36" y="84" class="t-small">tabela de roteamento</text>
+        <text x="36" y="100" class="t-mono">slot = crc16(chave) % 16384</text>
+        <text x="36" y="124" class="t-small">detector de chaves quentes</text>
+        <text x="36" y="140" class="t-mono">Count-Min 4 × 1024</text>
+        <text x="36" y="164" class="t-small">L1 de 1 s para as quentes</text>
+
+        <text x="330" y="24" class="t-accent">CLUSTER DE CACHE</text>
+        <g>
+          <rect x="330" y="36" width="180" height="34" rx="7" class="box"/><text x="344" y="58" class="t-mono">n0 · slots 0–2047</text>
+          <rect x="330" y="78" width="180" height="34" rx="7" class="box"/><text x="344" y="100" class="t-mono">n1 · slots 2048–4095</text>
+          <rect x="330" y="120" width="180" height="34" rx="7" class="box-accent"/><text x="344" y="142" class="t-mono">n2 · chave viral</text>
+          <rect x="330" y="162" width="180" height="34" rx="7" class="box"/><text x="344" y="184" class="t-mono">… n7</text>
+          <rect x="520" y="36" width="64" height="34" rx="7" class="box-soft"/><text x="531" y="58" class="t-small">réplica</text>
+          <rect x="520" y="78" width="64" height="34" rx="7" class="box-soft"/><text x="531" y="100" class="t-small">réplica</text>
+          <rect x="520" y="120" width="64" height="34" rx="7" class="box-soft"/><text x="531" y="142" class="t-small">réplica</text>
+          <rect x="520" y="162" width="64" height="34" rx="7" class="box-soft"/><text x="531" y="184" class="t-small">réplica</text>
+          <path d="M510 53 H520 M510 95 H520 M510 137 H520 M510 179 H520" class="edge-dash"/>
+        </g>
+        <path d="M270 70 L328 53" class="edge" marker-end="url(#ar)"/>
+        <path d="M270 100 L328 95" class="edge" marker-end="url(#ar)"/>
+        <path d="M270 125 L328 137" class="edge-acc" marker-end="url(#ar-acc)"/>
+        <path d="M270 150 L328 179" class="edge" marker-end="url(#ar)"/>
+        <text x="290" y="214" class="t-small">uma conexão por par (cliente, nó)</text>
+
+        <text x="630" y="24" class="t-accent">BANCO</text>
+        <rect x="630" y="80" width="116" height="80" rx="10" class="box"/>
+        <text x="646" y="112" class="t-title">15 mil</text>
+        <text x="646" y="130" class="t-small">consultas/s</text>
+        <path d="M145 186 V226 H688 V162" class="edge-bad" marker-end="url(#ar-bad)"/>
+        <text x="676" y="220" text-anchor="end" class="t-bad">miss: o cliente lê o banco</text>
+
+        <line x1="20" y1="244" x2="740" y2="244" class="divider"/>
+        <text x="20" y="268" class="t-accent">OU COM PROXY (TWEMPROXY, MCROUTER)</text>
+        <rect x="20" y="280" width="150" height="36" rx="8" class="box"/><text x="34" y="303" class="t-small">16.000 clientes</text>
+        <rect x="300" y="280" width="210" height="36" rx="8" class="box-accent"/><text x="314" y="303" class="t-small">40 proxies: roteiam e agregam</text>
+        <rect x="630" y="280" width="116" height="36" rx="8" class="box"/><text x="644" y="303" class="t-small">nós de cache</text>
+        <path d="M170 298 H298" class="edge" marker-end="url(#ar)"/>
+        <path d="M510 298 H628" class="edge" marker-end="url(#ar)"/>
+      </svg>
+    </div>
+    <figcaption>O roteamento mora no cliente (Redis Cluster, ketama no memcached) ou num proxy. Cada nó tem uma réplica que assume se ele cair. Num miss, o próprio cliente lê o banco e grava o valor no nó dono da chave.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="route-h">
+  <h2 id="route-h">Quem guarda cada chave</h2>
+  <p>Com 1 milhão de chaves e Zipf s = 0,99, a chave nº 1 sozinha leva 6,50% do tráfego. As 100 primeiras levam 34,40%, e as 10 mil primeiras, 66,43%. Por isso duas medidas contam. "Chaves max/média" diz quão bem o hash divide as chaves. "Carga max/média" mostra o que a popularidade faz com essa divisão.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>roteamento</th><th>chaves max/média</th><th>carga max/média</th><th>com chave viral de 15%</th></tr></thead>
+      <tbody>
+        <tr><td>hash % 8</td><td>1,005</td><td>1,733</td><td>1,899</td></tr>
+        <tr><td>anel, 1 vnode por nó</td><td>2,029</td><td>2,182</td><td>3,055</td></tr>
+        <tr><td>anel, 40 vnodes por nó</td><td>1,142</td><td>1,450</td><td>1,860</td></tr>
+        <tr class="us"><td>anel, 160 vnodes por nó</td><td>1,118</td><td>1,293</td><td>2,141</td></tr>
+        <tr class="us"><td>16.384 slots (Redis Cluster)</td><td>1,000</td><td>1,456</td><td>2,437</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O hash não salva da popularidade</h3><p>Os slots dividem as chaves com perfeição (1,000), e ainda assim o nó mais cheio recebe 1,46× a média: as chaves do topo do Zipf caem onde caem. Um anel sem vnodes é pior nos dois casos, porque um nó chega a ter o dobro das chaves (veja o <a href="../partitioning/04-consistent-hashing.html">consistent hashing</a>).</p></div>
+    <div class="note"><h3>Slots são uma tabela</h3><p>No Redis Cluster, <code>slot = crc16(chave) % 16384</code>, e cada nó é dono de faixas de slots. Mudar de dono é mover slots, não refazer o hash. O cliente guarda a tabela e, se errar, recebe <code>MOVED</code> com o dono certo. É o mesmo particionamento do <a href="../partitioning/29-sharding.html">sharding</a>, aplicado ao cache.</p></div>
+    <div class="note"><h3>Hash tag</h3><p>Só o trecho entre chaves entra no hash: <code>{user:1000}:perfil</code> e <code>{user:1000}:pedidos</code> caem no slot 1649, o mesmo de <code>user:1000</code>. É o que permite <code>MGET</code> e transações com várias chaves num cluster.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="hot-h">
+  <h2 id="hot-h">A chave viral</h2>
+  <p>Aos 10 s, <code>user:500000</code>, até então fria, passa a receber 15% de todos os pedidos, 15 mil por segundo, e todos eles caem no mesmo nó. Cada nó aguenta 25 mil ops/s. Somar nós não ajuda, porque a chave continua num nó só. Há duas saídas: espalhar a chave ou tirá-la do cluster.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 760 230" role="img" aria-labelledby="hot-t">
+        <title id="hot-t">Três arranjos para a chave viral: um nó só, oito cópias com sufixo, L1 no cliente</title>
+        <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker></defs>
+        <text x="20" y="22" class="t-accent">NADA FEITO</text>
+        <rect x="20" y="40" width="70" height="30" rx="6" class="box-soft"/><text x="30" y="60" class="t-small">clientes</text>
+        <rect x="150" y="40" width="80" height="30" rx="6" class="box-bad"/><text x="160" y="60" class="t-mono">dono 107%</text>
+        <path d="M90 55 H148" class="edge-bad" marker-end="url(#ar2)"/>
+        <text x="20" y="100" class="t-small">GET user:500000</text>
+        <text x="20" y="116" class="t-small">sempre no mesmo dono</text>
+
+        <text x="270" y="22" class="t-accent">8 CÓPIAS COM SUFIXO</text>
+        <rect x="270" y="80" width="70" height="30" rx="6" class="box-soft"/><text x="280" y="100" class="t-small">clientes</text>
+        <g class="t-mono">
+          <rect x="410" y="34" width="110" height="22" rx="5" class="box-ok"/><text x="418" y="50" class="t-mono">user:500000#0</text>
+          <rect x="410" y="62" width="110" height="22" rx="5" class="box-ok"/><text x="418" y="78" class="t-mono">user:500000#1</text>
+          <rect x="410" y="90" width="110" height="22" rx="5" class="box-ok"/><text x="418" y="106" class="t-mono">…</text>
+          <rect x="410" y="118" width="110" height="22" rx="5" class="box-ok"/><text x="418" y="134" class="t-mono">user:500000#7</text>
+        </g>
+        <path d="M340 95 L408 45 M340 95 L408 73 M340 95 L408 101 M340 95 L408 129" class="edge-ok"/>
+        <text x="270" y="168" class="t-small">sufixo aleatório por leitura;</text>
+        <text x="270" y="184" class="t-small">a escrita apaga as 8</text>
+
+        <text x="560" y="22" class="t-accent">L1 NO CLIENTE</text>
+        <rect x="560" y="40" width="180" height="74" rx="8" class="box-ok"/>
+        <text x="572" y="62" class="t-small">cliente</text>
+        <text x="572" y="82" class="t-mono">L1: user:500000</text>
+        <text x="572" y="100" class="t-small">vale por 1 s</text>
+        <rect x="610" y="150" width="80" height="30" rx="6" class="box"/><text x="622" y="170" class="t-mono">dono</text>
+        <path d="M650 114 V148" class="edge-dash" marker-end="url(#ar2)"/>
+        <text x="560" y="206" class="t-small">no máximo 1 busca/s por cliente</text>
+      </svg>
+    </div>
+    <figcaption>As duas defesas só valem para as chaves marcadas como quentes. Cada cliente conta os pedidos num Count-Min (o mesmo do <a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>) e marca a chave que passa de 1% da janela de 1 s e de 20 pedidos.</figcaption>
+  </figure>
+  <figure>
+    <div class="chart-wrap" id="chart-hot">
+      <svg viewBox="0 0 640 200" role="img" aria-labelledby="chart-hot-t"><title id="chart-hot-t">Carga do nó mais cheio em cada configuração, comparada à capacidade de 25 mil ops/s</title></svg>
+      <div class="tip" id="tip-hot"></div>
+    </div>
+    <figcaption>Pico de carga do nó mais cheio entre 12 s e 30 s. O traço vertical marca a capacidade do nó. Os mesmos números estão na tabela.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>configuração</th><th>nó mais cheio</th><th>max/média</th><th>utilização</th><th>erros</th><th>p99</th><th>acerto</th></tr></thead>
+      <tbody>
+        <tr><td>sem chave viral</td><td>16.388/s</td><td>1,30</td><td>65,55%</td><td>0</td><td>6,8 ms</td><td>91,28%</td></tr>
+        <tr><td>viral, nada feito</td><td>26.767/s</td><td>2,04</td><td><span class="pill bad">107,07%</span></td><td>28.194</td><td>251,1 ms</td><td>91,27%</td></tr>
+        <tr class="us"><td>viral + 8 cópias com sufixo</td><td>19.527/s</td><td>1,55</td><td>78,11%</td><td>0</td><td>6,3 ms</td><td>92,75%</td></tr>
+        <tr class="us"><td>viral + L1 de 1 s no cliente</td><td>13.919/s</td><td>1,29</td><td>55,68%</td><td>0</td><td>6,3 ms</td><td>92,76%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Detectar é rápido e barato</h3><p>Metade dos 500 clientes marcou a chave viral 654 ms depois de ela esquentar. Só uma outra chave foi marcada: a nº 1 do Zipf, que leva 6,5% do tráfego e é quente de verdade. Nenhuma chave abaixo de 1% foi marcada. O detector ocupa 16.576 bytes por cliente.</p></div>
+    <div class="note"><h3>Cópias: mais escrita</h3><p>Com 8 cópias, a carga cai de 107% para 78% da capacidade, mas cada escrita na chave tem de apagar as 8 cópias. Se uma dessas remoções se perder, uma cópia fica com o valor velho (veja a <a href="77-cache-invalidation.html">invalidação</a>).</p></div>
+    <div class="note"><h3>L1: valor com idade</h3><p>O L1 respondeu 9,89% dos pedidos sem rede, e o nó mais cheio ficou abaixo do caso sem chave viral. O preço é que o valor pode ter até 1 s de idade. Para um contador de curtidas tudo bem; para um saldo, não.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="loss-h">
+  <h2 id="loss-h">Um nó morre</h2>
+  <p>Aos 20 s o nó 3 cai. Enquanto o cliente não o dá como morto, os pedidos dele vão direto ao banco, porque a aplicação trata erro de cache como miss. Daí em diante há duas histórias. Sem réplica, o anel tira o nó e as chaves dele vão para os vizinhos, que não as têm. Com réplica, ela é promovida com os dados no lugar.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>configuração</th><th>pico no banco</th><th>consultas extras</th><th>erros</th><th>p99 20–60 s</th><th>acerto 50–60 s</th></tr></thead>
+      <tbody>
+        <tr><td>nenhuma falha</td><td>9.931/s</td><td>0</td><td>0</td><td>7,1 ms</td><td>90,26%</td></tr>
+        <tr><td>sem réplica: anel remapeia em 2 s</td><td>18.179/s</td><td>77.366</td><td>3.326</td><td>127,5 ms</td><td>88,86%</td></tr>
+        <tr class="us"><td>réplica assume em 2 s</td><td>18.179/s</td><td>15.467</td><td>2.539</td><td>15,7 ms</td><td>90,29%</td></tr>
+        <tr><td>réplica assume em 15 s</td><td>18.179/s</td><td>85.203</td><td>55.544</td><td>255,0 ms</td><td>90,28%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O banco satura nos dois casos</h3><p>Um oitavo dos pedidos vai ao banco de uma vez, e o banco chega a 18.179/s, acima dos 15 mil que aguenta (o excedente fica na fila até o timeout). A réplica não evita esse pico; ela encurta a sua duração. Sem réplica, o banco ainda paga 77 mil consultas a mais enquanto os vizinhos se enchem.</p></div>
+    <div class="note"><h3>Detectar a falha manda mais que ter réplica</h3><p>Com a réplica assumindo em 15 s (o <code>cluster-node-timeout</code> padrão do Redis), são 55 mil erros, mais do que sem réplica e detecção em 2 s. O tempo até declarar o nó morto é o número que mais pesa.</p></div>
+    <div class="note"><h3>Memória perdida</h3><p>Sem réplica, sobram 7 × 50 mil chaves de memória, e o acerto fica em 88,86% em vez de 90,26%. O banco passa a trabalhar mais até alguém repor o nó.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="add-h">
+  <h2 id="add-h">Entra um 9º nó</h2>
+  <p>Aos 20 s entra um nó novo. A pergunta é quantas chaves mudam de dono, porque cada uma vira miss, a menos que a entrada vá junto com ela. A última coluna compara com o mesmo cluster sem o 9º nó. Um valor negativo quer dizer que o banco recebeu menos consultas, porque a memória extra já começou a ajudar.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>roteamento</th><th>chaves movidas</th><th>tráfego movido</th><th>pico no banco</th><th>erros</th><th>p99 20–60 s</th><th>banco 20–30 s vs. sem o 9º</th></tr></thead>
+      <tbody>
+        <tr><td>hash % 8 → hash % 9</td><td><span class="pill bad">88,88%</span></td><td>90,36%</td><td>18.750/s</td><td>111.897</td><td>255,3 ms</td><td>+60.520</td></tr>
+        <tr><td>anel, novo nó frio</td><td>11,10%</td><td>7,24%</td><td>11.920/s</td><td>0</td><td>7,0 ms</td><td>+10.403</td></tr>
+        <tr class="us"><td>slots + MIGRATE (Redis Cluster)</td><td>11,07%</td><td>9,14%</td><td>8.672/s</td><td>0</td><td>6,7 ms</td><td>−14.263</td></tr>
+        <tr class="us"><td>anel + copiar as chaves antes</td><td>11,10%</td><td>7,24%</td><td>8.763/s</td><td>0</td><td>6,7 ms</td><td>−12.157</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Mod N é inviável</h3><p>Com <code>hash % N</code>, 89% das chaves mudam de dono e o cluster age como se tivesse reiniciado: 112 mil erros. Com anel ou slots, só cerca de 1/9 das chaves muda (veja o <a href="../partitioning/04-consistent-hashing.html">exemplo 04</a> e o <a href="../partitioning/71-rendezvous-jump-hash.html">71</a>).</p></div>
+    <div class="note"><h3>Mover a entrada junto</h3><p>O Redis Cluster move os slots com os dados (<code>MIGRATE</code>), e o nó novo já entra quente. No memcached, com ketama, o nó novo entra frio. O custo aqui é pequeno (+10 mil consultas em 10 s) porque só 7% do tráfego mudou de dono.</p></div>
+    <div class="note"><h3>Cópias órfãs</h3><p>No anel, as chaves que mudaram de dono continuam no nó antigo até serem expulsas. Se o nó novo sair logo depois, elas voltam a ser lidas de lá, possivelmente com valor velho. Um TTL curto limita esse risco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="warm-h">
+  <h2 id="warm-h">Cluster novo, ou reiniciado inteiro</h2>
+  <p>Um cluster vazio que recebe todo o tráfego de uma vez manda quase tudo ao banco. O cluster antigo está quente, com 90% de acerto, e o novo começa vazio aos 0 s. A comparação é entre encher sob tráfego e as três formas de aquecer antes.</p>
+  <figure>
+    <div class="chart-wrap" id="chart-warm">
+      <svg viewBox="0 0 640 260" role="img" aria-labelledby="chart-warm-t"><title id="chart-warm-t">Consultas por segundo no banco nos primeiros 60 segundos, por estratégia de aquecimento</title></svg>
+      <div class="tip" id="tip-warm"></div>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="key-line" style="background:var(--s1)"></i>frio, tudo de uma vez</span>
+      <span><i class="key-line" style="background:var(--s2)"></i>pré-carregado: 100 mil mais quentes</span>
+      <span><i class="key-line" style="background:var(--s3)"></i>miss lê do cluster antigo</span>
+      <span><i class="key-line" style="background:var(--s4)"></i>pré-carregado: cópia completa</span>
+      <span><i class="key-line" style="background:var(--muted)"></i>capacidade do banco</span>
+    </div>
+    <figcaption>Consultas/s no banco, amostradas a cada 2 s. Passe o mouse ou toque no gráfico para ver os valores.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>estratégia</th><th>pico no banco</th><th>erros</th><th>p99 0–60 s</th><th>acerto 0–60 s</th><th>88% de acerto em</th></tr></thead>
+      <tbody>
+        <tr><td>frio, 100% do tráfego de uma vez</td><td>18.750/s</td><td>151.658</td><td>254,5 ms</td><td>85,76%</td><td>22 s</td></tr>
+        <tr><td>frio, tráfego em rampa 10% → 100% em 60 s</td><td>9.593/s</td><td>0</td><td>8,4 ms</td><td>85,23%</td><td>42 s</td></tr>
+        <tr class="us"><td>frio, miss lê do cluster antigo</td><td>9.321/s</td><td>0</td><td>5,5 ms</td><td>87,54%</td><td>17 s</td></tr>
+        <tr><td>pré-carregado: 100 mil mais quentes</td><td>16.825/s</td><td>1.358</td><td>224,5 ms</td><td>89,10%</td><td>13 s</td></tr>
+        <tr class="us"><td>pré-carregado: cópia completa (RDB)</td><td>9.950/s</td><td>0</td><td>6,8 ms</td><td>91,23%</td><td>0 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Frio: 15 s de banco no limite</h3><p>O banco fica em 15 mil/s por cerca de 15 s, e 151 mil pedidos falham. O cache se enche mais rápido que o normal porque nada é expulso enquanto há espaço, mas não rápido o bastante.</p></div>
+    <div class="note"><h3>As mais quentes não bastam</h3><p>As 100 mil chaves mais quentes cobrem 83,02% do tráfego, e sobram 17 mil misses/s para um banco de 15 mil/s. Um aquecimento parcial só funciona se o resto couber no banco.</p></div>
+    <div class="note"><h3>Ler do cluster antigo</h3><p>É o <em>cold cluster warmup</em> do Facebook: no miss, o cliente lê do cluster quente antes de ir ao banco. 526 mil leituras deixaram de ir ao banco. Aos 30 s o novo cluster se enche, começa a expulsar e o banco sobe de 3,4 mil para 7,3 mil/s. O cluster antigo segue atendendo até ser desligado.</p></div>
+    <div class="note"><h3>A rampa</h3><p>Desviar o tráfego aos poucos também funciona: o banco nunca passa de 9,6 mil/s. O resto do tráfego continua no cluster antigo, e o novo leva 42 s para chegar a 88% de acerto, porque recebe pouco tráfego no começo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="mem-h">
+  <h2 id="mem-h">Memória por nó e evicção</h2>
+  <p>Cada nó tem um <code>maxmemory</code> e expulsa por LRU quando enche (veja o <a href="09-lru-cache.html">exemplo 09</a>). Nesta tabela o banco não tem limite, para medir só o cache. "Ideal" é o acerto de um cluster que guardasse exatamente as chaves mais populares, que é o que o <a href="76-tinylfu.html">W-TinyLFU</a> tenta aproximar.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>memória por nó</th><th>total (% das chaves)</th><th>acerto LRU</th><th>ideal</th><th>banco precisa de</th></tr></thead>
+      <tbody>
+        <tr><td>12.500 chaves</td><td>10%</td><td>76,63%</td><td>83,02%</td><td>23.366/s</td></tr>
+        <tr><td>25.000 chaves</td><td>20%</td><td>83,27%</td><td>88,09%</td><td>16.730/s</td></tr>
+        <tr class="us"><td>50.000 chaves</td><td>40%</td><td>90,43%</td><td>93,20%</td><td>9.570/s</td></tr>
+        <tr><td>100.000 chaves</td><td>80%</td><td>98,19%</td><td>98,34%</td><td>1.807/s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com a mesma memória, o hash ainda pesa. Num anel com 1 vnode por nó, o nó com menos acerto é dono de 25,36% das chaves e acerta 81,12%, enquanto outro chega a 96,12%. No total são 86,26% de acerto. Com 160 vnodes por nó, o acerto por nó vai de 86,18% a 93,02% e o total sobe para 90,43%. Memória sobrando num nó não ajuda o vizinho que está cheio.</p>
+</section>
+
+<section aria-labelledby="ttl-h">
+  <h2 id="ttl-h">Mesmo TTL para todos: expiram juntos</h2>
+  <p>As 400 mil chaves foram carregadas aos 0 s, num aquecimento, todas com TTL de 120 s. Aos 120 s elas expiram juntas. Medido de 60 a 200 s.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>TTL</th><th>pico no banco</th><th>segundos saturado</th><th>erros</th><th>p99 60–200 s</th><th>misses duplicados</th></tr></thead>
+      <tbody>
+        <tr><td>120 s fixo</td><td>18.750/s</td><td>5</td><td>35.839</td><td>11,5 ms</td><td>9.140</td></tr>
+        <tr class="us"><td>120 s ± 10%</td><td>12.315/s</td><td>0</td><td>0</td><td>7,3 ms</td><td>305</td></tr>
+        <tr><td>120 s ± 30%</td><td>10.876/s</td><td>0</td><td>0</td><td>7,3 ms</td><td>341</td></tr>
+        <tr><td>120 s fixo + coalescência</td><td>18.750/s</td><td>4</td><td>23.288</td><td>11,5 ms</td><td>0</td></tr>
+        <tr class="us"><td>120 s ± 10% + coalescência</td><td>12.429/s</td><td>0</td><td>0</td><td>7,3 ms</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Jitter resolve a sincronia</h3><p>Sortear ±10% no TTL espalha as expirações por 24 s, e o pico cai de 18.750/s (banco saturado por 5 s) para 12.315/s, sem nenhum erro.</p></div>
+    <div class="note"><h3>Coalescência resolve a duplicação</h3><p>Duplicado é quando outro cliente erra a mesma chave enquanto a primeira busca ainda está no banco. Com single-flight ou lease, quem chega depois espera, e os 9.140 duplicados somem. Ainda assim o banco satura com TTL fixo, porque são chaves <em>diferentes</em> expirando juntas. As duas técnicas se complementam.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="repl-h">
+  <h2 id="repl-h">Replicação assíncrona: o que se perde no failover</h2>
+  <p>No Redis, o primário confirma a escrita ao cliente e a manda à réplica depois. Se o primário cair, a réplica promovida não tem o que estava a caminho. Num shard com 2.000 escritas/s, 30% delas <code>DEL</code> de invalidação, a demo derrubou o primário em 1.000 instantes aleatórios por linha.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>atraso médio da réplica</th><th>escritas perdidas por queda</th><th>DEL perdidos por queda</th></tr></thead>
+      <tbody>
+        <tr><td>1 ms</td><td>2,5</td><td>0,7</td></tr>
+        <tr><td>10 ms</td><td>20,3</td><td>6,1</td></tr>
+        <tr><td>100 ms</td><td>200,9</td><td>60,3</td></tr>
+        <tr><td>1 s (rede congestionada)</td><td>1.999,2</td><td>599,3</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>As perdas crescem com o atraso: a taxa de escrita vezes o atraso médio. Num cache, um <code>SET</code> perdido só custa um miss. O perigoso é o <code>DEL</code> perdido. A réplica ainda tem o valor velho, e ele fica servido até o TTL. É mais uma razão para todo valor de cache ter TTL (veja a <a href="77-cache-invalidation.html">invalidação</a>). O comando <code>WAIT 1</code> faz o cliente esperar uma réplica confirmar, e aí nada confirmado se perde. O custo é uma ida e volta a mais por escrita.</p>
+</section>
+
+<section aria-labelledby="conn-h">
+  <h2 id="conn-h">Conexões e proxies</h2>
+  <p>Com roteamento no cliente, cada processo da aplicação abre conexão com cada nó. Com 1.000 servidores e 16 processos em cada, são 16.000 clientes.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>nós</th><th>direto: conexões por nó</th><th>proxy em cada host: por nó</th><th>pool de 40 proxies: por nó</th><th>total direto</th></tr></thead>
+      <tbody>
+        <tr><td>8</td><td>16.000</td><td>1.000</td><td>40</td><td>128.000</td></tr>
+        <tr><td>64</td><td>16.000</td><td>1.000</td><td>40</td><td>1.024.000</td></tr>
+        <tr><td>512</td><td>16.000</td><td>1.000</td><td>40</td><td>8.192.000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Cada nó recebe uma conexão de cada cliente, não importa quantos nós existam. O total cresce com clientes × nós. Um proxy local (o mcrouter roda assim no Facebook) junta os processos de um host. Um pool de proxies (twemproxy) junta tudo em poucas conexões, que também agregam os pedidos. O custo é um salto de rede a mais e mais um componente para operar. É o mesmo raciocínio do <a href="../traffic/69-connection-pooling.html">pool de conexões</a>.</p>
+</section>
+
+<section aria-labelledby="code-h">
+  <h2 id="code-h">O código</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cluster.java · um pedido</span>
+<pre><code><span class="k">void</span> request(<span class="k">double</span> frac) {
+    <span class="k">int</span> client = rnd.nextInt(p.clients);
+    <span class="k">int</span> key = rnd.nextDouble() &lt; hotShare ? p.hotKey : zipf.sample(rnd);
+    <span class="k">boolean</span> hot = detector != <span class="k">null</span> &amp;&amp; detector.observe(client, key, now);
+<span class="hl">    <span class="k">if</span> (hot &amp;&amp; hotMode == L1 &amp;&amp; detector.l1Get(client, key) &gt; now) <span class="k">return</span>;</span>
+    <span class="k">int</span> id = key;
+<span class="hl">    <span class="k">if</span> (hot &amp;&amp; hotMode == REPLICAS &amp;&amp; key == p.hotKey) id = p.keys + rnd.nextInt(p.hotCopies);</span>
+    <span class="k">int</span> n = owner[id];                  <span class="c">// slot, anel ou mod: tudo vira um vetor</span>
+    <span class="k">if</span> (down[n]) { askDb(frac); <span class="k">return</span>; }   <span class="c">// erro de cache = miss</span>
+    <span class="k">if</span> (nodeWait(n, frac) &gt; p.timeoutMs) { error(); <span class="k">return</span>; }
+    <span class="k">boolean</span> present = where[id] == n &amp;&amp; expireAt[id] &gt; now;
+    <span class="k">if</span> (present &amp;&amp; readyAt[id] &lt;= now) { hit(n, id); <span class="k">return</span>; }
+    <span class="k">if</span> (present &amp;&amp; p.coalesce) { waitFor(id); <span class="k">return</span>; }
+    <span class="k">if</span> (warmHas != <span class="k">null</span> &amp;&amp; warmHas[key]) { fillFromOld(n, id); <span class="k">return</span>; }
+    <span class="k">double</span> ld = askDb(frac);              <span class="c">// −1 = timeout no banco</span>
+    <span class="k">if</span> (ld &gt;= 0 &amp;&amp; !present) store(n, id, now + (<span class="k">int</span>) ld);
+}</code></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">HotKeyDetector.java · marcar a chave quente</span>
+<pre><code><span class="k">boolean</span> observe(<span class="k">int</span> client, <span class="k">int</span> key, <span class="k">int</span> now) {
+    <span class="k">if</span> (now - winStart[client] &gt;= windowMs) resetWindow(client, now);
+    winCount[client]++;
+    <span class="k">int</span> est = Integer.MAX_VALUE;
+    <span class="k">for</span> (<span class="k">int</span> r = 0; r &lt; DEPTH; r++)       <span class="c">// Count-Min: o menor dos 4 contadores</span>
+        est = Math.min(est, ++sketch[base(client) + r * width + h(key, r)]);
+    <span class="k">int</span> slot = find(client, key, now);
+<span class="hl">    <span class="k">if</span> (est &gt;= minCount &amp;&amp; est &gt;= phi * winCount[client]) {</span>
+        <span class="k">if</span> (slot &lt; 0) slot = flag(client, key, now);
+        <span class="k">if</span> (slot &gt;= 0) hotUntil[client * maxHot + slot] = now + stickyMs;
+    }
+    <span class="k">return</span> slot &gt;= 0;
+}</code></pre>
+      <span class="file-tag">Cluster.java · MIGRATE: a entrada vai junto</span>
+<pre><code><span class="k">void</span> reroute(<span class="k">int</span>[] newOwner, <span class="k">boolean</span> migrate) {
+    <span class="k">if</span> (migrate) {
+        <span class="k">for</span> (<span class="k">int</span> n = 0; n &lt; nodes; n++) {
+            <span class="k">for</span> (<span class="k">int</span> id = tail[n], up; id &gt;= 0; id = up) {
+                up = prev[id];                <span class="c">// do mais antigo ao mais novo</span>
+<span class="hl">                <span class="k">if</span> (newOwner[id] != n) moveKeepingTtl(id, newOwner[id]);</span>
+            }
+        }
+    }
+    owner = newOwner;                         <span class="c">// sem migrar: miss no novo dono</span>
+}</code></pre>
+    </div>
+  </div>
+  <p class="hint">Simplificado do arquivo real. O vetor <code>owner</code> é calculado uma vez por roteamento (<code>Routing.java</code>: CRC16 do Redis, anel do exemplo 04 ou MD5 % N), e a simulação não refaz o hash a cada pedido.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Redis Cluster</h3><p>São 16.384 slots, com o roteamento no cliente. Um cliente que manda a chave ao nó errado recebe <code>MOVED</code> ou <code>ASK</code> (durante uma migração). Cada primário tem réplicas assíncronas, e os nós detectam a falha por gossip, com <code>cluster-node-timeout</code> de 15 s por padrão. Por padrão, um slot sem dono derruba o cluster inteiro (<code>cluster-require-full-coverage yes</code>).</p></div>
+    <div class="note"><h3>Memcached no Facebook</h3><p>Os nós não conversam entre si; o roteamento fica no mcrouter, um proxy que roda junto da aplicação. O artigo <em>Scaling Memcache at Facebook</em> (NSDI 2013) descreve leases contra manada e valor velho, pools separados para chaves de padrões diferentes, <em>cold cluster warmup</em> lendo do cluster quente, e o "gutter pool", que assume os pedidos de nós caídos para não jogá-los no banco.</p></div>
+    <div class="note"><h3>Twemproxy e ElastiCache</h3><p>O twemproxy (nutcracker), do Twitter, é um proxy que faz o sharding por ketama para memcached e Redis e agrega conexões. No ElastiCache da AWS, o Redis ou o Valkey em modo cluster é o Redis Cluster gerenciado, com failover para réplica em outra zona.</p></div>
+    <div class="note"><h3>Chaves quentes</h3><p>O <code>redis-cli --hotkeys</code> usa os contadores LFU do próprio Redis (exige uma política <code>maxmemory-policy</code> LFU). Grandes empresas usam detecção no cliente ou no proxy, como aqui, e mandam as chaves marcadas para um L1 local por alguns segundos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="int-h">
+  <h2 id="int-h">Perguntas de entrevista</h2>
+  <details><summary>Uma chave recebe 15% do tráfego e derruba um nó. O que fazer?</summary><p>Primeiro detectar, porque não dá para tratar todas as chaves assim: um Count-Min por cliente (ou no proxy), com janela curta, marca a chave em menos de 1 s. Depois, ou espalhar (N cópias com sufixo aleatório; cada escrita apaga as N) ou tirá-la do cluster (L1 local de 1 s; cada cliente busca no máximo 1×/s). Na demo, o nó mais cheio caiu de 107% para 78% com cópias e para 56% com L1. O L1 aceita até 1 s de valor velho.</p></details>
+  <details><summary>Por que não usar hash % N?</summary><p>Porque ao entrar ou sair um nó quase todas as chaves mudam de dono: 88,88% de 8 para 9 nós. Na demo, isso deu 112 mil erros, como num reinício a frio. Com anel ou slots, só ~1/N das chaves muda.</p></details>
+  <details><summary>Um nó de cache morreu. O que o banco sente, e como diminuir isso?</summary><p>Todo o tráfego daquele nó vira miss: um oitavo do total foi direto ao banco, que passou da capacidade. Uma réplica por nó resolve a parte longa, porque a promovida já tem os dados. Mas o que mais pesa é o tempo até declarar o nó morto: com 15 s de detecção foram 55 mil erros, contra 2,5 mil com 2 s. Outras defesas são um gutter pool, limitar o banco (load shedding) ou servir valor velho.</p></details>
+  <details><summary>Como pôr no ar um cluster de cache vazio?</summary><p>Nunca com todo o tráfego de uma vez: foram 15 s de banco saturado e 151 mil erros. Há três boas opções. Ler do cluster antigo nos misses (Facebook), desviar o tráfego em rampa ou restaurar um snapshot. Aquecer só as chaves mais quentes ajuda pouco se o resto dos misses não couber no banco.</p></details>
+  <details><summary>O que se perde num failover do Redis?</summary><p>As escritas confirmadas que ainda não tinham chegado à réplica: em média, a taxa de escrita vezes o atraso. Num cache, o pior é um <code>DEL</code> perdido, porque a réplica promovida volta a servir o valor velho até o TTL. <code>WAIT</code> reduz a janela, ao custo de latência.</p></details>
+  <details><summary>Por que colocar jitter no TTL?</summary><p>Chaves gravadas juntas (num aquecimento ou num deploy) expiram juntas. Com 120 s fixos, o banco saturou por 5 s; com ±10%, o pico caiu para 12,3 mil/s, sem erros. A coalescência (lease ou single-flight) tira os misses duplicados da mesma chave, mas não resolve chaves diferentes expirando juntas.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Para rodar</h2>
+  <p>A demo imprime as nove tabelas desta página com semente fixa: os números se repetem a cada execução, que leva cerca de 40 s. São cerca de 240 milhões de pedidos simulados, em passos de 10 ms.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/caching/cachecluster/CacheClusterDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=78</code>.</p>
+</section>
+
+</main>
+<script>
+// ---------- Simulador do cluster: a lógica do Cluster.java em escala 1:10 ----------
+(() => {
+const K = 100000, S = 0.99, MEM = 5000, RATE = 10000, NODECAP = 2500, DBCAP = 1500;
+const STEP = 100, TIMEOUT = 250, CLIENTS = 500, HOT = 50000, COPIES = 8, DETECT = 700, SLOTS = 16384;
+const IDS = K + COPIES;
+
+const fmt = new Intl.NumberFormat("pt-BR");
+const f1 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const pct = x => f1.format(100 * x) + "%";
+
+// popularidade Zipf com CDF pré-calculada
+const cdf = new Float64Array(K);
+{ let s = 0; for (let r = 0; r < K; r++) { s += 1 / Math.pow(r + 1, S); cdf[r] = s; } for (let r = 0; r < K; r++) cdf[r] /= s; }
+let seed = 42;
+function rnd() { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+function zipf() { const u = rnd(); let lo = 0, hi = K - 1; while (lo < hi) { const m = (lo + hi) >>> 1; if (cdf[m] < u) lo = m + 1; else hi = m; } return lo; }
+const expo = mean => -mean * Math.log(1 - rnd());
+
+// hashes: FNV-1a com mistura final (no lugar do MD5) e o CRC16 do Redis
+function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return h >>> 0; }
+function crc16(str) { let c = 0; for (let i = 0; i < str.length; i++) { c ^= str.charCodeAt(i) << 8; for (let b = 0; b < 8; b++) c = (c & 0x8000) ? ((c << 1) ^ 0x1021) & 0xFFFF : (c << 1) & 0xFFFF; } return c; }
+const name = id => id < K ? "user:" + id : "user:" + HOT + "#" + (id - K);
+const keyHash = new Uint32Array(IDS), keySlot = new Uint16Array(IDS);
+for (let id = 0; id < IDS; id++) { const n = name(id); keyHash[id] = fnv(n); keySlot[id] = crc16(n) % SLOTS; }
+
+function ringOwners(members) {
+  const pts = [];
+  for (const n of members) for (let i = 0; i < 160; i++) pts.push([fnv("n" + n + "#" + i), n]);
+  pts.sort((a, b) => a[0] - b[0]);
+  const hs = pts.map(p => p[0]), own = new Int8Array(IDS);
+  for (let id = 0; id < IDS; id++) {
+    const h = keyHash[id]; let lo = 0, hi = hs.length;
+    while (lo < hi) { const m = (lo + hi) >>> 1; if (hs[m] < h) lo = m + 1; else hi = m; }
+    own[id] = pts[lo === hs.length ? 0 : lo][1];
+  }
+  return own;
+}
+function modOwners(members) { const own = new Int8Array(IDS); for (let id = 0; id < IDS; id++) own[id] = members[keyHash[id] % members.length]; return own; }
+function slotOwners(table) { const own = new Int8Array(IDS); for (let id = 0; id < IDS; id++) own[id] = table[keySlot[id]]; return own; }
+function slotTable(n) { const t = new Int8Array(SLOTS); for (let s = 0; s < SLOTS; s++) t[s] = Math.floor(s * n / SLOTS); return t; }
+function addToSlots(t, old) { const r = Int8Array.from(t), per = Math.floor(Math.floor(SLOTS / (old + 1)) / old), given = new Array(old).fill(0); for (let s = 0; s < SLOTS; s++) { const n = r[s]; if (n < old && given[n] < per) { r[s] = old; given[n]++; } } return r; }
+
+// ---------- estado ----------
+let st;
+function fresh(routing) {
+  const s = {
+    routing, now: 0, nodes: 8, members: [0, 1, 2, 3, 4, 5, 6, 7], table: slotTable(8),
+    caches: [], where: new Int8Array(IDS).fill(-1), down: new Array(9).fill(false), gone: new Array(9).fill(false),
+    note: new Array(9).fill(""), backlog: new Float64Array(9), arr: new Float64Array(9), dbBacklog: 0, dbArr: 0,
+    viral: false, viralSince: 0, l1: new Float64Array(CLIENTS), warmHas: null, events: [],
+    sec: null, history: [], log: [], paused: false
+  };
+  for (let n = 0; n < 9; n++) s.caches.push(new Map());
+  st = s;
+  route();
+  for (let id = 8 * MEM - 1; id >= 0; id--) store(st.owner[id], id);   // começa quente: as 40 mil mais populares
+  newSec();
+}
+function route() {
+  st.owner = st.routing === "ring" ? ringOwners(st.members) : st.routing === "mod" ? modOwners(st.members) : slotOwners(st.table);
+}
+function store(n, id) {
+  const w = st.where[id]; if (w >= 0) st.caches[w].delete(id);
+  const c = st.caches[n]; c.set(id, 1); st.where[id] = n;
+  if (c.size > MEM) { const old = c.keys().next().value; c.delete(old); st.where[old] = -1; }
+}
+function newSec() { st.sec = { req: 0, hits: 0, l1: 0, db: 0, err: 0, warm: 0, node: new Array(9).fill(0), nodeHit: new Array(9).fill(0), lat: [] }; }
+function say(msg) { st.log.unshift(`${f1.format(st.now / 1000)} s  ${msg}`); st.log.length = Math.min(st.log.length, 8); }
+function at(delay, fn) { st.events.push({ at: st.now + delay, fn }); }
+
+// ---------- filas ----------
+const nodeWait = (n, frac) => Math.max(0, st.backlog[n] + st.arr[n] - NODECAP * STEP / 1000 * frac) / NODECAP * 1000;
+const dbWait = frac => Math.max(0, st.dbBacklog + st.dbArr - DBCAP * STEP / 1000 * frac) / DBCAP * 1000;
+function askDb(frac) { const w = dbWait(frac); if (w > TIMEOUT) return -1; st.dbArr++; st.sec.db++; return w + expo(3); }
+
+function request(frac) {
+  const s = st.sec, client = Math.floor(rnd() * CLIENTS);
+  const key = st.viral && rnd() < 0.15 ? st.hot : zipf();
+  s.req++;
+  const hot = key === st.hot && st.viral && st.now - st.viralSince >= DETECT;
+  const mit = st.mit;
+  if (hot && mit === "l1" && st.l1[client] > st.now) { s.l1++; s.lat.push(0.01); return; }
+  const id = hot && mit === "replicas" ? K + Math.floor(rnd() * COPIES) : key;
+  const n = st.owner[id];
+  if (st.down[n]) { const l = askDb(frac); if (l < 0) s.err++; else s.lat.push(l); return; }
+  const w = nodeWait(n, frac);
+  if (w > TIMEOUT) { s.err++; return; }
+  st.arr[n]++; s.node[n]++;
+  const lat = w + expo(0.3);
+  if (st.where[id] === n) {
+    s.hits++; s.nodeHit[n]++;
+    const c = st.caches[n]; c.delete(id); c.set(id, 1);
+    s.lat.push(lat);
+    if (hot && mit === "l1") st.l1[client] = st.now + 1000;
+    return;
+  }
+  if (st.warmHas && key < K && st.warmHas[key]) { s.warm++; store(n, id); s.lat.push(lat + 1 + expo(0.3)); return; }
+  const ld = askDb(frac);
+  if (ld < 0) { s.err++; return; }
+  store(n, id); s.lat.push(lat + ld);
+  if (hot && mit === "l1") st.l1[client] = st.now + ld + 1000;
+}
+
+function step() {
+  st.mit = document.getElementById("mit").value;
+  st.events.sort((a, b) => a.at - b.at);
+  while (st.events.length && st.events[0].at <= st.now) st.events.shift().fn();
+  const count = RATE * STEP / 1000, base = st.now;
+  for (let i = 0; i < count; i++) { const frac = i / count; st.now = base + frac * STEP; request(frac); }
+  st.now = base + STEP;
+  for (let n = 0; n < 9; n++) { st.backlog[n] = Math.max(0, st.backlog[n] + st.arr[n] - NODECAP * STEP / 1000); st.arr[n] = 0; }
+  st.dbBacklog = Math.max(0, st.dbBacklog + st.dbArr - DBCAP * STEP / 1000); st.dbArr = 0;
+  if (st.now % 1000 === 0) {
+    const s = st.sec; s.lat.sort((a, b) => a - b);
+    s.p99 = s.lat.length ? s.lat[Math.min(s.lat.length - 1, Math.ceil(0.99 * s.lat.length) - 1)] : 0;
+    s.lat = null; st.last = s; st.history.push({ db: s.db, err: s.err }); if (st.history.length > 60) st.history.shift();
+    newSec(); return true;
+  }
+  return false;
+}
+
+// ---------- ações ----------
+function viral() {
+  st.viral = !st.viral; st.viralSince = st.now; st.l1.fill(0);
+  if (st.viral) {   // como na demo: uma chave fria que cai no nó que já é o mais carregado
+    const load = st.last ? st.last.node : [0], busiest = load.indexOf(Math.max(...load.slice(0, st.nodes)));
+    st.hot = HOT; while (st.owner[st.hot] !== busiest) st.hot++;
+  }
+  document.getElementById("b-viral").setAttribute("aria-pressed", String(st.viral));
+  say(st.viral ? `user:${st.hot} passa a receber 15% dos pedidos; dono: n${st.owner[st.hot]}` : "a chave viral esfria");
+}
+function kill() {
+  const n = 3;
+  if (st.down[n] || st.gone[n]) { say("o nó 3 já está fora"); return; }
+  const mode = document.getElementById("fail").value;
+  st.down[n] = true; st.note[n] = "caiu";
+  say("o nó 3 caiu: os pedidos dele vão direto ao banco");
+  if (mode === "noreplica") {
+    at(2000, () => {
+      if (st.routing === "slots") { st.note[n] = "slots sem dono"; say("sem réplica, os slots do nó 3 ficam sem dono: vão ao banco até alguém repor o nó"); return; }
+      st.members = st.members.filter(m => m !== n); route();
+      for (const id of st.caches[n].keys()) st.where[id] = -1; st.caches[n].clear();
+      st.down[n] = false; st.gone[n] = true; st.note[n] = "removido";
+      say(st.routing === "ring" ? "o anel tira o nó 3: as chaves dele vão frias para os vizinhos" : "hash % 7: quase todas as chaves mudam de dono");
+    });
+  } else {
+    const d = mode === "replica2" ? 2000 : 15000;
+    at(d, () => { st.down[n] = false; st.note[n] = "réplica promovida"; say(`a réplica do nó 3 assume (após ${d / 1000} s) com os dados no lugar`); });
+  }
+}
+function addNode() {
+  if (st.nodes === 9) { say("o 9º nó já entrou"); return; }
+  st.nodes = 9; st.members.push(8); st.note[8] = "novo";
+  const before = st.owner;
+  if (st.routing === "slots") st.table = addToSlots(st.table, 8);
+  route();
+  let moved = 0; for (let id = 0; id < K; id++) if (before[id] !== st.owner[id]) moved++;
+  if (st.routing === "slots") {
+    for (let n = 0; n < 8; n++) for (const id of [...st.caches[n].keys()]) if (st.owner[id] !== n) { st.caches[n].delete(id); st.caches[st.owner[id]].set(id, 1); st.where[id] = st.owner[id]; }
+    say(`entra o nó 8: ${pct(moved / K)} das chaves mudam de dono, e o MIGRATE leva as entradas junto`);
+  } else say(`entra o nó 8: ${pct(moved / K)} das chaves mudam de dono e viram miss`);
+}
+function restart() {
+  const mode = document.getElementById("warmup").value;
+  const has = new Uint8Array(K); for (let id = 0; id < K; id++) has[id] = st.where[id] >= 0 ? 1 : 0;
+  for (let n = 0; n < 9; n++) st.caches[n].clear();
+  st.where.fill(-1); st.warmHas = null; st.l1.fill(0);
+  if (mode === "old") st.warmHas = has;
+  if (mode === "top") for (let id = 9999; id >= 0; id--) store(st.owner[id], id);
+  if (mode === "full") for (let id = K - 1; id >= 0; id--) if (has[id]) store(st.owner[id], id);
+  say({ cold: "cluster reiniciado vazio, com todo o tráfego", old: "cluster vazio; os misses leem do cluster antigo antes do banco",
+        top: "cluster vazio, pré-carregado com as 10 mil chaves mais quentes", full: "cluster restaurado de um snapshot completo" }[mode]);
+}
+
+// ---------- desenho ----------
+const $ = id => document.getElementById(id);
+function render() {
+  const s = st.last || { req: 1, hits: 0, l1: 0, db: 0, err: 0, node: new Array(9).fill(0), nodeHit: new Array(9).fill(0), p99: 0 };
+  const statsHtml = [
+    [pct((s.hits + s.l1) / Math.max(1, s.req)), "acerto no último segundo"],
+    [fmt.format(s.db) + "/s", "consultas no banco"],
+    [fmt.format(s.err) + "/s", "erros (timeout)"],
+    [f1.format(s.p99) + " ms", "p99 do último segundo"],
+    [pct(s.l1 / Math.max(1, s.req)), "respondido no L1"]
+  ].map(([v, l]) => `<div class="stat"><strong>${v}</strong><span>${l}</span></div>`).join("");
+  $("stats").innerHTML = statsHtml;
+  const scale = 1.6 * NODECAP;
+  let html = "";
+  for (let n = 0; n < st.nodes; n++) {
+    const load = s.node[n], over = load > NODECAP, cls = ["node"];
+    if (st.down[n] || st.gone[n]) cls.push("down"); else if (over) cls.push("hot");
+    if (n === 8) cls.push("new");
+    const hit = s.node[n] ? pct(s.nodeHit[n] / s.node[n]) : "–";
+    html += `<div class="${cls.join(" ")}"><header><b>n${n}</b><span>${st.note[n] || (st.viral && st.owner[st.hot] === n ? "chave viral" : "")}</span></header>
+      <div class="meter" title="carga"><i class="${over ? "over" : ""}" style="width:${Math.min(100, 100 * load / scale)}%"></i><u style="left:${100 * NODECAP / scale}%"></u></div>
+      <small>${fmt.format(load)}/s · acerto ${hit}</small>
+      <div class="meter" title="memória"><i class="mem" style="width:${100 * st.caches[n].size / MEM}%"></i></div>
+      <small>${fmt.format(st.caches[n].size)} de ${fmt.format(MEM)} chaves</small></div>`;
+  }
+  $("nodes").innerHTML = html;
+  const dbScale = 1.6 * DBCAP;
+  $("dbrow").innerHTML = `<b>banco</b><div class="meter"><i class="${s.db > DBCAP ? "over" : ""}" style="width:${Math.min(100, 100 * s.db / dbScale)}%"></i><u style="left:${100 * DBCAP / dbScale}%"></u></div><small>${fmt.format(s.db)} de ${fmt.format(DBCAP)}/s</small>`;
+  drawLive();
+  $("log").textContent = st.log.join("\n");
+}
+function drawLive() {
+  const svg = $("live"), W = 640, H = 170, L = 44, R = 10, T = 10, B = 24;
+  const h = st.history, ymax = Math.max(2000, ...h.map(x => x.db), ...h.map(x => x.err));
+  const x = i => L + (W - L - R) * i / 59, y = v => T + (H - T - B) * (1 - v / ymax);
+  const line = key => h.map((p, i) => `${i ? "L" : "M"}${x(i + 60 - h.length).toFixed(1)},${y(p[key]).toFixed(1)}`).join("");
+  let g = "";
+  for (const v of [0, ymax / 2, ymax]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" class="t-small">${fmt.format(Math.round(v))}</text>`;
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(DBCAP)}" y2="${y(DBCAP)}" stroke="var(--muted)" stroke-dasharray="4 4"/>`;
+  g += `<text x="${L}" y="${H - 6}" class="t-small">−60 s</text><text x="${W - R}" y="${H - 6}" text-anchor="end" class="t-small">agora</text>`;
+  if (h.length > 1) g += `<path d="${line("err")}" fill="none" stroke="var(--bad)" stroke-width="1.6"/><path d="${line("db")}" fill="none" stroke="var(--chart)" stroke-width="2"/>`;
+  svg.innerHTML = g;
+}
+
+function runSteps(k) { let sec = false; for (let i = 0; i < k; i++) sec = step() || sec; if (sec || k > 1) render(); }
+function reset() {
+  fresh($("routing").value);
+  $("b-viral").setAttribute("aria-pressed", "false");
+  say(`cluster quente: 8 nós, roteamento por ${$("routing").selectedOptions[0].textContent}`);
+  runSteps(10);
+}
+$("b-viral").onclick = () => { viral(); render(); };
+$("b-kill").onclick = () => { kill(); render(); };
+$("b-add").onclick = () => { addNode(); render(); };
+$("b-restart").onclick = () => { restart(); render(); };
+$("b-reset").onclick = reset;
+$("routing").onchange = reset;
+$("b-pause").onclick = () => { st.paused = !st.paused; $("b-pause").setAttribute("aria-pressed", String(st.paused)); $("b-pause").textContent = st.paused ? "Continuar" : "Pausar"; };
+reset();
+setInterval(() => { if (!st.paused && !document.hidden) runSteps(1); }, STEP);
+
+window.clusterSim = {
+  step: k => runSteps(k),
+  state: () => ({ now: st.now, nodes: st.nodes, last: st.last && { req: st.last.req, hits: st.last.hits, l1: st.last.l1, db: st.last.db, err: st.last.err, p99: st.last.p99, node: st.last.node.slice(0, st.nodes) },
+    sizes: st.caches.slice(0, st.nodes).map(c => c.size), log: st.log.slice() }),
+  pause: () => { st.paused = true; }
+};
+})();
+
+// ---------- Gráficos com os números da demo ----------
+(() => {
+const fmt = new Intl.NumberFormat("pt-BR");
+function tipOn(tip, wrap, evt, html) {
+  tip.innerHTML = html; tip.classList.add("on");
+  const r = wrap.getBoundingClientRect(), px = (evt.touches ? evt.touches[0].clientX : evt.clientX) - r.left;
+  tip.style.left = Math.max(8, Math.min(r.width - tip.offsetWidth - 8, px + 12)) + "px"; tip.style.top = "12px";
+}
+
+// chave viral: pico de carga do nó mais cheio
+{
+  const data = [["sem chave viral", 16388], ["viral, nada feito", 26767], ["viral + 8 cópias", 19527], ["viral + L1 de 1 s", 13919]];
+  const wrap = document.getElementById("chart-hot"), svg = wrap.querySelector("svg"), tip = document.getElementById("tip-hot");
+  const W = 640, L = 150, R = 70, T = 14, rowH = 40, max = 30000, cap = 25000;
+  const x = v => L + (W - L - R) * v / max;
+  let g = svg.innerHTML;
+  data.forEach(([n, v], i) => {
+    const yy = T + i * rowH;
+    g += `<text x="${L - 10}" y="${yy + 19}" text-anchor="end" class="t-small" style="fill:var(--fg)">${n}</text>`;
+    g += `<rect class="bar" data-i="${i}" x="${L}" y="${yy + 6}" width="${x(v) - L}" height="20" rx="4" fill="${v > cap ? "var(--bad)" : "var(--chart)"}"/>`;
+    g += `<text x="${x(v) + 6}" y="${yy + 21}" class="t-mono">${fmt.format(v)}/s${v > cap ? " ⚠" : ""}</text>`;
+  });
+  g += `<line x1="${x(cap)}" x2="${x(cap)}" y1="${T}" y2="${T + 4 * rowH}" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  g += `<text x="${x(cap)}" y="${T + 4 * rowH + 16}" text-anchor="middle" class="t-small">capacidade 25.000/s</text>`;
+  svg.innerHTML = g;
+  svg.querySelectorAll(".bar").forEach(b => {
+    const show = e => { const [n, v] = data[+b.dataset.i]; tipOn(tip, wrap, e, `${n}<br>${fmt.format(v)}/s · ${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(100 * v / cap)}% da capacidade`); };
+    b.addEventListener("mousemove", show); b.addEventListener("touchstart", show, { passive: true });
+    b.addEventListener("mouseleave", () => tip.classList.remove("on"));
+  });
+}
+
+// aquecimento: consultas/s no banco a cada 2 s
+{
+  const series = [
+    ["frio, tudo de uma vez", "--s1", [18750,15000,15000,15001,15000,14999,15001,15000,14747,13758,12562,11942,11199,10549,10252,10183,9686,9714,9699,9748,9606,9607,9980,9744,9792,9735,9745,9775,9613,9871,9922]],
+    ["100 mil mais quentes", "--s2", [16825,15426,14904,14444,13336,12840,12006,11649,11053,10656,10019,9896,9690,9811,9792,9942,9700,9734,9696,9707,9634,9743,9919,9644,9763,9626,9764,9777,9464,9721,9860]],
+    ["lê do cluster antigo", "--s3", [9321,8849,7725,6370,5468,4810,4396,4135,3896,3833,3513,3386,3373,3195,3426,7346,6863,6867,6700,6642,6429,6202,6345,6348,6148,5810,5781,5882,5901,5849,5828]],
+    ["cópia completa", "--s4", [9307,9000,8077,6595,6053,5985,6204,6477,6875,7533,7954,8724,9227,9411,9589,9711,9774,9909,9711,9711,9607,9668,9950,9804,9740,9812,9759,9802,9636,9675,9866]]
+  ];
+  const wrap = document.getElementById("chart-warm"), svg = wrap.querySelector("svg"), tip = document.getElementById("tip-warm");
+  const W = 640, H = 260, L = 52, R = 14, T = 12, B = 28, max = 20000;
+  const x = i => L + (W - L - R) * i / 30, y = v => T + (H - T - B) * (1 - v / max);
+  let g = svg.innerHTML;
+  for (const v of [0, 5000, 10000, 15000, 20000]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" class="t-small">${fmt.format(v)}</text>`;
+  for (let s = 0; s <= 60; s += 10) g += `<text x="${x(s / 2)}" y="${H - 8}" text-anchor="middle" class="t-small">${s} s</text>`;
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(15000)}" y2="${y(15000)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  for (const [, c, d] of series) g += `<path d="${d.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke="var(${c})" stroke-width="2"/>`;
+  g += `<line id="warm-cursor" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--fg)" stroke-width="1" opacity="0"/>`;
+  g += `<rect id="warm-hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  svg.innerHTML = g;
+  const hit = svg.querySelector("#warm-hit"), cur = svg.querySelector("#warm-cursor");
+  const show = e => {
+    const r = svg.getBoundingClientRect(), px = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(30, Math.round((px - L) / (W - L - R) * 30)));
+    cur.setAttribute("x1", x(i)); cur.setAttribute("x2", x(i)); cur.setAttribute("opacity", ".5");
+    tipOn(tip, wrap, e, `<b>${i * 2} s</b><br>` + series.map(([n, c, d]) => `<i class="key-line" style="background:var(${c})"></i>${n}: ${fmt.format(d[i])}/s`).join("<br>"));
+  };
+  hit.addEventListener("mousemove", show); hit.addEventListener("touchstart", show, { passive: true });
+  hit.addEventListener("mouseleave", () => { tip.classList.remove("on"); cur.setAttribute("opacity", "0"); });
+}
+})();
+</script>

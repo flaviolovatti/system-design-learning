@@ -18,7 +18,7 @@ import java.util.Random;
 
 /**
  * Demo de um serviço de coordenação no estilo ZooKeeper em 7 cenários.
- * Acompanhe a saída junto com docs/48-coordination-service.html.
+ * Acompanhe a saída junto com docs/partitioning/48-coordination-service.html.
  */
 public class CoordinationDemo {
 

@@ -16,7 +16,7 @@ import java.util.function.Predicate;
 
 /**
  * Demo de retry com backoff em 5 cenários.
- * Acompanhe a saída junto com docs/08-retry-backoff.html.
+ * Acompanhe a saída junto com docs/resilience/08-retry-backoff.html.
  */
 public class RetryDemo {
 

@@ -1,0 +1,666 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HyperLogLog e Count-Min</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23).
+   Dois sketches ao vivo no topo; depois HLL (ideia → precisão → faixa pequena → merge) → Count-Min (ideia → erro → dimensionamento → top-k) → comparação → produção → entrevista.
+   Gráfico: teoria (acento) × medido (laranja), mesma paleta validada da página 17. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simuladores ---------- */
+.sims { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 900px) { .sims { grid-template-columns: minmax(0, 1fr); } }
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.sim h3 { font-size: 1.05rem; font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.86rem var(--font-body); padding: 7px 12px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="text"] {
+  font: 500 0.92rem var(--font-mono); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); min-width: 0; width: 9em;
+}
+select { font: 500 0.86rem var(--font-body); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; }
+.hashbits { font-family: var(--font-mono); font-size: 0.72rem; background: var(--bg); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; line-height: 1.5; min-height: 3.2em; }
+.hashbits .ix { background: var(--accent-soft); color: var(--accent); font-weight: 600; border-radius: 3px; }
+.hashbits .z { color: var(--warn); font-weight: 600; }
+.hashbits .one { background: var(--warn-soft); color: var(--warn); font-weight: 600; border-radius: 3px; }
+.regs { display: grid; gap: 3px; align-items: end; height: 96px; }
+.reg { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; min-width: 0; }
+.reg i { display: block; width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; transition: height .2s; }
+.reg.hit i { background: var(--s2); }
+.reg span { font-family: var(--font-mono); font-size: 0.6rem; color: var(--muted); line-height: 1.3; }
+.grid { display: grid; gap: 3px; font-family: var(--font-mono); font-size: 0.72rem; }
+.cell { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; text-align: center; padding: 3px 0; min-width: 0; }
+.cell.q { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.cell.min { box-shadow: 0 0 0 2px var(--s2); }
+.cell.rl { background: transparent; border: none; color: var(--muted); text-align: left; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.72rem; color: var(--muted); }
+.stat .n { font-size: 1.1rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 9px 12px; font-size: 0.86rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; background: var(--accent); border-radius: 1px; }
+.key-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--s2); }
+.gridline { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.95rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="23-hyperloglog-count-min.html" aria-current="page">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 23 · armazenamento</span>
+  <h1>HyperLogLog e Count-Min Sketch</h1>
+  <p class="lede">O <a href="17-bloom-filter.html">Bloom filter</a> responde "este item já passou?" com poucos bits. Duas outras estruturas do mesmo tipo respondem as perguntas seguintes. <strong>HyperLogLog</strong>: quantos itens <em>distintos</em> passaram? Responde em 12 KB, com ~0,8% de erro, sejam mil ou um bilhão de visitantes. <strong>Count-Min Sketch</strong>: quantas vezes <em>cada</em> item passou? Responde com uma tabela de tamanho fixo que nunca conta para menos, ideal para achar os mais frequentes. As duas trocam um pouco de precisão por uma memória que não cresce com os dados.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Os dois sketches, ao vivo</h2>
+  <p>Os hashes são os mesmos da demo em Java: "gato" vai para o registrador 4 com rank 1, como no Cenário 1.</p>
+  <div class="sims">
+    <div class="sim" id="hll">
+      <h3>HyperLogLog: quantos distintos?</h3>
+      <div class="row">
+        <input type="text" id="hWord" value="gato" aria-label="Elemento" autocomplete="off" spellcheck="false">
+        <button type="button" class="solid" id="hAdd">Adicionar</button>
+        <select id="hP" aria-label="Registradores"><option value="4" selected>16 registradores (p = 4)</option><option value="6">64 registradores (p = 6)</option><option value="8">256 registradores (p = 8)</option></select>
+      </div>
+      <div class="row">
+        <button type="button" id="h100">+100 novos</button>
+        <button type="button" id="h1000">+1.000 novos</button>
+        <button type="button" id="hRep">Repetir os últimos 100</button>
+        <button type="button" id="hReset">Zerar</button>
+      </div>
+      <div class="hashbits" id="hBits" aria-live="polite">Adicione um elemento para ver o hash dele.</div>
+      <div class="regs" id="hRegs" aria-label="Registradores"></div>
+      <div class="stats">
+        <div class="stat"><span class="l">distintos (exato)</span><span class="n" id="hExact">0</span></div>
+        <div class="stat"><span class="l">estimativa do HLL</span><span class="n" id="hEst">0</span></div>
+        <div class="stat"><span class="l">erro</span><span class="n" id="hErr">—</span></div>
+      </div>
+    </div>
+    <div class="sim" id="cms">
+      <h3>Count-Min Sketch: quantas vezes?</h3>
+      <div class="row">
+        <input type="text" id="cWord" value="p0" aria-label="Item" autocomplete="off" spellcheck="false">
+        <button type="button" class="solid" id="cAdd">+1</button>
+        <button type="button" class="solid" id="cQuery">Consultar</button>
+        <button type="button" id="cCons" aria-pressed="false">Conservative update</button>
+      </div>
+      <div class="row">
+        <button type="button" id="cZipf">+200 eventos (Zipf, 30 itens)</button>
+        <button type="button" id="cReset">Zerar</button>
+      </div>
+      <div class="grid" id="cGrid" aria-label="Tabela de contadores"></div>
+      <div class="msg idle" id="cMsg" aria-live="polite">3 linhas × 12 colunas. Cada item soma 1 numa coluna de cada linha.</div>
+      <div class="stats">
+        <div class="stat"><span class="l">eventos (N)</span><span class="n" id="cN">0</span></div>
+        <div class="stat"><span class="l">real do item</span><span class="n" id="cReal">—</span></div>
+        <div class="stat"><span class="l">estimativa (mínimo)</span><span class="n" id="cEst">—</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) adicione "gato" duas vezes: a segunda não muda nada. (2) Some +1.000 novos com 16 registradores e depois com 256: o erro cai. (3) "Repetir os últimos 100": o exato e a estimativa ficam parados. (4) No Count-Min, adicione o fluxo Zipf e consulte p0 (o mais frequente) e p29 (raro): o erro absoluto é parecido, o relativo não. (5) Zere, ligue o conservative update e repita.</p>
+</section>
+
+<section aria-labelledby="hi-h">
+  <span class="eyebrow">Saída real do SketchesDemo · Cenário 1</span>
+  <h2 id="hi-h">HyperLogLog: contar zeros no começo do hash</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="O hash de papagaio tem 64 bits. Os 4 primeiros, 1001, escolhem o registrador 9. No resto, o primeiro bit 1 está na terceira posição: dois zeros, rank 3. O registrador 9 guarda o maior rank já visto, e passa de 0 para 3. A estimativa junta os 16 registradores com uma média harmônica.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">HASH("PAPAGAIO") · 64 BITS</text>
+<rect class="sbox-acc" x="20" y="36" width="70" height="34" rx="6"/><text class="t-mono" x="55" y="58" text-anchor="middle">1001</text>
+<rect class="sbox-warn" x="96" y="36" width="56" height="34" rx="6"/><text class="t-mono" x="124" y="58" text-anchor="middle">001</text>
+<rect class="sbox-soft" x="158" y="36" width="380" height="34" rx="6"/><text class="t-mono" x="168" y="58">10101101101010010001010101001100…</text>
+<text class="t-small" x="20" y="88">p = 4 bits: índice 9</text><text class="t-warn" x="262" y="88">· 001: 2 zeros, depois o 1 → rank 3</text>
+<path class="edge-acc" d="M55 92 C 55 140, 400 140, 462 168" marker-end="url(#a1)"/>
+<path class="edge-acc" d="M124 74 C 130 120, 420 130, 468 168" marker-end="url(#a1)"/>
+<g id="regsvg"></g>
+<text class="t-small" x="20" y="240">registradores depois dos 10 elementos do Cenário 1: [1 1 0 1 1 3 0 0 0 3 0 0 3 0 0 0] · cada um guarda o MAIOR rank que viu</text>
+<rect class="sbox" x="640" y="40" width="260" height="110" rx="10"/>
+<text class="t-title" x="770" y="64" text-anchor="middle">estimativa</text>
+<text class="t-mono" x="770" y="90" text-anchor="middle">E = α·m² / Σ 2^(−M[j])</text>
+<text class="t-small" x="770" y="112" text-anchor="middle">média harmônica dos 16</text>
+<text class="t-small" x="770" y="130" text-anchor="middle">poucos cheios: m·ln(m / zerados)</text>
+</svg>
+    </div>
+    <figcaption>Num hash aleatório, começar com k zeros tem chance 1/2<sup>k</sup>. Ver um rank 20 sugere que passaram uns 2<sup>20</sup> elementos distintos. Uma medida só é ruidosa demais, então os primeiros bits espalham os elementos entre m registradores, e a média harmônica junta todos, tolerando um ou outro registrador "sortudo". Um elemento repetido tem o mesmo hash e não muda nada.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">HyperLogLog.java</span>
+<pre><span class="k">public void</span> add(String key) {
+    <span class="k">long</span> h = Hash64.hash(key, SEED_1);
+    <span class="k">int</span> idx = (<span class="k">int</span>) (h &gt;&gt;&gt; (64 - p));  <span class="c">// primeiros p bits</span>
+    <span class="k">long</span> rest = h &lt;&lt; p;
+    <span class="k">int</span> r = Math.min(
+        Long.numberOfLeadingZeros(rest), 64 - p) + 1;
+    <span class="hl"><span class="k">if</span> (r &gt; registers[idx]) registers[idx] = (<span class="k">byte</span>) r;</span>
+}
+
+<span class="k">public double</span> estimate() {
+    <span class="k">double</span> raw = rawEstimate();  <span class="c">// α·m² / Σ 2^(−M)</span>
+    <span class="c">// poucos elementos: linear counting</span>
+    <span class="k">if</span> (raw &lt;= 2.5 * m &amp;&amp; zeros &gt; 0)
+        <span class="k">return</span> m * Math.log((<span class="k">double</span>) m / zeros);
+    <span class="k">return</span> raw;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do SketchesDemo (p = 4)</span>
+<pre>elemento  índice|resto     reg rank  registrador
+gato      0100|10011100…    4   1   M[4]: 0 → 1
+cachorro  0011|11010001…    3   1   M[3]: 0 → 1
+peixe     0011|10110011…    3   1   M[3] já era 1
+papagaio  1001|00110101…    9   3   M[9]: 0 → 3
+gato      0100|10011100…    4   1   repetido
+hamster   1100|00110011…   12   3   M[12]: 0 → 3
+cavalo    0101|00111001…    5   3   M[5]: 0 → 3
+
+estimativa: 9,2 · real: 8 distintos
+(bruta: 15,1 · 9 registradores ainda em 0)</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="hp-h">
+  <span class="eyebrow">Saída real do SketchesDemo · Cenário 2</span>
+  <h2 id="hp-h">Erro ≈ 1,04 / √m: 4× mais memória, metade do erro</h2>
+  <figure>
+    <div class="chart" id="chart">
+      <div class="legend" aria-hidden="true"><span><i class="key-line"></i>teoria: 1,04 / √m</span><span><i class="key-dot"></i>medido: 1 milhão de distintos, 20 conjuntos</span></div>
+      <svg id="chartSvg" viewBox="0 0 720 300" tabindex="0" role="img" aria-label="Erro do HyperLogLog em função da precisão p, em escala logarítmica. Teoria e medição caem juntas de cerca de 26% com p = 4 para 0,4% com p = 16. Com p = 14 (12 KB), as duas dão 0,81%."></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <figcaption>Eixo vertical em escala logarítmica: cada linha de grade é 4× o erro da de baixo. Com p = 4 e 6, a medição fica um pouco acima da teoria, que vale para m grande. Com p = 14, que é o padrão do Redis, teoria e medição coincidem: 0,81%. Use as setas do teclado no gráfico.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num" id="chartTable">
+      <thead><tr><th>p</th><th>Registradores</th><th>Memória (6 bits cada)</th><th>Erro teórico</th><th>Erro medido</th><th>Pior das 20</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p>Um <code>HashSet</code> com o mesmo 1 milhão de chaves ocupa 10,4 MB só com o texto delas, fora a estrutura, e cresce com cada visitante novo. O HLL de 12 KB não cresce: com 10 ou com 10 milhões, é o mesmo array.</p>
+</section>
+
+<section aria-labelledby="hs-h">
+  <span class="eyebrow">Saída real do SketchesDemo · Cenários 3 e 4</span>
+  <h2 id="hs-h">Os mesmos 12 KB de 10 a 10 milhões, e o merge</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Distintos (p = 14)</th><th>Estimativa</th><th>Erro</th><th>Só a fórmula</th></tr></thead>
+        <tbody>
+          <tr><td>10</td><td>10</td><td>0,03%</td><td><span class="pill bad">11.821</span></td></tr>
+          <tr><td>100</td><td>100</td><td>0,31%</td><td><span class="pill bad">11.868</span></td></tr>
+          <tr><td>1.000</td><td>998</td><td>−0,22%</td><td><span class="pill bad">12.308</span></td></tr>
+          <tr><td>10.000</td><td>9.971</td><td>−0,29%</td><td><span class="pill warn">17.331</span></td></tr>
+          <tr><td>100.000</td><td>100.041</td><td>0,04%</td><td>100.041</td></tr>
+          <tr><td>1.000.000</td><td>1.006.735</td><td>0,67%</td><td>1.006.735</td></tr>
+          <tr class="us"><td>10.000.000</td><td>9.943.281</td><td>−0,57%</td><td>9.943.281</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>A faixa pequena</h3><p>Com poucos elementos, quase todo registrador está em 0, e a fórmula dá α·m ≈ 11.821 para qualquer coisa. Ali entra o linear counting, m·ln(m / zerados), que acerta muito bem. O HLL++ do Google ainda corrige um viés na transição entre as duas e usa uma representação esparsa enquanto há poucos elementos.</p></div>
+      <div class="note"><h3>Merge: o máximo de cada registrador</h3><p>Sete HLLs diários de ~235 mil únicos cada. A soma dá 1.645.964 visitantes, contando a mesma pessoa várias vezes. O merge dos sete dá 893.059, contra 885.623 exatos (0,84%). Guardando um HLL por dia, dá para responder "únicos em qualquer intervalo de dias".</p></div>
+      <div class="note"><h3>Interseção não</h3><p>"Quantos visitaram segunda E terça" só sai por inclusão-exclusão (|A| + |B| − |A ∪ B|), e o erro absoluto da união engole a resposta quando a interseção é pequena. Para isso existem os theta sketches.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ci-h">
+  <span class="eyebrow">Saída real do SketchesDemo · Cenário 5</span>
+  <h2 id="ci-h">Count-Min Sketch: o mínimo de d contadores</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 230" role="img" aria-label="Tabela de 3 linhas por 12 colunas. O item p0 soma 1 na coluna 8 da linha 0, na coluna 9 da linha 1 e na coluna 2 da linha 2. Outros itens colidem nas mesmas colunas, então cada contador é o valor real mais colisões. A estimativa é o menor dos três.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">ADD("P0") · UMA COLUNA POR LINHA: 8, 9, 2</text>
+<rect class="sbox-acc" x="20" y="90" width="80" height="34" rx="6"/><text class="t-mono" x="60" y="112" text-anchor="middle">p0</text>
+<g id="cmssvg"></g>
+<text class="t-small" x="20" y="146">h0 → 8, h1 → 9,</text><text class="t-small" x="20" y="162">h2 → 2 (destacadas)</text>
+<rect class="sbox" x="680" y="40" width="220" height="110" rx="10"/>
+<text class="t-title" x="790" y="64" text-anchor="middle">estimate(p0)</text>
+<text class="t-mono" x="790" y="88" text-anchor="middle">min(c[0][8], c[1][9], c[2][2])</text>
+<text class="t-small" x="790" y="110" text-anchor="middle">cada contador = real + colisões</text>
+<text class="t-small" x="790" y="128" text-anchor="middle">o mínimo é a linha mais limpa</text>
+<text class="t-small" x="20" y="210">nunca subestima: colisões só somam · w = ⌈e/ε⌉ colunas e d = ⌈ln(1/δ)⌉ linhas: erro ≤ ε·N com probabilidade 1 − δ</text>
+</svg>
+    </div>
+    <figcaption>Cada linha tem a sua função de hash, e cada item soma em uma coluna por linha. Dois itens que caem na mesma coluna se somam ali. Como colisões só aumentam um contador, a estimativa nunca fica abaixo do real. Com d linhas independentes, é improvável que o item tenha colidido muito em todas: o mínimo pega a linha mais limpa.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1 mi de cliques, d = 5 × w = 2.000 (39 KB)</th><th>Real</th><th>Estimativa</th><th>A mais</th></tr></thead>
+        <tbody>
+          <tr><td>produto #1</td><td>82.928</td><td>83.010</td><td>+82</td></tr>
+          <tr><td>produto #2</td><td>41.048</td><td>41.252</td><td>+204</td></tr>
+          <tr><td>produto #10</td><td>8.187</td><td>8.382</td><td>+195</td></tr>
+          <tr><td>produto #100</td><td>775</td><td>943</td><td>+168</td></tr>
+          <tr><td>produto #1.000</td><td>83</td><td>214</td><td><span class="pill warn">+131</span></td></tr>
+          <tr><td>produto #10.000</td><td>9</td><td>249</td><td><span class="pill bad">+240</span></td></tr>
+          <tr><td>produto #50.001</td><td>1</td><td>168</td><td><span class="pill bad">+167</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Erro absoluto, não relativo</h3><p>+82 em 83 mil cliques é 0,1%; +240 em 9 cliques é inútil. O Count-Min serve para achar e contar os itens <em>frequentes</em>, não os raros.</p></div>
+      <div class="note"><h3>A garantia valeu</h3><p>Nenhuma subestimativa nos 80.721 produtos vistos, e 100% deles ficaram dentro de ε·N = 1.359. A garantia teórica era 1 − δ = 99,3%.</p></div>
+      <div class="note"><h3>Tamanho fixo</h3><p>39 KB para 1 milhão de eventos e 80 mil produtos. Com 10 milhões de produtos, o mesmo sketch: o erro depende do total N, não de quantos itens distintos existem.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cd-h">
+  <span class="eyebrow">Saída real do SketchesDemo · Cenários 6 e 7</span>
+  <h2 id="cd-h">Dimensionar e achar o top-k</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Mesmo fluxo de 1 mi de cliques</th><th>Memória</th><th>ε·N</th><th>Erro médio a mais</th><th>Erro no top-100</th></tr></thead>
+      <tbody>
+        <tr><td>d = 5 × w = 500</td><td>9,8 KB</td><td>5.437</td><td>820,9</td><td><span class="pill bad">49,76%</span></td></tr>
+        <tr><td>d = 5 × w = 2.000</td><td>39,1 KB</td><td>1.359</td><td>146,5</td><td>9,20%</td></tr>
+        <tr class="us"><td>d = 5 × w = 2.000, conservative</td><td>39,1 KB</td><td>1.359</td><td>80,7</td><td><span class="pill ok">0,00%</span></td></tr>
+        <tr><td>d = 5 × w = 8.000</td><td>156,3 KB</td><td>340</td><td>22,0</td><td>1,49%</td></tr>
+        <tr><td>d = 2 × w = 2.000</td><td>15,6 KB</td><td>1.359</td><td>208,0</td><td>12,92%</td></tr>
+        <tr><td>d = 10 × w = 2.000</td><td>78,1 KB</td><td>1.359</td><td>124,7</td><td>7,66%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Largura e profundidade</h3><p>A largura manda no erro: 4× mais colunas, erro médio 5 a 7 vezes menor. A profundidade manda na chance de um item azarado errar muito; passar de 5 para 10 linhas ajuda pouco no erro médio e dobra a memória.</p></div>
+      <div class="note"><h3>Conservative update</h3><p>Em vez de somar nas d linhas, só sobe os contadores que estão no mínimo (os outros já estão superestimados). Com a mesma memória, o erro médio cai quase pela metade e os 100 mais clicados ficam exatos. O preço: não dá mais para subtrair.</p></div>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 7 · top-10 hashtags em 2 milhões de posts</span>
+<pre>#   exato               posts    sketch + top-10   estimativa
+1   #tag0             173.067    #tag0               173.067
+2   #tag1              86.250    #tag1                86.250
+…
+<span class="hl">6   #final-da-copa     29.985    #final-da-copa       30.060</span>
+7   #tag5              28.942    #tag5                28.942
+…
+10  #tag8              19.347    #tag8                19.347
+
+acertou 10 de 10 · sketch de 39,1 KB + 10 candidatos
+o exato guardou 49.703 contadores</pre>
+      <p class="hint">A cada post: soma no sketch e, se a estimativa passa do menor dos 10 candidatos, o item entra no lugar dele. "#final-da-copa" só apareceu na segunda metade e subiu para o 6º lugar. Para o trending esquecer o passado, usa-se uma janela: um sketch por minuto, somados, ou com decaimento.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="cmp-h">Qual estrutura para qual pergunta</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Estrutura</th><th>Pergunta</th><th>Erro</th><th>Memória</th><th>Junta duas?</th></tr></thead>
+      <tbody>
+        <tr><td><a href="17-bloom-filter.html">Bloom filter</a></td><td>este item já passou?</td><td>falso positivo, nunca falso negativo</td><td>~10 bits por item (1%)</td><td>união por OR</td></tr>
+        <tr class="us"><td>HyperLogLog</td><td>quantos distintos passaram?</td><td>±1,04/√m (0,8% com 12 KB)</td><td>fixa: m registradores</td><td>união por máximo</td></tr>
+        <tr class="us"><td>Count-Min Sketch</td><td>quantas vezes este item passou?</td><td>só para mais, até ε·N</td><td>fixa: d × w contadores</td><td>soma célula a célula</td></tr>
+        <tr><td>HashSet / HashMap</td><td>todas as anteriores, exatas</td><td>nenhum</td><td>cresce com cada item distinto</td><td>sim, com custo</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>As três probabilísticas aceitam merge, e isso é o que as torna úteis em sistemas distribuídos: cada servidor mantém o seu sketch, e juntar é uma operação barata e exata sobre estruturas pequenas, sem mandar os dados brutos pela rede.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Redis</h3><p><code>PFADD</code>, <code>PFCOUNT</code> e <code>PFMERGE</code> são um HyperLogLog de 12 KB com 0,81% de erro padrão, com representação esparsa enquanto há poucos elementos. O módulo RedisBloom (Redis Stack) tem Count-Min (<code>CMS.INCRBY</code>, <code>CMS.QUERY</code>) e top-k (<code>TOPK.ADD</code>, com o algoritmo HeavyKeeper).</p></div>
+    <div class="note"><h3>Bancos analíticos</h3><p><code>APPROX_COUNT_DISTINCT</code> no BigQuery (HLL++), <code>approx_distinct</code> no Presto/Trino (erro padrão de 2,3% por padrão) e a agregação <code>cardinality</code> do Elasticsearch (HLL++). Druid guarda sketches já agregados por intervalo de tempo.</p></div>
+    <div class="note"><h3>Redes e segurança</h3><p>Roteadores e sistemas anti-DDoS usam Count-Min para achar os IPs que mais mandam pacotes (heavy hitters) em tempo real, com memória fixa e linha de cache por linha da tabela.</p></div>
+    <div class="note"><h3>Caches</h3><p>A política TinyLFU (usada pelo Caffeine, em Java) estima com um Count-Min de contadores pequenos quantas vezes cada chave foi pedida e só deixa entrar no cache quem é mais frequente que o candidato a sair. Complementa o <a href="../caching/09-lru-cache.html">exemplo 09</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Como contar visitantes únicos de um site com bilhões de acessos?</summary>
+      <p>Com um HyperLogLog por intervalo (dia, hora): 12 KB cada, ~0,8% de erro, e o merge por máximo responde qualquer intervalo maior sem reprocessar. Guardar os IDs num conjunto exigiria memória proporcional aos visitantes e seria caro de juntar entre servidores.</p></details>
+    <details><summary>Como o HyperLogLog funciona?</summary>
+      <p>Hash de cada elemento; os primeiros p bits escolhem um dos m = 2<sup>p</sup> registradores, e o resto dá o rank (posição do primeiro bit 1). Cada registrador guarda o maior rank que viu. A estimativa é α·m² dividido pela soma de 2<sup>−M[j]</sup> (média harmônica), com linear counting quando muitos registradores ainda estão em 0. Erro padrão ≈ 1,04/√m.</p></details>
+    <details><summary>Por que repetir um elemento não muda o HLL?</summary>
+      <p>O mesmo elemento sempre gera o mesmo hash, logo o mesmo registrador e o mesmo rank. Como o registrador guarda o máximo, oferecer o mesmo valor de novo não muda nada. É por isso que ele conta distintos, e não eventos.</p></details>
+    <details><summary>Como funciona o Count-Min Sketch e qual é o erro?</summary>
+      <p>d linhas × w colunas de contadores e uma função de hash por linha. Adicionar soma 1 numa coluna de cada linha; consultar devolve o mínimo dos d contadores. Colisões só somam, então nunca subestima. Com w = ⌈e/ε⌉ e d = ⌈ln(1/δ)⌉, o excesso é no máximo ε·N com probabilidade 1 − δ.</p></details>
+    <details><summary>Como achar os k itens mais frequentes num fluxo infinito?</summary>
+      <p>Count-Min para estimar a frequência de qualquer item e um heap (ou conjunto) com os k candidatos atuais; a cada evento, o item entra se a estimativa passar do menor candidato. Memória fixa. Alternativas: Space-Saving / Misra-Gries e HeavyKeeper. Para "trending", use janelas de tempo ou decaimento.</p></details>
+    <details><summary>Quando NÃO usar essas estruturas?</summary>
+      <p>Quando a resposta precisa ser exata (cobrança, saldo, auditoria), quando o conjunto cabe folgado na memória, ou quando se precisa listar os elementos: sketches respondem contagens, não devolvem os itens. E o Count-Min não serve para contar itens raros, porque o erro absoluto engole a contagem.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/sketches/SketchesDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=23</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const nf = (x, d = 0) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  // ---------- hash idêntico ao Hash64.java (FNV-1a 64 + fmix64) ----------
+  const MASK = (1n << 64n) - 1n, TWO63 = 1n << 63n, TWO64 = 1n << 64n, enc = new TextEncoder();
+  const S1 = 0xcbf29ce484222325n, S2 = 0x84222325cbf29ce4n;
+  const fnv = (b, s) => { let h = s; for (const x of b) { h ^= BigInt(x); h = (h * 0x100000001b3n) & MASK; } return h; };
+  const fmix = (h) => { h ^= h >> 33n; h = (h * 0xff51afd7ed558ccdn) & MASK; h ^= h >> 33n; h = (h * 0xc4ceb9fe1a85ec53n) & MASK; h ^= h >> 33n; return h; };
+  const H = (k, s) => fmix(fnv(enc.encode(k), s));
+
+  // ---------- HyperLogLog ----------
+  let p, m, regs, exact, lastBatch, counter;
+  const alpha = () => m === 16 ? 0.673 : m === 32 ? 0.697 : m === 64 ? 0.709 : 0.7213 / (1 + 1.079 / m);
+  function hllReset() { p = +$("hP").value; m = 1 << p; regs = new Array(m).fill(0); exact = new Set(); lastBatch = []; counter = 0; $("hBits").textContent = "Adicione um elemento para ver o hash dele."; hllRender(-1); }
+  function hllAdd(key, show) {
+    const h = H(key, S1), idx = Number(h >> BigInt(64 - p)), rest = (h << BigInt(p)) & MASK;
+    const lz = rest === 0n ? 64 : 64 - rest.toString(2).length, r = Math.min(lz, 64 - p) + 1;
+    const before = regs[idx];
+    if (r > regs[idx]) regs[idx] = r;
+    const isNew = !exact.has(key);
+    exact.add(key);
+    if (show) {
+      const bits = h.toString(2).padStart(64, "0"), ix = bits.slice(0, p), tail = bits.slice(p), z = tail.slice(0, r - 1);
+      $("hBits").innerHTML = `<b>${esc(key)}</b>: <span class="ix">${ix}</span><span class="z">${z}</span><span class="one">${tail[r - 1] || ""}</span>${tail.slice(r, 40)}…<br>` +
+        `índice ${idx} · ${r - 1} zero(s) e o 1 → rank ${r} · ` + (r > before ? `M[${idx}]: ${before} → ${r}` : `M[${idx}] já era ${before}: nada muda${isNew ? "" : " (repetido)"}`);
+    }
+    return idx;
+  }
+  function estimate() {
+    let sum = 0, zeros = 0;
+    for (const r of regs) { sum += Math.pow(2, -r); if (!r) zeros++; }
+    const raw = alpha() * m * m / sum;
+    return raw <= 2.5 * m && zeros > 0 ? m * Math.log(m / zeros) : raw;
+  }
+  function hllRender(hit) {
+    const max = Math.max(4, ...regs);
+    $("hRegs").style.gridTemplateColumns = `repeat(${m}, minmax(0, 1fr))`;
+    $("hRegs").style.gap = m > 64 ? "0" : "3px";
+    $("hRegs").innerHTML = regs.map((r, i) => `<div class="reg ${i === hit ? "hit" : ""}" title="M[${i}] = ${r}"><i style="height:${r / max * 80}%"></i>${m <= 16 ? `<span>${r}</span>` : ""}</div>`).join("");
+    const e = estimate(), n = exact.size;
+    $("hExact").textContent = nf(n);
+    $("hEst").textContent = nf(e, n < 100 ? 1 : 0);
+    $("hErr").textContent = n ? (e - n >= 0 ? "+" : "") + nf(100 * (e - n) / n, 1) + "%" : "—";
+  }
+  $("hAdd").addEventListener("click", () => { const k = $("hWord").value.trim(); if (k) hllRender(hllAdd(k, true)); });
+  $("hWord").addEventListener("keydown", (e) => { if (e.key === "Enter") $("hAdd").click(); });
+  const addMany = (n) => { lastBatch = []; let idx = -1; for (let i = 0; i < n; i++) { const k = "visitante-" + (counter++); lastBatch.push(k); idx = hllAdd(k, i === n - 1); } hllRender(idx); };
+  $("h100").addEventListener("click", () => addMany(100));
+  $("h1000").addEventListener("click", () => addMany(1000));
+  $("hRep").addEventListener("click", () => { if (!lastBatch.length) return; let idx = -1; lastBatch.forEach((k, i) => idx = hllAdd(k, i === lastBatch.length - 1)); hllRender(idx); });
+  $("hReset").addEventListener("click", hllReset);
+  $("hP").addEventListener("change", hllReset);
+  hllReset();
+
+  // ---------- Count-Min Sketch (d = 3, w = 12) ----------
+  const D = 3, W = 12;
+  let table, real, N, cons, last;
+  function cols(key) { const h1 = H(key, S1), h2 = H(key, S2) | 1n, Wb = BigInt(W), o = []; for (let i = 0; i < D; i++) { const u = (h1 + BigInt(i) * h2) & MASK, s = u >= TWO63 ? u - TWO64 : u; o.push(Number(((s % Wb) + Wb) % Wb)); } return o; }
+  function cmsReset() { table = Array.from({ length: D }, () => new Array(W).fill(0)); real = new Map(); N = 0; last = null; cmsRender(); say("idle", "3 linhas × 12 colunas. Cada item soma 1 numa coluna de cada linha."); }
+  function cmsAdd(key) {
+    const c = cols(key); N++; real.set(key, (real.get(key) || 0) + 1);
+    if (!cons) { for (let i = 0; i < D; i++) table[i][c[i]]++; return; }
+    const target = Math.min(...c.map((col, i) => table[i][col])) + 1;
+    for (let i = 0; i < D; i++) if (table[i][c[i]] < target) table[i][c[i]] = target;
+  }
+  const est = (key) => Math.min(...cols(key).map((col, i) => table[i][col]));
+  const say = (cls, html) => { $("cMsg").className = "msg " + cls; $("cMsg").innerHTML = html; };
+  function cmsRender() {
+    const c = last ? cols(last) : null, e = last ? est(last) : null;
+    $("cGrid").style.gridTemplateColumns = `2.6em repeat(${W}, minmax(0, 1fr))`;
+    let h = "";
+    for (let i = 0; i < D; i++) {
+      h += `<div class="cell rl">h${i}</div>`;
+      for (let j = 0; j < W; j++) {
+        const q = c && c[i] === j, isMin = q && table[i][j] === e;
+        h += `<div class="cell ${q ? "q" : ""} ${isMin ? "min" : ""}">${table[i][j]}</div>`;
+      }
+    }
+    $("cGrid").innerHTML = h;
+    $("cN").textContent = nf(N);
+    $("cReal").textContent = last ? nf(real.get(last) || 0) : "—";
+    $("cEst").textContent = last ? nf(e) : "—";
+  }
+  function query(key) {
+    last = key; const c = cols(key), e = est(key), r = real.get(key) || 0;
+    say(e === r ? "ok" : "warn", `<b>${esc(key)}</b> → colunas ${c.join(", ")}: contadores ${c.map((col, i) => table[i][col]).join(", ")} → mínimo <b>${e}</b>. Real: ${r}. ` +
+      (e === r ? "Sem erro: alguma linha não teve colisão." : `+${e - r} de colisões (${r ? nf(100 * (e - r) / r) + "%" : "item nunca visto"}).`));
+    cmsRender();
+  }
+  $("cAdd").addEventListener("click", () => { const k = $("cWord").value.trim(); if (!k) return; cmsAdd(k); query(k); });
+  $("cQuery").addEventListener("click", () => { const k = $("cWord").value.trim(); if (k) query(k); });
+  $("cWord").addEventListener("keydown", (e) => { if (e.key === "Enter") $("cQuery").click(); });
+  const weights = Array.from({ length: 30 }, (_, i) => 1 / (i + 1)), wsum = weights.reduce((a, b) => a + b, 0);
+  $("cZipf").addEventListener("click", () => {
+    for (let n = 0; n < 200; n++) { let u = Math.random() * wsum, i = 0; while (u > weights[i]) u -= weights[i++]; cmsAdd("p" + Math.min(i, 29)); }
+    query($("cWord").value.trim() || "p0");
+  });
+  $("cCons").addEventListener("click", (e) => { cons = !cons; e.currentTarget.setAttribute("aria-pressed", String(cons)); cmsReset(); say("idle", cons ? "Conservative update ligado (tabela zerada): só sobem os contadores que estão no mínimo." : "Conservative update desligado (tabela zerada)."); });
+  $("cReset").addEventListener("click", cmsReset);
+  cons = false;
+  cmsReset();
+
+  // ---------- diagramas ----------
+  (function drawRegs() {
+    const r = [1, 1, 0, 1, 1, 3, 0, 0, 0, 3, 0, 0, 3, 0, 0, 0];
+    let s = "";
+    r.forEach((v, i) => {
+      const x = 240 + i * 24;
+      s += `<rect class="${i === 9 ? "sbox-warn" : "sbox-soft"}" x="${x}" y="172" width="20" height="36" rx="3"/><text class="t-mono" x="${x + 10}" y="195" text-anchor="middle">${v}</text>`;
+      s += `<text class="t-small" x="${x + 10}" y="222" text-anchor="middle" style="font-size:9.5px">${i}</text>`;
+    });
+    $("regsvg").innerHTML = s;
+  })();
+  (function drawCms() {
+    const pc = [8, 9, 2];
+    let s = "";
+    for (let i = 0; i < 3; i++) {
+      s += `<text class="t-small" x="160" y="${60 + i * 44}">h${i}</text>`;
+      for (let j = 0; j < 12; j++) {
+        const x = 190 + j * 38, y = 40 + i * 44, q = pc[i] === j;
+        s += `<rect class="${q ? "sbox-acc" : "sbox-soft"}" x="${x}" y="${y}" width="34" height="32" rx="4"/>`;
+      }
+    }
+    $("cmssvg").innerHTML = s;
+  })();
+
+  // ---------- gráfico do cenário 2 ----------
+  const DATA = [ // p, teoria %, medido %, pior %, memória (saída real do Cenário 2)
+    [4, 26.00, 28.69, 63.49, "12 B"], [6, 13.00, 15.10, 36.88, "48 B"], [8, 6.50, 5.36, 9.18, "192 B"], [10, 3.25, 2.99, 5.63, "768 B"],
+    [12, 1.63, 1.65, 3.48, "3,0 KB"], [14, 0.81, 0.81, 1.73, "12,0 KB"], [16, 0.41, 0.36, 0.91, "48,0 KB"]];
+  const f2 = (v) => nf(v, 2) + "%";
+  $("chartTable").querySelector("tbody").innerHTML = DATA.map(d => `<tr${d[0] === 14 ? ' class="us"' : ""}><td>${d[0]}</td><td>${nf(1 << d[0])}</td><td>${d[4]}</td><td>${f2(d[1])}</td><td>${f2(d[2])}</td><td>${f2(d[3])}</td></tr>`).join("");
+  const svg = $("chartSvg"), tip = $("tip"), Wd = 720, Ht = 300, L = 56, R = 24, T = 16, B = 40;
+  const x = (pp) => L + (pp - 4) / 12 * (Wd - L - R);
+  const lo = Math.log2(0.25), hi = Math.log2(64);
+  const y = (v) => T + (1 - (Math.log2(v) - lo) / (hi - lo)) * (Ht - T - B);
+  let g = "";
+  for (const v of [0.25, 1, 4, 16, 64]) g += `<line class="gridline" x1="${L}" x2="${Wd - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-t" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${nf(v, v < 1 ? 2 : 0)}%</text>`;
+  for (const d of DATA) g += `<text class="axis-t" x="${x(d[0])}" y="${Ht - B + 18}" text-anchor="middle">p=${d[0]}</text>`;
+  g += `<text class="axis-t" x="${(L + Wd - R) / 2}" y="${Ht - 4}" text-anchor="middle">precisão (m = 2^p registradores)</text>`;
+  g += `<line id="xh" class="gridline" x1="0" x2="0" y1="${T}" y2="${Ht - B}" style="stroke:var(--muted);opacity:0"/>`;
+  g += `<path d="${DATA.map((d, i) => (i ? "L" : "M") + x(d[0]) + " " + y(d[1])).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  for (const d of DATA) g += `<circle cx="${x(d[0])}" cy="${y(d[2])}" r="4.5" fill="var(--s2)" stroke="var(--surface)" stroke-width="2"/>`;
+  g += `<text class="axis-t" x="${x(14)}" y="${y(0.81) - 14}" text-anchor="middle" style="fill:var(--fg)">0,81% com 12 KB</text>`;
+  g += `<rect x="${L}" y="${T}" width="${Wd - L - R}" height="${Ht - T - B}" fill="transparent"/>`;
+  svg.innerHTML = g;
+  const xh = svg.querySelector("#xh");
+  let cur = -1;
+  function show(i) {
+    cur = i; const d = DATA[i];
+    xh.setAttribute("x1", x(d[0])); xh.setAttribute("x2", x(d[0])); xh.style.opacity = 1;
+    tip.innerHTML = `<b>p = ${d[0]}</b> · ${nf(1 << d[0])} registradores · ${d[4]}<br><i style="background:var(--accent)"></i>teoria ${f2(d[1])}<br><i style="background:var(--s2)"></i>medido ${f2(d[2])}`;
+    const box = svg.getBoundingClientRect(), host = $("chart").getBoundingClientRect(), sc = box.width / Wd;
+    let left = box.left - host.left + x(d[0]) * sc + 12;
+    if (left + 230 > host.width) left -= 250;
+    tip.style.left = left + "px"; tip.style.top = (box.top - host.top + y(d[1]) * sc - 30) + "px"; tip.style.opacity = 1;
+  }
+  function hide() { xh.style.opacity = 0; tip.style.opacity = 0; }
+  svg.addEventListener("pointermove", (e) => { const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * Wd; show(Math.max(0, Math.min(DATA.length - 1, Math.round(((px - L) / (Wd - L - R) * 12) / 2)))); });
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("focus", () => show(cur < 0 ? 5 : cur));
+  svg.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); show(Math.max(0, Math.min(DATA.length - 1, (cur < 0 ? 5 : cur) + (e.key === "ArrowRight" ? 1 : -1)))); }
+    if (e.key === "Escape") hide();
+  });
+})();
+</script>

@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Exactly-Once Messaging</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento oliva do tema mensageria (mesmo do exemplo 13).
+   Pipeline com quedas no topo; depois semânticas → escrita dupla e outbox → consumidor idempotente → efeitos externos → ponta a ponta → Kafka → entrevista. */
+:root {
+  --bg: #F3F4EF;
+  --surface: #FFFFFF;
+  --fg: #1C2114;
+  --muted: #5F6652;
+  --line: #DADDCF;
+  --accent: #5E7A16;
+  --accent-soft: #E6EED3;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEEE5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+    --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+  --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 22px; align-items: end; }
+.control label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-weight: 600; }
+.control select { width: 100%; margin-top: 4px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 0.88rem var(--font-body); padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.pipe { overflow-x: auto; }
+.pipe svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+.results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 720px) { .results { grid-template-columns: minmax(0, 1fr); } }
+.rbox { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.rbox h3 { font-size: 0.95rem; }
+.kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: 0.88rem; }
+.kv span { color: var(--muted); }
+.kv b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+.kv b.bad { color: var(--bad); } .kv b.ok { color: var(--ok); }
+.verdict { border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; }
+.verdict.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.verdict.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.verdict strong { font-family: var(--font-display); font-size: 1.05rem; }
+.verdict span { font-size: 0.92rem; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 2; }
+svg .sbox-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-faint { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 4 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html" aria-current="page">14 · Exactly-once</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 14 · mensageria</span>
+  <h1>Exactly-Once Messaging</h1>
+  <p class="lede">Entregar uma mensagem exatamente uma vez é impossível numa rede que perde pacotes: quem envia nunca sabe se a falta de resposta foi perda da mensagem ou da confirmação. O que dá para garantir é que o <strong>efeito</strong> aconteça uma vez só. A receita tem duas partes: não perder nada (<strong>pelo menos uma vez</strong>, com uma outbox no produtor) e não repetir nada (<strong>idempotência</strong>, com o efeito e o registro do id na mesma transação no consumidor).</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">O pipeline com quedas</h2>
+  <p>O serviço de pedidos grava cada pedido e publica um evento; o serviço de fidelidade consome o evento e credita pontos. Os números nos pontos vermelhos do diagrama contam as quedas de processo em cada etapa. Escolha como produtor e consumidor se comportam e rode lotes de pedidos.</p>
+
+  <div class="sim">
+    <div class="controls">
+      <div class="control"><label for="prod">Produtor</label>
+        <select id="prod">
+          <option value="db_pub">escrita dupla: grava → publica</option>
+          <option value="pub_db">escrita dupla: publica → grava</option>
+          <option value="outbox" selected>outbox + relay</option>
+          <option value="outbox_dedupe">outbox + relay + dedupe no broker</option>
+        </select></div>
+      <div class="control"><label for="cons">Consumidor</label>
+        <select id="cons">
+          <option value="amo">at-most-once (offset antes)</option>
+          <option value="alo">at-least-once (offset depois)</option>
+          <option value="idem_sep">idempotente, em passos separados</option>
+          <option value="idem_tx" selected>idempotente, numa transação</option>
+        </select></div>
+      <div class="control"><label for="p">Chance de queda por ponto <output id="pOut">5%</output></label><input type="range" id="p" min="0" max="20" step="1" value="5"></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="run100">Rodar 100 pedidos</button>
+      <button type="button" id="run1000">Rodar 1.000</button>
+      <button type="button" id="reset">Zerar</button>
+    </div>
+    <div class="pipe"><svg id="pipe" viewBox="0 0 900 190" role="img" aria-label="Pipeline do produtor ao consumidor, com a contagem de quedas em cada ponto"></svg></div>
+    <div class="results">
+      <div class="rbox"><h3>Produtor → broker</h3><div class="kv" id="rp"></div></div>
+      <div class="rbox"><h3>Broker → consumidor</h3><div class="kv" id="rc"></div></div>
+    </div>
+    <div class="verdict" id="verdict" aria-live="polite"></div>
+  </div>
+  <p class="hint">Tente: (1) escrita dupla com qualquer consumidor: há pedidos sem evento ou eventos sem pedido, e nenhum consumidor conserta isso. (2) Outbox + at-least-once: nada se perde, mas o saldo passa do certo. (3) Outbox + idempotente numa transação: o saldo bate com qualquer chance de queda. (4) Troque para "em passos separados" e veja o erro voltar.</p>
+</section>
+
+<section aria-labelledby="sem-h">
+  <span class="eyebrow">O vocabulário</span>
+  <h2 id="sem-h">At-most-once, at-least-once e "exactly-once"</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 260" role="img" aria-label="At-most-once: confirma e depois processa; uma queda no meio perde a mensagem. At-least-once: processa e depois confirma; uma queda no meio faz a mensagem ser reprocessada. Efeito exatamente uma vez: processa e registra o id numa transação, depois confirma; uma queda no meio reentrega a mensagem, mas ela é ignorada.">
+<defs><marker id="s1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="24">AT-MOST-ONCE</text>
+<rect class="sbox" x="20" y="30" width="300" height="40" rx="8"/><text class="t-mono" x="170" y="55" text-anchor="middle">1 · confirma (offset)</text>
+<line class="edge" x1="320" y1="50" x2="388" y2="50" marker-end="url(#s1)"/>
+<text x="354" y="44" text-anchor="middle" style="fill:var(--bad);font-weight:700;font-size:16px">✕</text><text class="t-small" x="354" y="66" text-anchor="middle">queda</text>
+<rect class="sbox" x="390" y="30" width="200" height="40" rx="8" style="opacity:.55"/><text class="t-mono" x="490" y="55" text-anchor="middle" style="opacity:.7">2 · processa</text>
+<text class="t-bad" x="610" y="55">perdida: ninguém processa de novo</text>
+<text class="t-accent" x="20" y="100">AT-LEAST-ONCE</text>
+<rect class="sbox" x="20" y="106" width="300" height="40" rx="8"/><text class="t-mono" x="170" y="131" text-anchor="middle">1 · processa</text>
+<line class="edge" x1="320" y1="126" x2="388" y2="126" marker-end="url(#s1)"/>
+<text x="354" y="120" text-anchor="middle" style="fill:var(--bad);font-weight:700;font-size:16px">✕</text><text class="t-small" x="354" y="142" text-anchor="middle">queda</text>
+<rect class="sbox" x="390" y="106" width="200" height="40" rx="8" style="opacity:.55"/><text class="t-mono" x="490" y="131" text-anchor="middle" style="opacity:.7">2 · confirma (offset)</text>
+<text class="t-warn" x="610" y="131">repetida: volta e é processada outra vez</text>
+<text class="t-accent" x="20" y="176">EFEITO EXATAMENTE UMA VEZ</text>
+<rect class="sbox-acc" x="20" y="182" width="300" height="40" rx="8"/><text class="t-mono" x="170" y="207" text-anchor="middle">1 · processa + registra o id (1 transação)</text>
+<line class="edge" x1="320" y1="202" x2="388" y2="202" marker-end="url(#s1)"/>
+<text x="354" y="196" text-anchor="middle" style="fill:var(--bad);font-weight:700;font-size:16px">✕</text><text class="t-small" x="354" y="218" text-anchor="middle">queda</text>
+<rect class="sbox" x="390" y="182" width="200" height="40" rx="8" style="opacity:.55"/><text class="t-mono" x="490" y="207" text-anchor="middle" style="opacity:.7">2 · confirma (offset)</text>
+<text class="t-ok" x="610" y="207">volta, mas o id já está lá: ignorada</text>
+</svg>
+    </div>
+    <figcaption>A diferença está na ordem entre fazer o trabalho e confirmar que fez, e no que acontece se o processo cair entre as duas coisas. Confirmar antes perde o trabalho; confirmar depois repete o trabalho. Para não perder nem repetir, a confirmação e o trabalho precisam ser uma coisa só (uma transação), ou o trabalho precisa ser inofensivo quando repetido (idempotente).</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="ob-h">
+  <span class="eyebrow">Saída real do ExactlyOnceDemo · Cenários 1 e 2</span>
+  <h2 id="ob-h">Produtor: a escrita dupla e a transactional outbox</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 280" role="img" aria-label="O serviço de pedidos grava pedido e outbox numa transação do seu banco. O relay lê a outbox e publica no broker. O consumidor, numa transação do seu próprio banco, atualiza o saldo e registra o id do evento em processados, e depois commita o offset.">
+<defs><marker id="o1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="o2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">SERVIÇO DE PEDIDOS</text><text class="t-accent" x="640" y="22">SERVIÇO DE FIDELIDADE</text>
+<rect class="sbox" x="20" y="40" width="160" height="50" rx="8"/><text class="t-title" x="100" y="70" text-anchor="middle">API de pedidos</text>
+<rect class="sbox-soft" x="20" y="120" width="250" height="130" rx="10"/><text class="t-small" x="34" y="140">banco de pedidos</text>
+<rect x="32" y="148" width="226" height="88" rx="8" style="fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:6 4"/><text class="t-accent" x="44" y="166">UMA TRANSAÇÃO</text>
+<rect class="sbox" x="44" y="176" width="96" height="46" rx="6"/><text class="t-mono" x="92" y="204" text-anchor="middle">pedidos</text>
+<rect class="sbox-acc" x="150" y="176" width="96" height="46" rx="6"/><text class="t-mono" x="198" y="204" text-anchor="middle">outbox</text>
+<line class="edge" x1="100" y1="90" x2="100" y2="146" marker-end="url(#o1)"/><text class="t-small" x="108" y="120">INSERT + INSERT</text>
+<rect class="sbox" x="310" y="160" width="120" height="50" rx="8"/><text class="t-title" x="370" y="182" text-anchor="middle">Relay</text><text class="t-small" x="370" y="200" text-anchor="middle">poller ou CDC</text>
+<line class="edge-acc" x1="246" y1="199" x2="308" y2="186" marker-end="url(#o2)"/><text class="t-small" x="277" y="168" text-anchor="middle">lê</text>
+<rect class="sbox" x="470" y="160" width="130" height="50" rx="8"/><text class="t-title" x="535" y="182" text-anchor="middle">Broker</text><text class="t-small" x="535" y="200" text-anchor="middle">pelo menos 1 vez</text>
+<line class="edge" x1="430" y1="185" x2="468" y2="185" marker-end="url(#o1)"/><text class="t-small" x="449" y="176" text-anchor="middle">publica</text>
+<rect class="sbox-soft" x="640" y="40" width="260" height="210" rx="10"/><text class="t-small" x="654" y="60">consumidor + banco de fidelidade</text>
+<rect x="652" y="70" width="236" height="96" rx="8" style="fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:6 4"/><text class="t-accent" x="664" y="88">UMA TRANSAÇÃO</text>
+<rect class="sbox" x="664" y="98" width="100" height="52" rx="6"/><text class="t-mono" x="714" y="129" text-anchor="middle">saldos</text>
+<rect class="sbox-acc" x="776" y="98" width="100" height="52" rx="6"/><text class="t-mono" x="826" y="129" text-anchor="middle">processados</text>
+<rect class="sbox" x="664" y="190" width="212" height="44" rx="6"/><text class="t-mono" x="770" y="217" text-anchor="middle">depois: commit do offset</text>
+<line class="edge" x1="600" y1="185" x2="650" y2="140" marker-end="url(#o1)"/><text class="t-small" x="610" y="150">entrega</text>
+<text class="t-ok" x="145" y="270" text-anchor="middle">nunca perde, nunca inventa</text><text class="t-warn" x="455" y="240" text-anchor="middle">pode publicar duplicado</text><text class="t-ok" x="770" y="270" text-anchor="middle">duplicado vira no-op</text>
+</svg>
+    </div>
+    <figcaption>O serviço grava o pedido e o evento a publicar na <em>mesma transação</em> do próprio banco. Um relay separado lê a tabela outbox e publica no broker. Como só existe evento se o pedido commitou, e como a linha fica no banco até ser publicada, nada se perde e nada é inventado. O relay pode publicar a mesma linha duas vezes, se cair entre publicar e marcar como enviada.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10 mil pedidos · 2% de queda por ponto</th><th>Pedidos gravados</th><th>Perdidos (pedido sem evento)</th><th>Fantasmas (evento sem pedido)</th><th>Duplicados no log</th></tr></thead>
+      <tbody>
+        <tr><td>Escrita dupla: grava → publica</td><td>10.000</td><td><span class="pill bad">212</span></td><td>0</td><td>0</td></tr>
+        <tr><td>Escrita dupla: publica → grava</td><td>9.788</td><td>0</td><td><span class="pill bad">212</span></td><td>0</td></tr>
+        <tr><td>Outbox + relay</td><td>9.777</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td><td><span class="pill warn">187</span></td></tr>
+        <tr class="us"><td>Outbox + relay + dedupe no broker</td><td>9.777</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Producer.java · createOrder() com outbox</span>
+<pre>Db.Tx tx = db.begin();
+tx.put(<span class="k">"pedidos"</span>, orderId, amount);
+<span class="hl">tx.put(<span class="k">"outbox"</span>, e.id(), orderId + <span class="k">":"</span> + amount);   <span class="c">// mesma transação</span></span>
+faults.point(<span class="k">"antes do commit"</span>);
+tx.commit();                                    <span class="c">// os dois, ou nenhum</span></pre>
+      <span class="file-tag">SQL equivalente</span>
+<pre><span class="k">BEGIN</span>;
+<span class="k">INSERT INTO</span> pedidos (id, valor) <span class="k">VALUES</span> ('c17-00042', 42);
+<span class="k">INSERT INTO</span> outbox (id, tipo, payload)
+  <span class="k">VALUES</span> ('evt-c17-00042', 'PedidoCriado', '{"pedido":"c17-00042"}');
+<span class="k">COMMIT</span>;</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Producer.java · relay()</span>
+<pre><span class="k">for</span> (var row : outbox) {
+    <span class="k">if</span> (jaEnviado(row)) <span class="k">continue</span>;
+    broker.publish(evento(row));
+    <span class="hl">faults.point(<span class="k">"relay: depois de publicar, antes de marcar"</span>);</span>
+    db.put(<span class="k">"outbox_enviados"</span>, row.getKey(), <span class="k">"1"</span>);
+}
+<span class="c">// caiu entre publicar e marcar? ao voltar, publica de novo.</span>
+<span class="c">// Por isso a outbox é "pelo menos uma vez".</span></pre>
+      <p class="hint">Em produção, o relay é um poller (<code>SELECT … WHERE enviado = false ORDER BY id</code>) ou CDC: um leitor do log de replicação do banco, como o Debezium, que publica cada INSERT na outbox sem consultar a tabela.</p>
+    </div>
+  </div>
+  <p>Na escrita dupla, não existe ordem segura entre gravar e publicar: num caso o evento some, no outro aparece um evento de um pedido que nunca existiu, que é pior. Também não adianta "tentar compensar" com retry no meio: o processo pode cair justamente ali. A outbox reduz os dois problemas a um só, as duplicatas, que é o único que a idempotência sabe resolver.</p>
+</section>
+
+<section aria-labelledby="co-h">
+  <span class="eyebrow">Saída real do ExactlyOnceDemo · Cenário 3</span>
+  <h2 id="co-h">Consumidor: idempotência na mesma transação</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>9.964 eventos (187 duplicados do relay) · 2% de queda por ponto</th><th>Eventos perdidos</th><th>Aplicados a mais</th><th>Saldo final</th></tr></thead>
+      <tbody>
+        <tr><td>At-most-once (commita o offset, depois aplica)</td><td><span class="pill bad">178</span></td><td>175</td><td>−220 pontos</td></tr>
+        <tr><td>At-least-once (aplica, depois commita o offset)</td><td>0</td><td><span class="pill bad">380</span></td><td>+20.186 pontos</td></tr>
+        <tr><td>Idempotente, em passos separados</td><td>0</td><td><span class="pill bad">201</span></td><td>+11.142 pontos</td></tr>
+        <tr class="us"><td>Idempotente, numa transação</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td><td><span class="pill ok">correto</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Repare no at-most-once: o saldo errou por "só" 220 pontos, mas por baixo houve 178 eventos perdidos e 175 aplicados a mais. Erros que se compensam escondem o problema de quem só confere o total. Por isso a simulação conta perdidos e duplicados separadamente.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Consumer.java · IDEMPOTENT_ATOMIC</span>
+<pre>Db.Tx tx = db.begin();
+<span class="k">if</span> (tx.get(<span class="k">"processados"</span>, e.id()) == <span class="k">null</span>) {
+    tx.put(<span class="k">"saldos"</span>, cliente, saldo + e.amount());
+    <span class="hl">tx.put(<span class="k">"processados"</span>, e.id(), <span class="k">"1"</span>);         <span class="c">// junto com o efeito</span></span>
+    tx.commit();
+}
+broker.commitOffset(GROUP, off + 1);         <span class="c">// só depois</span></pre>
+      <span class="file-tag">SQL equivalente</span>
+<pre><span class="k">BEGIN</span>;
+<span class="k">INSERT INTO</span> processados (evento_id) <span class="k">VALUES</span> ('evt-c17-00042')
+  <span class="k">ON CONFLICT DO NOTHING</span>;   <span class="c">-- 0 linhas? já processado: ROLLBACK</span>
+<span class="k">UPDATE</span> saldos <span class="k">SET</span> pontos = pontos + 42 <span class="k">WHERE</span> cliente = 'c17';
+<span class="k">COMMIT</span>;
+<span class="c">-- só então: commit do offset no broker</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que "em passos separados" falha</h3><p>Conferir o id, aplicar o efeito e registrar o id em três passos deixa uma janela: o processo cai depois de aplicar e antes de registrar. Ao voltar, o id não está lá, e o efeito se repete.</p></div>
+      <div class="note"><h3>E se cair antes do commit do offset?</h3><p>O evento volta. A transação encontra o id em <code>processados</code> e não faz nada. A reentrega fica inofensiva: é isso que a idempotência compra.</p></div>
+      <div class="note"><h3>Qual id usar</h3><p>Um id estável do evento, gerado por quem o criou (aqui, o id da linha da outbox). Nunca o offset do broker: um evento republicado pelo relay ganha outro offset, e passaria pelo filtro.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="ext-h">
+  <span class="eyebrow">Saída real do ExactlyOnceDemo · Cenário 4</span>
+  <h2 id="ext-h">Efeitos fora do banco: o e-mail de confirmação</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Consumidor transacional · 2% de queda por ponto</th><th>E-mails duplicados</th><th>Pedidos sem e-mail</th></tr></thead>
+      <tbody>
+        <tr><td>Envia dentro do handler, antes do commit</td><td><span class="pill bad">405</span></td><td>0</td></tr>
+        <tr><td>Envia dentro do handler, com chave de idempotência</td><td><span class="pill ok">0</span></td><td>0</td></tr>
+        <tr class="us"><td>Outbox do consumidor + chave de idempotência</td><td><span class="pill ok">0</span></td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A transação do banco desfaz um saldo que não commitou, mas não desfaz um e-mail enviado, uma cobrança no cartão ou uma chamada a outra API. Se o handler cai entre enviar o e-mail e commitar, o evento é reprocessado e o e-mail sai de novo. Há duas saídas: o serviço externo aceitar uma chave de idempotência (o id do evento; a Stripe faz isso, como no <a href="../resilience/08-retry-backoff.html">exemplo 08</a>), ou gravar "e-mail pendente" na mesma transação do efeito e enviar depois por um relay. É a outbox de novo, agora do lado do consumidor.</p>
+</section>
+
+<section aria-labelledby="e2e-h">
+  <span class="eyebrow">Saída real do ExactlyOnceDemo · Cenário 5</span>
+  <h2 id="e2e-h">De ponta a ponta</h2>
+<pre>outbox (com duplicatas) → broker (sem dedupe) → consumidor transacional + outbox de e-mail
+2% de queda em cada ponto perigoso do produtor, do relay e do consumidor
+
+1.056 quedas no total
+9.804 pedidos gravados → 10.010 eventos no log (206 duplicados)
+saldos dos 50 clientes iguais à soma dos seus pedidos: <span class="hl">sim, todos</span>
+pedidos com exatamente 1 e-mail: <span class="hl">9.804 de 9.804</span></pre>
+  <p>Mais de mil quedas e duzentas mensagens duplicadas no caminho, e o resultado final é exato. Nenhuma peça do pipeline entregou "exatamente uma vez"; o produtor garante "pelo menos uma vez", e o consumidor torna as repetições inofensivas. Esse é o significado prático de exactly-once.</p>
+</section>
+
+<section aria-labelledby="kf-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="kf-h">O exactly-once do Kafka, e o que ele não cobre</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Kafka · produtor idempotente e transacional</span>
+<pre><span class="c"># o broker descarta reenvios do produtor: cada mensagem leva</span>
+<span class="c"># (producer id, número de sequência) por partição</span>
+<span class="hl"><span class="k">enable.idempotence</span>=true</span>
+<span class="k">acks</span>=all
+
+<span class="c"># transações: consumir, produzir e commitar offsets juntos</span>
+<span class="k">transactional.id</span>=fidelidade-processor-1
+
+<span class="c"># consumidor: só vê mensagens de transações commitadas</span>
+<span class="k">isolation.level</span>=read_committed
+<span class="k">enable.auto.commit</span>=false</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O que resolve</h3><p>O produtor idempotente acaba com as duplicatas de retry do próprio produtor. As transações tornam atômico o ciclo "lê do tópico A, escreve no tópico B, commita o offset de A" (<code>sendOffsetsToTransaction</code>). É exactly-once para pipelines que começam e terminam no Kafka, como o Kafka Streams.</p></div>
+      <div class="note"><h3>O que não resolve</h3><p>Nada disso cobre o seu banco nem um e-mail. Se o consumidor grava num PostgreSQL, a transação do Kafka e a do banco são separadas, e voltamos ao consumidor idempotente. Do lado do produtor, publicar depois de gravar no banco continua sendo escrita dupla: a outbox continua necessária.</p></div>
+      <div class="note"><h3>SQS FIFO</h3><p>Deduplica por <code>MessageDeduplicationId</code> numa janela de 5 minutos, como o dedupe do broker neste exemplo. Republicações depois da janela passam: a idempotência no consumidor continua sendo a rede de segurança.</p></div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>A tabela de processados cresce</h3><p>Guardar todos os ids para sempre custa espaço. Na prática, apaga-se depois de um prazo maior que a maior reentrega possível (a retenção do broker mais uma folga). Uma reentrega depois do prazo voltaria a passar.</p></div>
+    <div class="note"><h3>Idempotência natural</h3><p>Às vezes o efeito já é idempotente: "definir status = pago" pode ser repetido; "somar 10 pontos", não. Trocar operações relativas por absolutas, ou usar o id do evento como chave primária de uma inserção, dispensa a tabela de processados.</p></div>
+    <div class="note"><h3>Ordem</h3><p>Dedupe resolve repetição, não ordem. Se "pedido cancelado" chegar antes de "pedido criado", o consumidor precisa de uma versão no evento ou de uma chave de partição que mantenha os eventos do mesmo pedido em sequência.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Exactly-once delivery é possível?</summary>
+      <p>Não, numa rede que pode perder mensagens: quem envia não consegue distinguir "a mensagem se perdeu" de "a confirmação se perdeu" (o problema dos dois generais). O que é possível é o efeito exatamente uma vez: entrega pelo menos uma vez e processamento idempotente, ou com deduplicação atômica.</p></details>
+    <details><summary>O que é o problema da escrita dupla (dual write)?</summary>
+      <p>Gravar no banco e publicar no broker são duas operações em dois sistemas, sem transação entre eles. Uma queda no meio deixa os dois inconsistentes: ou o evento se perde, ou ele é publicado para algo que não foi gravado. Não há ordem que resolva.</p></details>
+    <details><summary>Como funciona a transactional outbox?</summary>
+      <p>O serviço grava o dado de negócio e o evento a publicar numa tabela outbox, na mesma transação do seu próprio banco. Um relay (poller ou CDC) lê a outbox e publica no broker, marcando o que já foi enviado. O evento existe se e só se o dado commitou; o relay pode publicar duplicado, por isso o consumidor precisa ser idempotente.</p></details>
+    <details><summary>Como tornar um consumidor idempotente?</summary>
+      <p>Registrando o id de cada evento processado na mesma transação em que o efeito é aplicado, e ignorando ids já vistos. Ou usando operações naturalmente idempotentes (definir em vez de somar, inserir com o id do evento como chave). O commit do offset vem depois da transação.</p></details>
+    <details><summary>O Kafka não tem exactly-once?</summary>
+      <p>Tem, dentro do Kafka: produtor idempotente e transações que tornam atômico ler, escrever e commitar offsets entre tópicos. Assim que o efeito sai do Kafka (um banco, uma API, um e-mail), essa garantia não cobre mais, e voltam a outbox e a idempotência.</p></details>
+    <details><summary>E efeitos que não ficam no seu banco?</summary>
+      <p>Use a chave de idempotência do serviço externo (o id do evento), se ele oferecer. Se não oferecer, grave a intenção ("e-mail pendente") na mesma transação e envie por um relay; aí a duplicata, se ocorrer, fica restrita a quedas entre enviar e marcar, e pode ser tolerada ou detectada.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/exactlyonce/ExactlyOnceDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=14</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const POINTS = {
+    prod: "produtor: entre as duas escritas",
+    commit: "produtor: antes do commit",
+    relay: "relay: publicou, não marcou",
+    cmid: "consumidor: no meio do processamento",
+    coff: "consumidor: antes do offset"
+  };
+  let S, st;
+  function reset() {
+    S = { prod: $("prod").value, cons: $("cons").value, p: +$("p").value / 100 };
+    st = { n: 0, orders: new Map(), outbox: [], sent: new Set(), log: [], seen: new Set(), off: 0, processed: new Set(), applied: new Map(), balance: 0, crashes: {} };
+    Object.keys(POINTS).forEach(k => st.crashes[k] = 0);
+    render();
+  }
+  function crash(point) { if (Math.random() < S.p) { st.crashes[point]++; throw "crash"; } }
+  function publish(e) { if (S.prod === "outbox_dedupe" && st.seen.has(e.id)) return; st.seen.add(e.id); st.log.push(e); }
+
+  function createOrder(id, amt) {
+    const e = { id: "evt-" + id, order: id, amt };
+    if (S.prod === "db_pub") { st.orders.set(id, amt); crash("prod"); publish(e); }
+    else if (S.prod === "pub_db") { publish(e); crash("prod"); st.orders.set(id, amt); }
+    else { crash("commit"); st.orders.set(id, amt); st.outbox.push(e); }
+  }
+  function relay() {
+    for (;;) {
+      try {
+        for (const e of st.outbox) { if (st.sent.has(e.id)) continue; publish(e); crash("relay"); st.sent.add(e.id); }
+        return;
+      } catch (x) { /* reinicia */ }
+    }
+  }
+  function apply(e) { st.balance += e.amt; st.applied.set(e.id, (st.applied.get(e.id) || 0) + 1); }
+  function consume() {
+    for (;;) {
+      try {
+        for (let o = st.off; o < st.log.length; o++) {
+          const e = st.log[o];
+          if (S.cons === "amo") { st.off = o + 1; crash("cmid"); apply(e); }
+          else if (S.cons === "alo") { apply(e); crash("coff"); st.off = o + 1; }
+          else if (S.cons === "idem_sep") { if (!st.processed.has(e.id)) { apply(e); crash("cmid"); st.processed.add(e.id); } crash("coff"); st.off = o + 1; }
+          else { if (!st.processed.has(e.id)) { crash("cmid"); apply(e); st.processed.add(e.id); } crash("coff"); st.off = o + 1; }
+        }
+        return;
+      } catch (x) { /* reinicia do offset commitado */ }
+    }
+  }
+  function run(n) {
+    S.p = +$("p").value / 100;
+    for (let i = 0; i < n; i++) {
+      const id = "p" + (++st.n), amt = 10 + (st.n * 37) % 90;
+      try { createOrder(id, amt); } catch (x) { /* requisição falhou */ }
+      if (S.prod.startsWith("outbox") && i % 10 === 9) relay();
+    }
+    if (S.prod.startsWith("outbox")) relay();
+    consume();
+    render();
+  }
+
+  function render() {
+    const orders = st.orders, evOrders = new Set(st.log.map(e => e.order));
+    const lost = [...orders.keys()].filter(o => !evOrders.has(o)).length;
+    const ghost = [...evOrders].filter(o => !orders.has(o)).length;
+    const dupLog = st.log.length - evOrders.size;
+    const uniqueEvents = new Map(); st.log.forEach(e => uniqueEvents.set(e.id, e));
+    const consLost = [...uniqueEvents.keys()].filter(id => !st.applied.has(id)).length;
+    const extra = [...st.applied.values()].reduce((s, v) => s + v - 1, 0);
+    let expected = 0; orders.forEach(v => expected += v);
+    const diff = st.balance - expected;
+    const row = (k, v, bad) => `<span>${k}</span><b class="${bad === undefined ? "" : bad ? "bad" : "ok"}">${v.toLocaleString("pt-BR")}</b>`;
+    $("rp").innerHTML = row("pedidos gravados", orders.size) + row("eventos no log", st.log.length) + row("pedidos sem evento (perdidos)", lost, lost > 0) + row("eventos sem pedido (fantasmas)", ghost, ghost > 0) + row("eventos duplicados no log", dupLog, dupLog > 0 ? true : false);
+    $("rc").innerHTML = row("eventos únicos no log", uniqueEvents.size) + row("eventos não aplicados", consLost, consLost > 0) + row("aplicados a mais", extra, extra > 0) +
+      `<span>saldo × soma dos pedidos</span><b class="${diff === 0 ? "ok" : "bad"}">${diff === 0 ? "igual" : (diff > 0 ? "+" : "") + diff.toLocaleString("pt-BR")}</b>`;
+    // pipeline
+    const box = (x, w, t, s2, cls) => `<rect x="${x}" y="50" width="${w}" height="64" rx="10" fill="${cls === "acc" ? "var(--accent-soft)" : "var(--surface)"}" stroke="${cls === "acc" ? "var(--accent)" : "var(--fg)"}" stroke-width="1.5"/><text x="${x + w / 2}" y="77" text-anchor="middle" font-family="var(--font-display)" font-weight="700" font-size="14" fill="var(--fg)">${t}</text><text x="${x + w / 2}" y="96" text-anchor="middle" font-size="11" fill="var(--muted)">${s2}</text>`;
+    const arrow = (x1, x2) => `<line x1="${x1}" y1="82" x2="${x2 - 6}" y2="82" stroke="var(--fg)" stroke-width="1.5"/><path d="M${x2 - 8} 77 L${x2} 82 L${x2 - 8} 87 z" fill="var(--fg)"/>`;
+    const badge = (x, n, label) => `<g><circle cx="${x}" cy="144" r="13" fill="${n ? "var(--bad)" : "var(--bg)"}" stroke="${n ? "var(--bad)" : "var(--line)"}"/><text x="${x}" y="148" text-anchor="middle" font-family="var(--font-mono)" font-size="11" font-weight="600" fill="${n ? "var(--surface)" : "var(--muted)"}">${n}</text><text x="${x}" y="176" text-anchor="middle" font-size="10.5" fill="var(--muted)">${label}</text><line x1="${x}" y1="131" x2="${x}" y2="116" stroke="var(--line)" stroke-dasharray="3 3"/></g>`;
+    const ob = S.prod.startsWith("outbox");
+    let svg = "";
+    svg += `<text x="20" y="30" font-family="var(--font-mono)" font-size="11" fill="var(--accent)" letter-spacing="0.06em">PEDIDOS</text><text x="610" y="30" font-family="var(--font-mono)" font-size="11" fill="var(--accent)" letter-spacing="0.06em">FIDELIDADE</text>`;
+    svg += box(20, 170, "Serviço + banco", ob ? "pedido + outbox (1 tx)" : "grava e publica", ob ? "acc" : "");
+    svg += arrow(190, 240) + box(240, 130, ob ? "Relay" : "—", ob ? "lê a outbox" : "sem relay", "");
+    svg += arrow(370, 420) + box(420, 150, "Broker", S.prod === "outbox_dedupe" ? "log + dedupe por id" : "log de eventos", "");
+    svg += arrow(570, 620) + box(620, 260, "Consumidor + banco", { amo: "offset → efeito", alo: "efeito → offset", idem_sep: "confere, aplica, registra", idem_tx: "efeito + id (1 tx) → offset" }[S.cons], S.cons === "idem_tx" ? "acc" : "");
+    if (!ob) svg += badge(105, st.crashes.prod, "entre as escritas");
+    else svg += badge(105, st.crashes.commit, "antes do commit");
+    svg += badge(305, st.crashes.relay, "publicou, não marcou");
+    svg += badge(700, st.crashes.cmid, "no meio");
+    svg += badge(810, st.crashes.coff, "antes do offset");
+    $("pipe").innerHTML = svg;
+    // veredito
+    const v = $("verdict");
+    if (!st.n) { v.className = "verdict ok"; v.innerHTML = "<strong>Pronto</strong><span>Rode um lote de pedidos.</span>"; return; }
+    if (lost || ghost) { v.className = "verdict bad"; v.innerHTML = `<strong>Inconsistência no produtor</strong><span>${lost ? lost + " pedido(s) sem evento" : ""}${lost && ghost ? " e " : ""}${ghost ? ghost + " evento(s) de pedidos que não existem" : ""}. Nenhum consumidor conserta isso: o problema nasceu na escrita dupla.</span>`; }
+    else if (diff !== 0 || consLost || extra) { v.className = "verdict bad"; v.innerHTML = `<strong>O efeito não foi exatamente uma vez</strong><span>${consLost ? consLost + " evento(s) nunca aplicados" : ""}${consLost && extra ? " e " : ""}${extra ? extra + " aplicação(ões) a mais" : ""}. ${dupLog ? dupLog + " duplicata(s) vieram do relay; " : ""}o consumidor precisa gravar efeito e id na mesma transação.</span>`; }
+    else { v.className = "verdict ok"; v.innerHTML = `<strong>Efeito exatamente uma vez</strong><span>${Object.values(st.crashes).reduce((a, b) => a + b, 0)} quedas e ${dupLog} duplicata(s) no log, e cada pedido foi creditado uma única vez.</span>`; }
+  }
+
+  $("run100").addEventListener("click", () => run(100));
+  $("run1000").addEventListener("click", () => run(1000));
+  $("reset").addEventListener("click", reset);
+  ["prod", "cons"].forEach(id => $(id).addEventListener("change", reset));
+  $("p").addEventListener("input", e => { $("pOut").textContent = e.target.value + "%"; });
+  reset();
+})();
+</script>

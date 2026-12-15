@@ -12,7 +12,7 @@ import java.util.Set;
 
 /**
  * Demo de MapReduce em 8 cenários.
- * Acompanhe a saída junto com docs/43-mapreduce.html.
+ * Acompanhe a saída junto com docs/dataprocessing/43-mapreduce.html.
  *
  * Os dados e as três fases são de verdade (1 milhão de linhas de log processadas aqui); o tempo
  * de cada tarefa é calculado pelo {@link Cluster} com premissas declaradas (disco, rede, CPU).

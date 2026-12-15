@@ -7,7 +7,7 @@ import java.util.Random;
 
 /**
  * Demo de canary, feature flags e deploy progressivo em 6 cenários.
- * Acompanhe a saída junto com docs/57-progressive-delivery.html.
+ * Acompanhe a saída junto com docs/resilience/57-progressive-delivery.html.
  */
 public class ProgressiveDeliveryDemo {
 

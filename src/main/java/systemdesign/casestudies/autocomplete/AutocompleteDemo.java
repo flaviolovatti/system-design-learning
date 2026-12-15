@@ -14,7 +14,7 @@ import java.util.Random;
 
 /**
  * Demo do autocomplete em 8 cenários.
- * Acompanhe a saída junto com docs/49-autocomplete.html.
+ * Acompanhe a saída junto com docs/casestudies/49-autocomplete.html.
  */
 public class AutocompleteDemo {
 

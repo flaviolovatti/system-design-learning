@@ -21,7 +21,7 @@ import java.util.function.IntFunction;
 
 /**
  * Demo de cache LRU em 7 cenários.
- * Acompanhe a saída junto com docs/09-lru-cache.html.
+ * Acompanhe a saída junto com docs/caching/09-lru-cache.html.
  */
 public class LruCacheDemo {
 

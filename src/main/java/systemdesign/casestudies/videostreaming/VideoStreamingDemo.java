@@ -9,7 +9,7 @@ import java.util.Random;
 
 /**
  * Estudo de caso: streaming de vídeo sob demanda, de ponta a ponta, em 8 cenários.
- * Acompanhe a saída junto com docs/74-video-streaming.html.
+ * Acompanhe a saída junto com docs/casestudies/74-video-streaming.html.
  */
 public class VideoStreamingDemo {
 

@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sliding Window Rate Limiter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: mesma série do exemplo 01. Coluna de ~980px; simulador de três trilhas no topo, depois borda → aproximação → fluxo → código → resultados → escala → entrevista. */
+:root {
+  --bg: #F1F4F7;
+  --surface: #FFFFFF;
+  --fg: #16212C;
+  --muted: #5A6776;
+  --line: #D3DAE2;
+  --accent: #B87400;
+  --accent-soft: #F7E9CA;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --code-bg: #E9EDF2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E141B; --surface: #161F29; --fg: #E3E8ED; --muted: #93A0AE; --line: #2A3643;
+    --accent: #F0A92E; --accent-soft: #3A2C10; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #111921; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E141B; --surface: #161F29; --fg: #E3E8ED; --muted: #93A0AE; --line: #2A3643;
+  --accent: #F0A92E; --accent-soft: #3A2C10; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --code-bg: #111921; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+p code, li code, td code, figcaption code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: flex-end; justify-content: space-between; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; flex: 1 1 380px; }
+.control { flex: 1 1 170px; min-width: 0; }
+.control label { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+button {
+  font: 500 0.9rem var(--font-body); padding: 9px 16px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--fg); background: var(--fg); color: var(--surface);
+}
+button.ghost { background: transparent; color: var(--fg); border-color: var(--line); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.clock { font-family: var(--font-mono); font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.clock b { color: var(--fg); font-weight: 600; }
+
+.lanes { display: flex; flex-direction: column; gap: 10px; }
+.lane { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; align-items: center; }
+@media (max-width: 640px) { .lane { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
+.lane-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lane-name { font-family: var(--font-display); font-weight: 500; }
+.lane-stat { font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; width: fit-content; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.lane canvas { width: 100%; height: 64px; display: block; background: var(--bg); border-radius: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-big { font-family: var(--font-mono); font-size: 14px; font-weight: 600; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.5; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.5; }
+svg .band { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg .overlap { fill: var(--accent); opacity: 0.22; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-ok { fill: none; stroke: var(--ok); stroke-width: 1.8; }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; stroke-dasharray: 6 4; }
+svg .bound { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 4; }
+svg .axis { stroke: var(--line); stroke-width: 1; }
+svg .now { stroke: var(--accent); stroke-width: 2; }
+svg .dot-ok { fill: var(--ok); } svg .dot-bad { fill: var(--bad); }
+svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fill: var(--bad); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.results td:not(:first-child), table.results th:not(:first-child) { text-align: center; }
+table.results tfoot td { border-top: 2px solid var(--line); border-bottom: none; font-weight: 600; }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Série rate limiting">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="01-rate-limiter-token-bucket.html">01 · Token bucket</a>
+    <a href="02-rate-limiter-sliding-window.html" aria-current="page">02 · Sliding window</a>
+    <a href="03-rate-limiter-leaky-bucket.html">03 · Leaky bucket</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 02 · rate limiting</span>
+  <h1>Sliding Window Rate Limiter</h1>
+  <p class="lede">"No máximo N requisições nos últimos W segundos", com a janela andando junto com o relógio em vez de ficar presa a fronteiras fixas. Há duas variantes: o <strong>log</strong>, exato e caro em memória, e o <strong>counter</strong>, aproximado e barato.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Três algoritmos, o mesmo tráfego</h2>
+  <p>Cada clique manda a mesma requisição para os três limiters ao mesmo tempo. Cada trilha mostra a decisão de um deles. Para ver o problema da borda: espere o relógio chegar perto de uma linha tracejada (virada da janela fixa), mande uma rajada de 5, e mande outra logo depois da linha.</p>
+
+  <div class="sim">
+    <div class="top">
+      <div class="controls">
+        <div class="control">
+          <label for="lim">Limite <output id="limOut">5 req</output></label>
+          <input type="range" id="lim" min="3" max="10" step="1" value="5">
+        </div>
+        <div class="control">
+          <label for="win">Janela <output id="winOut">10 s</output></label>
+          <input type="range" id="win" min="5" max="20" step="1" value="10">
+        </div>
+      </div>
+      <div class="clock">relógio <b id="clk">0,0 s</b> · próxima virada em <b id="nxt">10,0 s</b></div>
+    </div>
+    <div class="buttons">
+      <button type="button" id="one">Enviar 1 requisição</button>
+      <button type="button" id="burst" class="ghost">Rajada de 5</button>
+      <button type="button" id="reset" class="ghost">Reiniciar</button>
+    </div>
+
+    <div class="lanes">
+      <div class="lane">
+        <div class="lane-info"><span class="lane-name">Fixed window</span><span class="lane-stat" id="st0">contador 0/5</span><span class="pill ok" id="wk0">pior janela 0/5</span></div>
+        <canvas id="cv0" aria-label="Trilha do fixed window"></canvas>
+      </div>
+      <div class="lane">
+        <div class="lane-info"><span class="lane-name">Sliding log</span><span class="lane-stat" id="st1">na janela 0/5</span><span class="pill ok" id="wk1">pior janela 0/5</span></div>
+        <canvas id="cv1" aria-label="Trilha do sliding window log"></canvas>
+      </div>
+      <div class="lane">
+        <div class="lane-info"><span class="lane-name">Sliding counter</span><span class="lane-stat" id="st2">estimativa 0,00/5</span><span class="pill ok" id="wk2">pior janela 0/5</span></div>
+        <canvas id="cv2" aria-label="Trilha do sliding window counter"></canvas>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--ok)"></i>liberada</span>
+      <span><i class="sw" style="background:var(--bad)"></i>negada</span>
+      <span><i class="sw" style="background:var(--accent-soft);border:1px solid var(--accent)"></i>janela que o algoritmo está contando agora</span>
+      <span><i class="sw" style="border:1px dashed var(--muted)"></i>virada da janela fixa</span>
+    </div>
+  </div>
+  <p class="hint">"Pior janela" é a maior quantidade de requisições liberadas em qualquer intervalo de W segundos até agora. Se passar do limite, o algoritmo deixou o cliente estourar a regra "N por W segundos".</p>
+</section>
+
+<section aria-labelledby="edge-h">
+  <span class="eyebrow">O problema que motiva o sliding window</span>
+  <h2 id="edge-h">A borda do fixed window</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 280" role="img" aria-label="No fixed window, 5 requisições em 9 segundos e 5 em 10,5 segundos passam todas, porque o contador zera em 10 segundos. No sliding log, em 10,5 segundos a janela deslizante ainda contém as 5 de 9 segundos, então as novas são negadas.">
+        <!-- Linha de virada -->
+        <line class="bound" x1="460" y1="20" x2="460" y2="240"/>
+        <text class="t-small" x="466" y="30">t = 10s: virada da janela fixa</text>
+
+        <!-- Fixed -->
+        <text class="t-accent" x="60" y="30">FIXED WINDOW</text>
+        <rect class="box-soft" x="60" y="44" width="400" height="48" rx="6"/>
+        <rect class="box-soft" x="460" y="44" width="400" height="48" rx="6"/>
+        <text class="t-small" x="72" y="62">janela [0s, 10s) · contador</text>
+        <text class="t-small" x="848" y="62" text-anchor="end">janela [10s, 20s) · contador zerado</text>
+        <g class="dot-ok">
+          <circle cx="420" cy="58" r="4"/><circle cx="420" cy="67" r="4"/><circle cx="420" cy="76" r="4"/><circle cx="420" cy="85" r="4"/><circle cx="429" cy="80" r="4"/>
+          <circle cx="480" cy="58" r="4"/><circle cx="480" cy="67" r="4"/><circle cx="480" cy="76" r="4"/><circle cx="480" cy="85" r="4"/><circle cx="489" cy="80" r="4"/>
+        </g>
+        <path class="edge-bad" d="M416 102 V110 H493 V102"/>
+        <text class="t-bad" x="454" y="128" text-anchor="middle">10 liberadas em 1,5 s (limite: 5 por 10 s)</text>
+
+        <!-- Sliding log -->
+        <text class="t-accent" x="60" y="164">SLIDING LOG · AGORA = 10,5s</text>
+        <rect class="band" x="80" y="176" width="400" height="48" rx="6"/>
+        <text class="t-small" x="92" y="194">janela deslizante (0,5s, 10,5s]</text>
+        <g class="dot-ok">
+          <circle cx="420" cy="190" r="4"/><circle cx="420" cy="199" r="4"/><circle cx="420" cy="208" r="4"/><circle cx="420" cy="217" r="4"/><circle cx="429" cy="212" r="4"/>
+        </g>
+        <g class="dot-bad">
+          <circle cx="492" cy="190" r="4"/><circle cx="492" cy="199" r="4"/><circle cx="492" cy="208" r="4"/><circle cx="492" cy="217" r="4"/><circle cx="501" cy="212" r="4"/>
+        </g>
+        <line class="now" x1="480" y1="170" x2="480" y2="230"/>
+        <text class="t-bad" x="512" y="206">já há 5 na janela → 429</text>
+
+        <!-- Eixo -->
+        <line class="axis" x1="60" y1="248" x2="860" y2="248"/>
+        <g class="t-small" text-anchor="middle">
+          <text x="60" y="266">0s</text><text x="260" y="266">5s</text><text x="420" y="266">9s</text>
+          <text x="484" y="266">10,5s</text><text x="660" y="266">15s</text><text x="860" y="266">20s</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption>O fixed window só sabe quantas requisições houve dentro da fatia atual. Na virada, ele esquece tudo, e o cliente consegue até 2× o limite num intervalo curto. O sliding log sempre olha para os W segundos anteriores a <em>agora</em>, então não existe virada para explorar. Mesmo tráfego do Cenário 1 do <code>SlidingWindowDemo</code>.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="approx-h">
+  <span class="eyebrow">Como o counter economiza memória</span>
+  <h2 id="approx-h">Dois contadores e uma média ponderada</h2>
+  <p>O sliding log guarda um timestamp por requisição. O counter guarda só quantas houve na janela fixa anterior e quantas na atual, e estima a janela deslizante supondo que as da anterior se espalharam uniformemente.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 920 250" role="img" aria-label="Em t igual a 12 segundos, a janela deslizante cobre 80 por cento da janela anterior. Estimativa: 5 vezes 0,8 mais 0 igual a 4, então libera. Mas as 5 requisições reais estavam em 9 segundos, todas dentro da janela.">
+        <rect class="box-soft" x="60" y="60" width="400" height="56" rx="6"/>
+        <rect class="box-soft" x="460" y="60" width="400" height="56" rx="6"/>
+        <rect class="overlap" x="140" y="60" width="320" height="56"/>
+        <rect class="band" x="140" y="50" width="400" height="76" rx="8" style="fill:none"/>
+        <text class="t-mono" x="72" y="80">anterior = 5</text>
+        <text class="t-mono" x="472" y="80">atual = 0</text>
+        <text class="t-small" x="300" y="104" text-anchor="middle">80% da anterior entra na conta</text>
+        <text class="t-small" x="500" y="104" text-anchor="middle">20%</text>
+        <g class="dot-ok"><circle cx="420" cy="74" r="4"/><circle cx="420" cy="83" r="4"/><circle cx="420" cy="92" r="4"/><circle cx="420" cy="101" r="4"/><circle cx="429" cy="96" r="4"/></g>
+
+        <line class="now" x1="540" y1="38" x2="540" y2="138"/>
+        <text class="t-small" x="546" y="40">agora = 12s</text>
+        <text class="t-accent" x="140" y="40">JANELA DESLIZANTE (2s, 12s]</text>
+
+        <line class="axis" x1="60" y1="140" x2="860" y2="140"/>
+        <g class="t-small" text-anchor="middle">
+          <text x="60" y="156">0s</text><text x="140" y="156">2s</text><text x="420" y="156">9s</text><text x="460" y="156">10s</text><text x="540" y="156">12s</text><text x="860" y="156">20s</text>
+        </g>
+
+        <text class="t-big" x="460" y="192" text-anchor="middle">estimativa = 5 × (1 − 0,2) + 0 = 4,0   →   4 + 1 ≤ 5: libera</text>
+        <text class="t-bad" x="460" y="220" text-anchor="middle">Na realidade as 5 estavam em 9s, dentro da janela: o valor real era 5, e o log negaria.</text>
+      </svg>
+    </div>
+    <figcaption>O erro só aparece quando o tráfego da janela anterior está concentrado perto da borda, como aqui. A Cloudflare usa essa técnica e mediu 0,003% de requisições decididas errado em 400 milhões. Em troca, cada cliente custa 3 números em vez de N timestamps.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="flow-h">
+  <span class="eyebrow">Dentro de tryAcquire()</span>
+  <h2 id="flow-h">Fluxo de uma requisição</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 820 310" role="img" aria-label="Sliding log: remove timestamps antigos, verifica se o tamanho é menor que o limite, registra e libera ou nega com espera até o mais antigo expirar. Sliding counter: rola as janelas e estima, verifica se a estimativa mais um cabe no limite, incrementa e libera ou nega.">
+        <defs>
+          <marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="f-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-ok" d="M0 0 L10 5 L0 10 z"/></marker>
+          <marker id="f-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-bad" d="M0 0 L10 5 L0 10 z"/></marker>
+        </defs>
+
+        <!-- Linha 1: log -->
+        <text class="t-accent" x="10" y="18">SLIDING LOG · Deque&lt;Long&gt; por cliente</text>
+        <rect class="box-accent" x="10" y="35" width="190" height="50" rx="8"/>
+        <text class="t-accent" x="105" y="55" text-anchor="middle">PASSO 1 · EVICT</text>
+        <text class="t-mono" x="105" y="73" text-anchor="middle">remove ts ≤ agora − W</text>
+        <line class="edge" x1="200" y1="60" x2="226" y2="60" marker-end="url(#f)"/>
+        <polygon class="box" points="290,22 352,60 290,98 228,60"/>
+        <text class="t-accent" x="290" y="55" text-anchor="middle">PASSO 2</text>
+        <text class="t-mono" x="290" y="72" text-anchor="middle">size &lt; lim ?</text>
+        <line class="edge-ok" x1="352" y1="60" x2="408" y2="60" marker-end="url(#f-ok)"/>
+        <text class="t-ok" x="380" y="52" text-anchor="middle">sim</text>
+        <rect class="box" x="410" y="35" width="230" height="50" rx="8"/>
+        <text class="t-accent" x="525" y="55" text-anchor="middle">PASSO 3A · REGISTRA</text>
+        <text class="t-mono" x="525" y="73" text-anchor="middle">addLast(agora)</text>
+        <line class="edge-ok" x1="640" y1="60" x2="678" y2="60" marker-end="url(#f-ok)"/>
+        <rect class="box-ok" x="680" y="35" width="120" height="50" rx="8"/>
+        <text class="t-ok" x="740" y="57" text-anchor="middle">200</text>
+        <text class="t-small" x="740" y="74" text-anchor="middle">liberada</text>
+        <path class="edge-bad" d="M290 98 V125 H408" marker-end="url(#f-bad)"/>
+        <text class="t-bad" x="300" y="118">não</text>
+        <rect class="box" x="410" y="100" width="230" height="50" rx="8"/>
+        <text class="t-accent" x="525" y="120" text-anchor="middle">PASSO 3B · NEGA</text>
+        <text class="t-mono" x="525" y="138" text-anchor="middle">espera = maisAntigo + W − agora</text>
+        <line class="edge-bad" x1="640" y1="125" x2="678" y2="125" marker-end="url(#f-bad)"/>
+        <rect class="box-bad" x="680" y="100" width="120" height="50" rx="8"/>
+        <text class="t-bad" x="740" y="122" text-anchor="middle">429</text>
+        <text class="t-small" x="740" y="139" text-anchor="middle">Retry-After</text>
+
+        <!-- Linha 2: counter -->
+        <text class="t-accent" x="10" y="178">SLIDING COUNTER · 3 números por cliente</text>
+        <rect class="box-accent" x="10" y="195" width="190" height="50" rx="8"/>
+        <text class="t-accent" x="105" y="215" text-anchor="middle">PASSO 1 · ROLL + ESTIMA</text>
+        <text class="t-mono" x="105" y="233" text-anchor="middle">ant × (1 − f) + atual</text>
+        <line class="edge" x1="200" y1="220" x2="226" y2="220" marker-end="url(#f)"/>
+        <polygon class="box" points="290,182 352,220 290,258 228,220"/>
+        <text class="t-accent" x="290" y="215" text-anchor="middle">PASSO 2</text>
+        <text class="t-mono" x="290" y="232" text-anchor="middle">est+1 ≤ lim ?</text>
+        <line class="edge-ok" x1="352" y1="220" x2="408" y2="220" marker-end="url(#f-ok)"/>
+        <text class="t-ok" x="380" y="212" text-anchor="middle">sim</text>
+        <rect class="box" x="410" y="195" width="230" height="50" rx="8"/>
+        <text class="t-accent" x="525" y="215" text-anchor="middle">PASSO 3A · CONTA</text>
+        <text class="t-mono" x="525" y="233" text-anchor="middle">atual++</text>
+        <line class="edge-ok" x1="640" y1="220" x2="678" y2="220" marker-end="url(#f-ok)"/>
+        <rect class="box-ok" x="680" y="195" width="120" height="50" rx="8"/>
+        <text class="t-ok" x="740" y="217" text-anchor="middle">200</text>
+        <text class="t-small" x="740" y="234" text-anchor="middle">liberada</text>
+        <path class="edge-bad" d="M290 258 V285 H408" marker-end="url(#f-bad)"/>
+        <text class="t-bad" x="300" y="278">não</text>
+        <rect class="box" x="410" y="260" width="230" height="50" rx="8"/>
+        <text class="t-accent" x="525" y="280" text-anchor="middle">PASSO 3B · NEGA</text>
+        <text class="t-mono" x="525" y="298" text-anchor="middle">espera até a estimativa cair</text>
+        <line class="edge-bad" x1="640" y1="285" x2="678" y2="285" marker-end="url(#f-bad)"/>
+        <rect class="box-bad" x="680" y="260" width="120" height="50" rx="8"/>
+        <text class="t-bad" x="740" y="282" text-anchor="middle">429</text>
+        <text class="t-small" x="740" y="299" text-anchor="middle">Retry-After</text>
+      </svg>
+    </div>
+    <figcaption>A estrutura é a mesma do token bucket: atualizar o estado pelo tempo, decidir e então consumir ou negar, tudo dentro de um <code>synchronized</code> por cliente. Só muda o estado guardado. Uma consequência: requisições negadas não são registradas, então um cliente que insiste não piora a própria situação.</figcaption>
+  </figure>
+
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">SlidingWindowLogRateLimiter.java</span>
+<pre><span class="k">synchronized</span> (log) {
+    <span class="k">long</span> now = clock.nanoTime();
+    <span class="k">long</span> windowStart = now - windowNanos;
+
+    <span class="c">// passo 1: descarta o que saiu da janela</span>
+    <span class="hl"><span class="k">while</span> (!log.isEmpty() &amp;&amp; log.peekFirst() &lt;= windowStart)</span>
+        log.pollFirst();
+
+    <span class="k">if</span> (log.size() &lt; limit) {       <span class="c">// passo 2</span>
+        <span class="hl">log.addLast(now);              <span class="c">// passo 3a</span></span>
+        <span class="k">return</span> Decision.allow(limit - log.size());
+    }
+
+    <span class="c">// passo 3b: abre vaga quando o mais antigo sair</span>
+    <span class="k">long</span> oldest = log.peekFirst();
+    <span class="k">return</span> Decision.deny(0,
+        Duration.ofNanos(oldest + windowNanos - now));
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">SlidingWindowCounterRateLimiter.java</span>
+<pre><span class="k">synchronized</span> (c) {
+    <span class="k">long</span> now = clock.nanoTime();
+    <span class="k">long</span> index = Math.floorDiv(now, windowNanos);
+    roll(c, index);   <span class="c">// virou? atual → anterior</span>
+
+    <span class="k">double</span> f = (<span class="k">double</span>) (now - index * windowNanos)
+               / windowNanos;     <span class="c">// fração decorrida</span>
+    <span class="hl"><span class="k">double</span> estimate = c.previous * (1.0 - f) + c.current;</span>
+
+    <span class="k">if</span> (estimate + 1 &lt;= limit) {
+        <span class="hl">c.current++;</span>
+        <span class="k">return</span> Decision.allow(
+            (<span class="k">long</span>) Math.floor(limit - estimate - 1));
+    }
+    <span class="k">return</span> Decision.deny(0, retryAfter(c, now, ...));
+}
+
+<span class="c">// roll: andou 1 janela → previous = current;</span>
+<span class="c">//       andou 2+ janelas → ambos zeram</span></pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="res-h">
+  <span class="eyebrow">Saída real do SlidingWindowDemo · Cenário 1</span>
+  <h2 id="res-h">Mesmo tráfego, quatro algoritmos</h2>
+  <p>Todos configurados como "5 requisições por 10 segundos". O token bucket usa capacidade 5 e taxa de 0,5 token/s, que dá a mesma média.</p>
+  <div class="table-wrap">
+    <table class="results">
+      <thead><tr><th>Instante</th><th>Enviadas</th><th>Fixed window</th><th>Sliding log</th><th>Sliding counter</th><th>Token bucket</th></tr></thead>
+      <tbody>
+        <tr><td>9,0 s</td><td>5</td><td>5</td><td>5</td><td>5</td><td>5</td></tr>
+        <tr><td>10,5 s</td><td>5</td><td>5</td><td>0</td><td>0</td><td>0</td></tr>
+        <tr><td>12,0 s</td><td>3</td><td>0</td><td>0</td><td>1</td><td>1</td></tr>
+        <tr><td>19,0 s</td><td>5</td><td>0</td><td>5</td><td>3</td><td>4</td></tr>
+        <tr><td>20,0 s</td><td>5</td><td>5</td><td>0</td><td>1</td><td>0</td></tr>
+      </tbody>
+      <tfoot>
+        <tr><td>Pior janela de 10 s</td><td></td><td><span class="pill bad">10</span></td><td><span class="pill ok">5</span></td><td><span class="pill bad">6</span></td><td><span class="pill bad">6</span></td></tr>
+      </tfoot>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Fixed window: 10</h3><p>A virada em t=10s zerou o contador. O cliente fez 2× o limite em 1,5 s.</p></div>
+    <div class="note"><h3>Sliding log: 5</h3><p>Exato. Em t=19,0s os 5 timestamps de t=9,0s saem juntos da janela e abrem 5 vagas de uma vez.</p></div>
+    <div class="note"><h3>Sliding counter: 6</h3><p>Liberou 1 a mais em t=12s por supor tráfego uniforme na janela anterior (Cenário 2).</p></div>
+    <div class="note"><h3>Token bucket: 6</h3><p>Não é um erro: o token bucket promete uma taxa média com rajada, não "N por janela". Escolha o algoritmo pela regra que você quer garantir.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="cmp-h">Custo e garantia de cada um</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Algoritmo</th><th>Garante "≤ N em qualquer W s"?</th><th>Memória por cliente</th><th>Custo por requisição</th><th>1M clientes, limite 1000/min</th></tr></thead>
+      <tbody>
+        <tr><td>Fixed window</td><td>Não (até 2N)</td><td>2 números</td><td>O(1)</td><td>≈ 40 MB</td></tr>
+        <tr class="us"><td>Sliding log</td><td>Sim, exato</td><td>até N timestamps</td><td>O(1) amortizado (evict)</td><td>≈ 24 GB</td></tr>
+        <tr class="us"><td>Sliding counter</td><td>Quase (erro pequeno)</td><td>3 números</td><td>O(1)</td><td>≈ 40 MB</td></tr>
+        <tr><td>Token bucket</td><td>Não é a regra dele</td><td>2 números</td><td>O(1)</td><td>≈ 40 MB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Números de memória do Cenário 3 do <code>SlidingWindowDemo</code>: na JVM, cada <code>Long</code> numa <code>ArrayDeque</code> custa uns 24 bytes. São estimativas de ordem de grandeza.</p>
+  <p>Na prática, o <strong>sliding counter</strong> é o padrão quando a regra é "N por janela" e há muitos clientes. O <strong>sliding log</strong> vale quando o limite é baixo e a exatidão importa: login (5 tentativas por 15 min), envio de SMS, operações financeiras.</p>
+</section>
+
+<section aria-labelledby="dist-h">
+  <span class="eyebrow">Escalando</span>
+  <h2 id="dist-h">No Redis, compartilhado entre instâncias</h2>
+  <p>O mesmo argumento do exemplo 01 vale aqui: com várias instâncias, o estado precisa ficar num lugar compartilhado, e a leitura e a escrita precisam ser atômicas. As duas variantes encaixam bem em estruturas nativas do Redis.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">sliding log → sorted set (score = timestamp)</span>
+<pre><span class="c">-- KEYS[1] = "rl:log:alice"  ARGV = limite, janela_ms, id_unico</span>
+<span class="k">local</span> limit, window = tonumber(ARGV[1]), tonumber(ARGV[2])
+<span class="k">local</span> t = redis.call(<span class="k">"TIME"</span>)
+<span class="k">local</span> now = t[1] * 1000 + math.floor(t[2] / 1000)
+
+<span class="c">-- passo 1: evict</span>
+redis.call(<span class="k">"ZREMRANGEBYSCORE"</span>, KEYS[1], <span class="k">"-inf"</span>, now - window)
+
+<span class="k">if</span> redis.call(<span class="k">"ZCARD"</span>, KEYS[1]) &lt; limit <span class="k">then</span>   <span class="c">-- passo 2</span>
+  <span class="c">-- passo 3a: o MEMBRO precisa ser único, senão</span>
+  <span class="c">-- duas requisições no mesmo ms viram uma só</span>
+  redis.call(<span class="k">"ZADD"</span>, KEYS[1], now, now .. <span class="k">"-"</span> .. ARGV[3])
+  redis.call(<span class="k">"PEXPIRE"</span>, KEYS[1], window)
+  <span class="k">return</span> 1
+<span class="k">end</span>
+<span class="k">return</span> 0</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">sliding counter → uma chave por janela fixa</span>
+<pre><span class="c">-- KEYS[1] = "rl:{alice}"  ARGV = limite, janela_ms</span>
+<span class="k">local</span> limit, window = tonumber(ARGV[1]), tonumber(ARGV[2])
+<span class="k">local</span> t = redis.call(<span class="k">"TIME"</span>)
+<span class="k">local</span> now = t[1] * 1000 + math.floor(t[2] / 1000)
+<span class="k">local</span> idx = math.floor(now / window)
+<span class="k">local</span> cur_k  = KEYS[1] .. <span class="k">":"</span> .. idx
+<span class="k">local</span> prev_k = KEYS[1] .. <span class="k">":"</span> .. (idx - 1)
+
+<span class="k">local</span> cur  = tonumber(redis.call(<span class="k">"GET"</span>, cur_k)  <span class="k">or</span> <span class="k">"0"</span>)
+<span class="k">local</span> prev = tonumber(redis.call(<span class="k">"GET"</span>, prev_k) <span class="k">or</span> <span class="k">"0"</span>)
+<span class="k">local</span> f = (now - idx * window) / window
+
+<span class="k">if</span> prev * (1 - f) + cur + 1 &lt;= limit <span class="k">then</span>
+  redis.call(<span class="k">"INCR"</span>, cur_k)
+  <span class="c">-- vive como "atual" e depois como "anterior"</span>
+  redis.call(<span class="k">"PEXPIRE"</span>, cur_k, window * 2)
+  <span class="k">return</span> 1
+<span class="k">end</span>
+<span class="k">return</span> 0</pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Sem "roll" no Redis</h3><p>No counter, o índice da janela vai no nome da chave. Não é preciso mover "atual" para "anterior": a chave da janela anterior simplesmente continua lá até expirar.</p></div>
+    <div class="note"><h3>Redis Cluster</h3><p>Chaves montadas dentro do script precisam cair no mesmo slot. O hash tag <code>{alice}</code> garante isso. O mais correto é passar as duas chaves em <code>KEYS</code>.</p></div>
+    <div class="note"><h3>Relógio único</h3><p><code>redis.call("TIME")</code> faz todas as instâncias usarem o relógio do Redis, então diferenças entre os relógios das máquinas não afetam a janela.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Qual o problema do fixed window, e como o sliding window resolve?</summary>
+      <p>Na virada da janela o contador zera, então N requisições no fim de uma janela mais N no começo da seguinte passam: 2N em pouco tempo. O sliding window conta sempre os W segundos anteriores a agora, então não há fronteira para explorar.</p></details>
+    <details><summary>Sliding log ou sliding counter?</summary>
+      <p>Log quando o limite é baixo, os clientes são poucos ou a exatidão é obrigatória (anti-brute-force de login). Counter quando há muitos clientes e limites altos: memória constante e erro pequeno. Na dúvida, counter.</p></details>
+    <details><summary>Quanto de memória o sliding log usa?</summary>
+      <p>Até N timestamps por cliente ativo. Com 1 milhão de clientes e limite 1000/min, o pior caso é 1 bilhão de timestamps: dezenas de GB. No Redis, cada membro de sorted set custa ainda mais que um <code>long</code>. É a principal razão para escolher o counter.</p></details>
+    <details><summary>As requisições negadas devem entrar no log?</summary>
+      <p>Depende da política. Se entram, quem insiste fica bloqueado enquanto continuar insistindo, o que é bom contra ataques. Mas um cliente com retry agressivo pode ficar bloqueado para sempre. O exemplo não registra as negadas, que é o comportamento mais previsível.</p></details>
+    <details><summary>Quando o sliding counter erra, e para que lado?</summary>
+      <p>Quando o tráfego da janela anterior não foi uniforme. Concentrado no fim, ele subestima e libera a mais (o caso do exemplo). Concentrado no começo, ele superestima e nega a mais. O erro máximo é limitado à fração da janela anterior que ainda está sendo contada.</p></details>
+    <details><summary>Por que o ZADD do sliding log precisa de um membro único?</summary>
+      <p>Num sorted set, o membro é a identidade. Duas requisições no mesmo milissegundo com membro igual ao timestamp viram uma só entrada, e o limiter conta uma a menos. Concatenar um id único (UUID, contador) evita isso.</p></details>
+    <details><summary>Qual algoritmo você usaria para uma API pública?</summary>
+      <p>Uma boa resposta mostra o trade-off: token bucket se rajadas curtas são legítimas e a preocupação é a vazão média; sliding counter se o contrato com o cliente é "N por minuto". É comum combinar os dois: um token bucket por segundo contra picos e um sliding counter por hora ou dia para a cota do plano.</p></details>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 1) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+  let L = 5, W = 10000, t0 = performance.now();
+  let fixed, log, counter, events;
+  const nowMs = () => performance.now() - t0;
+
+  function resetAll() {
+    t0 = performance.now();
+    fixed = { idx: 0, count: 0 };
+    log = [];
+    counter = { idx: 0, cur: 0, prev: 0 };
+    events = [[], [], []];
+  }
+
+  // Mesma lógica das classes Java
+  const algos = [
+    function fixedTry(now) {
+      const idx = Math.floor(now / W);
+      if (idx !== fixed.idx) { fixed.idx = idx; fixed.count = 0; }
+      if (fixed.count < L) { fixed.count++; return true; }
+      return false;
+    },
+    function logTry(now) {
+      evict(now);
+      if (log.length < L) { log.push(now); return true; }
+      return false;
+    },
+    function counterTry(now) {
+      roll(now);
+      const est = estimate(now);
+      if (est + 1 <= L) { counter.cur++; return true; }
+      return false;
+    }
+  ];
+  function evict(now) { while (log.length && log[0] <= now - W) log.shift(); }
+  function roll(now) {
+    const idx = Math.floor(now / W);
+    if (idx === counter.idx) return;
+    counter.prev = idx === counter.idx + 1 ? counter.cur : 0;
+    counter.cur = 0; counter.idx = idx;
+  }
+  function estimate(now) {
+    const f = (now - counter.idx * W) / W;
+    return counter.prev * (1 - f) + counter.cur;
+  }
+
+  function send() {
+    const now = nowMs();
+    algos.forEach((fn, i) => {
+      const ok = fn(now);
+      const recent = events[i].filter(e => now - e.t < 250).length;
+      events[i].push({ t: now, ok, slot: recent % 6 });
+    });
+  }
+
+  function worst(i) {
+    const ts = events[i].filter(e => e.ok).map(e => e.t);
+    let w = 0;
+    for (const s of ts) { let c = 0; for (const t of ts) if (t >= s && t < s + W) c++; w = Math.max(w, c); }
+    return w;
+  }
+
+  const canvases = [0, 1, 2].map(i => $("cv" + i));
+  function draw(now) {
+    const cs = getComputedStyle(document.documentElement);
+    const col = (n) => cs.getPropertyValue(n).trim();
+    const span = W * 3;
+    canvases.forEach((cv, i) => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = cv.clientWidth, h = cv.clientHeight;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+      const ctx = cv.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const x = (t) => w - 8 - ((now - t) / span) * (w - 16);
+
+      // janela contada agora
+      let a, b;
+      if (i === 0) { a = Math.floor(now / W) * W; b = now; }
+      else { a = now - W; b = now; }
+      ctx.fillStyle = col("--accent-soft");
+      ctx.fillRect(Math.max(0, x(a)), 3, x(b) - Math.max(0, x(a)), h - 6);
+      ctx.strokeStyle = col("--accent"); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x(b), 2); ctx.lineTo(x(b), h - 2); ctx.stroke();
+
+      // counter: realça a janela anterior proporcional ao peso
+      if (i === 2) {
+        const ps = (Math.floor(now / W) - 1) * W;
+        ctx.fillStyle = col("--accent"); ctx.globalAlpha = 0.10;
+        ctx.fillRect(x(Math.max(ps, now - span)), 3, x(ps + W) - x(Math.max(ps, now - span)), h - 6);
+        ctx.globalAlpha = 1;
+      }
+
+      // viradas da janela fixa
+      ctx.strokeStyle = col("--muted"); ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+      ctx.fillStyle = col("--muted"); ctx.font = "10px " + col("--font-mono");
+      for (let k = Math.ceil((now - span) / W) * W; k <= now; k += W) {
+        if (k <= 0) continue;
+        ctx.beginPath(); ctx.moveTo(x(k), 0); ctx.lineTo(x(k), h); ctx.stroke();
+        if (i === 0) ctx.fillText(Math.round(k / 1000) + "s", x(k) + 3, h - 5);
+      }
+      ctx.setLineDash([]);
+
+      // eventos
+      for (const e of events[i]) {
+        if (now - e.t > span) continue;
+        ctx.beginPath();
+        ctx.arc(x(e.t) + (e.slot >= 3 ? 7 : 0), 13 + (e.slot % 3) * 13 + (e.slot >= 3 ? 6 : 0), 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = e.ok ? col("--ok") : col("--bad");
+        ctx.fill();
+      }
+    });
+  }
+
+  function stats(now) {
+    const fi = Math.floor(now / W);
+    $("st0").textContent = `contador ${fi === fixed.idx ? fixed.count : 0}/${L}`;
+    evict(now);
+    $("st1").textContent = `na janela ${log.length}/${L}`;
+    roll(now);
+    $("st2").textContent = `estimativa ${fmt(estimate(now), 2)}/${L}`;
+    for (let i = 0; i < 3; i++) {
+      const wv = worst(i), el = $("wk" + i);
+      el.textContent = `pior janela ${wv}/${L}` + (wv > L ? " · estourou" : "");
+      el.className = "pill " + (wv > L ? "bad" : "ok");
+    }
+    $("clk").textContent = fmt(now / 1000) + " s";
+    $("nxt").textContent = fmt(((fi + 1) * W - now) / 1000) + " s";
+  }
+
+  let lastStats = 0;
+  function frame() {
+    const now = nowMs();
+    draw(now);
+    if (now - lastStats > 100) { stats(now); lastStats = now; }
+    requestAnimationFrame(frame);
+  }
+
+  $("one").addEventListener("click", send);
+  $("burst").addEventListener("click", () => { for (let i = 0; i < 5; i++) send(); });
+  $("reset").addEventListener("click", resetAll);
+  $("lim").addEventListener("input", (e) => { L = +e.target.value; $("limOut").textContent = L + " req"; resetAll(); });
+  $("win").addEventListener("input", (e) => { W = +e.target.value * 1000; $("winOut").textContent = e.target.value + " s"; resetAll(); });
+
+  resetAll();
+  requestAnimationFrame(frame);
+})();
+</script>

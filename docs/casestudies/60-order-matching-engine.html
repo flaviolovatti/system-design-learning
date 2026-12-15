@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Motor de Ordens de Bolsa</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (tokens da página 25).
+   Livro de ofertas ao vivo no topo; depois livro e prioridade → invariantes e estruturas → sequenciador → réplicas → risco → breaker e leilão → market data → latência → peças → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 260px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* ---------- Livro de ofertas (simulador) ---------- */
+.entry { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; align-items: end; }
+.entry label { font-size: 0.8rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.entry input[type="number"] { font: 500 0.9rem var(--font-mono); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 100%; min-width: 0; max-width: 100%; }
+.entry select { width: 100%; }
+.stage { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.ladder { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lvl { display: grid; grid-template-columns: 5.6em 4.2em minmax(0, 1fr); gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 0.76rem; padding: 2px 6px; border-radius: 6px; position: relative; }
+.lvl .bar { position: absolute; top: 0; bottom: 0; right: 0; border-radius: 6px; opacity: 0.16; pointer-events: none; }
+.lvl.ask .bar { background: var(--bad); }
+.lvl.bid .bar { background: var(--ok); }
+.lvl .px { font-weight: 600; }
+.lvl.ask .px { color: var(--bad); }
+.lvl.bid .px { color: var(--ok); }
+.lvl .q { text-align: right; }
+.lvl .fifo { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.chip { font-size: 0.66rem; padding: 0 5px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); white-space: nowrap; }
+.chip.new { border-color: var(--accent); background: var(--accent-soft); }
+.spread { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); text-align: center; padding: 4px 0; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
+.empty { font-size: 0.78rem; color: var(--muted); padding: 2px 6px; }
+.side-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tape { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; max-height: 12.5em; overflow-y: auto; }
+.tape li { padding: 2px 6px; border-radius: 5px; background: var(--bg); display: flex; justify-content: space-between; gap: 8px; }
+.tape li .s { color: var(--muted); }
+.panel { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.panel h3 { font-size: 0.92rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.panel h3 span { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); font-weight: 400; }
+.hashes { font-family: var(--font-mono); font-size: 0.72rem; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; }
+.hashes .eq { color: var(--ok); font-weight: 600; }
+.hashes .ne { color: var(--bad); font-weight: 600; }
+table.num.wrap td { white-space: normal; }
+table.num.wrap td:not(:first-child) { text-align: left; }
+.halt { font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); align-self: flex-start; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html" aria-current="page">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 60 · estudo de caso</span>
+  <h1>Motor de ordens de bolsa</h1>
+  <p class="lede">Numa bolsa, milhares de pessoas querem comprar e vender a mesma ação ao mesmo tempo. O <strong>motor de matching</strong> decide quem negocia com quem, a que preço e em que ordem, e essa decisão precisa ser justa, verificável e igual em todas as réplicas. A resposta das bolsas é contraintuitiva: <strong>uma única thread</strong>, aplicando um <strong>log ordenado</strong> de comandos, numa máquina de estados determinística. Sem locks, sem paralelismo no núcleo, e milhões de comandos por segundo. Este estudo de caso monta o motor de verdade e mede cada peça em volta dele: o livro de ofertas, o sequenciador, as réplicas, o risco, o circuit breaker, o market data e a latência.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um livro de ofertas, ao vivo</h2>
+  <p>O livro começa como o do Cenário 1 da demo. Mande ordens e veja os negócios: no mesmo preço, a fila é de quem chegou primeiro. À direita, uma réplica aplica o mesmo log e chega ao mesmo livro; outra, sem sequenciador, recebe as mesmas ordens em outra ordem.</p>
+  <div class="sim">
+    <div class="entry">
+      <label>lado<select id="side"><option value="BUY">compra</option><option value="SELL">venda</option></select></label>
+      <label>tipo<select id="type"><option value="LIMIT">limitada</option><option value="MARKET">a mercado</option></select></label>
+      <label>preço (R$)<input type="number" id="price" value="10.03" step="0.01" min="0.01" aria-label="Preço"></label>
+      <label>quantidade<input type="number" id="qty" value="400" step="100" min="100" aria-label="Quantidade"></label>
+      <button type="button" class="solid" id="send">Enviar ordem</button>
+    </div>
+    <div class="row">
+      <button type="button" id="rand">20 ordens aleatórias</button>
+      <button type="button" id="fat">Dedo gordo: venda a mercado de 200.000</button>
+      <button type="button" id="cancelOld">Cancelar a ordem mais antiga</button>
+      <button type="button" id="gate" aria-pressed="false">Portão de risco</button>
+      <button type="button" id="breaker" aria-pressed="false">Circuit breaker ±3%</button>
+      <button type="button" id="auction" disabled>Leilão de reabertura</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Mande uma compra de 400 limitada a R$ 10,03: ela casa com A, depois B (mesmo preço, chegaram antes) e depois C.</div>
+    <div class="stage">
+      <div class="ladder" id="ladder" aria-label="Livro de ofertas"></div>
+      <div class="side-panel">
+        <div class="panel"><h3>Negócios <span id="tapeInfo"></span></h3><ul class="tape" id="tape"></ul></div>
+        <div class="panel"><h3>Réplicas <span id="logInfo"></span></h3>
+          <div class="hashes" id="hashes"></div>
+          <div class="row"><button type="button" id="shuffle">Réplica sem sequenciador</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">último preço</span><span class="n" id="sLast">—</span></div>
+      <div class="stat"><span class="l">negócios / ações</span><span class="n" id="sTrades">0</span></div>
+      <div class="stat"><span class="l">ordens no livro</span><span class="n" id="sResting">0</span></div>
+      <div class="stat"><span class="l">recusadas pelo portão</span><span class="n" id="sRejected">0</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) a compra de 400 a R$ 10,03 sugerida acima. (2) O dedo gordo sem proteção: a venda varre todas as compras do livro. Recomece, ligue o portão de risco e repita. (3) Ligue o circuit breaker e mande vendas a mercado de 1.000 até o mercado parar; depois mande compras e vendas limitadas e faça o leilão. (4) Gere ordens aleatórias e compare as réplicas: com sequenciador o hash é sempre igual; sem, quase nunca.</p>
+</section>
+
+<section aria-labelledby="book-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenário 1</span>
+  <h2 id="book-h">O livro: preço primeiro, depois quem chegou antes</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="Livro de ofertas. Vendas: R$ 10,05 com D (500), R$ 10,03 com C (200), R$ 10,02 com a fila A (100) e B (200). Compras: R$ 10,00 com a fila E (500) e G (200), R$ 9,99 com F (300). Uma compra de 400 limitada a R$ 10,03 casa com A, depois B, depois 100 de C. Ao lado, as estruturas: um mapa ordenado de preços, uma fila FIFO por nível e um índice por id para cancelar em O(1).">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">LIVRO DE OFERTAS</text>
+<text class="t-small" x="20" y="48">vendas (asks)</text>
+<rect class="sbox-soft" x="20" y="56" width="90" height="26" rx="5"/><text class="t-mono" x="65" y="73" text-anchor="middle">R$ 10,05</text>
+<rect class="sbox" x="120" y="56" width="70" height="26" rx="5"/><text class="t-mono" x="155" y="73" text-anchor="middle">D 500</text>
+<rect class="sbox-soft" x="20" y="88" width="90" height="26" rx="5"/><text class="t-mono" x="65" y="105" text-anchor="middle">R$ 10,03</text>
+<rect class="sbox" x="120" y="88" width="70" height="26" rx="5"/><text class="t-mono" x="155" y="105" text-anchor="middle">C 200</text>
+<rect class="sbox-acc" x="20" y="120" width="90" height="26" rx="5"/><text class="t-mono" x="65" y="137" text-anchor="middle">R$ 10,02</text>
+<rect class="sbox" x="120" y="120" width="70" height="26" rx="5"/><text class="t-mono" x="155" y="137" text-anchor="middle">A 100</text>
+<rect class="sbox" x="200" y="120" width="70" height="26" rx="5"/><text class="t-mono" x="235" y="137" text-anchor="middle">B 200</text>
+<line class="divider" x1="20" y1="158" x2="300" y2="158"/><text class="t-small" x="160" y="174" text-anchor="middle">spread: R$ 0,02</text>
+<text class="t-small" x="20" y="196">compras (bids)</text>
+<rect class="sbox-soft" x="20" y="204" width="90" height="26" rx="5"/><text class="t-mono" x="65" y="221" text-anchor="middle">R$ 10,00</text>
+<rect class="sbox" x="120" y="204" width="70" height="26" rx="5"/><text class="t-mono" x="155" y="221" text-anchor="middle">E 500</text>
+<rect class="sbox" x="200" y="204" width="70" height="26" rx="5"/><text class="t-mono" x="235" y="221" text-anchor="middle">G 200</text>
+<rect class="sbox-soft" x="20" y="236" width="90" height="26" rx="5"/><text class="t-mono" x="65" y="253" text-anchor="middle">R$ 9,99</text>
+<rect class="sbox" x="120" y="236" width="70" height="26" rx="5"/><text class="t-mono" x="155" y="253" text-anchor="middle">F 300</text>
+<text class="t-small" x="120" y="286">em cada nível, uma fila FIFO →</text>
+<rect class="sbox-acc" x="330" y="112" width="150" height="42" rx="8"/><text class="t-title" x="405" y="130" text-anchor="middle">H compra 400</text><text class="t-small" x="405" y="146" text-anchor="middle">limitada a R$ 10,03</text>
+<path class="edge-acc" d="M330 125 C 300 120, 290 112, 272 128" marker-end="url(#b1)"/>
+<text class="t-mono" x="330" y="182">1. 100 de A a 10,02</text><text class="t-mono" x="330" y="200">2. 200 de B a 10,02</text><text class="t-mono" x="330" y="218">3. 100 de C a 10,03</text>
+<text class="t-small" x="330" y="240">preço do negócio = preço do maker</text>
+<line class="divider" x1="520" y1="14" x2="520" y2="290"/>
+<text class="t-accent" x="540" y="22">AS ESTRUTURAS</text>
+<rect class="sbox" x="540" y="40" width="360" height="54" rx="8"/><text class="t-title" x="555" y="60">mapa ordenado por preço (ou array por tick)</text><text class="t-small" x="555" y="80">melhor preço em O(log P) ou O(1); P = níveis de preço</text>
+<rect class="sbox" x="540" y="104" width="360" height="54" rx="8"/><text class="t-title" x="555" y="124">uma fila FIFO por nível</text><text class="t-small" x="555" y="144">lista duplamente encadeada: tirar do meio é O(1)</text>
+<rect class="sbox" x="540" y="168" width="360" height="54" rx="8"/><text class="t-title" x="555" y="188">índice id → ordem</text><text class="t-small" x="555" y="208">cancelar acha a ordem sem percorrer filas</text>
+<text class="t-small" x="540" y="250">nova ordem: casa com o outro lado enquanto cruza,</text><text class="t-small" x="540" y="266">depois a sobra entra no fim da fila do seu preço</text>
+</svg>
+    </div>
+    <figcaption>Cada lado do livro é uma lista de níveis de preço, do melhor para o pior, e cada nível é uma fila na ordem de chegada. Uma ordem que cruza o melhor preço do outro lado executa contra as ordens que já estavam no livro (makers): do melhor preço para o pior e, em cada nível, da mais antiga para a mais nova. O preço de cada negócio é o do maker, então H pagou R$ 10,02 em 300 ações e R$ 10,03 em 100.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">OrderBook.java · match</span>
+<pre><span class="c">// simplificado: a versão completa está em OrderBook.java</span>
+<span class="k">while</span> (taker.remaining &gt; 0 &amp;&amp; !opposite.isEmpty()) {
+    PriceLevel level = opposite.firstValue();
+    <span class="k">if</span> (!crosses(taker, level.price)) <span class="k">break</span>;
+    <span class="k">while</span> (taker.remaining &gt; 0 &amp;&amp; level.head != <span class="k">null</span>) {
+<span class="hl">        Order maker = level.head;  <span class="c">// a mais antiga</span></span>
+        <span class="k">long</span> q = Math.min(taker.remaining, maker.remaining);
+        maker.remaining -= q;
+        taker.remaining -= q;
+        l.onTrade(maker.id, taker.id, level.price, q);
+        <span class="k">if</span> (maker.remaining == 0) {
+            level.remove(maker);   <span class="c">// O(1)</span>
+            byId.remove(maker.id);
+        }
+    }
+    <span class="k">if</span> (level.isEmpty()) opposite.pollFirstEntry();
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do ExchangeDemo</span>
+<pre>» H compra 400 limitada a R$ 10,03:
+    negócio: 100 ações a R$ 10,02 (maker A)
+    negócio: 200 ações a R$ 10,02 (maker B)
+    negócio: 100 ações a R$ 10,03 (maker C)
+» I vende 800 a mercado:
+    negócio: 500 ações a R$ 10,00 (maker E)
+    negócio: 200 ações a R$ 10,00 (maker G)
+    negócio: 100 ações a R$ 9,99 (maker F)
+» J compra 300 limitada a R$ 10,04:
+    negócio: 100 ações a R$ 10,03 (maker C)
+<span class="hl">    sobra de J (200) fica no livro</span>
+» F cancela o que sobrou da compra a R$ 9,99:
+    F: 200 ações canceladas
+livro: venda R$ 10,05 [D:500] · compra R$ 10,04 [J:200]</pre>
+      <p class="hint">A sobra de uma ordem limitada vira uma oferta nova no livro. A de uma ordem a mercado é cancelada: ela não tem preço para esperar.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="inv-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenários 2 e 3</span>
+  <h2 id="inv-h">Certo primeiro, rápido depois</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num wrap">
+        <thead><tr><th>2 milhões de comandos aleatórios</th><th>Resultado</th></tr></thead>
+        <tbody>
+          <tr><td>Ordens novas / a mercado / cancelamentos</td><td>1.601.086 / 160.069 / 398.914</td></tr>
+          <tr><td>Negócios / ações negociadas</td><td>1.230.497 / 372.302.500</td></tr>
+          <tr><td>Livro cruzado depois de um comando</td><td><span class="pill ok">0</span></td></tr>
+          <tr><td>Checagens estruturais com problema</td><td><span class="pill ok">0 de 100</span></td></tr>
+          <tr><td>Quantidade ≠ executado + cancelado + no livro</td><td><span class="pill ok">0 ordens</span></td></tr>
+          <tr><td>Contra o livro ingênuo (200 mil comandos)</td><td>108.798 negócios iguais, em ordem</td></tr>
+          <tr class="us"><td>Contra o livro em array (2 milhões)</td><td>mesmos negócios, mesmo livro</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Invariantes, não exemplos</h3><p>Depois de cada comando, o livro não pode estar cruzado (melhor compra abaixo da melhor venda). Toda ordem precisa fechar a conta: quantidade = executado + cancelado + o que sobrou no livro. Cada fila precisa estar na ordem de chegada.</p></div>
+      <div class="note"><h3>Três implementações, um resultado</h3><p>Uma lista ordenada ingênua, um mapa ordenado com filas e um array indexado por preço foram escritos de forma independente. Os três produzem a mesma sequência de negócios, com o mesmo hash do livro no fim. É o jeito mais barato de confiar num motor de matching.</p></div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Comandos por segundo, uma thread (medido nesta máquina; varia)</th><th>Livro raso (2 milhões de comandos)</th><th>Livro fundo (+20 mil ordens)</th></tr></thead>
+      <tbody>
+        <tr><td>Listas ordenadas (ingênuo)</td><td><span class="pill bad">382.312</span></td><td><span class="pill bad">193.423</span></td></tr>
+        <tr><td>Mapa ordenado + filas + índice por id</td><td>12.618.966</td><td>13.867.554</td></tr>
+        <tr class="us"><td>Array por tick + filas + índice por id</td><td>25.760.581</td><td>16.285.632</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>No livro fundo, o ingênuo percorreu 522.692.447 elementos, cerca de 4.355 por comando, para inserir e cancelar. As outras duas estruturas não dependem do tamanho do livro: o nível de um preço sai do mapa (ou direto do array), e o índice por id leva à ordem que se quer cancelar. Uma thread processa dezenas de milhões de comandos por segundo: numa bolsa, o gargalo raramente é o matching, e sim tudo o que está em volta dele.</p>
+</section>
+
+<section aria-labelledby="seq-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenário 4</span>
+  <h2 id="seq-h">Uma thread, um log: o sequenciador</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 270" role="img" aria-label="Arquitetura: clientes enviam ordens a gateways; cada gateway passa pelo controle de risco; ordens aceitas vão ao sequenciador, que dá um número a cada uma e grava no log replicado. O motor primário e a réplica quente aplicam o mesmo log e chegam ao mesmo livro. O motor publica negócios e o topo do livro para o market data, que distribui aos assinantes.">
+<defs><marker id="s1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker><marker id="s2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="40" width="100" height="40" rx="8"/><text class="t-title" x="70" y="65" text-anchor="middle">gateway 1</text>
+<rect class="sbox-soft" x="20" y="120" width="100" height="40" rx="8"/><text class="t-title" x="70" y="145" text-anchor="middle">gateway 2</text>
+<rect class="sbox" x="160" y="80" width="110" height="40" rx="8"/><text class="t-title" x="215" y="98" text-anchor="middle">risco</text><text class="t-small" x="215" y="113" text-anchor="middle">antes do log</text>
+<path class="edge" d="M120 60 C 140 60, 140 92, 158 96" marker-end="url(#s1)"/><path class="edge" d="M120 140 C 140 140, 140 108, 158 104" marker-end="url(#s1)"/>
+<rect class="sbox-acc" x="310" y="74" width="150" height="52" rx="10"/><text class="t-title" x="385" y="96" text-anchor="middle">sequenciador</text><text class="t-small" x="385" y="113" text-anchor="middle">seq 1, 2, 3… = ordem oficial</text>
+<line class="edge" x1="270" y1="100" x2="308" y2="100" marker-end="url(#s1)"/>
+<rect class="sbox" x="500" y="74" width="120" height="52" rx="8"/><text class="t-title" x="560" y="96" text-anchor="middle">log replicado</text><text class="t-small" x="560" y="113" text-anchor="middle">durável antes do ack</text>
+<line class="edge-acc" x1="460" y1="100" x2="498" y2="100" marker-end="url(#s2)"/>
+<rect class="sbox" x="680" y="30" width="200" height="46" rx="8"/><text class="t-title" x="780" y="50" text-anchor="middle">motor primário</text><text class="t-small" x="780" y="66" text-anchor="middle">1 thread, determinístico</text>
+<rect class="sbox" x="680" y="124" width="200" height="46" rx="8"/><text class="t-title" x="780" y="144" text-anchor="middle">réplica quente</text><text class="t-small" x="780" y="160" text-anchor="middle">mesmo log → mesmo livro</text>
+<path class="edge-acc" d="M620 92 C 650 92, 650 53, 678 53" marker-end="url(#s2)"/><path class="edge-acc" d="M620 108 C 650 108, 650 147, 678 147" marker-end="url(#s2)"/>
+<rect class="sbox-soft" x="680" y="210" width="200" height="40" rx="8"/><text class="t-title" x="780" y="235" text-anchor="middle">market data → assinantes</text>
+<path class="edge" d="M880 53 C 905 53, 905 230, 882 230" marker-end="url(#s1)"/>
+<text class="t-small" x="20" y="210">a justiça é decidida num ponto só:</text><text class="t-small" x="20" y="226">a ordem de chegada ao sequenciador</text>
+</svg>
+    </div>
+    <figcaption>Gateways recebem as ordens dos clientes, o controle de risco recusa o que não pode entrar, e o sequenciador dá um número a cada comando e o grava num log replicado. O motor é uma máquina de estados que aplica o log em ordem, numa thread só. Qualquer cópia que aplique o mesmo log chega ao mesmo livro, byte a byte.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>3.000 comandos de duas portas, atraso médio de 0,1 ms</th><th>Réplica 1</th><th>Réplica 2</th></tr></thead>
+      <tbody>
+        <tr><td>Sem sequenciador: cada réplica na ordem em que recebeu</td><td>1.059 negócios</td><td>1.045 negócios</td></tr>
+        <tr><td>Ordens com execução diferente entre as duas</td><td colspan="2"><span class="pill bad">32</span> · livros diferentes</td></tr>
+        <tr class="us"><td>Com sequenciador: o mesmo log</td><td>1.049 negócios</td><td>1.049 negócios · livros iguais</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>A rede embaralha</h3><p>No log, 1.602 dos 3.000 comandos entraram depois de um que foi enviado mais tarde. Não dá para evitar: o que se pode fazer é decidir a ordem num lugar só, e todo mundo concordar com ela.</p></div>
+    <div class="note"><h3>Por que não paralelizar com locks</h3><p>Com várias threads disputando o livro, a ordem dos negócios dependeria do escalonador da CPU: cada execução, um resultado, e nenhuma réplica conseguiria reproduzir a primária. Uma thread aplicando o log é mais simples, mais rápida (sem contenção) e auditável.</p></div>
+    <div class="note"><h3>Escalar sem quebrar a regra</h3><p>Cada ação (ou grupo de ações) tem o seu livro e o seu motor: o paralelismo é entre livros, nunca dentro de um. É o mesmo raciocínio de partição por chave do <a href="../messaging/22-partitioned-log.html">exemplo 22</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="rep-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenário 5</span>
+  <h2 id="rep-h">Réplica quente e snapshot: o log é a verdade</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num wrap">
+        <thead><tr><th>Log de 2 milhões de comandos</th><th>Resultado</th></tr></thead>
+        <tbody>
+          <tr><td>Primária × 2 réplicas, comparadas a cada 100 mil</td><td><span class="pill ok">19 de 19 iguais</span></td></tr>
+          <tr><td>Réplica quente quando a primária cai</td><td>já está no mesmo estado</td></tr>
+          <tr class="us"><td>Snapshot no comando 1.750.000 (71.472 ordens) + 150 mil do log</td><td>23 ms · livro idêntico</td></tr>
+          <tr><td>Do zero, reaplicando 1.900.000 comandos</td><td>143 ms · livro idêntico</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Uma das réplicas tem outra estrutura</h3><p>Uma réplica usa o livro em mapa, a outra o livro em array. As duas têm o mesmo hash da primária em todos os 19 pontos: o estado é definido pelo log, não pela implementação.</p></div>
+      <div class="note"><h3>Event sourcing de verdade</h3><p>O livro é uma consequência do log, como no <a href="../messaging/16-cqrs-event-sourcing.html">exemplo 16</a>. O snapshot é só um atalho: as ordens em repouso, em ordem de prioridade, num número de sequência. Tempos medidos nesta máquina.</p></div>
+      <div class="note"><h3>Confirmar só depois de durável</h3><p>O cliente recebe o "aceito" quando o comando já está no log replicado, como o commit do <a href="../partitioning/11-raft-consensus.html">Raft</a>. Se a primária cair, nada confirmado se perde.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="risk-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenário 6</span>
+  <h2 id="risk-h">Risco antes do sequenciador: o dedo gordo</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Livro com 100 níveis de 1.000 ações de cada lado</th><th>Sem portão de risco</th><th>Com portão (máx. 10 mil ações, colar de ±5%)</th></tr></thead>
+      <tbody>
+        <tr><td>Venda a mercado de 200.000 (queria 2.000)</td><td><span class="pill bad">100.000 executadas</span> até R$ 9,00 (−9,9%); 100.000 canceladas por falta de compradores</td><td><span class="pill ok">recusada</span></td></tr>
+        <tr><td>Venda limitada de 5.000 a R$ 1,00 (queria R$ 10,00)</td><td>5.000 executadas, de R$ 9,99 a R$ 9,95 (−0,4%)</td><td><span class="pill ok">recusada</span> (fora do colar)</td></tr>
+        <tr><td>Conta com limite de R$ 100.000: 50 compras de 500 a R$ 9,95</td><td>—</td><td>20 aceitas, <span class="pill warn">30 recusadas</span> por crédito</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A venda a R$ 1,00 não sai a R$ 1,00: ela casa com os compradores do livro, do melhor preço para o pior. Aqui o livro era fundo e o estrago foi pequeno; num livro raso, ela desceria até onde houvesse comprador. O controle de risco fica <strong>antes</strong> do sequenciador: uma ordem recusada nem entra no log nem toca o livro, e o motor não precisa gastar tempo com ela. Ordens a mercado costumam ganhar uma proteção: viram limitadas na borda do colar, para não varrer o livro inteiro.</p>
+</section>
+
+<section aria-labelledby="cb-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenário 7</span>
+  <h2 id="cb-h">Pânico: circuit breaker e leilão de reabertura</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num wrap">
+        <thead><tr><th>150 vendas a mercado de 1.000 em sequência</th><th>Resultado</th></tr></thead>
+        <tbody>
+          <tr><td>Sem breaker</td><td>mínimo R$ 9,00 (<span class="pill bad">−9,9%</span>), 100 negócios, 50.000 canceladas</td></tr>
+          <tr><td>Com breaker de ±3%</td><td>para em R$ 9,69 depois de 31 vendas</td></tr>
+          <tr><td>Durante a pausa</td><td>119 vendas restantes entram sem casar e 80 desistem; chegam 180 ordens novas; 0 negócios</td></tr>
+          <tr class="us"><td>Leilão de reabertura</td><td>preço único R$ 9,69 · 39.000 ações · demanda 39.000, oferta 59.000</td></tr>
+          <tr><td>Livro depois</td><td>R$ 9,68 × R$ 9,69, sem cruzar</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Parar é uma feature</h3><p>Quando o preço sai da banda, o mercado para. A queda ficou em −3% em vez de −9,9%, e a pausa deu tempo: 80 das 119 vendas que ainda esperavam foram canceladas. É a mesma ideia do <a href="../resilience/06-circuit-breaker.html">circuit breaker do exemplo 06</a>, aplicada a preços.</p></div>
+      <div class="note"><h3>O leilão</h3><p>Durante a pausa, as ordens entram no livro sem casar (ele pode ficar cruzado). Na reabertura, o motor procura o preço que executa o maior volume (no empate, o de menor desequilíbrio e o mais perto da referência) e executa tudo a esse preço único. Aqui, a oferta ainda era maior que a demanda, e o leilão reabriu na banda.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="md-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenário 8</span>
+  <h2 id="md-h">Market data: o topo do livro para quem não acompanha</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num wrap">
+        <thead><tr><th>2 milhões de comandos a 200 mil/s</th><th>Resultado</th></tr></thead>
+        <tbody>
+          <tr><td>Mudanças no topo do livro</td><td>750.122 (75.012/s)</td></tr>
+          <tr><td>Para 1.000 assinantes, uma mensagem por mudança</td><td>75.012.200 mensagens/s</td></tr>
+          <tr><td>Assinante lento (20 mil/s), fila sem limite</td><td>atraso médio <span class="pill bad">13,7 s</span>, máximo 27,5 s</td></tr>
+          <tr class="us"><td>Com conflation (só o topo mais recente)</td><td>processa 199.034 · atraso médio 58 µs, máximo 100 µs</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Substituir, não enfileirar</h3><p>Para o topo do livro, uma cotação velha não serve para nada. Guardar só a mais recente (conflation) mantém o assinante lento em dia, com as mesmas mensagens perdidas que ele perderia de qualquer jeito. É o backpressure do <a href="../resilience/32-backpressure-load-shedding.html">exemplo 32</a> escolhendo o que descartar.</p></div>
+      <div class="note"><h3>Negócios não se descartam</h3><p>Negócios vão por um canal com número de sequência: quem perde uma mensagem detecta a lacuna e pede de novo. Em bolsas reais, a distribuição costuma ser por multicast, para não multiplicar mensagens por assinante.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="lat-h">
+  <span class="eyebrow">Saída real do ExchangeDemo · Cenário 9</span>
+  <h2 id="lat-h">Latência: a média é fácil, a cauda não</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>2 milhões de comandos (medido nesta máquina; varia)</th><th>p50</th><th>p99</th><th>p99,9</th><th>Máximo</th><th>Coletas de lixo</th></tr></thead>
+      <tbody>
+        <tr><td>Mapa ordenado, lista de negócios por ordem</td><td>83 ns</td><td>458 ns</td><td>4.709 ns</td><td>2,49 ms</td><td>0</td></tr>
+        <tr><td>Mapa ordenado, eventos primitivos</td><td>83 ns</td><td>334 ns</td><td>4.375 ns</td><td>1,73 ms</td><td>0</td></tr>
+        <tr><td>Array por tick, lista de negócios por ordem</td><td>42 ns</td><td>292 ns</td><td>708 ns</td><td>0,82 ms</td><td>0</td></tr>
+        <tr class="us"><td>Array por tick, eventos primitivos</td><td>41 ns</td><td>167 ns</td><td>375 ns</td><td>0,26 ms</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Onde está a diferença</h3><p>A mediana fica em dezenas de nanossegundos em todas as variantes. O que muda é a cauda: o p99,9 do array sem alocação é cerca de 10 vezes menor que o do mapa ordenado, que cria objetos (chaves e entradas) a cada acesso.</p></div>
+    <div class="note"><h3>Execução curta esconde o coletor</h3><p>Numa rodada de poucos segundos com heap grande, nenhuma variante disparou coleta (numa rodada anterior, o mapa com lista disparou algumas, com pausas de milissegundos). Numa execução de horas, o lixo criado vira pausas, e as pausas viram a latência máxima.</p></div>
+    <div class="note"><h3>O estilo LMAX</h3><p>Motores de baixa latência pré-alocam tudo: ordens, eventos e um ring buffer entre as etapas (o Disruptor da LMAX), com uma thread por etapa e nenhum lock. O caminho quente não cria objetos, e a JVM quase não precisa coletar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="pieces-h">
+  <span class="eyebrow">Peças do caderno</span>
+  <h2 id="pieces-h">O que este estudo de caso reaproveita</h2>
+  <div class="notes">
+    <div class="note"><h3>Log e determinismo</h3><p>O sequenciador é um log ordenado (<a href="../messaging/22-partitioned-log.html">22</a>), o estado é derivado dele (<a href="../messaging/16-cqrs-event-sourcing.html">16</a>) e o ack espera a replicação (<a href="../partitioning/11-raft-consensus.html">11</a>).</p></div>
+    <div class="note"><h3>Proteções</h3><p>Rate limiting por cliente nos gateways (<a href="../ratelimiting/01-rate-limiter-token-bucket.html">01</a>), circuit breaker de preço (<a href="../resilience/06-circuit-breaker.html">06</a>) e conflation no market data (<a href="../resilience/32-backpressure-load-shedding.html">32</a>).</p></div>
+    <div class="note"><h3>Latência</h3><p>A cauda importa mais que a média, e pausas de GC são a principal fonte de picos, como no gossip do <a href="../partitioning/19-gossip.html">exemplo 19</a> e no lock do <a href="../partitioning/12-distributed-lock.html">exemplo 12</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>LMAX</h3><p>A bolsa LMAX publicou a arquitetura que popularizou a ideia: lógica de negócio numa thread só, em memória, alimentada por um ring buffer (Disruptor), com o log de entrada replicado e reexecutável para recuperação.</p></div>
+    <div class="note"><h3>Bolsas de ações</h3><p>Nasdaq, NYSE e a B3 usam motores com prioridade preço-tempo, leilões de abertura e fechamento, bandas de preço e paradas (circuit breakers), e market data por multicast. Os detalhes de implementação variam e são em geral proprietários.</p></div>
+    <div class="note"><h3>Cripto e outros mercados</h3><p>Corretoras de cripto, mercados de energia e de anúncios usam o mesmo desenho básico: livro por instrumento, sequenciador, motor determinístico e réplicas que reexecutam o log.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Como funciona um livro de ofertas e a prioridade preço-tempo?</summary>
+      <p>Cada lado tem níveis de preço ordenados do melhor para o pior, e cada nível é uma fila na ordem de chegada. Uma ordem que cruza o melhor preço do outro lado executa contra as ordens em repouso, do melhor preço para o pior e, no mesmo preço, da mais antiga para a mais nova. O preço do negócio é o da ordem que estava no livro. A sobra de uma limitada entra no fim da fila do seu preço; a de uma a mercado é cancelada.</p></details>
+    <details><summary>Que estruturas de dados você usaria?</summary>
+      <p>Um mapa ordenado (ou array indexado por tick, se a faixa de preços é estreita) para os níveis, uma lista duplamente encadeada por nível para a fila FIFO, e um índice id → ordem para cancelar em O(1). Inserir no fim da fila e executar do começo são O(1); achar o nível é O(log P) no mapa ou O(1) no array.</p></details>
+    <details><summary>Por que o motor roda numa thread só?</summary>
+      <p>Porque o resultado precisa ser determinístico: a mesma sequência de comandos tem que gerar os mesmos negócios em qualquer réplica, e a ordem de chegada define a justiça. Com locks e várias threads, a ordem dependeria do escalonador. Uma thread em memória, sem contenção, processa milhões de comandos por segundo; o paralelismo é entre livros de instrumentos diferentes.</p></details>
+    <details><summary>Como garantir alta disponibilidade sem perder ordens?</summary>
+      <p>Sequenciar todos os comandos num log replicado e só confirmar ao cliente depois que o comando está durável. Réplicas quentes aplicam o mesmo log e ficam no mesmo estado (verificável por hash). Se a primária cai, uma réplica assume; para recuperar do zero, carrega-se um snapshot e reaplica-se o log a partir dele.</p></details>
+    <details><summary>Onde entram os controles de risco?</summary>
+      <p>Antes do sequenciador, nos gateways: tamanho máximo, colar de preço em relação à referência, limite de crédito por conta, proteção de ordens a mercado. Assim uma ordem absurda nem entra no log, e o motor fica só com o matching. Os limites são atualizados com as execuções que o motor publica.</p></details>
+    <details><summary>Como distribuir market data para milhares de assinantes?</summary>
+      <p>Separar os canais: negócios e mudanças de livro com número de sequência, para detectar lacunas e pedir retransmissão; o topo do livro pode ser conflacionado para assinantes lentos (só o mais recente importa). Na infraestrutura da bolsa, multicast; para o público, servidores de distribuição em camadas.</p></details>
+    <details><summary>Como reduzir a latência de cauda?</summary>
+      <p>Evitar alocação no caminho quente (objetos pré-alocados, eventos primitivos, ring buffers), estruturas sem ponteiros espalhados (arrays por tick), uma thread fixa por núcleo, nada de locks, e medir p99,9 e máximo, não só a média. Pausas de GC, de sistema operacional e de rede são as fontes típicas dos picos.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/exchange/ExchangeDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=60</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const money = (t) => t == null ? "—" : "R$ " + Math.floor(t / 100) + "," + String(Math.abs(t % 100)).padStart(2, "0");
+  const fmt = (v) => v.toLocaleString("pt-BR");
+  const LETTERS = ["", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+  const label = (id) => LETTERS[id] || "#" + id;
+
+  // ---------- livro (mesma semântica do OrderBook.java) ----------
+  function makeBook() { return { bids: new Map(), asks: new Map(), byId: new Map(), halted: false }; }
+  const sortedPrices = (m, desc) => [...m.keys()].sort((a, b) => desc ? b - a : a - b);
+  const best = (b, side) => { const ps = sortedPrices(side === "BUY" ? b.bids : b.asks, side === "BUY"); return ps.length ? ps[0] : null; };
+  function rest(b, o, ev) {
+    const m = o.side === "BUY" ? b.bids : b.asks;
+    if (!m.has(o.price)) m.set(o.price, []);
+    m.get(o.price).push(o); b.byId.set(o.id, o);
+    ev.rest && ev.rest(o);
+  }
+  function submit(b, o, ev) {
+    if (!b.halted) {
+      const opp = o.side === "BUY" ? b.asks : b.bids;
+      while (o.remaining > 0 && opp.size) {
+        const p = sortedPrices(opp, o.side === "SELL")[0];
+        if (o.type === "LIMIT" && (o.side === "BUY" ? o.price < p : o.price > p)) break;
+        const q = opp.get(p);
+        while (o.remaining > 0 && q.length) {
+          const mk = q[0], x = Math.min(o.remaining, mk.remaining);
+          mk.remaining -= x; o.remaining -= x;
+          ev.trade && ev.trade(mk.id, o.id, p, x);
+          if (mk.remaining === 0) { q.shift(); b.byId.delete(mk.id); }
+        }
+        if (!q.length) opp.delete(p);
+      }
+    }
+    if (o.remaining === 0) return;
+    if (o.type === "MARKET") { ev.cancel && ev.cancel(o.id, o.remaining); o.remaining = 0; return; }
+    rest(b, o, ev);
+  }
+  function cancel(b, id, ev) {
+    const o = b.byId.get(id); if (!o) return false;
+    const m = o.side === "BUY" ? b.bids : b.asks, q = m.get(o.price);
+    q.splice(q.indexOf(o), 1); if (!q.length) m.delete(o.price);
+    b.byId.delete(id); ev.cancel && ev.cancel(id, o.remaining); o.remaining = 0; return true;
+  }
+  function hash(b) {   // FNV-1a de 32 bits sobre lado, preço, id e saldo, na ordem de prioridade
+    let h = 0x811c9dc5;
+    const mix = (v) => { h ^= v & 0xffffffff; h = Math.imul(h, 0x01000193) >>> 0; h ^= h >>> 13; };
+    for (const [m, desc, tag] of [[b.bids, true, 1], [b.asks, false, 2]]) {
+      mix(tag);
+      for (const p of sortedPrices(m, desc)) { mix(p); for (const o of m.get(p)) { mix(o.id); mix(o.remaining); } }
+    }
+    return (h >>> 0).toString(16).padStart(8, "0");
+  }
+  function uncross(b, ref, ev) {
+    const prices = [...new Set([...b.bids.keys(), ...b.asks.keys()])].sort((a, c) => a - c);
+    let bp = ref, bv = 0, bi = Infinity, bb = 0, bs = 0;
+    for (const p of prices) {
+      let buy = 0, sell = 0;
+      for (const [q, os] of b.bids) if (q >= p) for (const o of os) buy += o.remaining;
+      for (const [q, os] of b.asks) if (q <= p) for (const o of os) sell += o.remaining;
+      const v = Math.min(buy, sell), imb = Math.abs(buy - sell);
+      if (v > bv || (v === bv && v > 0 && (imb < bi || (imb === bi && Math.abs(p - ref) < Math.abs(bp - ref))))) { bp = p; bv = v; bi = imb; bb = buy; bs = sell; }
+    }
+    let left = bv;
+    while (left > 0) {
+      const pb = sortedPrices(b.bids, true)[0], pa = sortedPrices(b.asks, false)[0];
+      const qb = b.bids.get(pb), qa = b.asks.get(pa), buy = qb[0], sell = qa[0];
+      const x = Math.min(left, buy.remaining, sell.remaining), maker = buy.seq < sell.seq ? buy : sell, taker = maker === buy ? sell : buy;
+      ev.trade && ev.trade(maker.id, taker.id, bp, x);
+      for (const [o, q, m, p] of [[buy, qb, b.bids, pb], [sell, qa, b.asks, pa]]) {
+        o.remaining -= x;
+        if (o.remaining === 0) { q.shift(); b.byId.delete(o.id); if (!q.length) m.delete(p); }
+      }
+      left -= x;
+    }
+    b.halted = false;
+    return { price: bp, volume: bv, buy: bb, sell: bs };
+  }
+
+  // ---------- estado do simulador ----------
+  let book, replica, log, seq, nextId, trades, tradeCount, volume, last, rejected, gateOn, breakerOn, reference, shuffled, rng;
+  const SEED = [[1, "SELL", 1002, 100], [2, "SELL", 1002, 200], [3, "SELL", 1003, 200], [4, "SELL", 1005, 500], [5, "BUY", 1000, 500], [6, "BUY", 999, 300], [7, "BUY", 1000, 200]];
+  const ev = {
+    trade(m, t, p, q) { trades.unshift({ m, t, p, q }); trades.length = Math.min(trades.length, 40); tradeCount++; volume += q; last = p; },
+  };
+  function apply(b, c, events) {
+    if (c.kind === "NEW") submit(b, { id: c.id, side: c.side, type: c.type, price: c.price, qty: c.qty, remaining: c.qty, seq: c.seq }, events);
+    else if (c.kind === "CANCEL") cancel(b, c.id, events);
+    else if (c.kind === "HALT") b.halted = true;
+    else if (c.kind === "AUCTION") return uncross(b, c.ref, events);
+  }
+  function append(c, events) { c.seq = ++seq; log.push(c); const r = apply(book, c, events || ev); apply(replica, c, {}); return r; }
+
+  function reset() {
+    book = makeBook(); replica = makeBook(); log = []; seq = 0; nextId = 8; trades = []; tradeCount = 0; volume = 0; last = null; rejected = 0;
+    reference = 1000; shuffled = null; rng = 7;
+    for (const [id, side, price, qty] of SEED) append({ kind: "NEW", id, side, type: "LIMIT", price, qty }, {});
+    say("idle", "Mande uma compra de 400 limitada a R$ 10,03: ela casa com A, depois B (mesmo preço, chegaram antes) e depois C.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const rand = () => { rng = (Math.imul(rng, 1103515245) + 12345) >>> 0; return rng / 4294967296; };
+
+  // portão de risco (como o RiskGate do Java): tamanho máximo, colar de ±5%, a mercado vira limitada na borda
+  function gate(o) {
+    if (!gateOn) return { o };
+    if (o.qty > 10000) return { reject: `${fmt(o.qty)} ações passa do máximo de 10.000` };
+    const lo = Math.floor(reference * 0.95), hi = Math.floor(reference * 1.05);
+    if (o.type === "MARKET") return { o: { ...o, type: "LIMIT", price: o.side === "BUY" ? hi : lo }, note: `A ordem a mercado virou limitada a ${money(o.side === "BUY" ? hi : lo)} (proteção)` };
+    if (o.price < lo || o.price > hi) return { reject: `${money(o.price)} está fora do colar de ${money(lo)} a ${money(hi)}` };
+    return { o };
+  }
+
+  function sendOrder(side, type, price, qty, quiet) {
+    if (!(qty > 0) || (type === "LIMIT" && !(price > 0))) { say("bad", "Preço e quantidade precisam ser positivos."); return; }
+    let o = { kind: "NEW", id: nextId++, side, type, price: type === "LIMIT" ? price : 0, qty };
+    const g = gate(o);
+    if (g.reject) { rejected++; if (!quiet) say("bad", `Ordem ${label(o.id)} <b>recusada pelo portão de risco</b>: ${g.reject}. Ela não entra no log nem toca o livro.`); render(); return; }
+    o = g.o;
+    let capped = false;
+    if (breakerOn && !book.halted) {        // breaker: nenhuma execução fora da banda de ±3% da referência
+      const lo = Math.floor(reference * 0.97), hi = Math.ceil(reference * 1.03);
+      if (o.type === "MARKET") { o = { ...o, type: "LIMIT", price: side === "BUY" ? hi : lo }; capped = true; }
+      else if (side === "SELL" && o.price < lo) { o = { ...o, price: lo }; capped = true; }
+      else if (side === "BUY" && o.price > hi) { o = { ...o, price: hi }; capped = true; }
+    }
+    const before = tradeCount, vol0 = volume;
+    let canceled = 0;
+    append(o, { trade: ev.trade, cancel: (id, q) => canceled += q });
+    const order = book.byId.get(o.id);
+    if (breakerOn && capped && order && !book.halted) {
+      append({ kind: "HALT" });
+      if (!quiet) say("warn", `<b>Mercado parado</b>: a ordem ${label(o.id)} chegou na banda de ±3% (${money(o.price)}) e ainda sobraram ${fmt(order.remaining)} ações. Agora as ordens entram sem casar, até o leilão.`);
+      render(); return;
+    }
+    if (!quiet) {
+      const n = tradeCount - before, v = volume - vol0;
+      const parts = [];
+      if (n) parts.push(`${n} negócio(s), ${fmt(v)} ações, último a ${money(last)}`);
+      if (order) parts.push(`sobra de ${fmt(order.remaining)} ficou no livro${book.halted ? " (leilão)" : ""}`);
+      if (canceled) parts.push(book.halted ? `${fmt(canceled)} canceladas (ordem a mercado não entra no leilão: mande uma limitada)` : `${fmt(canceled)} canceladas (a mercado, sem contraparte suficiente)`);
+      say(n ? "ok" : "idle", `Ordem ${label(o.id)}: ${parts.join("; ") || "entrou no livro"}.${g.note ? " " + g.note + "." : ""}`);
+    }
+    render();
+  }
+
+  // ---------- desenho ----------
+  function render() {
+    const lvls = (m, desc, cls) => {
+      const ps = sortedPrices(m, desc).slice(0, 7);
+      const tot = (p) => m.get(p).reduce((s, o) => s + o.remaining, 0);
+      const max = Math.max(1, ...ps.map(tot));
+      return ps.map(p => {
+        const os = m.get(p), chips = os.slice(0, 4).map(o => `<span class="chip">${label(o.id)}:${fmt(o.remaining)}</span>`).join("") + (os.length > 4 ? `<span class="chip">+${os.length - 4}</span>` : "");
+        return `<div class="lvl ${cls}"><span class="bar" style="width:${(100 * tot(p) / max).toFixed(0)}%"></span><span class="px">${money(p)}</span><span class="q">${fmt(tot(p))}</span><span class="fifo">${chips}</span></div>`;
+      });
+    };
+    const asks = lvls(book.asks, false, "ask").reverse(), bids = lvls(book.bids, true, "bid");
+    const bb = best(book, "BUY"), ba = best(book, "SELL");
+    $("ladder").innerHTML = (asks.length ? asks.join("") : `<div class="empty">nenhuma venda no livro</div>`)
+      + `<div class="spread">${book.halted ? "<b>LEILÃO</b> · ordens entram sem casar" : "spread: " + (bb != null && ba != null ? money(ba - bb) : "—")}</div>`
+      + (bids.length ? bids.join("") : `<div class="empty">nenhuma compra no livro</div>`);
+    $("tape").innerHTML = trades.length ? trades.slice(0, 14).map(t => `<li><span>${fmt(t.q)} a ${money(t.p)}</span><span class="s">maker ${label(t.m)} · agressor ${label(t.t)}</span></li>`).join("") : `<li><span class="s">nenhum negócio ainda</span></li>`;
+    $("tapeInfo").textContent = `${fmt(tradeCount)} no total`;
+    $("logInfo").textContent = `log: ${fmt(log.length)} comandos`;
+    const h1 = hash(book), h2 = hash(replica);
+    let rows = `<span>primária</span><span>${h1}</span><span>réplica (mesmo log)</span><span>${h2} <span class="${h1 === h2 ? "eq" : "ne"}">${h1 === h2 ? "igual" : "DIFERENTE"}</span></span>`;
+    if (shuffled) rows += `<span>sem sequenciador</span><span>${shuffled.hash} <span class="${shuffled.hash === h1 ? "eq" : "ne"}">${shuffled.hash === h1 ? "igual" : "DIFERENTE"}</span> · ${fmt(shuffled.trades)} negócios × ${fmt(shuffled.primaryTrades)}</span>`;
+    $("hashes").innerHTML = rows;
+    $("sLast").textContent = money(last);
+    $("sTrades").textContent = `${fmt(tradeCount)} / ${fmt(volume)}`;
+    $("sResting").textContent = fmt(book.byId.size);
+    $("sRejected").textContent = fmt(rejected);
+    $("auction").disabled = !book.halted;
+  }
+
+  // ---------- controles ----------
+  $("send").addEventListener("click", () => {
+    const side = $("side").value, type = $("type").value, price = Math.round(parseFloat($("price").value) * 100), qty = parseInt($("qty").value, 10);
+    sendOrder(side, type, price, qty);
+  });
+  $("type").addEventListener("change", () => { $("price").disabled = $("type").value === "MARKET"; });
+  $("rand").addEventListener("click", () => {
+    const mid = last || 1000, before = tradeCount, rej0 = rejected;
+    for (let i = 0; i < 20; i++) {
+      const side = rand() < 0.5 ? "BUY" : "SELL", mkt = rand() < 0.1, aggressive = rand() < 0.2, off = 1 + Math.floor(rand() * 6);
+      const price = side === "BUY" ? (aggressive ? mid + off : mid - off) : (aggressive ? mid - off : mid + off);
+      if (rand() < 0.15 && book.byId.size) { const ids = [...book.byId.keys()]; append({ kind: "CANCEL", id: ids[Math.floor(rand() * ids.length)] }); continue; }
+      sendOrder(side, mkt ? "MARKET" : "LIMIT", price, 100 * (1 + Math.floor(rand() * 5)), true);
+    }
+    say("ok", `20 comandos aleatórios: ${tradeCount - before} negócio(s)${rejected > rej0 ? `, ${rejected - rej0} recusada(s) pelo portão` : ""}${book.halted ? "; o breaker parou o mercado" : ""}. A réplica aplicou o mesmo log.`);
+    render();
+  });
+  $("fat").addEventListener("click", () => {
+    if (book.halted) { say("warn", "O mercado está parado: faça o leilão de reabertura antes."); return; }
+    const bidsBefore = [...book.bids.values()].flat().reduce((s, o) => s + o.remaining, 0);
+    sendOrder("SELL", "MARKET", 0, 200000, false);
+    if (!gateOn && !breakerOn) say("bad", `Dedo gordo: a venda a mercado de 200.000 varreu as ${fmt(bidsBefore)} ações de compra do livro (último negócio a ${money(last)}); o resto foi cancelado por falta de compradores. Recomece e ligue o portão de risco.`);
+  });
+  $("cancelOld").addEventListener("click", () => {
+    let oldest = null;
+    for (const o of book.byId.values()) if (!oldest || o.seq < oldest.seq) oldest = o;
+    if (!oldest) { say("idle", "Não há ordens no livro."); return; }
+    const id = oldest.id, left = oldest.remaining;
+    append({ kind: "CANCEL", id });
+    say("idle", `Cancelada a ordem ${label(id)} (${fmt(left)} ações a ${money(oldest.price)}): pelo índice por id, sem procurar na fila.`);
+    render();
+  });
+  $("gate").addEventListener("click", (e) => { gateOn = !gateOn; e.currentTarget.setAttribute("aria-pressed", String(gateOn)); say("idle", gateOn ? "Portão de risco ligado: máximo de 10.000 ações e colar de ±5% da referência; ordens a mercado viram limitadas na borda do colar." : "Portão de risco desligado."); });
+  $("breaker").addEventListener("click", (e) => { breakerOn = !breakerOn; e.currentTarget.setAttribute("aria-pressed", String(breakerOn)); reference = last || 1000; say("idle", breakerOn ? `Circuit breaker ligado: banda de ±3% em torno de ${money(reference)}. Uma ordem que chegue na borda com sobra para o mercado.` : "Circuit breaker desligado."); });
+  $("auction").addEventListener("click", () => {
+    const tradeEvents = { trade: ev.trade };
+    const r = append({ kind: "AUCTION", ref: reference }, tradeEvents);
+    if (r.volume > 0) reference = r.price;
+    say(r.volume ? "ok" : "warn", r.volume ? `Leilão: preço único <b>${money(r.price)}</b>, ${fmt(r.volume)} ações (demanda ${fmt(r.buy)}, oferta ${fmt(r.sell)} nesse preço). Mercado reaberto; nova referência ${money(reference)}.` : "Leilão sem negócio: não havia compra e venda que se cruzassem. Mercado reaberto.");
+    render();
+  });
+  $("shuffle").addEventListener("click", () => {
+    const cmds = log.map(c => ({ ...c }));
+    let r = 99;
+    const rnd = () => { r = (Math.imul(r, 1103515245) + 12345) >>> 0; return r / 4294967296; };
+    for (let i = SEED.length; i + 1 < cmds.length; i++) if (rnd() < 0.35) { const t = cmds[i]; cmds[i] = cmds[i + 1]; cmds[i + 1] = t; i++; }
+    const b = makeBook(); let n = 0;
+    cmds.forEach((c, i) => { c.seq = i + 1; apply(b, c, { trade: () => n++ }); });
+    const p = makeBook(); let np = 0;
+    log.forEach(c => apply(p, { ...c }, { trade: () => np++ }));
+    shuffled = { hash: hash(b), trades: n, primaryTrades: np };
+    say(shuffled.hash === hash(book) ? "idle" : "bad", shuffled.hash === hash(book) ? "Com tão poucos comandos, a ordem embaralhada ainda deu o mesmo livro. Gere ordens aleatórias e tente de novo." : `A réplica sem sequenciador recebeu os mesmos ${fmt(log.length)} comandos, com vizinhos trocados pela rede: ${fmt(n)} negócios contra ${fmt(np)} da primária, e outro livro.`);
+    render();
+  });
+  $("reset").addEventListener("click", () => { reset(); });
+
+  gateOn = false; breakerOn = false;
+  reset();
+  window.exchangeSim = {
+    send: (side, type, price, qty) => sendOrder(side, type, price, qty, false),
+    state: () => ({ bestBid: best(book, "BUY"), bestAsk: best(book, "SELL"), trades: tradeCount, volume, resting: book.byId.size, halted: book.halted, hash: hash(book), replica: hash(replica), log: log.length, rejected, last, tape: trades.slice(0, 5) }),
+  };
+})();
+</script>

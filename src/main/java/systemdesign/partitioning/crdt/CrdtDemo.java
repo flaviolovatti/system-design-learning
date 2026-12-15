@@ -22,7 +22,7 @@ import java.util.function.Supplier;
 
 /**
  * Demo de CRDTs em 7 cenários.
- * Acompanhe a saída junto com docs/26-crdts.html.
+ * Acompanhe a saída junto com docs/partitioning/26-crdts.html.
  */
 public class CrdtDemo {
 

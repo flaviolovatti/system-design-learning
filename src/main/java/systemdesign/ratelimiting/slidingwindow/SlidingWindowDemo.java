@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Demo do sliding window (log e counter), comparado com fixed window e token bucket.
- * Acompanhe a saída junto com docs/02-rate-limiter-sliding-window.html.
+ * Acompanhe a saída junto com docs/ratelimiting/02-rate-limiter-sliding-window.html.
  */
 public class SlidingWindowDemo {
 

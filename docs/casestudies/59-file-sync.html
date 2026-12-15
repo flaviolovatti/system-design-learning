@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sincronização de Arquivos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplo 25).
+   Chunking e conflitos ao vivo no topo; depois estimativas → arquitetura → chunking → dedup → sync incremental → conflitos → uploads → peças → produção → entrevista. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 260px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.links { max-height: 15em; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.links table td, .links table th { padding: 5px 10px; font-size: 0.8rem; }
+.links td.u { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); overflow-wrap: anywhere; white-space: normal; }
+.links td.c { font-family: var(--font-mono); font-weight: 600; }
+.links tr.dup td { background: var(--warn-soft); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- exemplo 59 ---------- */
+.strip-wrap { display: flex; flex-direction: column; gap: 6px; }
+.strip-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 0.85rem; }
+.strip-head span { font-family: var(--font-mono); font-size: 0.74rem; color: var(--muted); }
+.strip { display: flex; gap: 2px; height: 26px; min-width: 0; }
+.ck { border-radius: 3px; min-width: 2px; }
+.ck.reused, .sw.reused { background: var(--ok); opacity: 0.55; }
+.ck.fresh, .sw.fresh { background: var(--warn); }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.lanes3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .lanes3 { grid-template-columns: minmax(0, 1fr); } }
+.lane { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lane.srv { border-color: var(--accent); }
+.lane h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.lane h3 span { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); font-weight: 400; }
+.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-family: var(--font-mono); font-size: 0.74rem; }
+.files li { background: var(--bg); border-radius: 6px; padding: 4px 8px; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; }
+.files li.conf { background: var(--warn-soft); }
+.files .v { color: var(--muted); font-size: 0.68rem; }
+.files .c { font-weight: 600; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html" aria-current="page">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 59 · estudo de caso</span>
+  <h1>Sincronização de arquivos</h1>
+  <p class="lede">Você salva uma planilha no notebook e, segundos depois, ela aparece no celular. Parece simples: copiar o arquivo. Mas reenviar 10 MB a cada vírgula mudada não escala para milhões de pessoas, dois aparelhos editam o mesmo arquivo sem internet, conexões caem no meio de um upload de 2 GB, e a pasta tem 10 mil arquivos. Este estudo de caso, no estilo Dropbox, mostra as peças: <strong>cortar o arquivo em chunks pelo conteúdo</strong>, <strong>guardar cada chunk uma vez pelo seu hash</strong>, um <strong>journal de metadados com cursor</strong> e <strong>commits condicionais</strong> que transformam escritas perdidas em cópias de conflito.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Cortar e reenviar, ao vivo</h2>
+  <p>Um documento de ~4 KB cortado de duas formas: em pedaços fixos de 256 bytes e por conteúdo (CDC, com fronteiras escolhidas por um hash rolante, média de ~320 bytes). Edite e veja quais chunks mudam: os verdes já estão no servidor; os laranja precisam subir.</p>
+  <div class="sim">
+    <div>
+      <span class="group-label">Edição</span>
+      <div class="row">
+        <button type="button" class="solid" data-edit="start">Inserir 1 caractere no início</button>
+        <button type="button" class="solid" data-edit="middle">Trocar uma palavra no meio</button>
+        <button type="button" class="solid" data-edit="end">Acrescentar uma frase no fim</button>
+        <button type="button" class="solid" data-edit="cut">Apagar uma frase no meio</button>
+        <button type="button" data-edit="random">Editar em lugar aleatório</button>
+        <button type="button" id="resetChunks">Recomeçar</button>
+      </div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Versão 1 enviada. Faça uma edição.</div>
+    <div class="strip-wrap">
+      <div class="strip-head"><b>Tamanho fixo (256 B)</b><span id="fixedInfo"></span></div>
+      <div class="strip" id="fixedStrip" aria-label="Chunks de tamanho fixo"></div>
+      <div class="strip-head"><b>Definido pelo conteúdo (CDC)</b><span id="cdcInfo"></span></div>
+      <div class="strip" id="cdcStrip" aria-label="Chunks definidos pelo conteúdo"></div>
+      <div class="legend"><span><i class="sw reused"></i>já está no servidor</span><span><i class="sw fresh"></i>novo: precisa subir</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">versão</span><span class="n" id="sV">1</span></div>
+      <div class="stat"><span class="l">enviado nesta edição (fixo × CDC)</span><span class="n" id="sLast">—</span></div>
+      <div class="stat"><span class="l">enviado desde a v1 (fixo × CDC)</span><span class="n" id="sTotal">—</span></div>
+      <div class="stat"><span class="l">guardado com dedup (fixo × CDC)</span><span class="n" id="sStore">—</span></div>
+    </div>
+  </div>
+
+  <div class="sim" style="margin-top:6px">
+    <div>
+      <span class="group-label">Dois aparelhos, o mesmo arquivo, sem internet</span>
+      <div class="row">
+        <button type="button" class="solid" data-c="aEdit">Notebook edita</button>
+        <button type="button" class="solid" data-c="aRename">Notebook renomeia</button>
+        <button type="button" class="solid" data-c="bEdit">Celular edita</button>
+        <button type="button" data-c="aSync">Notebook sincroniza</button>
+        <button type="button" data-c="bSync">Celular sincroniza</button>
+        <button type="button" id="cond" aria-pressed="true">Commit condicional: ligado</button>
+        <button type="button" id="resetConf">Recomeçar</button>
+      </div>
+    </div>
+    <div class="msg idle" id="cmsg" aria-live="polite">Os dois aparelhos têm <code>relatorio.txt</code> versão 1. Edite nos dois e sincronize.</div>
+    <div class="lanes3">
+      <div class="lane"><h3>Notebook <span id="aInfo"></span></h3><ul class="files" id="aFiles"></ul></div>
+      <div class="lane srv"><h3>Servidor <span id="sInfo"></span></h3><ul class="files" id="sFiles"></ul></div>
+      <div class="lane"><h3>Celular <span id="bInfo"></span></h3><ul class="files" id="bFiles"></ul></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) "inserir 1 caractere no início": no fixo, tudo vira laranja; no CDC, um chunk. (2) Edite em lugares aleatórios várias vezes e compare o que fica guardado. (3) No segundo painel, edite nos dois aparelhos e sincronize: com o commit condicional, o celular vira uma cópia de conflito; desligue e repita para ver a edição do notebook sumir. (4) Renomeie no notebook e edite no celular: como o servidor conhece o arquivo pelo id, os dois se juntam.</p>
+</section>
+
+<section aria-labelledby="est-h">
+  <span class="eyebrow">Saída real do FileSyncDemo · Cenário 1</span>
+  <h2 id="est-h">Estimativas: o problema é não reenviar</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Premissas declaradas (não medidas)</th><th>Valor</th></tr></thead>
+        <tbody>
+          <tr><td>Usuários / ativos por dia</td><td>100 mi / 20 mi</td></tr>
+          <tr><td>Arquivos por usuário × tamanho</td><td>3.000 × 300 KB</td></tr>
+          <tr><td>Dados guardados (antes de dedup)</td><td>92 PB</td></tr>
+          <tr><td>Entradas de metadados</td><td>300 bi (~60 TB)</td></tr>
+          <tr><td>Commits de metadados</td><td>~2.314/s</td></tr>
+          <tr><td>Upload/dia reenviando o arquivo inteiro</td><td><span class="pill bad">61 TB</span></td></tr>
+          <tr class="us"><td>Upload/dia só com os chunks novos</td><td><span class="pill ok">3,3 TB (18× menos)</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>De onde vem o 18×</h3><p>Dos 16,3 KB que o CDC reenvia, em média, por edição no cenário 2 (num arquivo de 10 MB). Em arquivos de 300 KB, uma edição ainda sobe 1 ou 2 chunks de ~10 KB. Para arquivos pequenos, o ganho é menor; para grandes, muito maior.</p></div>
+      <div class="note"><h3>Duas cargas bem diferentes</h3><p>Bytes (muitos, raramente lidos, fáceis de guardar num object storage) e metadados (pequenos, muito consultados, precisam de transações e ordem). Por isso o desenho separa os dois serviços.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">A arquitetura</span>
+  <h2 id="arch-h">Chunks de um lado, metadados do outro</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="O cliente observa a pasta, corta os arquivos em chunks e calcula o hash de cada um. Pergunta ao armazém de chunks quais hashes faltam e sobe só esses. Depois faz um commit no servidor de metadados com a lista de hashes e a versão em que se baseou. O servidor grava no journal e avisa, pelo serviço de notificação, os outros aparelhos, que pedem as mudanças desde o seu cursor e baixam só os chunks que não têm.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-acc" x="20" y="40" width="190" height="120" rx="10"/><text class="t-title" x="115" y="64" text-anchor="middle">notebook</text>
+<text class="t-small" x="36" y="88">observa a pasta</text><text class="t-small" x="36" y="106">corta em chunks (CDC)</text><text class="t-small" x="36" y="124">SHA-256 de cada chunk</text><text class="t-small" x="36" y="142">cursor: 10.000</text>
+<rect class="sbox" x="370" y="20" width="210" height="80" rx="10"/><text class="t-title" x="475" y="44" text-anchor="middle">armazém de chunks</text><text class="t-small" x="475" y="62" text-anchor="middle">hash → bytes (object storage)</text><text class="t-small" x="475" y="80" text-anchor="middle">cada chunk guardado 1 vez</text>
+<rect class="sbox" x="370" y="150" width="210" height="96" rx="10"/><text class="t-title" x="475" y="174" text-anchor="middle">servidor de metadados</text><text class="t-small" x="475" y="192" text-anchor="middle">id → caminho, versão, hashes</text><text class="t-small" x="475" y="210" text-anchor="middle">journal: 1, 2, … 10.037</text><text class="t-small" x="475" y="228" text-anchor="middle">commit condicional</text>
+<rect class="sbox" x="680" y="150" width="160" height="60" rx="10"/><text class="t-title" x="760" y="174" text-anchor="middle">notificação</text><text class="t-small" x="760" y="192" text-anchor="middle">long poll / WebSocket</text>
+<rect class="sbox-soft" x="700" y="260" width="200" height="56" rx="10"/><text class="t-title" x="800" y="282" text-anchor="middle">celular</text><text class="t-small" x="800" y="300" text-anchor="middle">cursor: 10.000 → 10.037</text>
+<path class="edge-acc" d="M210 70 C 280 60, 300 50, 368 52" marker-end="url(#a2)"/><text class="t-mono" x="222" y="52">1 · quais faltam?</text>
+<path class="edge-acc" d="M210 100 C 290 100, 300 80, 368 78" marker-end="url(#a2)"/><text class="t-mono" x="222" y="118">2 · sobe só esses</text>
+<path class="edge-acc" d="M210 140 C 290 150, 300 190, 368 192" marker-end="url(#a2)"/><text class="t-mono" x="222" y="200">3 · commit(base v4)</text>
+<line class="edge" x1="580" y1="180" x2="678" y2="180" marker-end="url(#a1)"/><text class="t-small" x="590" y="172">4 · mudou</text>
+<path class="edge" d="M760 210 C 760 230, 790 240, 795 258" marker-end="url(#a1)"/>
+<path class="edge" d="M700 290 C 640 290, 600 260, 582 238" marker-end="url(#a1)"/><text class="t-small" x="692" y="326" text-anchor="end">5 · mudanças desde 10.000?</text>
+<path class="edge-warn" d="M880 260 C 930 140, 760 40, 584 50" marker-end="url(#a1)"/><text class="t-small" x="600" y="122">6 · baixa só os chunks</text><text class="t-small" x="600" y="138">que não tem</text>
+</svg>
+    </div>
+    <figcaption>O cliente corta e calcula os hashes localmente. Pergunta antes de subir, então um chunk que já existe (de outra versão, de outro arquivo, até de outro usuário) nunca passa pela rede. O commit no servidor de metadados é pequeno: id, versão base e a lista de hashes. Os outros aparelhos são avisados de que algo mudou e pedem só o que veio depois do seu cursor.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="chunk-h">
+  <span class="eyebrow">Saída real do FileSyncDemo · Cenário 2</span>
+  <h2 id="chunk-h">Um byte no começo: tamanho fixo × definido pelo conteúdo</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Edição num arquivo de 10 MB</th><th>Arquivo inteiro</th><th>Fixo de 8 KB</th><th>CDC ~8 KB</th></tr></thead>
+      <tbody>
+        <tr><td>Insere 1 byte no início</td><td>10,00 MB</td><td><span class="pill bad">10,00 MB</span></td><td><span class="pill ok">9,7 KB</span></td></tr>
+        <tr><td>Troca 100 bytes no meio</td><td>10,00 MB</td><td>8,0 KB</td><td>17,1 KB</td></tr>
+        <tr><td>Acrescenta 1 KB no fim</td><td>10,00 MB</td><td>1,0 KB</td><td>15,0 KB</td></tr>
+        <tr><td>Apaga 4 KB no meio</td><td>10,00 MB</td><td><span class="pill bad">6,67 MB</span></td><td><span class="pill ok">23,5 KB</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Chunker.java · content-defined chunking (Gear)</span>
+<pre><span class="k">for</span> (<span class="k">int</span> i = start; i &lt; end; i++) {
+    h = (h &lt;&lt; 1) + GEAR[data[i] &amp; 0xff];   <span class="c">// hash rolante</span>
+    <span class="hl"><span class="k">if</span> (i - start + 1 &gt;= min</span>
+    <span class="hl">        &amp;&amp; (h &gt;&gt;&gt; (32 - avgBits)) == 0) {</span>
+        cut = i + 1;                       <span class="c">// fronteira</span>
+        <span class="k">break</span>;
+    }
+}
+<span class="c">// a cada byte, o hash "esquece" o mais antigo:</span>
+<span class="c">// a fronteira depende só dos ~32 bytes anteriores</span></pre>
+      <p class="hint">CDC cortou o arquivo em 1.021 chunks: média 10,0 KB (2 KB de mínimo + ~8 KB esperados), menor 2,0 KB, maior 48,4 KB.</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que o fixo desaba</h3><p>Inserir ou apagar desloca todos os bytes seguintes, e cada pedaço de 8 KB passa a ter conteúdo diferente. O hash muda em todos, e o resto do arquivo vai de novo.</p></div>
+      <div class="note"><h3>Por que o CDC se realinha</h3><p>A fronteira cai onde os últimos bytes formam um padrão raro. Depois da edição, assim que o hash volta a ver os mesmos bytes de antes, as fronteiras voltam às mesmas posições relativas ao conteúdo.</p></div>
+      <div class="note"><h3>Nem sempre ganha</h3><p>Numa troca no lugar ou no fim, o fixo reenvia só o pedaço tocado (8 KB ou 1 KB) e o CDC, 1 ou 2 chunks inteiros de ~10 KB. A vantagem do CDC aparece nas inserções e remoções, que são as edições comuns em texto.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="dd-h">
+  <span class="eyebrow">Saída real do FileSyncDemo · Cenário 3</span>
+  <h2 id="dd-h">Deduplicação: guardar cada chunk uma vez</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>30 versões de um documento de 2 MB</th><th>Lógico</th><th>Físico</th><th>Economia</th></tr></thead>
+        <tbody>
+          <tr><td>Fixo de 8 KB</td><td>60,0 MB</td><td>30,6 MB</td><td>49,0%</td></tr>
+          <tr class="us"><td>CDC ~8 KB</td><td>60,0 MB</td><td>3,0 MB</td><td><span class="pill ok">94,9%</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Entre usuários</h3><p>1.000 contas, cada uma com um arquivo só dela, 40% com o mesmo manual de 5 MB e um de 3 anexos que circulam: 4.917 MB lógicos ocupam 263 MB (94,7% de economia), e 1.396 uploads nem saíram do cliente.</p></div>
+      <div class="note"><h3>O custo de privacidade</h3><p>Se o upload "não acontece", quem envia descobre que outra pessoa já tem aquele arquivo. Por isso muitos serviços deduplicam só dentro da conta, ou criptografam do lado do cliente e abrem mão da dedup entre contas.</p></div>
+      <div class="note"><h3>Onde os chunks moram</h3><p>Num <a href="../storage/58-object-storage.html">object storage</a>, com a chave = hash. Contar referências (quantas versões usam cada chunk) diz quando um chunk pode ser apagado.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="inc-h">
+  <span class="eyebrow">Saída real do FileSyncDemo · Cenário 4</span>
+  <h2 id="inc-h">Sincronizar o que mudou, não a conta inteira</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">MetadataServer.java</span>
+<pre><span class="c">// cada mudança ganha um número;</span>
+<span class="c">// o cliente guarda o último que viu (o cursor)</span>
+<span class="k">private void</span> put(Entry e) {
+    files.put(e.id(), e);
+    <span class="hl">journal.add(<span class="k">new</span> Change(journal.size() + 1,</span>
+    <span class="hl">        e.id(), e.path(), e.version(), e.deleted()));</span>
+}
+
+List&lt;Change&gt; changesSince(<span class="k">long</span> cursor) {
+    <span class="k">return</span> journal.subList((<span class="k">int</span>) cursor, journal.size());
+}</pre>
+      <p class="hint">Conta com 10.000 arquivos; o notebook ficou offline enquanto o celular fez 37 edições. Ao voltar, listar tudo traria 10.000 entradas; perguntar "o que mudou desde 10.000" traz 37. É o desenho do <a href="../dataprocessing/38-change-data-capture.html">CDC</a> e do <a href="../messaging/22-partitioned-log.html">log particionado</a>.</p>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1.000 clientes, 1 hora, 6.077 mudanças</th><th>Requisições</th><th>Vazias</th><th>Atraso médio</th></tr></thead>
+        <tbody>
+          <tr><td>Polling a cada 30 s</td><td>120.000</td><td><span class="pill bad">95,1%</span></td><td>15,0 s</td></tr>
+          <tr class="us"><td>Long polling (60 s)</td><td>63.601</td><td>—</td><td><span class="pill ok">0,05 s</span></td></tr>
+        </tbody>
+      </table>
+      <p class="hint" style="padding:0 12px 12px">O atraso do long polling usa a premissa de 50 ms de rede. A notificação só diz "mudou algo"; o cliente então pede as mudanças desde o cursor (o mesmo padrão do <a href="34-chat-presence.html">chat</a>).</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cf-h">
+  <span class="eyebrow">Saída real do FileSyncDemo · Cenário 5</span>
+  <h2 id="cf-h">Conflitos: ninguém perde trabalho em silêncio</h2>
+  <div class="split">
+    <div class="codecol">
+    <span class="file-tag">200 rodadas, 100 arquivos, 10 edições offline por aparelho</span>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Servidor</th><th>Edições perdidas</th><th>Cópias de conflito</th></tr></thead>
+        <tbody>
+          <tr><td>Último a chegar ganha</td><td><span class="pill bad">206</span></td><td>0</td></tr>
+          <tr class="us"><td>Commit condicional (versão base)</td><td><span class="pill ok">0</span></td><td>206</td></tr>
+        </tbody>
+      </table>
+    </div>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">MetadataServer.java · commit</span>
+<pre>Result commit(<span class="k">long</span> id, <span class="k">int</span> baseVersion,
+              String path, List&lt;String&gt; chunks) {
+    Entry cur = files.get(id);
+    <span class="hl"><span class="k">if</span> (cur.version() != baseVersion) <span class="k">return</span> Result.CONFLICT;</span>
+    put(<span class="k">new</span> Entry(id, path, cur.version() + 1, chunks,
+                    <span class="k">false</span>));
+    <span class="k">return</span> Result.OK;
+}</pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Cópia de conflito</h3><p>O segundo aparelho descobre que o arquivo mudou desde a versão em que se baseou e salva a sua edição como "relatorio (cópia de conflito do celular).txt". Uma pessoa decide; nenhum byte some. É a concorrência otimista do <a href="../storage/21-mvcc-isolation.html">exemplo 21</a> aplicada a arquivos.</p></div>
+    <div class="note"><h3>Rename × edição</h3><p>Em 100 casos de rename no notebook e edição no celular: com o arquivo identificado pelo caminho, a edição fica fora do arquivo renomeado nos 100 (ela recria o nome antigo). Com id estável, 65 se juntam sozinhos (só o nome mudou) e 35 viram cópia de conflito (o rename veio com edição); 0 edições fora do lugar.</p></div>
+    <div class="note"><h3>Por que não juntar o texto</h3><p>Para arquivos binários e formatos arbitrários, o serviço não sabe fazer merge. Editores colaborativos fazem (<a href="52-collaborative-editing.html">exemplo 52</a>, com OT ou <a href="../partitioning/26-crdts.html">CRDT</a>), mas precisam entender o formato.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="up-h">
+  <span class="eyebrow">Saída real do FileSyncDemo · Cenários 6 e 7</span>
+  <h2 id="up-h">Uploads grandes e quem vai primeiro</h2>
+  <div class="split">
+    <div class="codecol">
+    <span class="file-tag">2 GB a 10 MB/s, com queda a cada ~300 MB em média</span>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Upload</th><th>MB enviados</th><th>Tempo</th><th>Tentativas</th></tr></thead>
+        <tbody>
+          <tr><td>Recomeça do zero</td><td><span class="pill bad">189.071</span></td><td>335,7 min</td><td>617</td></tr>
+          <tr class="us"><td>Retomável (8 MB)</td><td>2.061</td><td>3,6 min</td><td>6</td></tr>
+        </tbody>
+      </table>
+    </div>
+      <p class="hint">A chance de 2 GB passarem sem nenhuma queda é 0,11%. Cada parte confirmada é um ponto de retomada, como o upload multipart do <a href="../storage/58-object-storage.html">object storage</a>.</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Pequenos primeiro (cálculo)</h3><p>Um vídeo de 2 GB e 50 documentos de 200 KB na mesma fila: em ordem de chegada, os documentos esperam 206 s; com os pequenos primeiro, sincronizam em 1,0 s, e o vídeo termina nos mesmos 206 s.</p></div>
+      <div class="note"><h3>Limitar a banda</h3><p>Um upload que ocupa todo o link de casa deixa a videochamada travando. Clientes de sincronização limitam a banda e pausam em redes móveis ou com bateria fraca.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pc-h">
+  <span class="eyebrow">Peças do caderno</span>
+  <h2 id="pc-h">O que este sistema reaproveita</h2>
+  <div class="notes">
+    <div class="note"><h3>Armazenamento</h3><p>Chunks num <a href="../storage/58-object-storage.html">object storage</a> endereçado por conteúdo, com <a href="../storage/40-erasure-coding.html">erasure coding</a> para os dados frios. Metadados num banco com transações e <a href="../partitioning/29-sharding.html">sharding</a> por conta.</p></div>
+    <div class="note"><h3>Mudanças</h3><p>Journal com cursor, como o <a href="../dataprocessing/38-change-data-capture.html">CDC</a> e o <a href="../messaging/22-partitioned-log.html">log particionado</a>; notificação por conexão persistente, como no <a href="34-chat-presence.html">chat</a>.</p></div>
+    <div class="note"><h3>Concorrência</h3><p>Commit condicional por versão (<a href="../storage/21-mvcc-isolation.html">21</a>), idempotência dos uploads por hash (<a href="../messaging/14-exactly-once.html">14</a>) e, para quem quer merge de verdade, <a href="../partitioning/26-crdts.html">CRDTs</a> e <a href="52-collaborative-editing.html">edição colaborativa</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Onde aparece</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Dropbox, Google Drive, OneDrive</h3><p>Todos separam metadados de bytes, sincronizam por mudanças incrementais e criam cópias de conflito quando dois aparelhos editam o mesmo arquivo. O Dropbox descreveu publicamente blocos endereçados por hash e sincronização incremental; os detalhes internos variam e mudam com o tempo.</p></div>
+    <div class="note"><h3>rsync</h3><p>O avô da ideia: um checksum rolante encontra os blocos que o outro lado já tem, mesmo deslocados, e só a diferença viaja.</p></div>
+    <div class="note"><h3>restic, borg, Git</h3><p>Ferramentas de backup como restic e borg usam chunking definido pelo conteúdo e dedup por hash. O Git guarda objetos endereçados pelo hash do conteúdo (sem CDC).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <details><summary>Como sincronizar arquivos grandes sem reenviar tudo a cada edição?</summary>
+      <p>Cortar em chunks, calcular o hash de cada um e subir só os que o servidor não tem. Com tamanho fixo, uma inserção desloca todos os chunks seguintes; com chunking definido pelo conteúdo (hash rolante), as fronteiras se realinham e só os chunks perto da edição mudam.</p></details>
+    <details><summary>Por que separar metadados de dados?</summary>
+      <p>As cargas são opostas: os bytes são muitos, imutáveis e raramente lidos (object storage barato); os metadados são pequenos, consultados o tempo todo e precisam de transações, ordem e commits condicionais (banco com sharding por conta).</p></details>
+    <details><summary>Como um aparelho descobre o que mudou?</summary>
+      <p>O servidor mantém um journal de mudanças com números crescentes. Cada cliente guarda um cursor e pede as mudanças depois dele. Para não fazer polling, uma conexão persistente (long polling ou WebSocket) avisa que algo mudou, e o cliente então pede o delta.</p></details>
+    <details><summary>Como tratar dois aparelhos editando o mesmo arquivo offline?</summary>
+      <p>Commit condicional: cada commit diz a versão em que se baseou. Se o arquivo já está em outra versão, o servidor recusa e o cliente salva uma cópia de conflito. Sem isso, o último a sincronizar apaga a edição do outro sem ninguém perceber.</p></details>
+    <details><summary>Deduplicar entre usuários é sempre bom?</summary>
+      <p>Economiza muito espaço e banda, mas vaza informação: quem envia descobre que alguém já tem aquele arquivo. Com criptografia no cliente, a dedup entre contas deixa de ser possível. Muitos serviços deduplicam só dentro da conta.</p></details>
+    <details><summary>Como fazer upload de arquivos grandes em conexões ruins?</summary>
+      <p>Upload retomável em partes: cada parte confirmada é um ponto de retomada, e o cliente pergunta ao servidor quais partes já chegaram. No cenário 6, recomeçar do zero mandou 189 GB para entregar 2 GB; retomando, 2,06 GB.</p></details>
+  </div>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/filesync/FileSyncDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=59</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- chunking: o mesmo Gear do Chunker.java, em escala pequena ----------
+  const GEAR = new Int32Array(256);
+  (() => { let x = 0x9E3779B9 | 0; for (let i = 0; i < 256; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; GEAR[i] = x; } })();
+  const enc = new TextEncoder();
+  const FIXED = 256, MIN = 64, AVG_BITS = 8, MAX = 1024;
+  function fixed(b) { const out = []; for (let i = 0; i < b.length; i += FIXED) out.push([i, Math.min(b.length, i + FIXED)]); return out; }
+  function cdc(b) {
+    const out = []; let start = 0;
+    while (start < b.length) {
+      const end = Math.min(b.length, start + MAX); let cut = end, h = 0;
+      for (let i = start; i < end; i++) {
+        h = ((h << 1) + GEAR[b[i]]) | 0;
+        if (i - start + 1 >= MIN && (h >>> (32 - AVG_BITS)) === 0) { cut = i + 1; break; }
+      }
+      out.push([start, cut]); start = cut;
+    }
+    return out;
+  }
+  const key = (b, r) => { let s = ""; for (let i = r[0]; i < r[1]; i++) s += String.fromCharCode(b[i]); return s; };
+
+  const WORDS = "relatório projeto reunião cliente contrato prazo orçamento equipe resultado análise proposta versão revisão entrega dados planilha apresentação objetivo meta trimestre venda custo receita mercado produto serviço suporte cadastro sistema arquivo pasta documento texto tabela gráfico resumo conclusão".split(" ");
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  function sentence() { let n = 6 + Math.floor(rnd() * 8), s = []; for (let i = 0; i < n; i++) s.push(WORDS[Math.floor(rnd() * WORDS.length)]); return s.join(" ") + ". "; }
+  let text, version, storeF, storeC, totF, totC, lastF, lastC, fixedState, cdcState;
+
+  function upload(b, ranges, store) {
+    let sent = 0; const fresh = [];
+    for (const r of ranges) { const k = key(b, r); if (!store.has(k)) { store.add(k); sent += r[1] - r[0]; fresh.push(true); } else fresh.push(false); }
+    return { sent, fresh };
+  }
+  const storeBytes = (store) => { let s = 0; for (const k of store) s += k.length; return s; };
+  function resetChunks() {
+    seed = 7; text = ""; while (text.length < 4000) text += sentence();
+    version = 1; storeF = new Set(); storeC = new Set(); totF = totC = 0; lastF = lastC = null;
+    const b = enc.encode(text);
+    fixedState = { ranges: fixed(b), fresh: [] }; cdcState = { ranges: cdc(b), fresh: [] };
+    upload(b, fixedState.ranges, storeF); upload(b, cdcState.ranges, storeC);
+    fixedState.fresh = fixedState.ranges.map(() => false); cdcState.fresh = cdcState.ranges.map(() => false);
+    say("idle", "Versão 1 enviada. Faça uma edição.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  function edit(kind) {
+    const words = text.split(" ");
+    if (kind === "random") kind = ["insertAt", "middle", "end", "cut"][Math.floor(rnd() * 4)];
+    let desc = "";
+    if (kind === "start") { text = "X" + text; desc = "inseriu 1 caractere no início"; }
+    else if (kind === "insertAt") { const at = Math.floor(rnd() * text.length); text = text.slice(0, at) + "novo " + text.slice(at); desc = "inseriu uma palavra num lugar aleatório"; }
+    else if (kind === "middle") { const i = Math.floor(words.length / 2 + (rnd() - 0.5) * words.length * 0.6); words[i] = WORDS[Math.floor(rnd() * WORDS.length)].toUpperCase(); text = words.join(" "); desc = "trocou uma palavra no meio"; }
+    else if (kind === "end") { text = text + sentence(); desc = "acrescentou uma frase no fim"; }
+    else if (kind === "cut") { const at = text.indexOf(". ", Math.floor(text.length * (0.3 + rnd() * 0.4))); const nx = text.indexOf(". ", at + 2); if (at > 0 && nx > 0) text = text.slice(0, at + 2) + text.slice(nx + 2); desc = "apagou uma frase no meio"; }
+    const b = enc.encode(text);
+    const rf = fixed(b), rc = cdc(b);
+    const uf = upload(b, rf, storeF), uc = upload(b, rc, storeC);
+    fixedState = { ranges: rf, fresh: uf.fresh }; cdcState = { ranges: rc, fresh: uc.fresh };
+    lastF = uf.sent; lastC = uc.sent; totF += uf.sent; totC += uc.sent; version++;
+    const nf = uf.fresh.filter(Boolean).length, nc = uc.fresh.filter(Boolean).length;
+    say(nc < nf ? "ok" : "idle", `Você ${desc}. Fixo: ${nf} de ${rf.length} chunks novos (${uf.sent} B). CDC: ${nc} de ${rc.length} (${uc.sent} B).`);
+    render();
+  }
+  function strip(el, st, b) {
+    const total = b.length;
+    el.innerHTML = st.ranges.map((r, i) => `<span class="ck ${st.fresh[i] ? "fresh" : "reused"}" style="flex:${r[1] - r[0]} 0 0" title="${r[1] - r[0]} bytes${st.fresh[i] ? ", novo" : ", já no servidor"}"></span>`).join("");
+  }
+  function render() {
+    const b = enc.encode(text);
+    strip($("fixedStrip"), fixedState, b); strip($("cdcStrip"), cdcState, b);
+    $("fixedInfo").textContent = `${fixedState.ranges.length} chunks · ${fixedState.fresh.filter(Boolean).length} novos`;
+    $("cdcInfo").textContent = `${cdcState.ranges.length} chunks · ${cdcState.fresh.filter(Boolean).length} novos`;
+    $("sV").textContent = version;
+    $("sLast").textContent = lastF == null ? "—" : `${lastF} B × ${lastC} B`;
+    $("sTotal").textContent = version === 1 ? "—" : `${totF} B × ${totC} B`;
+    $("sStore").textContent = `${storeBytes(storeF)} B × ${storeBytes(storeC)} B`;
+  }
+  document.querySelectorAll("[data-edit]").forEach(btn => btn.addEventListener("click", () => edit(btn.dataset.edit)));
+  $("resetChunks").addEventListener("click", resetChunks);
+
+  // ---------- conflitos: o mesmo modelo do MetadataServer.java (id estável, versão, commit condicional) ----------
+  let srv, devA, devB, cond = true;
+  function resetConf() {
+    srv = { files: new Map([[1, { id: 1, path: "relatorio.txt", version: 1, content: "v1" }]]), nextId: 2 };
+    devA = { name: "notebook", files: new Map([[1, { id: 1, path: "relatorio.txt", base: 1, content: "v1", dirty: false }]]) };
+    devB = { name: "celular", files: new Map([[1, { id: 1, path: "relatorio.txt", base: 1, content: "v1", dirty: false }]]) };
+    sayC("idle", "Os dois aparelhos têm <code>relatorio.txt</code> versão 1. Edite nos dois e sincronize.");
+    renderC();
+  }
+  const sayC = (cls, html) => { $("cmsg").className = "msg " + cls; $("cmsg").innerHTML = html; };
+  function local(dev, act) {
+    const f = dev.files.get(1);
+    if (act === "edit") { f.content += dev === devA ? "+N" : "+C"; f.dirty = true; f.contentDirty = true; sayC("idle", `${dev.name} editou <code>${esc(f.path)}</code> offline (baseado na versão ${f.base}).`); }
+    if (act === "rename") { f.path = f.path === "relatorio.txt" ? "relatorio-final.txt" : "relatorio.txt"; f.dirty = true; f.pathDirty = true; sayC("idle", `${dev.name} renomeou para <code>${esc(f.path)}</code> offline.`); }
+    renderC();
+  }
+  function sync(dev) {
+    const other = dev === devA ? devB : devA;
+    let msgs = [];
+    for (const f of dev.files.values()) {
+      if (!f.dirty) continue;
+      const cur = srv.files.get(f.id);
+      if (!cond || cur.version === f.base) {
+        const lost = !cond && cur.version !== f.base && cur.content !== f.content && f.contentDirty;
+        srv.files.set(f.id, { id: f.id, path: f.path, version: cur.version + 1, content: f.content });
+        f.base = cur.version + 1; f.dirty = f.contentDirty = f.pathDirty = false;
+        msgs.push(lost ? `<b>gravou a versão ${f.base} por cima</b>: a mudança do outro aparelho sumiu` : `gravou a versão ${f.base}`);
+      } else {
+        if (f.contentDirty && cur.content !== f.content && !(cur.content === contentAt(f.base))) {
+          const id = srv.nextId++;
+          const copy = cur.path.replace(".txt", ` (cópia de conflito do ${dev.name}).txt`);
+          srv.files.set(id, { id, path: copy, version: 1, content: f.content });
+          dev.files.set(id, { id, path: copy, base: 1, content: f.content, dirty: false });
+          f.content = cur.content; f.path = cur.path; f.base = cur.version; f.dirty = f.contentDirty = f.pathDirty = false;
+          msgs.push(`<b>conflito</b>: o servidor já estava na versão ${cur.version}, com outra edição; salvou a sua como <code>${esc(copy)}</code>`);
+        } else {
+          // só um lado mudou o conteúdo: junta (rename de um, edição do outro)
+          const content = f.contentDirty ? f.content : cur.content, path = f.pathDirty ? f.path : cur.path;
+          srv.files.set(f.id, { id: f.id, path, version: cur.version + 1, content });
+          Object.assign(f, { path, content, base: cur.version + 1, dirty: false, contentDirty: false, pathDirty: false });
+          msgs.push(`a versão mudou, mas em campos diferentes: juntou nome e conteúdo na versão ${f.base}`);
+        }
+      }
+    }
+    // baixa o que mudou no servidor (delta desde o cursor)
+    for (const s of srv.files.values()) {
+      const f = dev.files.get(s.id);
+      if (!f) dev.files.set(s.id, { id: s.id, path: s.path, base: s.version, content: s.content, dirty: false });
+      else if (!f.dirty && f.base < s.version) Object.assign(f, { path: s.path, content: s.content, base: s.version });
+    }
+    sayC(msgs.some(m => m.includes("sumiu")) ? "bad" : msgs.some(m => m.includes("conflito")) ? "warn" : "ok", `${dev.name} sincronizou: ${msgs.length ? msgs.join("; ") : "nada para enviar"}; baixou as mudanças do servidor.`);
+    renderC();
+  }
+  const history = new Map();
+  function contentAt(v) { return history.get(v); }
+  function renderC() {
+    for (const s of srv.files.values()) if (s.id === 1) history.set(s.version, s.content);
+    const li = (f, srvSide) => `<li class="${f.path.includes("conflito") ? "conf" : ""}"><span>${esc(f.path)}</span><span class="v">${srvSide ? "v" + f.version : "base v" + f.base}${!srvSide && f.dirty ? " · alterado" : ""}</span><span class="c">${esc(f.content)}</span></li>`;
+    $("aFiles").innerHTML = [...devA.files.values()].map(f => li(f, false)).join("");
+    $("bFiles").innerHTML = [...devB.files.values()].map(f => li(f, false)).join("");
+    $("sFiles").innerHTML = [...srv.files.values()].map(f => li(f, true)).join("");
+    $("aInfo").textContent = "offline até sincronizar"; $("bInfo").textContent = "offline até sincronizar"; $("sInfo").textContent = cond ? "commit condicional" : "último ganha";
+  }
+  document.querySelectorAll("[data-c]").forEach(btn => btn.addEventListener("click", () => {
+    const a = btn.dataset.c;
+    if (a === "aEdit") local(devA, "edit"); if (a === "aRename") local(devA, "rename"); if (a === "bEdit") local(devB, "edit");
+    if (a === "aSync") sync(devA); if (a === "bSync") sync(devB);
+  }));
+  $("cond").addEventListener("click", (e) => { cond = !cond; e.currentTarget.setAttribute("aria-pressed", String(cond)); e.currentTarget.textContent = "Commit condicional: " + (cond ? "ligado" : "desligado"); renderC(); });
+  $("resetConf").addEventListener("click", () => { history.clear(); resetConf(); });
+
+  resetChunks(); resetConf();
+  window.syncSim = {
+    edit, resetChunks,
+    chunks: () => ({ fixedNew: fixedState.fresh.filter(Boolean).length, fixedTotal: fixedState.ranges.length, cdcNew: cdcState.fresh.filter(Boolean).length, cdcTotal: cdcState.ranges.length, lastF, lastC }),
+    act: (a) => document.querySelector(`[data-c="${a}"]`).click(),
+    setCond: (v) => { if (v !== cond) $("cond").click(); },
+    resetConf: () => $("resetConf").click(),
+    server: () => [...srv.files.values()].map(f => ({ ...f })),
+  };
+})();
+</script>

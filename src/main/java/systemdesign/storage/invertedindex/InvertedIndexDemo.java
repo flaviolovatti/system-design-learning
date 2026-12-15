@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 
 /**
  * Demo do índice invertido e da busca full-text em 8 cenários.
- * Acompanhe a saída junto com docs/39-inverted-index.html.
+ * Acompanhe a saída junto com docs/storage/39-inverted-index.html.
  */
 public class InvertedIndexDemo {
 

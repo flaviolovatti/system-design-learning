@@ -13,7 +13,7 @@ import java.util.TreeSet;
 
 /**
  * Demo de replicação com quórum em 6 cenários.
- * Acompanhe a saída junto com docs/10-quorum-replication.html.
+ * Acompanhe a saída junto com docs/partitioning/10-quorum-replication.html.
  */
 public class QuorumDemo {
 
