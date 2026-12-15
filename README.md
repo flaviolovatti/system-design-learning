@@ -107,6 +107,9 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 75 | Agregação de cliques de anúncios | `casestudies/adclicks`                                | [docs](docs/75-ad-click-aggregation.html) |
 | 76 | W-TinyLFU e admissão de cache | `caching/tinylfu`                                     | [docs](docs/76-tinylfu.html) |
 | 77 | Consistência e invalidação de cache | `caching/invalidation`                                | [docs](docs/77-cache-invalidation.html) |
+| 78 | Cluster de cache distribuído  | `caching/cachecluster`                                | [docs](docs/78-cache-cluster.html) |
+| 79 | Rate limiting distribuído entre gateways | `ratelimiting/distributed`                            | [docs](docs/79-distributed-rate-limiting.html) |
+| 80 | Pub/sub com fan-out e filtros | `messaging/pubsub`                                    | [docs](docs/80-pubsub.html) |
 
 ## Estrutura
 

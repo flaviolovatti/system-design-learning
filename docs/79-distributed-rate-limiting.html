@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento âmbar do grupo Rate limiting (tokens do exemplo 01).
-   Simulador no topo; depois arquitetura → local → central → corrida → assíncrono → cotas → algoritmo → chave quente → camadas → regiões → código → produção → entrevista.
+   Simulador no topo; depois arquitetura → local → central → corrida → assíncrono → cotas → algoritmo → chave quente → camadas → regiões → comparação → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Gráfico do assíncrono: 3 séries com as cores 1–3 da paleta de referência do dataviz, validadas nas duas superfícies (no claro, contraste abaixo de 3:1 → rótulos diretos + tabela). */
 :root {
   --bg: #F1F4F7; --surface: #FFFFFF; --fg: #16212C; --muted: #5A6776; --line: #D3DAE2;
@@ -80,7 +80,7 @@ button[aria-pressed="true"] { background: var(--bad); border-color: var(--bad); 
 button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .clock { font-family: var(--font-mono); font-size: 0.85rem; color: var(--muted); }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .stat { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .stat strong { font-family: var(--font-display); font-size: 1.5rem; font-variant-numeric: tabular-nums; }
 .stat span { font-size: 0.8rem; color: var(--muted); }
@@ -88,7 +88,7 @@ button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-v
 .stat.ok strong { color: var(--ok); }
 .topo { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 16px; align-items: start; }
 @media (max-width: 720px) { .topo { grid-template-columns: minmax(0, 1fr); } }
-.gws { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.gws { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
 .gw { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); }
 .gw b { font-family: var(--font-display); font-size: 0.95rem; color: var(--fg); }
 .gw.busy { border-color: var(--accent); }
@@ -171,6 +171,930 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="index.html">Todos os exemplos</a>
+    <a href="01-rate-limiter-token-bucket.html">01 · Token bucket</a>
+    <a href="02-rate-limiter-sliding-window.html">02 · Sliding window</a>
+    <a href="03-rate-limiter-leaky-bucket.html">03 · Leaky bucket</a>
+    <a href="79-distributed-rate-limiting.html" aria-current="page">79 · Rate limiting distribuído</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 79 · rate limiting</span>
+  <h1>Rate limiting distribuído entre gateways</h1>
+  <p class="lede">Os exemplos 01 a 03 limitam um cliente dentro de um processo. Em produção o cliente é atendido por N gateways atrás de um balanceador, e o limite é global: 1.000 requisições por minuto, somando todos. Cada gateway só vê uma parte do tráfego. Dividir o limite por N, consultar um contador central a cada requisição, sincronizar deltas de tempos em tempos e distribuir cotas são as quatro respostas clássicas. Aqui cada uma é medida: quanto passa acima do limite, quanto é recusado sem motivo e quanto custa em rede e latência.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Os gateways ao vivo</h2>
+  <p>Um cliente manda requisições num ritmo de Poisson. O balanceador escolhe o gateway, e o gateway decide com a estratégia escolhida. A janela é fixa de 1 minuto, como no demo Java. "Sem motivo" quer dizer que o cliente estava abaixo de 1.000 no minuto e mesmo assim levou 429. Derrube o Redis para ver cada estratégia sem o contador central.</p>
+
+  <div class="sim" id="sim">
+    <div class="controls">
+      <label>Estratégia
+        <select id="strat">
+          <option value="local">local, L/N por gateway</option>
+          <option value="central" selected>central, INCR atômico</option>
+          <option value="async">assíncrono, delta a cada T</option>
+          <option value="lease">cotas (leases) de B fichas</option>
+        </select>
+      </label>
+      <label>Balanceamento
+        <select id="lb">
+          <option value="random" selected>aleatório</option>
+          <option value="rr">round-robin</option>
+          <option value="sticky">2 conexões keep-alive</option>
+        </select>
+      </label>
+      <label>Taxa do cliente <output id="rateOut">3.000/min</output>
+        <input type="range" id="rate" min="300" max="60000" step="100" value="3000">
+      </label>
+      <label>Gateways (N) <output id="nOut">8</output>
+        <input type="range" id="n" min="2" max="32" step="1" value="8">
+      </label>
+      <label>Sincronização T (assíncrono) <output id="tOut">1000 ms</output>
+        <select id="period">
+          <option value="10">10 ms</option>
+          <option value="100">100 ms</option>
+          <option value="1000" selected>1000 ms</option>
+          <option value="5000">5000 ms</option>
+        </select>
+      </label>
+      <label>Lote B (cotas)
+        <select id="batch">
+          <option value="1">1 ficha</option>
+          <option value="10">10 fichas</option>
+          <option value="50" selected>50 fichas</option>
+          <option value="125">125 fichas</option>
+        </select>
+      </label>
+      <label>Com o Redis fora (central)
+        <select id="fail">
+          <option value="open">fail-open: aceita tudo</option>
+          <option value="closed">fail-closed: recusa tudo</option>
+          <option value="local" selected>cai para L/N local</option>
+        </select>
+      </label>
+      <label>Velocidade
+        <select id="speed">
+          <option value="10">10× (1 min em 6 s)</option>
+          <option value="30" selected>30× (1 min em 2 s)</option>
+          <option value="120">120×</option>
+        </select>
+      </label>
+    </div>
+    <div class="actions">
+      <button class="solid" id="play" type="button">Pausar</button>
+      <button id="down" type="button" aria-pressed="false">Derrubar o Redis</button>
+      <button id="reset" type="button">Recomeçar</button>
+      <span class="clock" id="clock">00:00.0</span>
+    </div>
+
+    <div class="topo">
+      <div class="gws" id="gws" aria-label="Gateways"></div>
+      <div class="central" id="central">
+        <b>Redis (contador central)</b>
+        <span class="big" id="cval">0</span>
+        <span id="cdesc">contador do minuto</span>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><strong id="sMin">0</strong><span>aceitas neste minuto (limite 1.000)</span></div>
+      <div class="stat" id="stOver"><strong id="sOver">0</strong><span>acima do limite, total</span></div>
+      <div class="stat" id="stWrong"><strong id="sWrong">0</strong><span>rejeitadas sem motivo, total</span></div>
+      <div class="stat"><strong id="sCalls">0</strong><span>chamadas ao Redis por requisição</span></div>
+      <div class="stat"><strong id="sP99">0</strong><span>p99 de latência extra</span></div>
+    </div>
+
+    <figure>
+      <div class="chart-wrap" style="padding:10px 12px">
+        <svg id="hist" viewBox="0 0 640 150" role="img" aria-label="Aceitas por minuto nos últimos 12 minutos"></svg>
+      </div>
+      <figcaption>Aceitas por minuto nos últimos 12 minutos. A linha tracejada é o limite de 1.000; a parte vermelha passou dele, a parte cinza clara é o que foi recusado sem motivo.</figcaption>
+    </figure>
+    <div class="verdict" id="verdict" aria-live="polite">Rodando…</div>
+  </div>
+  <p class="hint">O simulador reimplementa em JavaScript as classes <code>Limiters.LocalSplit</code>, <code>Central</code>, <code>AsyncDelta</code> e <code>Lease</code>, com a mesma janela fixa e Redis a 0,5 ms de mediana. Os números das tabelas abaixo vêm do demo Java, com sementes fixas.</p>
+</section>
+
+<section aria-labelledby="arq-h">
+  <h2 id="arq-h">Onde mora o contador</h2>
+  <p>O problema inteiro é a pergunta "quantas este cliente já fez neste minuto?" quando a resposta está espalhada por N máquinas. As estratégias diferem em quem guarda o número e em quando os gateways conversam.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 760 360" role="img" aria-label="Cliente, balanceador, gateways e contador central, com as quatro estratégias">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker>
+          <marker id="arf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-faint"/></marker>
+        </defs>
+        <rect x="16" y="150" width="110" height="60" rx="10" class="box"/>
+        <text x="71" y="176" text-anchor="middle" class="t-node">cliente</text>
+        <text x="71" y="195" text-anchor="middle" class="t-small">1.000/min global</text>
+        <path d="M126,180 L176,180" class="edge" marker-end="url(#ar)"/>
+        <rect x="178" y="140" width="110" height="80" rx="10" class="box"/>
+        <text x="233" y="170" text-anchor="middle" class="t-node">balanceador</text>
+        <text x="233" y="189" text-anchor="middle" class="t-small">Sim.assign</text>
+        <text x="233" y="206" text-anchor="middle" class="t-small">rr · aleatório · sticky</text>
+        <g>
+          <rect x="350" y="28" width="150" height="56" rx="10" class="box-accent"/>
+          <text x="425" y="52" text-anchor="middle" class="t-node">gateway 1</text>
+          <text x="425" y="71" text-anchor="middle" class="t-mono">admit(t, gw)</text>
+          <rect x="350" y="106" width="150" height="56" rx="10" class="box-accent"/>
+          <text x="425" y="130" text-anchor="middle" class="t-node">gateway 2</text>
+          <text x="425" y="149" text-anchor="middle" class="t-mono">admit(t, gw)</text>
+          <text x="425" y="200" text-anchor="middle" class="t-small">…</text>
+          <rect x="350" y="276" width="150" height="56" rx="10" class="box-accent"/>
+          <text x="425" y="300" text-anchor="middle" class="t-node">gateway N</text>
+          <text x="425" y="319" text-anchor="middle" class="t-mono">admit(t, gw)</text>
+        </g>
+        <path d="M288,170 C320,150 320,60 348,56" class="edge" marker-end="url(#ar)"/>
+        <path d="M288,176 C318,170 320,134 348,134" class="edge" marker-end="url(#ar)"/>
+        <path d="M288,190 C320,210 320,300 348,304" class="edge" marker-end="url(#ar)"/>
+        <rect x="584" y="130" width="160" height="100" rx="12" class="box"/>
+        <text x="664" y="158" text-anchor="middle" class="t-node">Redis</text>
+        <text x="664" y="178" text-anchor="middle" class="t-mono">rl:{cliente}:min</text>
+        <text x="664" y="197" text-anchor="middle" class="t-small">INCR · DECRBY · Lua</text>
+        <text x="664" y="215" text-anchor="middle" class="t-small">~0,5 ms ida e volta</text>
+        <path d="M500,56 C540,60 550,150 582,160" class="edge-acc" marker-end="url(#ara)"/>
+        <path d="M500,134 C530,140 550,170 582,178" class="edge-acc" marker-end="url(#ara)"/>
+        <path d="M500,304 C540,300 550,220 582,204" class="edge-dash" marker-end="url(#arf)"/>
+        <text x="520" y="40" class="t-accent">CENTRAL: 1 IDA POR REQ</text>
+        <text x="600" y="262" class="t-small">assíncrono: delta a cada T</text>
+        <text x="600" y="280" class="t-small">cotas: lote de B fichas</text>
+        <text x="350" y="355" class="t-small">local: cada gateway só com L/N, sem rede</text>
+      </svg>
+    </div>
+    <figcaption>As quatro estratégias são subclasses de <code>Sim.Limiter</code>: <code>LocalSplit</code> nunca sai do gateway; <code>Central</code> faz um <code>INCR</code> por requisição; <code>AsyncDelta</code> conta localmente e manda o delta a cada T ms; <code>Lease</code> busca lotes com <code>DECRBY</code> e gasta localmente. <code>Sim.run</code> mede todas do mesmo jeito.</figcaption>
+  </figure>
+  <div class="notes">
+    <div class="note"><h3>Premissas do demo</h3><p>Limite L = 1.000 por minuto, N = 8 gateways, 10 minutos de tráfego Poisson com semente fixa, janela fixa de 1 minuto. Redis na mesma zona, ida e volta lognormal com mediana 0,5 ms.</p></div>
+    <div class="note"><h3>As duas métricas de erro</h3><p>Por minuto: acima do limite = max(0, aceitas − L); rejeitadas sem motivo = max(0, min(enviadas, L) − aceitas). Somadas nos 10 minutos. Uma mede o vazamento, a outra o cliente honesto punido.</p></div>
+    <div class="note"><h3>O custo</h3><p>Chamadas por requisição contam todas as idas ao Redis, no caminho ou em segundo plano. O p99 extra é só a espera que a requisição sentiu.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="local-h">
+  <h2 id="local-h">1. Dividir o limite: L/N em cada gateway</h2>
+  <p>A ideia mais simples: com 8 gateways, cada um aplica 125 por minuto sozinho. Não há rede no caminho e nunca passa do limite, porque a soma das partes é 1.000. O problema é o contrário: se o balanceador não espalha o cliente por igual, ele bate no teto de um gateway enquanto os outros têm folga.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>cliente</th><th>estratégia</th><th>aceitas/min</th><th>acima do limite</th><th>sem motivo</th><th>p99 extra</th></tr></thead>
+      <tbody>
+        <tr><td>900/min, round-robin</td><td>local L/N</td><td>904,8</td><td>0</td><td>0</td><td>0 ms</td></tr>
+        <tr><td>900/min, aleatório</td><td>local L/N</td><td>900,7</td><td>0</td><td>41</td><td>0 ms</td></tr>
+        <tr class="us"><td>900/min, 2 keep-alive</td><td>local L/N</td><td>250,0</td><td>0</td><td>6.548</td><td>0 ms</td></tr>
+        <tr><td>900/min, 2 keep-alive</td><td>central INCR</td><td>904,8</td><td>0</td><td>0</td><td>1,59 ms</td></tr>
+        <tr><td>3.000/min, aleatório</td><td>local L/N</td><td>1.000,0</td><td>0</td><td>0</td><td>0 ms</td></tr>
+        <tr class="us"><td>3.000/min, 2 keep-alive</td><td>local L/N</td><td>250,0</td><td>0</td><td>7.500</td><td>0 ms</td></tr>
+        <tr><td>3.000/min, 2 keep-alive</td><td>central INCR</td><td>1.000,0</td><td>0</td><td>0</td><td>1,59 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com 2 conexões keep-alive presas a 2 gateways, o cliente só usa 2 × 125 = 250 dos seus 1.000. No aleatório o erro é pequeno (41 em 10 minutos), mas existe: algum gateway recebe mais do que 1/8 num minuto. E se o autoscaling muda N de 8 para 16, o L/N de cada gateway muda junto, e todos precisam saber o N atual ao mesmo tempo.</p>
+</section>
+
+<section aria-labelledby="central-h">
+  <h2 id="central-h">2. Contador central e o que fazer quando ele cai</h2>
+  <p>Todos os gateways incrementam a mesma chave no Redis. A chave leva o número do minuto e expira sozinha, então não há limpeza. É exato e indiferente ao balanceador, e custa uma ida e volta por requisição: com mediana de 0,5 ms, o p99 extra medido foi 1,59 ms. A pergunta difícil é a queda do Redis. No demo ele fica fora do minuto 3:00 ao 3:30.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">no Redis, em uma ida (o equivalente a Central.admit)</span>
+<pre><span class="c">-- KEYS[1] = rl:{cliente}:27154012  (minuto)</span>
+<span class="hl">local v = redis.call('INCR', KEYS[1])</span>
+<span class="k">if</span> v == 1 <span class="k">then</span>
+  redis.call('EXPIRE', KEYS[1], 120)
+<span class="k">end</span>
+<span class="k">return</span> v   <span class="c">-- gateway: aceita se v &lt;= L</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/ratelimiting/distributed/Limiters.java</span>
+<pre><span class="k">boolean</span> admit(<span class="k">long</span> t, <span class="k">int</span> gw) {
+    calls++;
+    blocking = 1;
+<span class="hl">    if (t &gt;= downFrom &amp;&amp; t &lt; downTo) {</span>
+        <span class="k">return switch</span> (onFailure) {
+            <span class="k">case</span> OPEN -&gt; <span class="k">true</span>;
+            <span class="k">case</span> CLOSED -&gt; <span class="k">false</span>;
+            <span class="k">case</span> LOCAL -&gt; fallback.admit(t, gw);
+        };
+    }
+    <span class="k">int</span> v = counter.merge(win(t), 1, Integer::sum);
+    <span class="k">return</span> v &lt;= limit;
+}</pre>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Redis fora 30 s</th><th>cliente</th><th>aceitas/min</th><th>acima do limite</th><th>sem motivo</th></tr></thead>
+      <tbody>
+        <tr><td>sem queda</td><td>3.000/min</td><td>1.000,0</td><td>0</td><td>0</td></tr>
+        <tr><td>fail-open</td><td>3.000/min</td><td>1.148,2</td><td>1.482</td><td>0</td></tr>
+        <tr><td>fail-closed</td><td>3.000/min</td><td>1.000,0</td><td>0</td><td>0</td></tr>
+        <tr class="us"><td>cai para L/N local</td><td>3.000/min</td><td>1.100,0</td><td>1.000</td><td>0</td></tr>
+        <tr class="sub"><td colspan="5">cliente honesto, abaixo do limite</td></tr>
+        <tr><td>fail-open</td><td>900/min</td><td>901,0</td><td>0</td><td>0</td></tr>
+        <tr><td>fail-closed</td><td>900/min</td><td>857,6</td><td>0</td><td>434</td></tr>
+        <tr class="us"><td>cai para L/N local</td><td>900/min</td><td>901,0</td><td>0</td><td>0</td></tr>
+        <tr class="sub"><td colspan="5">script a 60.000/min durante a queda</td></tr>
+        <tr><td>fail-open</td><td>60.000/min</td><td>4.016,7</td><td>30.167</td><td>0</td></tr>
+        <tr><td>fail-closed</td><td>60.000/min</td><td>1.000,0</td><td>0</td><td>0</td></tr>
+        <tr class="us"><td>cai para L/N local</td><td>60.000/min</td><td>1.100,0</td><td>1.000</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Fail-open é seguro para o honesto e um presente para o script: 30.167 a mais em meio minuto. Fail-closed vira indisponibilidade da API inteira por causa de um componente auxiliar (434 recusadas a quem estava em 900/min). Cair para L/N local fica no meio: o excesso é limitado a um minuto extra. Por que 1.000 e não zero? Quando o Redis volta, ele não sabe o que os gateways admitiram sozinhos: no minuto 3, o L/N local soma 1.000 e o central mais 1.000.</p>
+</section>
+
+<section aria-labelledby="race-h">
+  <h2 id="race-h">3. A corrida do ler-depois-escrever</h2>
+  <p>Um erro comum é fazer a checagem em dois comandos: <code>GET</code> o contador, comparar no gateway, depois escrever. Entre a leitura e a escrita, outros gateways leem o mesmo valor. <code>Race.run</code> simula o Redis executando um comando por vez, na ordem de chegada, com cada comando chegando meia ida e volta depois de sair do gateway. Rajadas de 3.000 requisições, limite 1.000.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 760 270" role="img" aria-label="Dois gateways leem 999 e ambos escrevem 1000">
+        <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+        <marker id="ar2b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-bad"/></marker></defs>
+        <text x="110" y="24" text-anchor="middle" class="t-node">gateway A</text>
+        <text x="380" y="24" text-anchor="middle" class="t-node">Redis</text>
+        <text x="650" y="24" text-anchor="middle" class="t-node">gateway B</text>
+        <line x1="110" y1="34" x2="110" y2="258" class="life"/>
+        <line x1="380" y1="34" x2="380" y2="258" class="life"/>
+        <line x1="650" y1="34" x2="650" y2="258" class="life"/>
+        <path d="M110,54 L376,72" class="edge" marker-end="url(#ar2)"/><text x="190" y="54" class="t-mono">GET → 999</text>
+        <path d="M650,62 L384,80" class="edge" marker-end="url(#ar2)"/><text x="500" y="62" class="t-mono">GET → 999</text>
+        <path d="M376,92 L114,110" class="edge-faint" marker-end="url(#arf)"/>
+        <path d="M384,98 L646,116" class="edge-faint" marker-end="url(#arf)"/>
+        <rect x="20" y="120" width="180" height="34" rx="8" class="box-soft"/><text x="110" y="142" text-anchor="middle" class="t-small">999 &lt; 1000: aceita</text>
+        <rect x="560" y="126" width="180" height="34" rx="8" class="box-soft"/><text x="650" y="148" text-anchor="middle" class="t-small">999 &lt; 1000: aceita</text>
+        <path d="M110,170 L376,188" class="edge-bad" marker-end="url(#ar2b)"/><text x="160" y="170" class="t-mono">SET 1000</text>
+        <path d="M650,178 L384,196" class="edge-bad" marker-end="url(#ar2b)"/><text x="530" y="178" class="t-mono">SET 1000</text>
+        <rect x="290" y="210" width="180" height="40" rx="8" class="box-bad"/>
+        <text x="380" y="228" text-anchor="middle" class="t-bad">contador 1000</text>
+        <text x="380" y="243" text-anchor="middle" class="t-small">admitidas: 1001</text>
+      </svg>
+    </div>
+    <figcaption>GET + SET perde uma atualização e admite uma a mais. Com GET + INCR o contador fica certo, mas as duas leituras antes dos INCR ainda admitem as duas. Só o <code>INCR</code> atômico (ou um script Lua) decide e escreve no mesmo passo.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>rajada</th><th>INCR atômico (Lua)</th><th>GET + INCR</th><th>GET + SET</th><th>contador final GET + SET</th></tr></thead>
+      <tbody>
+        <tr><td>500 req/s</td><td>1.000</td><td>1.000</td><td>1.280</td><td>1.000</td></tr>
+        <tr><td>2.000 req/s</td><td>1.000</td><td>1.001</td><td>2.067</td><td>1.000</td></tr>
+        <tr><td>5.000 req/s</td><td>1.000</td><td>1.006</td><td>3.000</td><td>783</td></tr>
+        <tr class="us"><td>20.000 req/s</td><td>1.000</td><td>1.010</td><td>3.000</td><td>245</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A 20.000 req/s o GET + SET admitiu as 3.000 e terminou com o contador em 245: ele perde tanta escrita que nunca chega a 1.000. O excesso cresce com a taxa e com a latência, justamente quando o limite mais importa.</p>
+</section>
+
+<section aria-labelledby="async-h">
+  <h2 id="async-h">4. Sincronização assíncrona: contar local, mandar o delta a cada T</h2>
+  <p>Cada gateway conta o que admitiu e, a cada T ms, soma o delta no central e lê o total. Admite enquanto <em>total conhecido + não enviado</em> &lt; L. Nenhuma requisição espera a rede, e as chamadas caem para uma a cada T por gateway. O preço é o atraso: entre duas sincronizações, nenhum gateway vê o que os outros admitiram, e o excesso cresce com T e com N.</p>
+  <figure>
+    <div class="chart-wrap">
+      <svg viewBox="0 0 750 292" role="img" aria-label="Acima do limite por minuto em função de T, para N igual a 2, 8 e 32">
+        <text x="80" y="18" class="t-small">acima do limite por minuto (média de 10 min), cliente a 3.000/min</text>
+        <line x1="80" y1="250.0" x2="600" y2="250.0" class="grid"/><text x="70" y="254.0" text-anchor="end" class="t-small">0</text>
+        <line x1="80" y1="206.0" x2="600" y2="206.0" class="grid"/><text x="70" y="210.0" text-anchor="end" class="t-small">50</text>
+        <line x1="80" y1="162.0" x2="600" y2="162.0" class="grid"/><text x="70" y="166.0" text-anchor="end" class="t-small">100</text>
+        <line x1="80" y1="118.0" x2="600" y2="118.0" class="grid"/><text x="70" y="122.0" text-anchor="end" class="t-small">150</text>
+        <line x1="80" y1="74.0" x2="600" y2="74.0" class="grid"/><text x="70" y="78.0" text-anchor="end" class="t-small">200</text>
+        <line x1="80" y1="30.0" x2="600" y2="30.0" class="grid"/><text x="70" y="34.0" text-anchor="end" class="t-small">250</text>
+        <text x="80" y="272" text-anchor="middle" class="t-small">10 ms</text>
+        <text x="253" y="272" text-anchor="middle" class="t-small">100 ms</text>
+        <text x="427" y="272" text-anchor="middle" class="t-small">1000 ms</text>
+        <text x="600" y="272" text-anchor="middle" class="t-small">5000 ms</text>
+        <polyline points="80,249.6 253,247.4 427,229.8 600,143.4" fill="none" stroke="var(--s1)" stroke-width="2.4" stroke-linejoin="round"/>
+        <circle cx="80" cy="249.6" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="1.5"><title>N = 2, T = 10 ms: 0,5 acima/min</title></circle>
+        <circle cx="253" cy="247.4" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="1.5"><title>N = 2, T = 100 ms: 3,0 acima/min</title></circle>
+        <circle cx="427" cy="229.8" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="1.5"><title>N = 2, T = 1000 ms: 22,9 acima/min</title></circle>
+        <circle cx="600" cy="143.4" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="1.5"><title>N = 2, T = 5000 ms: 121,1 acima/min</title></circle>
+        <text x="612" y="147.4" class="t-node" style="fill:var(--s1)">N = 2 · 121,1</text>
+        <polyline points="80,249.5 253,245.4 427,212.2 600,58.0" fill="none" stroke="var(--s2)" stroke-width="2.4" stroke-linejoin="round"/>
+        <circle cx="80" cy="249.5" r="4" fill="var(--s2)" stroke="var(--surface)" stroke-width="1.5"><title>N = 8, T = 10 ms: 0,6 acima/min</title></circle>
+        <circle cx="253" cy="245.4" r="4" fill="var(--s2)" stroke="var(--surface)" stroke-width="1.5"><title>N = 8, T = 100 ms: 5,2 acima/min</title></circle>
+        <circle cx="427" cy="212.2" r="4" fill="var(--s2)" stroke="var(--surface)" stroke-width="1.5"><title>N = 8, T = 1000 ms: 42,9 acima/min</title></circle>
+        <circle cx="600" cy="58.0" r="4" fill="var(--s2)" stroke="var(--surface)" stroke-width="1.5"><title>N = 8, T = 5000 ms: 218,2 acima/min</title></circle>
+        <text x="612" y="62.0" class="t-node" style="fill:var(--s2)">N = 8 · 218,2</text>
+        <polyline points="80,249.5 253,245.1 427,209.3 600,33.5" fill="none" stroke="var(--s3)" stroke-width="2.4" stroke-linejoin="round"/>
+        <circle cx="80" cy="249.5" r="4" fill="var(--s3)" stroke="var(--surface)" stroke-width="1.5"><title>N = 32, T = 10 ms: 0,6 acima/min</title></circle>
+        <circle cx="253" cy="245.1" r="4" fill="var(--s3)" stroke="var(--surface)" stroke-width="1.5"><title>N = 32, T = 100 ms: 5,6 acima/min</title></circle>
+        <circle cx="427" cy="209.3" r="4" fill="var(--s3)" stroke="var(--surface)" stroke-width="1.5"><title>N = 32, T = 1000 ms: 46,2 acima/min</title></circle>
+        <circle cx="600" cy="33.5" r="4" fill="var(--s3)" stroke="var(--surface)" stroke-width="1.5"><title>N = 32, T = 5000 ms: 246,0 acima/min</title></circle>
+        <text x="612" y="37.5" class="t-node" style="fill:var(--s3)">N = 32 · 246,0</text>
+        <text x="340" y="288" text-anchor="middle" class="t-small">período de sincronização T</text>
+      </svg>
+    </div>
+    <figcaption>Com T = 10 ms o excesso é desprezível (0,6/min com N = 8), mas são 15,9 chamadas ao Redis por requisição, pior que o contador central. Com T = 1 s, 0,159 chamada por requisição e 42,9 a mais por minuto. Eixo de T em escala de categorias.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>T</th><th>N = 2</th><th>N = 8</th><th>N = 32</th><th>chamadas/req (N = 8)</th></tr></thead>
+      <tbody>
+        <tr><td>10 ms</td><td>0,5</td><td>0,6</td><td>0,6</td><td>15,947</td></tr>
+        <tr><td>100 ms</td><td>3,0</td><td>5,2</td><td>5,6</td><td>1,595</td></tr>
+        <tr class="us"><td>1000 ms</td><td>22,9</td><td>42,9</td><td>46,2</td><td>0,159</td></tr>
+        <tr><td>5000 ms</td><td>121,1</td><td>218,2</td><td>246,0</td><td>0,032</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Contra um script a 60.000/min (1.000 req/s o tempo todo, N = 8), o atraso pesa muito mais, porque cada gateway admite sozinho até a próxima sincronização:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>estratégia</th><th>aceitas/min</th><th>acima do limite</th><th>sem motivo</th><th>chamadas/req</th></tr></thead>
+      <tbody>
+        <tr><td>assíncrono, T = 10 ms</td><td>1.007,3</td><td>73</td><td>0</td><td>0,802</td></tr>
+        <tr><td>assíncrono, T = 100 ms</td><td>1.085,9</td><td>859</td><td>0</td><td>0,080</td></tr>
+        <tr><td>assíncrono, T = 1000 ms</td><td>1.879,6</td><td>8.796</td><td>0</td><td>0,008</td></tr>
+        <tr><td>assíncrono, T = 5000 ms</td><td>4.822,6</td><td>38.226</td><td>0</td><td>0,002</td></tr>
+        <tr class="us"><td>assíncrono ×N, T = 100 ms</td><td>1.044,1</td><td>441</td><td>0</td><td>0,080</td></tr>
+        <tr class="us"><td>assíncrono ×N, T = 1000 ms</td><td>1.398,2</td><td>3.982</td><td>0</td><td>0,008</td></tr>
+        <tr class="sub"><td colspan="5">cliente preso a 1 conexão, 980/min</td></tr>
+        <tr><td>assíncrono, T = 1000 ms</td><td>963,1</td><td>0</td><td>0</td><td>0,496</td></tr>
+        <tr><td>assíncrono ×N, T = 1000 ms</td><td>939,8</td><td>0</td><td>233</td><td>0,496</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A variante ×N conta o não enviado N vezes, supondo que os outros gateways viram o mesmo tráfego. Isso corta o excesso do script pela metade, mas erra para o outro lado quando o cliente está preso a um gateway só: 233 recusadas sem motivo a quem mandava 980/min.</p>
+</section>
+
+<section aria-labelledby="lease-h">
+  <h2 id="lease-h">5. Cotas: o gateway pega um lote de fichas e gasta localmente</h2>
+  <p>O central guarda o saldo do minuto. O gateway pede B fichas de uma vez com <code>DECRBY</code> atômico e gasta localmente, sem rede, até acabar. Fichas não gastas em 2 s voltam ao saldo; com o saldo zerado, o gateway só pergunta de novo depois de 1 s. Como o central só entrega o que tem, nunca passa do limite. O risco é o contrário: fichas presas num gateway que deixou de receber tráfego.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Limiters.Lease.admit</span>
+<pre><span class="k">if</span> (tokens[gw] &gt; 0) {          <span class="c">// sem rede</span>
+    tokens[gw]--;
+    <span class="k">return true</span>;
+}
+<span class="k">if</span> (down(t)) <span class="k">return</span> fallback.admit(t, gw);
+<span class="k">if</span> (t &lt; emptyUntil[gw]) <span class="k">return false</span>;
+calls++;
+blocking = 1;
+<span class="k">long</span> r = rem(x);
+<span class="hl">int grant = (int) Math.min(batch, r);   // DECRBY</span>
+remaining.put(x, r - grant);
+<span class="k">if</span> (grant == 0) {
+    emptyUntil[gw] = t + 1000;
+    <span class="k">return false</span>;
+}
+tokens[gw] = grant - 1;</pre>
+    </div>
+    <div class="table-wrap" style="align-self:start">
+      <table class="num">
+        <thead><tr><th>estratégia</th><th>aceitas/min</th><th>sem motivo</th><th>chamadas/req</th><th>p99</th></tr></thead>
+        <tbody>
+          <tr class="sub"><td colspan="5">cliente a 3.000/min</td></tr>
+          <tr><td>central INCR</td><td>1.000,0</td><td>0</td><td>1,000</td><td>1,58 ms</td></tr>
+          <tr><td>cotas de 1</td><td>1.000,0</td><td>0</td><td>0,424</td><td>1,35 ms</td></tr>
+          <tr><td>cotas de 10</td><td>1.000,0</td><td>0</td><td>0,131</td><td>1,03 ms</td></tr>
+          <tr><td>cotas de 50</td><td>1.000,0</td><td>0</td><td>0,142</td><td>1,01 ms</td></tr>
+          <tr><td>cotas de 125</td><td>1.000,0</td><td>0</td><td>0,142</td><td>1,01 ms</td></tr>
+          <tr class="sub"><td colspan="5">cliente a 950/min</td></tr>
+          <tr><td>cotas de 1</td><td>950,0</td><td>0</td><td>0,999</td><td>1,59 ms</td></tr>
+          <tr><td>cotas de 10</td><td>947,1</td><td>29</td><td>0,400</td><td>1,16 ms</td></tr>
+          <tr><td>cotas de 50</td><td>885,2</td><td>648</td><td>0,400</td><td>1,16 ms</td></tr>
+          <tr class="us"><td>cotas de 125</td><td>722,3</td><td>2.277</td><td>0,388</td><td>1,17 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>Acima do limite, lotes maiores só economizam rede. Logo abaixo do limite, o saldo acaba distribuído em lotes que ficam parados em gateways que não precisam deles, e quem precisa recebe 0: com lotes de 125, o cliente de 950/min perdeu 2.277 requisições em 10 minutos. Em produção, o lote é adaptativo: começa pequeno e cresce com a vazão do gateway, e encolhe quando o saldo do minuto fica baixo.</p>
+</section>
+
+<section aria-labelledby="algo-h">
+  <h2 id="algo-h">6. O algoritmo dentro do central</h2>
+  <p>A janela fixa é o mais barato e o mais furado: um cliente pode mandar 1.000 no último segundo de um minuto e 1.000 no primeiro do seguinte. Dentro do Redis, qualquer algoritmo dos exemplos 01 e 02 cabe num script Lua de poucas linhas. <code>Extras.algorithms</code> isola o algoritmo com um gateway só.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>algoritmo</th><th>rajada na virada: aceitas</th><th>máx. em 60 s</th><th>máx. em 1 s</th><th>3.000/min: aceitas/min</th><th>máx. 60 s</th><th>estado por chave</th></tr></thead>
+      <tbody>
+        <tr><td>janela fixa (INCR + EXPIRE)</td><td>2.000</td><td>2.000</td><td>1.000</td><td>1.000,0</td><td>1.045</td><td>1 contador + TTL</td></tr>
+        <tr><td>janela deslizante (2 contadores)</td><td>1.017</td><td>1.017</td><td>1.000</td><td>1.000,0</td><td>1.003</td><td>2 contadores</td></tr>
+        <tr><td>log deslizante (ZSET)</td><td>1.000</td><td>1.000</td><td>1.000</td><td>1.000,0</td><td>1.000</td><td>até 1.000 timestamps</td></tr>
+        <tr class="us"><td>GCRA (T = 60 ms, rajada 100)</td><td>133</td><td>133</td><td>116</td><td>1.019,8</td><td>1.099</td><td>1 timestamp (TAT)</td></tr>
+        <tr><td>balde de fichas (100, 1.000/min)</td><td>133</td><td>133</td><td>116</td><td>1.019,8</td><td>1.099</td><td>fichas + último instante</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Extras.Gcra: um número por chave</span>
+<pre><span class="k">static final long</span> T = Sim.WINDOW / L;   <span class="c">// 60 ms</span>
+<span class="k">static final long</span> TAU = 99 * T;        <span class="c">// rajada de 100</span>
+<span class="k">long</span> tat = 0;  <span class="c">// theoretical arrival time</span>
+
+<span class="k">public boolean</span> admit(<span class="k">long</span> t) {
+    <span class="k">long</span> tt = Math.max(tat, t);
+<span class="hl">    if (tt - t &gt; TAU) return false;</span>
+    tat = tt + T;
+    <span class="k">return true</span>;
+}</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>GCRA é o balde de fichas com um número só</h3><p>Numa rajada de 3.000 em 3 s depois de 2 minutos parado, os dois aceitaram 149, decisão por decisão. O GCRA guarda só o TAT, sem a hora da última recarga, e cabe num <code>SET</code> com TTL. É o que bibliotecas como redis-cell usam.</p></div>
+      <div class="note"><h3>Janela deslizante com 2 contadores</h3><p>Estima a janela como contador atual + anterior × fração restante. Erro pequeno (1.017 na virada, contra 2.000 da janela fixa) por 2 contadores; o log exato custa até 1.000 timestamps por cliente.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="hot-h">
+  <h2 id="hot-h">7. Chave quente: um cliente enorme num shard só</h2>
+  <p>No Redis Cluster, a chave de um cliente mora num shard. Um cliente a 60.000 req/s, com limite de 2.400.000 por minuto (40 mil/s), atrás de 8 gateways, manda tudo para esse shard, que aguenta 40.000 operações/s. Toda requisição é uma operação, aceita ou rejeitada. A última coluna repete com o cliente a 39.990 req/s, 99,98% do limite, onde qualquer erro de contagem vira 429 sem motivo.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>estratégia</th><th>aceitas/min</th><th>pico no shard mais cheio</th><th>uso do shard</th><th>sem motivo a 39.990/s</th></tr></thead>
+      <tbody>
+        <tr><td>central, INCR atômico</td><td>2.400.000</td><td>60.000/s</td><td><span class="pill bad">150,0%</span></td><td>0</td></tr>
+        <tr><td>4 subcontadores (chave:0..3)</td><td>2.400.000</td><td>15.299/s</td><td>38,2%</td><td>1.711</td></tr>
+        <tr><td>16 subcontadores (chave:0..15)</td><td>2.400.000</td><td>3.959/s</td><td>9,9%</td><td>3.794</td></tr>
+        <tr class="us"><td>cotas de 1.000 fichas por gateway</td><td>2.400.000</td><td>64/s</td><td><span class="pill ok">0,2%</span></td><td>1.744</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Subcontadores espalham a chave em K shards, cada um com L/K, e cada requisição sorteia o sufixo. Eles enchem quase juntos, e o que sobra num enquanto outro já recusa vira 429 sem motivo perto do limite. As cotas resolvem a carga de outro jeito: uma ida ao Redis a cada 1.000 requisições de cada gateway. Na prática, um cliente desse tamanho também ganha um limite local generoso no gateway, que descarta o excesso grosseiro antes de tocar o Redis.</p>
+</section>
+
+<section aria-labelledby="layer-h">
+  <h2 id="layer-h">8. Limites em camadas: usuário e IP atrás do mesmo NAT</h2>
+  <p>É comum ter mais de um limite: por usuário (1.000/min) e por IP (5.000/min). 20 usuários saem pelo mesmo IP; um é um script a 20.000/min, os outros 19 mandam 200/min cada. O resultado certo: o script fica em 1.000/min, e os 19 passam inteiros, porque 1.000 + 3.800 = 4.800 cabe no IP.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>ordem das checagens</th><th>script aceitas/min</th><th>os 19: aceitas/enviadas</th><th>IP consumido/min</th></tr></thead>
+      <tbody>
+        <tr><td>IP, depois usuário (gasta e para)</td><td>1.000</td><td><span class="pill bad">4.025 / 19.080</span></td><td>5.000</td></tr>
+        <tr><td>usuário, depois IP (gasta e para)</td><td>1.000</td><td>19.080 / 19.080</td><td>4.816</td></tr>
+        <tr class="us"><td>tudo ou nada num script Lua</td><td>1.000</td><td>19.080 / 19.080</td><td>4.816</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com o IP primeiro, as 19.000 rejeitadas do script ainda gastam o IP; ele se esgota em ~13 s e os 19 vizinhos levam 429. Trocar a ordem resolve este caso, mas a regra geral é só gastar quando todas as camadas aceitam. Isso pede as checagens no mesmo script Lua, e as chaves no mesmo shard: uma hash tag como <code>{ip}</code> no nome das chaves garante isso no Redis Cluster.</p>
+</section>
+
+<section aria-labelledby="reg-h">
+  <h2 id="reg-h">9. Várias regiões: um limite global com tráfego 70/20/10</h2>
+  <p>Três regiões; entre elas, 70 ms (sa-east ↔ us-east) e 140 ms (sa-east ↔ eu-west) de ida e volta. Um contador central numa região custa essa ida e volta às outras. Dividir o limite por região é o L/N de novo, agora com o balanceador sendo o DNS e a geografia do cliente.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>estratégia</th><th colspan="2">900/min: aceitas · sem motivo</th><th colspan="2">3.000/min: aceitas · acima</th><th>p99 extra</th></tr></thead>
+      <tbody>
+        <tr><td>por região, L/3</td><td>610,3</td><td>2.918</td><td>963,5</td><td>0</td><td>0 ms</td></tr>
+        <tr><td>por região, 700/200/100</td><td>900,4</td><td>17</td><td>1.000,0</td><td>0</td><td>0 ms</td></tr>
+        <tr><td>700/200/100, tráfego vira 20/70/10</td><td>468,0</td><td>4.341</td><td>895,3</td><td>0</td><td>0 ms</td></tr>
+        <tr><td>central na região 1</td><td>902,1</td><td>0</td><td>1.000,0</td><td>0</td><td>180,10 ms</td></tr>
+        <tr class="us"><td>assíncrono, T = 100 ms</td><td>902,1</td><td>0</td><td>1.002,0</td><td>20</td><td>0 ms</td></tr>
+        <tr><td>assíncrono, T = 1000 ms</td><td>902,1</td><td>0</td><td>1.022,8</td><td>228</td><td>0 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Pesos fixos por região funcionam até o tráfego mudar de lugar (4.341 recusadas sem motivo quando a mistura vira 20/70/10). O central custa 180 ms de p99 a quem está longe. O assíncrono entre regiões, com um contador local exato em cada região, troca isso por um excesso pequeno: 20 a mais em 10 minutos com T = 100 ms. Na versão real, cada região tem seu Redis e um processo troca deltas com as outras; a p99 da requisição não muda. Para o p99 a 3.000/min, o central na região 1 marcou 179,84 ms.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <h2 id="cmp-h">Comparando as estratégias</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>estratégia</th><th>passa do limite?</th><th>recusa sem motivo?</th><th>rede no caminho</th><th>Redis fora</th><th>quando usar</th></tr></thead>
+      <tbody>
+        <tr><td>local L/N</td><td>não</td><td>sim, com balanceamento desigual (7.500 com 2 keep-alive)</td><td>nenhuma</td><td>não depende</td><td>limites de proteção grosseiros, por gateway; primeira barreira</td></tr>
+        <tr class="us"><td>central INCR (Lua)</td><td>não</td><td>não</td><td>1 ida por requisição (p99 +1,59 ms)</td><td>escolher: open, closed ou L/N</td><td>padrão para limites de produto por cliente na mesma região</td></tr>
+        <tr><td>assíncrono, delta a cada T</td><td>sim, cresce com T e N (42,9/min com T = 1 s)</td><td>só na variante ×N</td><td>nenhuma; 1 ida por T por gateway</td><td>segue com o último total</td><td>muitas regiões, limites onde um pequeno excesso é aceitável</td></tr>
+        <tr><td>cotas (leases)</td><td>não</td><td>sim, perto do limite com lotes grandes (2.277 com B = 125)</td><td>1 ida por lote</td><td>gasta o lote e cai para local</td><td>clientes enormes e chaves quentes; cotas de API caras</td></tr>
+        <tr><td>GET + SET</td><td>sim, muito (3.000 de 1.000)</td><td>não</td><td>2 idas</td><td>—</td><td>nunca</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Casos reais</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>As peças desta página aparecem quase iguais em produtos conhecidos. O balde por instância, a Stripe e a janela do GitHub já estão nas páginas <a href="01-rate-limiter-token-bucket.html">01</a> e <a href="02-rate-limiter-sliding-window.html">02</a>; aqui ficam os casos em que o problema é justamente dividir o limite entre muitas máquinas.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Envoy · rate limit global</span><h3>O central como serviço separado</h3>
+      <p><b>Problema:</b> uma malha com centenas de proxies precisa aplicar o mesmo limite de produto, por cliente, sem cada proxy falar direto com o Redis.</p>
+      <p><b>Escolha:</b> o filtro HTTP de rate limit monta <i>descriptors</i> (por exemplo, IP de origem, um cabeçalho com o id do cliente, uma chave fixa por rota) e pergunta a um serviço gRPC se a requisição passa. O serviço é o contador central do cenário 2, com o Redis atrás.</p>
+      <p><b>Por quê:</b> a regra muda num lugar só, e os proxies não precisam conhecer Redis, scripts nem chaves.</p>
+      <p><b>Trade-off:</b> uma ida extra por requisição (o 1,59 ms de p99 do demo vira proxy → serviço → Redis) e uma política de falha a escolher. Por padrão o filtro deixa passar quando o serviço não responde, que é o fail-open do cenário 2.</p></div>
+    <div class="case"><span class="who">Lyft · envoyproxy/ratelimit</span><h3>A implementação de referência</h3>
+      <p><b>Problema:</b> o Envoy define o protocolo, mas alguém precisa implementar o serviço.</p>
+      <p><b>Escolha:</b> a Lyft abriu o serviço em Go que usava. A configuração é um YAML de <i>domains</i> e <i>descriptors</i>, cada um com uma unidade (segundo, minuto, hora, dia) e um número de requisições por unidade. No Redis, cada chave leva o instante truncado para a unidade: é a janela fixa do cenário 6.</p>
+      <p><b>Por quê:</b> janela fixa é um <code>INCRBY</code> e um <code>EXPIRE</code> em pipeline, o mais barato possível no caminho de cada requisição.</p>
+      <p><b>Trade-off:</b> na virada da unidade, o cliente pode passar o dobro (2.000 em 2 s no cenário 6). O serviço tem um cache local opcional para chaves que já estouraram, o que alivia a chave quente do cenário 7 sem ir ao Redis.</p></div>
+    <div class="case"><span class="who">Redis · scripts Lua · redis-cell</span><h3>Atomicidade no próprio contador</h3>
+      <p><b>Problema:</b> a corrida do cenário 3: ler, comparar e escrever em comandos separados admite 3.000 com limite 1.000.</p>
+      <p><b>Escolha:</b> o algoritmo inteiro vai para dentro do Redis, num script Lua (janela deslizante, GCRA) ou num módulo como o <code>redis-cell</code>. O Redis executa o script de uma vez, sem intercalar comandos de outros clientes.</p>
+      <p><b>Por quê:</b> decide e grava num passo só, com o relógio do próprio Redis, então gateways com relógios diferentes não abrem janelas diferentes.</p>
+      <p><b>Trade-off:</b> num Redis Cluster, todas as chaves do script precisam estar no mesmo slot. Para checar usuário e IP juntos (cenário 8), as chaves usam a mesma hash tag. E um script lento bloqueia todos os outros clientes daquele nó.</p></div>
+    <div class="case"><span class="who">Google · Doorman</span><h3>Cotas com prazo, distribuídas por um servidor</h3>
+      <p><b>Problema:</b> muitos clientes disputam a capacidade de um recurso compartilhado (um banco, uma API cara), e a soma não pode passar de um teto.</p>
+      <p><b>Escolha:</b> o Doorman, aberto pelo Google, é um servidor de cotas: cada cliente pede uma fatia da capacidade e recebe um <i>lease</i> com prazo; antes de vencer, renova. O servidor redistribui a capacidade conforme a demanda de todos.</p>
+      <p><b>Por quê:</b> é o modelo de cotas do cenário 5 levado ao extremo. A decisão de cada requisição é local; o servidor só entra a cada renovação.</p>
+      <p><b>Trade-off:</b> com lotes grandes, a fatia fica presa em quem não usa. No cenário 5, cotas de 125 fichas recusaram 2.277 requisições de um cliente abaixo do limite. O prazo curto do lease é o que devolve a capacidade.</p></div>
+    <div class="case"><span class="who">Kong · policy local, cluster, redis</span><h3>Onde guardar o contador é uma opção</h3>
+      <p><b>Problema:</b> o mesmo plugin precisa servir de uma instância de teste até um cluster com dezenas de nós.</p>
+      <p><b>Escolha:</b> a <code>policy</code> decide onde fica a contagem: <code>local</code> (memória de cada nó, o L/N do cenário 1 sem dividir), <code>cluster</code> (o banco do próprio Kong) ou <code>redis</code> (o contador central). A versão comercial acrescenta contadores locais sincronizados de tempos em tempos, o assíncrono do cenário 4.</p>
+      <p><b>Por quê:</b> cada opção troca exatidão por latência e dependência, e o operador escolhe por rota.</p>
+      <p><b>Trade-off:</b> com <code>local</code> e N nós, o cliente ganha até N vezes o limite. Com <code>cluster</code>, cada requisição vira escrita no banco de configuração, que não foi feito para isso.</p></div>
+    <div class="case"><span class="who">AWS · cotas de usage plans</span><h3>"Melhor esforço" está na documentação</h3>
+      <p><b>Problema:</b> aplicar limites e cotas por cliente numa frota grande, em várias zonas, sem colocar uma ida a um contador global no caminho de cada chamada.</p>
+      <p><b>Escolha:</b> a documentação do API Gateway avisa que o throttling e as cotas dos usage plans são aplicados em melhor esforço, não como limite exato.</p>
+      <p><b>Por quê:</b> em escala, contagem exata e global custa latência e disponibilidade (180 ms de p99 com o contador central em outra região, no cenário 9).</p>
+      <p><b>Trade-off:</b> o cliente pode passar um pouco do limite, como o assíncrono do demo (20 acima em 10 minutos com T = 100 ms). Por isso limite de proteção não serve como medidor de cobrança.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem onde fica o contador, o que acontece quando ele some e quanto a contagem pode atrasar. Os de um nó só (Guava, Bucket4j local, nginx <code>burst</code>, janelas do Kong) estão nas páginas <a href="01-rate-limiter-token-bucket.html">01</a>, <a href="02-rate-limiter-sliding-window.html">02</a> e <a href="03-rate-limiter-leaky-bucket.html">03</a>. Os valores padrão só aparecem onde são estáveis; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Envoy</td><td class="param"><code>failure_mode_deny</code></td><td>o que o filtro faz quando o serviço de rate limit falha ou não responde: deixa passar ou recusa</td><td><code>false</code> (deixa passar)</td><td>descobrir na primeira queda que o limite de login era fail-open (cenário 2: 30.167 a mais de um script em 30 s)</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>timeout</code></td><td>quanto o proxy espera a resposta do serviço antes de aplicar a política de falha</td><td>20 ms</td><td>aumentar para "não dar erro" e pôr dezenas de ms no p99 de toda requisição quando o serviço fica lento</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>rate_limits.actions</code> (<code>remote_address</code>, <code>request_headers</code>, <code>generic_key</code>)</td><td>monta os descriptors de cada requisição, que viram as chaves contadas no serviço</td><td>sem actions, nada é enviado</td><td>usar um valor de alta cardinalidade (caminho com id, query string) e criar milhões de chaves no Redis</td></tr>
+      <tr><td>envoyproxy/ratelimit</td><td class="param"><code>unit</code> · <code>requests_per_unit</code></td><td>limite por descriptor, contado em janela fixa da unidade</td><td>—</td><td>esquecer que janela fixa deixa passar o dobro na virada (cenário 6: 2.000 em 2 s)</td></tr>
+      <tr><td>envoyproxy/ratelimit</td><td class="param"><code>shadow_mode</code></td><td>conta e reporta o que seria recusado, mas deixa passar</td><td>desligado</td><td>ligar um limite novo direto em produção sem uma semana em sombra para ver quem seria afetado</td></tr>
+      <tr><td>envoyproxy/ratelimit</td><td class="param"><code>LOCAL_CACHE_SIZE_IN_BYTES</code></td><td>cache local das chaves que já passaram do limite: as próximas são recusadas sem ir ao Redis</td><td>0 (desligado)</td><td>não ligar e deixar um cliente estourado martelar um shard só (cenário 7: 60.000/s num shard de 40.000)</td></tr>
+      <tr><td>envoyproxy/ratelimit</td><td class="param"><code>REDIS_PERSECOND</code></td><td>manda os limites por segundo para outro Redis, separado dos de minuto e hora</td><td>desligado</td><td>misturar chaves de vida curta e alta taxa com as de vida longa no mesmo nó e não saber qual carga está saturando</td></tr>
+      <tr><td>Redis</td><td class="param"><code>EVALSHA</code> · <code>FUNCTION</code> (7.0+)</td><td>executa o algoritmo inteiro de forma atômica no servidor</td><td>—</td><td>mandar o texto do script com <code>EVAL</code> a cada requisição, em vez de carregar uma vez e chamar pelo hash ou pela função</td></tr>
+      <tr><td>Redis</td><td class="param"><code>busy-reply-threshold</code> (antes <code>lua-time-limit</code>)</td><td>depois desse tempo, um script ainda rodando faz o servidor responder <code>BUSY</code> aos outros clientes</td><td>5.000 ms</td><td>achar que o limite interrompe o script: ele continua, e o nó fica sem atender ninguém até acabar</td></tr>
+      <tr><td>Redis Cluster</td><td class="param">hash tag <code>{cliente}</code></td><td>só a parte entre chaves decide o slot, então chaves diferentes caem no mesmo nó</td><td>a chave inteira decide o slot</td><td>script com duas chaves sem hash tag falha com <code>CROSSSLOT</code>; hash tag demais concentra tudo num nó</td></tr>
+      <tr><td>Kong</td><td class="param"><code>policy</code> = <code>cluster</code></td><td>guarda os contadores no banco do Kong, compartilhados entre os nós</td><td>depende da versão</td><td>usar em tráfego alto: cada requisição vira escrita no banco de configuração do gateway</td></tr>
+      <tr><td>Kong (comercial)</td><td class="param"><code>sync_rate</code></td><td>conta local e sincroniza com o armazenamento a cada intervalo, em vez de a cada requisição</td><td>—</td><td>escolher o intervalo sem medir o excesso: no cenário 4, T = 1 s deixa 42,9/min acima do limite com 8 gateways</td></tr>
+      <tr><td>Bucket4j</td><td class="param"><code>ProxyManager</code> · <code>Optimizations.batching()</code></td><td>balde guardado num armazenamento compartilhado (Redis, JCache, banco); a otimização agrupa pedidos concorrentes numa ida só</td><td>sem otimização</td><td>trocar para as otimizações que aceitam atraso (<code>delaying</code>, <code>predicting</code>) sem perceber que o limite passa a ser aproximado</td></tr>
+      <tr><td>nginx (aberto)</td><td class="param"><code>limit_req_zone</code></td><td>o estado fica na memória compartilhada do próprio servidor</td><td>—</td><td>colocar 4 nginx atrás de um balanceador com o mesmo <code>rate</code> e entregar 4 vezes o limite ao cliente (o inverso do L/N do cenário 1)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Respostas que o cliente entende</h3><p><code>429 Too Many Requests</code> com <code>Retry-After</code> e cabeçalhos de cota (<code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code>, <code>RateLimit-Reset</code>). Sem isso, o cliente tenta de novo na hora e piora o pico (veja o <a href="08-retry-backoff.html">exemplo 08</a> sobre retry).</p></div>
+    <div class="note"><h3>Duas camadas</h3><p>Um limite local por gateway, generoso, descarta abuso grosseiro sem tocar o Redis. O limite de produto, exato, fica no central. O Envoy faz isso com rate limit local e global.</p></div>
+    <div class="note"><h3>Timeout curto e decisão explícita</h3><p>A chamada ao Redis tem orçamento de poucos ms e um circuit breaker (<a href="06-circuit-breaker.html">exemplo 06</a>). Quando abre, a política de falha é decidida por limite: login e pagamentos fail-closed ou L/N; leitura pública fail-open.</p></div>
+    <div class="note"><h3>Chaves e memória</h3><p>Chave por cliente e janela, com TTL de duas janelas. Com GCRA, um número por cliente. Hash tags juntam as chaves de camadas diferentes no mesmo shard para um script Lua atômico.</p></div>
+    <div class="note"><h3>Relógios</h3><p>A janela vem do relógio de quem decide. Com o contador central, use o tempo do Redis (<code>TIME</code> dentro do script) para que gateways com relógios desalinhados não abram minutos diferentes.</p></div>
+    <div class="note"><h3>Observabilidade</h3><p>Conte 429 por cliente e por motivo (qual camada recusou), e alerte para 429 com cliente abaixo do limite: é o "sem motivo" deste exemplo, e só aparece se alguém medir.</p></div>
+    <div class="note"><h3>Failover do Redis esquece contagens</h3><p>Com replicação assíncrona, a réplica promovida não tem os últimos incrementos, e a janela atual recomeça um pouco abaixo. Para limite de proteção isso é tolerável; é mais um motivo para não usar o limitador como fonte de cobrança.</p></div>
+    <div class="note"><h3>Ensaie a queda do contador</h3><p>Derrube o Redis ou o serviço de rate limit num ambiente parecido com produção e confira se cada limite faz o que foi decidido. No cenário 2, a mesma queda vira 30.167 a mais, 434 recusas sem motivo ou 1.000 a mais, conforme a política.</p></div>
+    <div class="note"><h3>N muda sozinho</h3><p>Se algum limite depende do número de gateways (L/N, ou o assíncrono ×N), ele precisa ser recalculado quando o autoscaling adiciona ou tira instâncias. Prefira fórmulas que não dependem de N, como o contador central ou as cotas.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Por que não basta dividir o limite por N gateways?</summary>
+      <p>Porque o balanceador raramente espalha um cliente por igual. Com 2 conexões keep-alive presas a 2 gateways, o cliente só usou 250 dos 1.000 e levou 7.500 recusas sem motivo em 10 minutos (a 3.000/min). Mesmo abaixo do limite, a 900/min, foram 6.548 recusas sem motivo. E N muda com o autoscaling, então L/N precisa ser recalculado em todos ao mesmo tempo.</p>
+      <p class="fu"><b>Follow-up:</b> "E com balanceamento aleatório?" Fica muito melhor, mas não perfeito: 41 recusas sem motivo em 10 minutos a 900/min, porque o acaso deixa alguns gateways com mais que 1/N no minuto.</p>
+      <p class="pit"><b>Erro comum:</b> testar L/N com round-robin, ver zero recusas indevidas e concluir que funciona. Em produção, keep-alive e HTTP/2 prendem o cliente a poucas conexões.</p></details>
+    <details><summary>Por que INCR e não GET seguido de SET?</summary>
+      <p>Ler e escrever em dois comandos abre uma corrida: vários gateways leem o mesmo valor e todos admitem. Na simulação, a 20.000 req/s o GET + SET admitiu 3.000 com limite 1.000, e o contador terminou em 245 por perder escritas. INCR (ou um script Lua) decide e escreve num passo só, porque o Redis executa um comando por vez.</p>
+      <p class="fu"><b>Follow-up:</b> "E GET seguido de INCR?" Conta certo, mas ainda admite quem leu antes do incremento dos outros: 1.010 com limite 1.000 a 20.000 req/s. Use o valor devolvido pelo próprio INCR para decidir.</p>
+      <p class="pit"><b>Erro comum:</b> resolver a corrida com um lock distribuído em volta do GET e do SET. Funciona, mas troca uma ida ao Redis por três e põe um lock no caminho de toda requisição.</p></details>
+    <details><summary>O Redis caiu. Fail-open ou fail-closed?</summary>
+      <p>Depende do limite. Fail-open protege a disponibilidade e deixa o abuso passar (30.167 a mais de um script em 30 s). Fail-closed derruba a API por um componente auxiliar: um cliente honesto a 900/min levou 434 recusas sem motivo. Um meio-termo é cair para L/N local, que limitou o excesso a 1.000 e não recusou nenhum cliente honesto no demo.</p>
+      <p class="fu"><b>Follow-up:</b> "E quando o Redis volta?" Ele não sabe o que os gateways admitiram sozinhos. No minuto da queda, o L/N soma 1.000 e o central mais 1.000. Aceite esse minuto ou carregue as contagens locais de volta.</p>
+      <p class="pit"><b>Erro comum:</b> uma política só para todos os limites. Login e pagamentos pedem fail-closed ou L/N; leitura pública pode ser fail-open.</p></details>
+    <details><summary>Onde fica o limitador: no gateway, no serviço ou num serviço próprio?</summary>
+      <p>No gateway, ele barra o tráfego antes de gastar qualquer recurso e enxerga o cliente pela chave da API ou pelo token. Num serviço de rate limit separado (como o do Envoy), a regra fica num lugar só para muitos proxies. Dentro do serviço de negócio ficam os limites que dependem do domínio, como "3 tentativas de pagamento por pedido".</p>
+      <p class="fu"><b>Follow-up:</b> "E o custo do serviço separado?" Uma ida a mais por requisição e mais um componente que pode cair; por isso ele vem com timeout curto e um limite local na frente.</p>
+      <p class="pit"><b>Erro comum:</b> escolher um lugar só. O normal é uma barreira grosseira na borda e o limite de produto no central, cada um com seu motivo.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como evitar uma ida ao Redis por requisição?</summary>
+      <p>Duas formas. Assíncrono: contar local e mandar o delta a cada T, aceitando um excesso proporcional a T (42,9/min com T = 1 s e N = 8, com 0,159 chamada por requisição). Cotas: buscar lotes de fichas, que nunca passam do limite; com lotes de 10, o cliente a 3.000/min fez 0,131 chamada por requisição.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual o risco das cotas?" Fichas presas em gateways que não recebem mais tráfego. Perto do limite (950/min), lotes de 125 recusaram 2.277 sem motivo; lotes de 10, só 29.</p>
+      <p class="pit"><b>Erro comum:</b> estimar o excesso do assíncrono só por T. Ele cresce com N também: com T = 1 s, 22,9/min com 2 gateways e 46,2/min com 32.</p></details>
+    <details><summary>Qual algoritmo usar dentro do Redis?</summary>
+      <p>A janela fixa deixa passar o dobro na virada (2.000 em 2 s). Janela deslizante com 2 contadores erra pouco (1.017). GCRA guarda um timestamp só e limita a rajada (aceitou as mesmas 149 do balde de fichas, decisão por decisão). Log com ZSET é exato, mas guarda até L timestamps por cliente.</p>
+      <p class="fu"><b>Follow-up:</b> "E o serviço de referência do Envoy, que usa janela fixa?" É a escolha mais barata por requisição. Se o dobro na virada for um problema, some um limite por segundo ao de minuto.</p>
+      <p class="pit"><b>Erro comum:</b> escolher o log exato para um limite de 100 mil por hora e pagar 100 mil timestamps por cliente na memória.</p></details>
+    <details><summary>Usuário e IP têm limites diferentes. Em que ordem checar?</summary>
+      <p>Só gastar quando todas as camadas aceitam. Checando o IP primeiro, as requisições recusadas do script ainda gastaram o IP, e 19 vizinhos atrás do mesmo NAT ficaram com 4.025 de 19.080. Um script Lua com as duas chaves no mesmo shard (hash tag) faz a checagem tudo-ou-nada.</p>
+      <p class="fu"><b>Follow-up:</b> "E se as camadas ficam em serviços diferentes?" Aí não há atomicidade. Cheque a camada mais específica (usuário) primeiro, para que o abuso de um não esgote a camada compartilhada.</p>
+      <p class="pit"><b>Erro comum:</b> aplicar limite por IP como proteção principal. Atrás de NAT corporativo ou de operadora móvel, um IP é muita gente.</p></details>
+    <details><summary>Como fazer um limite global entre regiões?</summary>
+      <p>Um contador numa região custa a ida e volta entre regiões (180 ms de p99 no demo). Pesos fixos por região quebram quando o tráfego muda de lugar: com 700/200/100 e o tráfego virando para 20/70/10, foram 4.341 recusas sem motivo. O usual é um contador por região com troca assíncrona de deltas: excesso pequeno (20 em 10 minutos com T = 100 ms) e nenhuma latência extra.</p>
+      <p class="fu"><b>Follow-up:</b> "E T = 1 s?" O excesso sobe para 228 em 10 minutos, com 10 vezes menos tráfego entre regiões. É uma escolha de produto, não só técnica.</p>
+      <p class="pit"><b>Erro comum:</b> dividir o limite igualmente entre regiões (L/3): o cliente que mora numa região só levou 2.918 recusas sem motivo.</p></details>
+    <details><summary>Um cliente manda 60 mil req/s. O shard dele aguenta 40 mil.</summary>
+      <p>Toda requisição, aceita ou recusada, é uma operação no shard: 150% de uso no cenário 7. Subcontadores (chave:0..K) espalham a carga (16 subcontadores: 3.959/s no shard mais cheio), mas perto do limite um enche antes dos outros e gera recusas indevidas (3.794 a 39.990/s). Cotas de 1.000 fichas por gateway derrubam o pico para 64/s.</p>
+      <p class="fu"><b>Follow-up:</b> "E as requisições recusadas?" Um cache local de "esta chave já estourou até tal instante" recusa sem ir ao Redis, como faz o serviço de referência do Envoy.</p>
+      <p class="pit"><b>Erro comum:</b> resolver com mais shards. A chave é uma só, então ela continua num shard só.</p></details>
+    <details><summary>O autoscaling mudou de 8 para 16 gateways. O que quebra?</summary>
+      <p>Tudo o que depende de N. O L/N passa a ser 62,5 por gateway, e os que ainda não souberam continuam com 125: por alguns instantes, o cliente pode passar do limite. O assíncrono ×N passa a multiplicar pelo valor errado. O contador central e as cotas não dependem de N.</p>
+      <p class="fu"><b>Follow-up:</b> "Como cada gateway sabe N?" Pelo service discovery (<a href="46-service-discovery.html">exemplo 46</a>), com atraso. Por isso N deve entrar o mínimo possível na conta.</p>
+      <p class="pit"><b>Erro comum:</b> configurar L/N como número fixo no deploy e esquecer que o autoscaling muda N várias vezes por dia.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>O cliente jura que levou 429 abaixo do limite. Como investigar?</summary>
+      <p>Comece pela métrica de 429 com o cliente abaixo do limite, por camada e por gateway. Os suspeitos deste exemplo: L/N com conexões presas (7.500), cotas grandes presas em gateways ociosos (2.277), subcontadores perto do limite e o assíncrono ×N com o cliente preso a uma conexão (233).</p>
+      <p class="fu"><b>Follow-up:</b> "E se a métrica não existe?" Reconstrua pelos logs: some as aceitas do cliente por janela, em todos os gateways, e compare com o limite no instante de cada 429.</p>
+      <p class="pit"><b>Erro comum:</b> olhar só o contador central, que diz que está tudo certo, enquanto a recusa veio de uma camada local.</p></details>
+    <details><summary>O Redis tem réplica com failover. As contagens sobrevivem?</summary>
+      <p>Quase todas. A replicação é assíncrona, então os últimos incrementos antes da queda podem não estar na réplica promovida, e a janela atual fica um pouco abaixo do real. O cliente ganha um pouco a mais naquela janela.</p>
+      <p class="fu"><b>Follow-up:</b> "Dá para evitar?" Dá para reduzir (esperar a réplica confirmar a escrita), ao custo de latência em toda requisição. Para limite de proteção, quase nunca compensa.</p>
+      <p class="pit"><b>Erro comum:</b> usar o contador do rate limiter para faturar. Ele é aproximado de propósito; cobrança pede um registro durável e exato.</p></details>
+    <details><summary>Projete o limite de uma API pública em 3 regiões.</summary>
+      <p>Na borda de cada região, um limite local generoso por IP e por chave de API, sem rede. Atrás, o limite de produto por cliente num contador por região, com script atômico e janela deslizante ou GCRA, mais troca assíncrona de deltas entre regiões (T de 100 ms a 1 s, conforme o excesso aceitável). Fail-open para leitura, L/N local para escrita, e 429 com <code>Retry-After</code> e cabeçalhos de cota.</p>
+      <p class="fu"><b>Follow-up:</b> "E o cliente gigante?" Cotas por gateway para ele, para tirar a chave quente do shard.</p>
+      <p class="pit"><b>Erro comum:</b> começar pelo algoritmo. As perguntas que mudam o desenho são onde mora o contador, o que fazer quando ele cai e quanto excesso o produto aceita.</p></details>
+    <details><summary>Por que não contar no banco relacional que já existe?</summary>
+      <p>Porque cada requisição vira uma escrita na mesma linha, e é isso que um banco relacional faz pior: lock na linha, WAL e replicação para um número que expira em um minuto. É o que a <code>policy</code> <code>cluster</code> do Kong faz, e por isso ela não aguenta tráfego alto.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o volume for baixo?" Para dezenas de requisições por segundo, funciona e evita mais um componente. Meça antes de trocar.</p>
+      <p class="pit"><b>Erro comum:</b> usar <code>SELECT</code> seguido de <code>UPDATE</code> sem lock, e reproduzir a corrida do cenário 3 dentro do banco.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>O pacote tem 5 classes: <code>Sim</code> (tráfego, balanceador e métricas), <code>Limiters</code> (L/N, central, assíncrono e cotas), <code>Race</code> (a corrida do ler-depois-escrever), <code>Extras</code> (algoritmos no central, chave quente, camadas e regiões) e <code>DistributedRateLimitDemo</code>, que imprime as 9 partes.</p>
+  <p>Premissas de todos os números desta página: limite de 1.000 por minuto por cliente, 8 gateways, 10 minutos de tráfego Poisson com semente fixa, janela fixa de 1 minuto no contador central, Redis simulado com mediana de 0,5 ms de ida e volta, e um shard do Redis com 40.000 ops/s no cenário 7. Tudo roda em tempo simulado, sem Redis de verdade, e a saída é a mesma em toda execução. São números do modelo, não de um Redis real.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/ratelimiting/distributed/DistributedRateLimitDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=79</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+"use strict";
+const L = 1000, WIN = 60000;
+const $ = id => document.getElementById(id);
+const fmt = n => Math.round(n).toLocaleString("pt-BR");
+
+let seed = 79;
+function rnd() { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+function gauss() { let u = 0, v = 0; while (u === 0) u = rnd(); v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+const rtt = () => 0.5 * Math.exp(0.5 * gauss());
+
+let cfg, st;
+function readCfg() {
+  cfg = {
+    strat: $("strat").value, lb: $("lb").value, rate: +$("rate").value, n: +$("n").value,
+    period: +$("period").value, batch: +$("batch").value, fail: $("fail").value, speed: +$("speed").value,
+  };
+  $("rateOut").textContent = fmt(cfg.rate) + "/min";
+  $("nOut").textContent = cfg.n;
+  $("tOut").textContent = cfg.period + " ms";
+}
+
+function reset() {
+  readCfg();
+  seed = 79;
+  const n = cfg.n;
+  const split = Array.from({ length: n }, (_, i) => Math.floor(L / n) + (i < L % n ? 1 : 0));
+  st = {
+    t: 0, next: 0, rr: 0, down: st ? st.down : false,
+    split, cnt: new Array(n).fill(0), w: new Array(n).fill(0),          // local L/N (e fallback)
+    fcnt: new Array(n).fill(0), fw: new Array(n).fill(-1),
+    counter: new Map(),                                                  // central
+    known: new Array(n).fill(0), uns: new Array(n).fill(0), aw: new Array(n).fill(0),
+    nextSync: Array.from({ length: n }, (_, g) => cfg.period * (g + 1) / n), acentral: new Map(),
+    tokens: new Array(n).fill(0), lw: new Array(n).fill(0), granted: new Array(n).fill(0), emptyUntil: new Array(n).fill(0), remaining: new Map(),
+    gwOk: new Array(n).fill(0), gwMin: 0,
+    minutes: [], sent: 0, ok: 0, calls: 0, reqs: 0, lat: [],
+  };
+  st.next = expGap();
+  newMinute(0);
+  render();
+}
+const expGap = () => -Math.log(1 - rnd()) * WIN / cfg.rate;
+const win = t => Math.floor(t / WIN);
+function newMinute(m) { st.minutes.push({ m, sent: 0, ok: 0 }); st.gwOk.fill(0); st.gwMin = m; }
+
+function pickGw() {
+  if (cfg.lb === "rr") return (st.rr++) % cfg.n;
+  if (cfg.lb === "sticky") return Math.floor(rnd() * Math.min(2, cfg.n));
+  return Math.floor(rnd() * cfg.n);
+}
+
+function localAdmit(t, g, cnt, w) {
+  const x = win(t);
+  if (w[g] !== x) { w[g] = x; cnt[g] = 0; }
+  if (cnt[g] >= st.split[g]) return false;
+  cnt[g]++; return true;
+}
+
+function centralAdmit(t, g) {
+  st.calls++; st.blocking = 1;
+  if (st.down) {
+    if (cfg.fail === "open") return true;
+    if (cfg.fail === "closed") return false;
+    return localAdmit(t, g, st.fcnt, st.fw);
+  }
+  const x = win(t), v = (st.counter.get(x) || 0) + 1;
+  st.counter.set(x, v);
+  return v <= L;
+}
+
+function asyncAdvance(t) {
+  for (;;) {
+    let g = -1, best = Infinity;
+    for (let i = 0; i < cfg.n; i++) if (st.nextSync[i] < best) { best = st.nextSync[i]; g = i; }
+    if (best > t) return;
+    if (!st.down) {   // com o Redis fora, a sincronização falha e o delta fica guardado
+      st.calls++;
+      st.acentral.set(st.aw[g], (st.acentral.get(st.aw[g]) || 0) + st.uns[g]);
+      st.uns[g] = 0;
+      st.aw[g] = win(best);
+      st.known[g] = st.acentral.get(st.aw[g]) || 0;
+    }
+    st.nextSync[g] += cfg.period;
+  }
+}
+function asyncAdmit(t, g) {
+  asyncAdvance(t);
+  const x = win(t);
+  if (st.aw[g] !== x) {
+    if (!st.down) st.acentral.set(st.aw[g], (st.acentral.get(st.aw[g]) || 0) + st.uns[g]);
+    st.uns[g] = 0; st.aw[g] = x; st.known[g] = 0;
+  }
+  if (st.known[g] + st.uns[g] >= L) return false;
+  st.uns[g]++; return true;
+}
+
+const rem = x => { if (!st.remaining.has(x)) st.remaining.set(x, L); return st.remaining.get(x); };
+function leaseAdmit(t, g) {
+  for (let i = 0; i < cfg.n; i++) {
+    if (st.tokens[i] > 0 && t - st.granted[i] > 2000 && !st.down) {
+      st.calls++;
+      if (st.lw[i] === win(t)) st.remaining.set(st.lw[i], rem(st.lw[i]) + st.tokens[i]);
+      st.tokens[i] = 0;
+    }
+  }
+  const x = win(t);
+  if (st.lw[g] !== x) { st.lw[g] = x; st.tokens[g] = 0; st.emptyUntil[g] = 0; }
+  if (st.tokens[g] > 0) { st.tokens[g]--; return true; }
+  if (st.down) return localAdmit(t, g, st.fcnt, st.fw);
+  if (t < st.emptyUntil[g]) return false;
+  st.calls++; st.blocking = 1;
+  const r = rem(x), grant = Math.min(cfg.batch, r);
+  st.remaining.set(x, r - grant);
+  if (grant === 0) { st.emptyUntil[g] = t + 1000; return false; }
+  st.tokens[g] = grant - 1; st.granted[g] = t;
+  return true;
+}
+
+function admit(t, g) {
+  switch (cfg.strat) {
+    case "local": return localAdmit(t, g, st.cnt, st.w);
+    case "central": return centralAdmit(t, g);
+    case "async": return asyncAdmit(t, g);
+    default: return leaseAdmit(t, g);
+  }
+}
+
+function advance(ms) {
+  const end = st.t + ms;
+  while (st.next < end) {
+    const t = st.next, m = win(t);
+    while (st.minutes[st.minutes.length - 1].m < m) newMinute(st.minutes[st.minutes.length - 1].m + 1);
+    const g = pickGw();
+    st.blocking = 0;
+    const a = admit(t, g);
+    const cur = st.minutes[st.minutes.length - 1];
+    cur.sent++; st.sent++; st.reqs++;
+    if (a) { cur.ok++; st.ok++; st.gwOk[g]++; }
+    let l = 0; for (let k = 0; k < st.blocking; k++) l += rtt();
+    st.lat.push(l); if (st.lat.length > 4000) st.lat.splice(0, st.lat.length - 4000);
+    st.next = t + expGap();
+  }
+  st.t = end;
+  while (st.minutes[st.minutes.length - 1].m < win(st.t)) newMinute(st.minutes[st.minutes.length - 1].m + 1);
+  if (cfg.strat === "async") asyncAdvance(st.t);
+}
+
+/* ---------- desenho ---------- */
+function buildGws() {
+  const box = $("gws"); box.textContent = "";
+  for (let g = 0; g < cfg.n; g++) {
+    const d = document.createElement("div"); d.className = "gw";
+    d.innerHTML = `<b>gw ${g + 1}</b><span class="n">0</span><div class="meter"><i style="width:0"></i></div><span class="x"></span>`;
+    box.appendChild(d);
+  }
+}
+function totals() {
+  let over = 0, wrong = 0;
+  for (const m of st.minutes) { over += Math.max(0, m.ok - L); wrong += Math.max(0, Math.min(m.sent, L) - m.ok); }
+  return { over, wrong };
+}
+function p99() {
+  if (!st.lat.length) return 0;
+  const a = st.lat.slice().sort((x, y) => x - y);
+  return a[Math.floor(a.length * 0.99)];
+}
+function render() {
+  const box = $("gws");
+  if (box.children.length !== cfg.n) buildGws();
+  const x = win(st.t);
+  const cap = cfg.strat === "local" ? null : L;
+  for (let g = 0; g < cfg.n; g++) {
+    const el = box.children[g], okg = st.gwOk[g];
+    const lim = cfg.strat === "local" || (st.down && (cfg.fail === "local" || cfg.strat === "lease") && cfg.strat !== "async") ? st.split[g] : L;
+    el.querySelector(".n").textContent = fmt(okg) + " no minuto";
+    const i = el.querySelector("i");
+    i.style.width = Math.min(100, 100 * okg / lim) + "%";
+    i.classList.toggle("over", okg >= lim);
+    el.classList.toggle("busy", okg > 0);
+    let extra = "";
+    if (cfg.strat === "local") extra = "teto " + st.split[g];
+    else if (cfg.strat === "async") extra = "conhece " + fmt(st.known[g]) + " · +" + st.uns[g];
+    else if (cfg.strat === "lease") extra = st.tokens[g] + " fichas";
+    else extra = st.down ? (cfg.fail === "local" ? "teto " + st.split[g] : cfg.fail) : "pergunta sempre";
+    el.querySelector(".x").textContent = extra;
+  }
+  const c = $("central");
+  c.classList.toggle("down", st.down);
+  let cv = "—", cd = "não usado: cada gateway decide sozinho";
+  if (cfg.strat === "central") { cv = fmt(st.counter.get(x) || 0); cd = "INCR no minuto atual"; }
+  else if (cfg.strat === "async") { cv = fmt(st.acentral.get(x) || 0); cd = "total recebido dos deltas"; }
+  else if (cfg.strat === "lease") { cv = fmt(rem(x)); cd = "saldo de fichas do minuto"; }
+  if (st.down && cfg.strat !== "local") cd = "FORA · " + cd;
+  $("cval").textContent = cv; $("cdesc").textContent = cd;
+
+  const cur = st.minutes[st.minutes.length - 1];
+  const tt = totals();
+  $("sMin").textContent = fmt(cur.ok);
+  $("sOver").textContent = fmt(tt.over); $("stOver").className = "stat" + (tt.over ? " bad" : " ok");
+  $("sWrong").textContent = fmt(tt.wrong); $("stWrong").className = "stat" + (tt.wrong ? " bad" : " ok");
+  $("sCalls").textContent = st.reqs ? (st.calls / st.reqs).toFixed(3).replace(".", ",") : "0";
+  $("sP99").textContent = p99().toFixed(2).replace(".", ",") + " ms";
+  const s = Math.floor(st.t / 1000);
+  $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0") + "." + Math.floor(st.t % 1000 / 100) + " (simulado)";
+  drawHist();
+  const v = $("verdict");
+  if (tt.over && tt.wrong) { v.className = "verdict bad"; v.textContent = `Passou ${fmt(tt.over)} do limite e recusou ${fmt(tt.wrong)} sem motivo.`; }
+  else if (tt.over) { v.className = "verdict bad"; v.textContent = `Vazamento: ${fmt(tt.over)} aceitas acima de 1.000 por minuto até agora.`; }
+  else if (tt.wrong) { v.className = "verdict bad"; v.textContent = `Cliente punido: ${fmt(tt.wrong)} recusas com o cliente abaixo de 1.000 no minuto.`; }
+  else { v.className = "verdict ok"; v.textContent = `Exato até agora: ${fmt(st.ok)} aceitas de ${fmt(st.sent)} enviadas, nunca acima de 1.000 por minuto.`; }
+}
+function drawHist() {
+  const svg = $("hist"), ms = st.minutes.slice(-12);
+  const W = 640, H = 150, top = 14, bot = 128, left = 44;
+  const ymax = Math.max(1500, ...ms.map(m => Math.max(m.ok, Math.min(m.sent, L))));
+  const y = v => bot - (v / ymax) * (bot - top);
+  const bw = (W - left - 10) / 12;
+  let h = `<line x1="${left}" y1="${bot}" x2="${W - 6}" y2="${bot}" class="grid"/>`;
+  h += `<line x1="${left}" y1="${y(L)}" x2="${W - 6}" y2="${y(L)}" class="edge-dash"/><text x="${left - 6}" y="${y(L) + 4}" text-anchor="end" class="t-small">1.000</text>`;
+  h += `<text x="${left - 6}" y="${bot + 4}" text-anchor="end" class="t-small">0</text>`;
+  ms.forEach((m, i) => {
+    const x = left + i * bw + 3, w = bw - 6;
+    const ok = Math.min(m.ok, L), over = Math.max(0, m.ok - L), miss = Math.max(0, Math.min(m.sent, L) - m.ok);
+    h += `<rect x="${x}" y="${y(ok)}" width="${w}" height="${bot - y(ok)}" rx="2" fill="var(--accent)"><title>min ${m.m + 1}: ${fmt(m.ok)} aceitas de ${fmt(m.sent)}</title></rect>`;
+    if (over) h += `<rect x="${x}" y="${y(L + over)}" width="${w}" height="${y(L) - y(L + over)}" rx="2" fill="var(--bad)"/>`;
+    if (miss) h += `<rect x="${x}" y="${y(m.ok + miss)}" width="${w}" height="${y(m.ok) - y(m.ok + miss)}" fill="var(--line)"/>`;
+    h += `<text x="${x + w / 2}" y="${bot + 16}" text-anchor="middle" class="t-small">${m.m + 1}</text>`;
+  });
+  svg.innerHTML = h;
+}
+
+/* ---------- laço ---------- */
+let playing = true, last = null;
+function frame(now) {
+  if (last !== null && playing) advance(Math.min(100, now - last) * cfg.speed);
+  last = now;
+  render();
+  requestAnimationFrame(frame);
+}
+["strat", "lb", "rate", "n", "period", "batch", "fail"].forEach(id => $(id).addEventListener("input", reset));
+$("speed").addEventListener("input", readCfg);
+$("reset").addEventListener("click", reset);
+$("play").addEventListener("click", () => { playing = !playing; $("play").textContent = playing ? "Pausar" : "Continuar"; });
+$("down").addEventListener("click", () => {
+  st.down = !st.down;
+  $("down").setAttribute("aria-pressed", st.down); $("down").textContent = st.down ? "Religar o Redis" : "Derrubar o Redis";
+  render();
+});
+reset();
+requestAnimationFrame(frame);
+window.drlSim = { advance: ms => { advance(ms); render(); }, state: () => ({ ...totals(), sent: st.sent, ok: st.ok, calls: st.calls / Math.max(1, st.reqs) }), set: (id, v) => { $(id).value = v; reset(); }, toggleDown: () => $("down").click() };
+})();
+</script>

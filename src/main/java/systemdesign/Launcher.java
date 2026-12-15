@@ -1,5 +1,6 @@
 package systemdesign;
 
+import systemdesign.caching.cachecluster.CacheClusterDemo;
 import systemdesign.caching.invalidation.InvalidationDemo;
 import systemdesign.caching.lru.LruCacheDemo;
 import systemdesign.caching.tinylfu.TinyLfuDemo;
@@ -30,6 +31,7 @@ import systemdesign.messaging.deadletter.DeadLetterQueueDemo;
 import systemdesign.messaging.eventsourcing.EventSourcingDemo;
 import systemdesign.messaging.exactlyonce.ExactlyOnceDemo;
 import systemdesign.messaging.partitionedlog.PartitionedLogDemo;
+import systemdesign.messaging.pubsub.PubSubDemo;
 import systemdesign.messaging.saga.SagaDemo;
 import systemdesign.messaging.timingwheel.TimingWheelDemo;
 import systemdesign.messaging.twophasecommit.TwoPhaseCommitDemo;
@@ -51,6 +53,7 @@ import systemdesign.partitioning.quorum.QuorumDemo;
 import systemdesign.partitioning.raft.RaftDemo;
 import systemdesign.partitioning.replication.ReplicationDemo;
 import systemdesign.partitioning.sharding.ShardingDemo;
+import systemdesign.ratelimiting.distributed.DistributedRateLimitDemo;
 import systemdesign.ratelimiting.leakybucket.LeakyBucketDemo;
 import systemdesign.ratelimiting.slidingwindow.SlidingWindowDemo;
 import systemdesign.ratelimiting.tokenbucket.TokenBucketDemo;
@@ -181,7 +184,10 @@ public final class Launcher {
             new Example("74", "video-streaming", "Streaming de vídeo", "74-video-streaming.html", VideoStreamingDemo::main),
             new Example("75", "ad-clicks", "Agregação de cliques de anúncios", "75-ad-click-aggregation.html", AdClicksDemo::main),
             new Example("76", "tinylfu", "W-TinyLFU e admissão de cache", "76-tinylfu.html", TinyLfuDemo::main),
-            new Example("77", "cache-invalidation", "Consistência e invalidação de cache", "77-cache-invalidation.html", InvalidationDemo::main)
+            new Example("77", "cache-invalidation", "Consistência e invalidação de cache", "77-cache-invalidation.html", InvalidationDemo::main),
+            new Example("78", "cache-cluster", "Cluster de cache distribuído", "78-cache-cluster.html", CacheClusterDemo::main),
+            new Example("79", "distributed-rate-limit", "Rate limiting distribuído entre gateways", "79-distributed-rate-limiting.html", DistributedRateLimitDemo::main),
+            new Example("80", "pubsub", "Pub/sub com fan-out e filtros", "80-pubsub.html", PubSubDemo::main)
     );
 
     private Launcher() {
