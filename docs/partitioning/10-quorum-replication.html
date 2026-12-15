@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: mesma família do exemplo 04 (acento verde-azulado, tema particionamento e replicação).
-   Playground de quórum no topo; depois R + W > N → disponibilidade → latência → leituras velhas → sloppy quorum → conflitos → produção → entrevista. */
+   Playground de quórum no topo; depois R + W > N → disponibilidade → latência → leituras velhas → sloppy quorum → conflitos → Cassandra na prática → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -62,7 +62,7 @@ p { margin: 0; max-width: 68ch; }
 .eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
 .lede { font-size: 1.1rem; color: var(--muted); }
 .hint { color: var(--muted); font-size: 0.92rem; }
-code { font-family: var(--font-mono); font-size: 0.88em; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
 p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 .series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
@@ -150,6 +150,7 @@ svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-warn { f
 pre {
   margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
   font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
 }
 pre .c { color: var(--muted); font-style: italic; }
 pre .k { color: var(--accent); font-weight: 600; }
@@ -180,6 +181,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* ---------- Mercado, configurações e entrevista ---------- */
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -189,6 +204,19 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
     <a href="10-quorum-replication.html" aria-current="page">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 10 · particionamento e replicação</span>
   <h1>Quorum Replication</h1>
@@ -525,7 +553,7 @@ aplicação junta → [fone, livro], grava com {A:2, B:1}
 
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Quórum em produção</h2>
+  <h2 id="prod-h">Cassandra na prática</h2>
   <div class="table-wrap">
     <table>
       <thead><tr><th>Cassandra · nível de consistência</th><th>Esperar</th><th>Com RF=3</th></tr></thead>
@@ -549,33 +577,156 @@ aplicação junta → [fone, livro], grava com {A:2, B:1}
 <span class="k">SELECT</span> * <span class="k">FROM</span> loja.pedidos <span class="k">WHERE</span> id = 42;</pre>
     </div>
     <div class="notes" style="grid-template-columns:minmax(0,1fr)">
-      <div class="note"><h3>Dynamo × DynamoDB</h3><p>O artigo do Dynamo (2007) descreve exatamente este modelo: sem líder, N/R/W, sloppy quorum, hinted handoff, vector clocks. O DynamoDB, o serviço gerenciado, é diferente por dentro: cada partição tem um líder replicado com Paxos, e você escolhe entre leitura eventual (mais barata) e fortemente consistente.</p></div>
-      <div class="note"><h3>Com líder (Raft, Paxos)</h3><p>A alternativa ao quórum sem líder: um líder ordena todas as escritas e só confirma quando a maioria as gravou (etcd, ZooKeeper, CockroachDB). A maioria continua lá, mas com ordem total e sem conflitos para resolver; o preço é passar tudo pelo líder e eleger outro quando ele cai.</p></div>
+      <div class="note"><h3>Com líder (Raft, Paxos)</h3><p>A alternativa ao quórum sem líder: um líder ordena todas as escritas e só confirma quando a maioria as gravou (etcd, ZooKeeper, CockroachDB; veja a <a href="11-raft-consensus.html">11</a>). A maioria continua lá, mas com ordem total e sem conflitos para resolver; o preço é passar tudo pelo líder e eleger outro quando ele cai.</p></div>
     </div>
+  </div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>A regra R + W &gt; N é a mesma em todo lugar; o que muda é quem escolhe R e W (o operador, a aplicação a cada consulta, ou ninguém), o que acontece com escritas concorrentes e quanto se mede de leitura velha. A origem do modelo, com vnodes e lista de preferência, está na <a href="04-consistent-hashing.html">04</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Apache Cassandra · ScyllaDB</span><h3>Consistência escolhida a cada consulta</h3>
+      <p><b>Problema:</b> a mesma tabela tem consultas que toleram leitura velha (timeline, contadores de visualização) e outras que não (saldo, estoque).</p>
+      <p><b>Escolha:</b> o fator de replicação fica no keyspace, mas o nível de consistência (<code>ONE</code>, <code>QUORUM</code>, <code>LOCAL_QUORUM</code>, <code>EACH_QUORUM</code>, <code>ALL</code>) vai em cada requisição. QUORUM na escrita e na leitura dá R + W &gt; N (cenário 1a); ONE + ONE é o caso do cenário 4, com 17,80% de leituras velhas logo após a escrita. A ScyllaDB fala o mesmo CQL e mantém o mesmo modelo.</p>
+      <p><b>Por quê / trade-off:</b> cada consulta paga só a consistência que precisa. O risco é o contrário: um nível escolhido sem pensar (ou o padrão do driver) vale para tudo, e ninguém percebe até ler um saldo antigo.</p></div>
+    <div class="case"><span class="who">Riak</span><h3>Siblings em vez de perder escritas</h3>
+      <p><b>Problema:</b> carrinhos e sessões recebem escritas concorrentes de vários coordenadores, e last-write-wins apaga uma delas sem erro (cenário 6a).</p>
+      <p><b>Escolha:</b> <code>n_val</code>, <code>r</code> e <code>w</code> por bucket, e com <code>allow_mult</code> ligado o banco guarda as versões concorrentes como <em>siblings</em> e devolve todas na leitura, como o vector clock do cenário 6b. Versões mais novas trocaram os vector clocks por dotted version vectors, que evitam siblings falsos quando muitos clientes escrevem. Há também tipos de dados CRDT (contadores, conjuntos, mapas) que se juntam sozinhos.</p>
+      <p><b>Por quê / trade-off:</b> nenhuma escrita some. Em troca, a aplicação precisa saber juntar versões; se ninguém junta, os siblings se acumulam e o objeto cresce a cada escrita.</p></div>
+    <div class="case"><span class="who">Amazon DynamoDB</span><h3>Leitura eventual por padrão, forte pagando o dobro</h3>
+      <p><b>Problema:</b> oferecer um serviço gerenciado em que a maioria das leituras pode ser um pouco velha, mas algumas não.</p>
+      <p><b>Escolha:</b> a leitura é eventualmente consistente por padrão; com <code>ConsistentRead</code> ela é forte e consome o dobro de capacidade de leitura. Por dentro não é quórum sem líder: cada partição tem um líder replicado com Paxos, que serve as leituras fortes. Entre regiões, as tabelas globais replicam de forma assíncrona e resolvem conflito por última escrita.</p>
+      <p><b>Por quê / trade-off:</b> o cliente escolhe por leitura, como no Cassandra, mas o preço aparece na conta. As leituras fortes não valem em índices secundários globais, e nas tabelas globais duas regiões escrevendo a mesma chave têm o problema do cenário 6a.</p></div>
+    <div class="case"><span class="who">Bailis et al. · VLDB 2012 · PBS</span><h3>Quanto "eventual" é eventual</h3>
+      <p><b>Problema:</b> "consistência eventual" não diz se a leitura velha dura 1 ms ou 1 hora, e é esse número que decide se R = W = 1 serve.</p>
+      <p><b>Escolha:</b> o trabalho "Probabilistically Bounded Staleness" modelou a chance de ler a versão nova em função de N, R, W e do tempo desde a escrita, usando latências de produção do LinkedIn e do Yammer. É o que o cenário 4 mede: com R = W = 1, 17,80% velhas na hora, 2,86% depois de 20 ms e 0,39% depois de 100 ms.</p>
+      <p><b>Por quê / trade-off:</b> transforma uma promessa vaga num número que se pode pôr num SLO. Mas é probabilidade sobre latências medidas: muda quando a rede ou a carga mudam, e não protege contra o caso raro.</p></div>
+    <div class="case"><span class="who">Jepsen · Cassandra</span><h3>Last-write-wins perde escritas de verdade</h3>
+      <p><b>Problema:</b> com relógios ligeiramente diferentes e escritas concorrentes na mesma célula, LWW escolhe um vencedor pelo timestamp, não pela ordem real.</p>
+      <p><b>Escolha:</b> as análises do Jepsen mostraram escritas confirmadas que sumiam em Cassandra sob concorrência, exatamente o "livro" que desaparece no cenário 6a. Para quem precisa de comparar-e-trocar, o Cassandra tem as lightweight transactions (<code>IF NOT EXISTS</code>, <code>IF valor = …</code>), que usam Paxos e o nível <code>SERIAL</code>.</p>
+      <p><b>Por quê / trade-off:</b> LWW é simples e sempre converge, e serve quando cada escrita substitui o valor inteiro de propósito. Para leitura-modificação-escrita, o quórum sozinho não basta: as LWT resolvem, ao custo de várias idas e voltas por operação.</p></div>
+    <div class="case"><span class="who">LinkedIn · Project Voldemort</span><h3>Dynamo em código aberto</h3>
+      <p><b>Problema:</b> um armazenamento chave-valor de leitura e escrita rápidas para dados de perfil e recomendações, que continuasse respondendo com máquinas fora.</p>
+      <p><b>Escolha:</b> o Voldemort seguiu o desenho do Dynamo: réplicas sem líder, R e W configuráveis por store, vector clocks para versões concorrentes e resolução na aplicação.</p>
+      <p><b>Por quê / trade-off:</b> disponibilidade e latência previsíveis, ao custo de expor versões e conflitos para quem usa. É um dos sistemas cujas latências alimentaram o trabalho do PBS acima.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam N, R e W, o que acontece com réplicas fora e como escritas concorrentes são resolvidas. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cassandra</td><td class="param"><code>replication_factor</code> por datacenter</td><td>N, definido no keyspace com <code>NetworkTopologyStrategy</code></td><td>—</td><td>RF = 2 com QUORUM: a maioria de 2 é 2, então QUORUM vira ALL e uma réplica fora já dá erro (cenário 2)</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>CONSISTENCY</code> (cqlsh) · nível por consulta no driver</td><td>R ou W de cada requisição</td><td>cqlsh: <code>ONE</code></td><td>confiar no padrão: ONE + ONE pode ler velho (17,80% no cenário 4)</td></tr>
+      <tr><td>DataStax Java driver 4.x</td><td class="param"><code>basic.request.consistency</code> · <code>serial-consistency</code></td><td>nível padrão de todas as consultas do driver</td><td><code>LOCAL_ONE</code> · <code>SERIAL</code></td><td>esquecer que o padrão vale para tudo que não diz o contrário, inclusive as consultas que precisavam de quórum</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>LOCAL_QUORUM</code> × <code>QUORUM</code> × <code>EACH_QUORUM</code></td><td>maioria no DC local, no total, ou em cada DC</td><td>—</td><td>usar <code>QUORUM</code> com vários DCs: a maioria do total inclui réplicas de outra região e a latência passa a ser a da rede entre regiões</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>hinted_handoff_enabled</code> · <code>max_hint_window</code></td><td>guarda dicas para réplicas fora e entrega quando voltam (cenário 5)</td><td>ligado · 3 h</td><td>achar que a dica conta para o nível de consistência: não conta (só <code>ANY</code> aceita isso). E um nó fora por mais que a janela precisa de repair, porque as dicas param de ser guardadas</td></tr>
+      <tr><td>Cassandra</td><td class="param">opção de tabela <code>read_repair</code></td><td>corrige réplicas divergentes durante leituras de quórum (cenário 1a)</td><td><code>BLOCKING</code></td><td>procurar <code>read_repair_chance</code>: o read repair probabilístico saiu na 4.0. Com <code>NONE</code>, duas leituras de quórum seguidas podem ver valores diferentes</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>USING TIMESTAMP</code> · timestamp por célula</td><td>LWW: em escritas concorrentes, vence o maior timestamp (cenário 6a)</td><td>timestamp gerado no cliente ou no coordenador</td><td>relógio de um cliente adiantado faz as escritas dele vencerem as outras por horas; e apagar com timestamp menor que o da escrita não apaga</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>IF NOT EXISTS</code> · <code>IF …</code> com <code>SERIAL</code> / <code>LOCAL_SERIAL</code></td><td>lightweight transaction: comparar-e-trocar com Paxos</td><td>—</td><td>usar para tudo: cada LWT faz várias idas e voltas entre réplicas. E misturar escritas LWT e normais na mesma célula tira a garantia</td></tr>
+      <tr><td>Riak</td><td class="param"><code>n_val</code> · <code>r</code> · <code>w</code></td><td>N, R e W por bucket</td><td>3 · quorum · quorum</td><td>mudar <code>n_val</code> num bucket que já tem dados: leituras com o N novo procuram réplicas que não existem</td></tr>
+      <tr><td>Riak</td><td class="param"><code>pr</code> · <code>pw</code></td><td>quantas réplicas <em>primárias</em> (não substitutas) precisam responder</td><td>0</td><td>com 0, o sloppy quorum conta substitutas e R + W &gt; N deixa de garantir a leitura nova (cenário 5)</td></tr>
+      <tr><td>Riak</td><td class="param"><code>allow_mult</code> · <code>last_write_wins</code></td><td>guardar versões concorrentes como siblings, ou resolver por timestamp</td><td>ligado em buckets com tipo (Riak 2.x)</td><td>ligar siblings sem código de merge na aplicação: o objeto cresce a cada escrita concorrente</td></tr>
+      <tr><td>DynamoDB</td><td class="param"><code>ConsistentRead</code></td><td>leitura forte, servida pelo líder da partição</td><td><code>false</code> (eventual)</td><td>custa o dobro de capacidade e não vale em índices secundários globais</td></tr>
+      <tr><td>DynamoDB</td><td class="param">tabelas globais</td><td>réplica da tabela em várias regiões, com replicação assíncrona</td><td>última escrita vence entre regiões</td><td>escrever a mesma chave em duas regiões ao mesmo tempo: uma das escritas some, como no cenário 6a</td></tr>
+      <tr><td>Cassandra · <code>nodetool</code></td><td class="param"><code>nodetool repair</code></td><td>anti-entropia completa entre réplicas</td><td>—</td><td>contar só com read repair e hints: dados que ninguém lê nunca são corrigidos. Merkle trees na <a href="24-merkle-anti-entropy.html">24</a></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Escolha o nível por operação</h3><p>Escreva ao lado de cada consulta qual nível ela usa e por quê. Saldo e estoque com quórum; timeline e contadores com ONE. O pior caso é o padrão do driver decidindo sozinho.</p></div>
+    <div class="note"><h3>Meça leituras velhas</h3><p>Grave versões com marca de tempo e, numa amostra, leia com ONE e com QUORUM e compare. É o número do cenário 4 medido no seu tráfego, e ele muda com a latência entre réplicas.</p></div>
+    <div class="note"><h3>Réplicas em zonas diferentes</h3><p>N = 3 numa zona só cai junto. Com 3 réplicas em 3 zonas, a perda de uma zona deixa 2, que ainda formam quórum (cenário 2: R = W = 2 tolera 1 fora).</p></div>
+    <div class="note"><h3>Vigie dicas e repair</h3><p>Dicas acumuladas dizem que uma réplica está fora ou lenta; um nó fora por mais que a janela de dicas precisa de repair antes de voltar ao tráfego. O repair completo tem que rodar dentro do prazo dos tombstones (veja a <a href="../storage/18-lsm-tree.html">18</a>).</p></div>
+    <div class="note"><h3>Não baixe a consistência no retry</h3><p>Uma política que tenta de novo com um nível menor quando o quórum falha transforma "erro" em "leitura velha" sem ninguém saber. Prefira o erro, ou registre e meça cada rebaixamento.</p></div>
+    <div class="note"><h3>Saiba quando o quórum não basta</h3><p>Leitura-modificação-escrita, unicidade e contadores precisam de comparar-e-trocar ou de um tipo que se junte sozinho. Quórum garante ver a última escrita confirmada, não que duas escritas não se atropelem.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que significa R + W &gt; N, e por que funciona?</summary>
-      <p>As W réplicas que confirmaram a escrita e as R que respondem a leitura vêm do mesmo conjunto de N. Se R + W &gt; N, os dois conjuntos se cruzam em pelo menos uma réplica, que tem a versão nova. A leitura escolhe a versão mais nova entre as respostas. Com N=3, R=W=2 é a configuração clássica.</p></details>
-    <details><summary>R + W &gt; N garante consistência forte (linearizabilidade)?</summary>
-      <p>Não totalmente. Garante ver a última escrita <em>confirmada</em>, mas há casos de borda: uma escrita que falhou no quórum pode ter chegado a algumas réplicas e aparecer em leituras; duas leituras concorrentes com uma escrita em andamento podem ver valores em ordens diferentes; e o sloppy quorum desliga a garantia. Para linearizabilidade de verdade, use consenso (Raft/Paxos) ou leituras com read repair síncrono.</p></details>
-    <details><summary>Como escolher N, R e W?</summary>
-      <p>N pelo número de falhas a tolerar e pelo custo de armazenamento (3 é o padrão). Leitura muito mais frequente que escrita: R=1, W=N lê rápido, mas qualquer falha bloqueia escritas. Escrita que nunca pode falhar (carrinho, logs): W=1 com sloppy quorum. Equilíbrio: R=W=maioria. Se puder ler algo levemente velho, R=W=1 é o mais rápido e disponível.</p></details>
-    <details><summary>Por que esperar todas as réplicas é ruim para a latência?</summary>
-      <p>Porque o quórum herda a cauda da pior réplica: a chance de pelo menos uma de três estar num soluço é quase o triplo da de uma só. No Cenário 3, o p99 de esperar as três foi 221 ms, contra 8 ms esperando a mais rápida. Esperar a maioria tolera uma réplica lenta.</p></details>
-    <details><summary>O que é sloppy quorum e hinted handoff?</summary>
-      <p>Quando réplicas oficiais estão fora, a escrita vai para outros nós do anel com uma dica de para quem ela era; quando o dono volta, o substituto a entrega. Aumenta a disponibilidade de escrita, mas uma leitura logo depois pode não encontrar o valor nas réplicas oficiais.</p></details>
-    <details><summary>Como resolver escritas concorrentes na mesma chave?</summary>
-      <p>Last-write-wins (o maior timestamp vence, e o resto se perde), vector clocks (detectam a concorrência e devolvem as versões para a aplicação juntar) ou CRDTs (estruturas que se juntam automaticamente). A escolha depende de quanto custa perder uma escrita.</p></details>
-    <details><summary>Como as réplicas voltam a ficar iguais?</summary>
-      <p>Três mecanismos: read repair (durante leituras), hinted handoff (depois de falhas curtas) e anti-entropia em segundo plano com Merkle trees, que comparam réplicas inteiras trocando poucos hashes.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que significa R + W &gt; N, e por que funciona?</summary>
+    <p>As W réplicas que confirmaram a escrita e as R que respondem a leitura vêm do mesmo conjunto de N. Se R + W &gt; N, os dois conjuntos se cruzam em pelo menos uma réplica, que tem a versão nova, e a leitura escolhe a mais nova entre as respostas. No cenário 1a, com N = 3 e R = W = 2, a leitura pega B (com o valor) e A (sem), devolve "pago" e corrige A com read repair. No 1b, com R = W = 1, a leitura pega só A e devolve null.</p>
+    <p class="fu"><b>Follow-up:</b> "A leitura sabe qual versão é a mais nova como?" Por uma versão ou timestamp guardado junto com o valor; sem isso, duas respostas diferentes não têm como ser comparadas.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a leitura vai "à réplica que recebeu a escrita". Ela não sabe qual é; é a sobreposição dos conjuntos que garante que uma delas está entre as R.</p></details>
+  <details><summary>Como escolher N, R e W?</summary>
+    <p>N pelo número de falhas a tolerar e pelo custo de guardar cópias (3 é o padrão). Depois, R e W pela operação: maioria nos dois para consistência com 1 réplica fora; R = 1, W = N para leitura rápida, mas qualquer réplica fora bloqueia a escrita; W = 1 para escrita que nunca pode falhar. O cenário 2 mostra cada combinação: N = 3, R = 1, W = 3 não escreve com 1 fora; N = 5, R = W = 3 aguenta 2 fora.</p>
+    <p class="fu"><b>Follow-up:</b> "E se quase toda operação é leitura?" R pequeno barateia a leitura, mas W precisa crescer para manter R + W &gt; N, e a escrita fica menos disponível.</p>
+    <p class="pit"><b>Erro comum:</b> escolher N = 2. A maioria de 2 é 2, então o quórum não tolera nenhuma réplica fora.</p></details>
+  <details><summary>Por que esperar todas as réplicas é ruim para a latência?</summary>
+    <p>Porque o quórum herda a cauda da pior réplica. No cenário 3, uma réplica sozinha tem p99 de 133,7 ms; esperar a mais rápida de 3 dá 8,0 ms, a segunda 17,6 ms e todas as 3 dá 221,2 ms. Esperar a maioria tolera uma réplica num soluço.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para melhorar ainda mais?" Mandar a leitura para mais réplicas do que R e usar as R primeiras, ou fazer uma requisição extra se a primeira demorar (veja a <a href="../traffic/53-tail-latency.html">53</a>).</p>
+    <p class="pit"><b>Erro comum:</b> achar que ALL é "só um pouco mais lento". A cauda de esperar 3 é pior que a de uma réplica sozinha, não um pouco maior que a da maioria.</p></details>
+  <details><summary>O que é sloppy quorum e hinted handoff?</summary>
+    <p>Quando réplicas oficiais estão fora, a escrita vai para os próximos nós do anel com uma dica de para quem ela era; quando o dono volta, o substituto entrega. No cenário 5, com E e D fora, o quórum estrito falha (só 1 de W = 2), e o sloppy aceita com dicas em C e B. Mas uma leitura pelas oficiais antes da entrega devolve null.</p>
+    <p class="fu"><b>Follow-up:</b> "Então o sloppy quorum é consistente?" Não: com substitutas contando, R + W &gt; N deixa de garantir a leitura nova. É disponibilidade de escrita em troca da garantia.</p>
+    <p class="pit"><b>Erro comum:</b> confundir hinted handoff com replicação. A dica é temporária e se perde se o substituto cair antes de entregar; quem garante a convergência no fim é o repair.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>R + W &gt; N garante consistência forte (linearizabilidade)?</summary>
+    <p>Não totalmente. Garante ver a última escrita <em>confirmada</em>, mas: uma escrita que falhou no quórum pode ter chegado a algumas réplicas e aparecer em leituras; duas leituras concorrentes com uma escrita em andamento podem ver valores em ordens diferentes; e o sloppy quorum desliga a garantia. Para linearizabilidade, consenso (<a href="11-raft-consensus.html">11</a>) ou leituras com read repair síncrono antes de responder. Os modelos estão na <a href="54-consistency-models.html">54</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "O read repair bloqueante resolve?" Ajuda: a leitura só responde depois de corrigir as réplicas que viu, então uma leitura seguinte não volta no tempo. Ainda não ordena escritas concorrentes.</p>
+    <p class="pit"><b>Erro comum:</b> responder "sim, é forte". O entrevistador quer ver os casos de borda.</p></details>
+  <details><summary>Uma escrita falhou no quórum. Ela pode aparecer depois?</summary>
+    <p>Pode. "Falhou" quer dizer que menos de W réplicas confirmaram a tempo, não que nenhuma gravou. Se uma réplica gravou, uma leitura que a inclua pode devolver o valor, e o read repair pode espalhá-lo. O cliente recebeu erro de uma escrita que acabou valendo.</p>
+    <p class="fu"><b>Follow-up:</b> "Como o cliente lida com isso?" Escritas idempotentes com chave de idempotência e retry da mesma escrita (veja a <a href="../messaging/14-exactly-once.html">14</a>).</p>
+    <p class="pit"><b>Erro comum:</b> tratar timeout de escrita como "não aconteceu" e gravar outro valor em cima.</p></details>
+  <details><summary>Como resolver escritas concorrentes na mesma chave?</summary>
+    <p>Last-write-wins (maior timestamp vence, o resto se perde), vector clocks (detectam a concorrência e devolvem as versões para a aplicação juntar) ou CRDTs (estruturas que se juntam sozinhas; veja a <a href="26-crdts.html">26</a>). No cenário 6, LWW fica com [fone] e o "livro" some sem erro; com vector clock, {A:1} e {B:1} são concorrentes, os dois voltam e a aplicação grava [fone, livro] com {A:2, B:1}.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o relógio de um nó estiver adiantado?" Com LWW, as escritas dele vencem as outras enquanto durar a diferença. Vector clocks não dependem de relógio (relógios lógicos na <a href="28-logical-clocks.html">28</a>).</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o quórum resolve concorrência. Ele garante ver a última confirmada; duas escritas concorrentes confirmadas continuam precisando de uma regra.</p></details>
+  <details><summary>Como as réplicas voltam a ficar iguais?</summary>
+    <p>Três mecanismos, cada um para um caso: read repair durante as leituras (cenário 1a), hinted handoff depois de falhas curtas (cenário 5) e anti-entropia em segundo plano com Merkle trees, que comparam réplicas inteiras trocando poucos hashes (<a href="24-merkle-anti-entropy.html">24</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não basta o read repair?" Porque dados que ninguém lê nunca são corrigidos, e uma réplica pode ficar errada por meses até uma falha torná-la a única cópia.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o repair agendado e descobrir a divergência no dia em que duas réplicas caem.</p></details>
+  <details><summary>Com R = W = 1, quanto tempo dura a leitura velha?</summary>
+    <p>Depende da latência entre réplicas, e dá para medir. No cenário 4, lendo logo após a escrita confirmar, 17,80% das leituras são velhas; 1 ms depois, 12,54%; 5 ms, 5,24%; 20 ms, 2,86%; 100 ms, 0,39%. R = 2, W = 1 já cai para 1,98% na hora, e com R + W &gt; N é zero. É o que o trabalho do PBS formalizou.</p>
+    <p class="fu"><b>Follow-up:</b> "Isso vale para o meu sistema?" Só com as latências dele: o modelo usa a distribuição de latência real. Meça no seu tráfego antes de decidir.</p>
+    <p class="pit"><b>Erro comum:</b> tratar "eventual" como "em algum momento indefinido". Na maioria dos sistemas é milissegundos, e o número decide se W = 1 serve.</p></details>
+  <details><summary>Read repair bloqueante ou assíncrono?</summary>
+    <p>Bloqueante: a leitura espera corrigir as réplicas que divergiram antes de responder; mais lenta quando há divergência, mas leituras seguintes não voltam no tempo (é o padrão <code>BLOCKING</code> do Cassandra 4). Assíncrono: responde já e corrige depois; mais rápido, mas outra leitura de quórum logo em seguida pode pegar as réplicas ainda velhas.</p>
+    <p class="fu"><b>Follow-up:</b> "E o read repair probabilístico, que corrigia uma fração das leituras?" Foi removido no Cassandra 4.0; a convergência fica com o repair agendado.</p>
+    <p class="pit"><b>Erro comum:</b> desligar o read repair para ganhar latência sem medir quanto isso aumenta as leituras que voltam no tempo.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"Temos dois datacenters. Que nível de consistência você usa?"</summary>
+    <p><code>LOCAL_QUORUM</code> na escrita e na leitura: maioria no datacenter local, sem esperar a rede entre regiões. Leituras no mesmo DC veem as próprias escritas; o outro DC recebe a escrita de forma assíncrona e pode ficar alguns milissegundos (ou mais) para trás. Para o que não pode divergir entre regiões, <code>EACH_QUORUM</code> na escrita, pagando a latência. Multirregião na <a href="62-multi-region.html">62</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "E se um DC inteiro cair?" Com LOCAL_QUORUM, o outro continua sozinho; as escritas que só o DC caído tinha confirmado chegam quando ele volta.</p>
+    <p class="pit"><b>Erro comum:</b> usar <code>QUORUM</code> com dois DCs: a maioria do total inclui réplicas do outro lado e cada consulta paga a latência entre regiões.</p></details>
+  <details><summary>"Uma réplica ficou fora 6 horas. O que acontece quando ela volta?"</summary>
+    <p>Durante a janela de dicas (3 h por padrão no Cassandra), os outros nós guardaram dicas e entregam. Depois disso, pararam de guardar; a réplica volta sem as escritas das últimas horas. Leituras de quórum ainda acertam (as outras 2 têm o valor, e o read repair corrige o que for lido), mas é preciso rodar repair nela antes de confiar nas suas respostas sozinha.</p>
+    <p class="fu"><b>Follow-up:</b> "E se ela ficou fora mais que o prazo dos tombstones?" Pode trazer de volta dados apagados; o procedimento seguro é tirá-la e reconstruir.</p>
+    <p class="pit"><b>Erro comum:</b> pôr o nó de volta no tráfego com nível ONE logo que ele sobe.</p></details>
+  <details><summary>"Projete o carrinho de compras sem perder itens."</summary>
+    <p>Escrita sempre disponível (W baixo, sloppy quorum) e nada de LWW no carrinho inteiro: ou versões concorrentes devolvidas à aplicação, que junta os itens (cenário 6b), ou o carrinho como conjunto CRDT. É o exemplo que o artigo do Dynamo usa, e o motivo de ele preferir "um item apagado que volta" a "um item adicionado que some".</p>
+    <p class="fu"><b>Follow-up:</b> "E a remoção de itens?" Num conjunto simples, juntar versões pode trazer de volta um item removido; um conjunto CRDT com marcas de remoção (OR-Set) resolve.</p>
+    <p class="pit"><b>Erro comum:</b> guardar o carrinho como um valor único com LWW: duas abas adicionando itens ao mesmo tempo perdem um.</p></details>
+  <details><summary>"Como você testaria que a configuração é a que você acha?"</summary>
+    <p>Teste determinístico como este demo: réplicas em memória, latências e quedas controladas, e asserções sobre o que cada leitura devolve. Os cenários 1, 2 e 5 são isso: derrubar réplicas específicas e conferir que R + W &gt; N leu o valor e que R = W = 1 não leu. Em ambiente real, injeção de falhas e um verificador de histórico ao estilo Jepsen.</p>
+    <p class="fu"><b>Follow-up:</b> "E as escritas concorrentes?" Gerar escritas concorrentes de propósito e verificar que nenhuma escrita confirmada sumiu, como o cenário 6 faz com LWW e vector clock.</p>
+    <p class="pit"><b>Erro comum:</b> testar só sem falhas: com todas as réplicas de pé, qualquer configuração parece consistente.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: réplicas em memória com latências sintéticas de semente fixa (cauda longa no cenário 3), N = 3 quando não dito outra coisa, e o anel do exemplo <a href="04-consistent-hashing.html">04</a> para a lista de preferência. As porcentagens do cenário 4 são de leituras feitas logo após a escrita confirmar, ou com o atraso indicado. Todas as contagens são as mesmas em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/quorum/QuorumDemo.java</code> e clique em Run. No terminal (o exemplo usa o anel do exemplo 04): <code>./mvnw -q compile exec:java -Dexec.args=10</code>.</p>
 </section>
+
 
 </main>
 

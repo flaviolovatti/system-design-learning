@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17–18).
-   Árvore ao vivo no topo (WAL, memtable, SSTables, leitura passo a passo); depois escrita → leitura → crash → sem compaction → estratégias → tombstones → LSM × B-tree → produção → entrevista. */
+   Árvore ao vivo no topo (WAL, memtable, SSTables, leitura passo a passo); depois escrita → leitura → crash → sem compaction → estratégias → tombstones → LSM × B-tree → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -181,6 +181,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -191,7 +204,14 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="17-bloom-filter.html">17 · Bloom filter</a>
     <a href="18-lsm-tree.html" aria-current="page">18 · LSM tree</a>
-    <a href="21-mvcc-isolation.html">21 · MVCC e níveis de isolamento</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 18 · armazenamento</span>
   <h1>LSM Tree</h1>
@@ -497,36 +517,149 @@ depois da compaction completa:
   <p>A diferença real costuma ser menor do que a teoria sugere: o RocksDB é usado como motor do MySQL (MyRocks, no Facebook) e do CockroachDB (via Pebble), e B-trees com bom cache aguentam muita escrita. A pergunta útil é qual custo o seu padrão de acesso paga mais: escritas aleatórias ou leituras espalhadas.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">O'Neil et al. (1996) · Bigtable (2006) · HBase</span><h3>De onde vem o desenho</h3>
+      <p><b>Problema:</b> índices atualizados no lugar viram escrita aleatória quando a taxa de inserção é alta.</p>
+      <p><b>Escolha:</b> o artigo da LSM-tree propôs acumular mudanças na memória e juntá-las em componentes ordenados no disco. O Bigtable deu a forma usada até hoje: log de commit, memtable, SSTables imutáveis no GFS e compactions <i>minor</i> (flush) e <i>major</i> (tudo numa tabela). O HBase é a versão aberta, sobre HDFS.</p>
+      <p><b>Trade-off:</b> é o cenário 1 e o cenário 4: escrita sequencial e barata, mas, sem compaction, cada chave acaba em dezenas de arquivos (396 tabelas e 9,9× de espaço).</p></div>
+    <div class="case"><span class="who">Facebook · RocksDB e MyRocks</span><h3>Leveled para economizar disco</h3>
+      <p><b>Problema:</b> bancos MySQL grandes em SSD, com InnoDB, gastavam muito espaço com páginas meio vazias e escreviam páginas inteiras para mudar poucos bytes.</p>
+      <p><b>Escolha:</b> o RocksDB (fork do LevelDB) virou motor do MySQL no MyRocks, com compaction leveled e compressão por nível. Arquivos imutáveis comprimem melhor que páginas editadas no lugar.</p>
+      <p><b>Trade-off:</b> é a linha leveled do cenário 5: espaço de 1,2× contra 2,9× do size-tiered, pago com 5,9× de escrita e CPU de compaction.</p></div>
+    <div class="case"><span class="who">Cassandra · STCS, LCS e TWCS</span><h3>A estratégia é escolhida por tabela</h3>
+      <p><b>Problema:</b> a mesma instalação guarda tabelas de perfis (muita atualização e leitura) e de métricas (só inserção, com TTL).</p>
+      <p><b>Escolha:</b> size-tiered (STCS) para escrita pesada, leveled (LCS) para leitura e atualização, e time-window (TWCS) para séries temporais: cada janela de tempo vira um arquivo, e quando todo o conteúdo expira o arquivo inteiro é apagado, sem reescrever nada.</p>
+      <p><b>Trade-off:</b> o TWCS só funciona se os dados chegarem em ordem de tempo e não forem atualizados depois; uma escrita atrasada mistura janelas. É a saída sugerida no cenário 6 para quem usaria a tabela como fila.</p></div>
+    <div class="case"><span class="who">ScyllaDB</span><h3>A compaction como cidadã de primeira classe</h3>
+      <p><b>Problema:</b> a compaction compete por disco e CPU com as leituras; deixar tudo para o administrador ajustar à mão gera picos de latência.</p>
+      <p><b>Escolha:</b> mesmo formato de dados do Cassandra, com um núcleo por shard e um agendador que dá à compaction a parcela de recursos proporcional ao atraso acumulado (backlog), em vez de um limite fixo de banda.</p>
+      <p><b>Trade-off:</b> com muita dívida de compaction, as escritas continuam rápidas, mas as leituras pagam mais tabelas por consulta, como o "sem compaction" do cenário 5 (197,5 filtros por get).</p></div>
+    <div class="case"><span class="who">CockroachDB · Pebble</span><h3>Frear a escrita antes que a leitura degrade</h3>
+      <p><b>Problema:</b> uma rajada de escrita cria arquivos em L0 mais rápido do que a compaction desce; cada arquivo a mais em L0 é mais uma tabela por leitura.</p>
+      <p><b>Escolha:</b> o Pebble, motor em Go compatível com o formato do RocksDB, e um controle de admissão no banco que reduz a taxa de escrita quando L0 cresce. É backpressure (<a href="../resilience/32-backpressure-load-shedding.html">exemplo 32</a>) aplicado ao armazenamento.</p>
+      <p><b>Trade-off:</b> segurar a escrita na entrada aumenta a latência de escrita, mas evita a alternativa: um write stall no motor e leituras que leem dezenas de arquivos.</p></div>
+    <div class="case"><span class="who">WiscKey (FAST 2016) · BlobDB · Badger</span><h3>Separar chave de valor</h3>
+      <p><b>Problema:</b> com valores grandes, cada compaction reescreve kilobytes de valor só para reordenar as chaves.</p>
+      <p><b>Escolha:</b> a LSM guarda só a chave e um ponteiro; o valor vai para um log à parte. O RocksDB oferece isso como BlobDB, e o Badger (Go) nasceu dessa ideia.</p>
+      <p><b>Trade-off:</b> a amplificação de escrita cai muito para valores grandes, mas scans viram leituras aleatórias no log de valores, e o log precisa da sua própria coleta de lixo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Os parâmetros de Bloom filter estão no <a href="17-bloom-filter.html">exemplo 17</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>RocksDB</td><td class="param"><code>write_buffer_size</code> · <code>max_write_buffer_number</code></td><td>tamanho de cada memtable e quantas podem existir (a ativa mais as que esperam flush)</td><td>64 MB · 2</td><td>memtable grande demais deixa o replay do WAL lento depois de um crash; pequena demais gera muitos arquivos em L0</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>level0_file_num_compaction_trigger</code></td><td>quantos arquivos em L0 disparam a compaction para L1</td><td>4</td><td>todo arquivo de L0 cobre qualquer chave: cada um a mais é mais uma tabela por leitura</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>level0_slowdown_writes_trigger</code> · <code>level0_stop_writes_trigger</code></td><td>com tantos arquivos em L0, as escritas são atrasadas e depois paradas (write stall)</td><td>20 · 36</td><td>subir os limites para "resolver" o stall só adia o problema e piora a leitura</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>soft_pending_compaction_bytes_limit</code> · <code>hard_…</code></td><td>freio pela dívida de compaction estimada em bytes</td><td>64 GB · 256 GB</td><td>disco lento com escrita constante chega ao limite rígido e para todas as escritas</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>max_bytes_for_level_base</code> · <code>max_bytes_for_level_multiplier</code></td><td>tamanho de L1 e quanto cada nível cresce (o fanout do cenário 5)</td><td>256 MB · 10</td><td>multiplicador maior reduz níveis e espaço, mas aumenta a escrita por descida</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>level_compaction_dynamic_level_bytes</code></td><td>dimensiona os níveis a partir do último, mantendo o espaço perto de 1,1×</td><td>ligado nas versões recentes (antes era desligado)</td><td>bancos antigos criados sem ele não mudam de forma sozinhos</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>compaction_style</code></td><td>leveled, universal (tiered) ou FIFO (apaga os arquivos mais velhos)</td><td>leveled</td><td>FIFO é só para dados descartáveis: não há merge, versões velhas ficam até o arquivo sair</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>max_background_jobs</code> · <code>rate_limiter</code></td><td>quantas threads fazem flush e compaction, e quanta banda de disco elas podem usar</td><td>2 · sem limite</td><td>poucas threads acumulam dívida; banda sem limite rouba latência das leituras</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>enable_blob_files</code> · <code>min_blob_size</code></td><td>separação de chave e valor (BlobDB): valores acima do mínimo vão para arquivos de blob</td><td>desligado</td><td>ligar para valores pequenos só acrescenta uma leitura indireta</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>compaction = {'class': …}</code></td><td>STCS, LCS, TWCS (e, no 5.0, a UCS)</td><td>STCS</td><td>trocar a estratégia de uma tabela grande dispara a reescrita de tudo</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>min_threshold</code> · <code>max_threshold</code> (STCS)</td><td>quantas tabelas parecidas juntar de uma vez</td><td>4 · 32</td><td>a junção das maiores tabelas pede espaço livre do tamanho delas</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>compaction_window_unit</code> · <code>compaction_window_size</code> (TWCS)</td><td>tamanho da janela de tempo de cada arquivo</td><td>DAYS · 1</td><td>janelas pequenas demais com TTL longo deixam milhares de arquivos</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>gc_grace_seconds</code></td><td>quanto tempo um tombstone fica antes de poder ser descartado na compaction</td><td>864000 (10 dias)</td><td>sem repair dentro desse prazo, uma réplica atrasada "ressuscita" o dado apagado</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>tombstone_warn_threshold</code> · <code>tombstone_failure_threshold</code></td><td>avisa e depois aborta a consulta que passa por tombstones demais</td><td>1000 · 100000</td><td>é o cenário 6 em produção: a fila em tabela funciona no teste e falha com volume</td></tr>
+      <tr><td>HBase</td><td class="param"><code>hbase.hregion.memstore.flush.size</code></td><td>tamanho da memstore que dispara o flush para um HFile</td><td>128 MB</td><td>muitas regiões por servidor dividem a memória e geram flushes pequenos</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>RocksDB</h3><p>Biblioteca embutida (fork do LevelDB, do Facebook). Leveled por padrão, com compaction "universal" (tiered) como opção. É o motor de armazenamento por baixo do TiKV, do CockroachDB (via Pebble, um port em Go), do Kafka Streams e de muitos outros.</p></div>
-    <div class="note"><h3>Cassandra e ScyllaDB</h3><p>Commit log + memtable + SSTables, com compaction escolhida por tabela: STCS (padrão), LCS e TWCS para séries temporais. Leituras olham várias SSTables e as réplicas.</p></div>
-    <div class="note"><h3>Bigtable e HBase</h3><p>O paper do Bigtable (2006) popularizou o desenho: memtable, SSTables no GFS, compactions minor e major. O HBase é a versão aberta, sobre HDFS.</p></div>
-    <div class="note"><h3>Séries temporais</h3><p>InfluxDB (TSM) e Prometheus usam variações: dados chegam em ordem de tempo, ficam em blocos imutáveis e são compactados em blocos maiores, com expiração por janela inteira.</p></div>
+    <div class="note"><h3>Vigie a dívida de compaction</h3><p>Arquivos em L0, bytes pendentes de compaction e tempo em write stall são os primeiros sinais. Quando a compaction não acompanha, a escrita continua rápida por um tempo e a leitura piora aos poucos, como no "sem compaction" do cenário 5.</p></div>
+    <div class="note"><h3>Reserve disco livre</h3><p>A compaction escreve o arquivo novo antes de apagar os velhos. Com size-tiered, juntar as maiores tabelas pode pedir espaço livre do tamanho delas; com leveled, bem menos. Disco a 90% numa LSM é emergência, não aviso.</p></div>
+    <div class="note"><h3>Limite a banda, mas não demais</h3><p>Compaction sem limite causa picos de latência de leitura; limitada demais, acumula dívida. Ajuste olhando o p99 de leitura e a dívida juntos.</p></div>
+    <div class="note"><h3>Modele para evitar tombstones</h3><p>Partições por tempo apagadas inteiras, TTL com TWCS, nada de fila em tabela (use uma fila, <a href="../messaging/13-dead-letter-queue.html">exemplo 13</a>). No cenário 6, ler 10 tarefas custa 9.990 entradas.</p></div>
+    <div class="note"><h3>Repair dentro do prazo</h3><p>No Cassandra, o repair precisa completar dentro do <code>gc_grace_seconds</code>. Fora disso, o tombstone some de uma réplica e a outra, que perdeu o delete, devolve o dado (<a href="../partitioning/24-merkle-anti-entropy.html">exemplo 24</a>).</p></div>
+    <div class="note"><h3>Carga em massa sem passar pela memtable</h3><p>Para importar muito dado, gere SSTables prontas e ordenadas e ingira os arquivos (RocksDB <code>IngestExternalFile</code>, Cassandra <code>sstableloader</code>). Evita o WAL, os flushes e boa parte da amplificação de escrita.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como funciona uma LSM tree?</summary>
-      <p>Escritas vão para um WAL (durabilidade) e para uma memtable ordenada na memória. Quando a memtable enche, vira uma SSTable imutável no disco. Leituras procuram na memtable e depois nas SSTables, da mais nova para a mais antiga, com Bloom filters para pular as que não têm a chave. A compaction junta SSTables em segundo plano para limitar o número de tabelas e descartar versões velhas e tombstones.</p></details>
-    <details><summary>Por que as escritas são rápidas?</summary>
-      <p>Porque são sequenciais: append no WAL e, no flush, um arquivo inteiro de uma vez. Não há leitura antes da escrita nem atualização no lugar. Disco e SSD são bem mais rápidos em escrita sequencial do que em aleatória.</p></details>
-    <details><summary>Como uma leitura não fica lenta com muitas SSTables?</summary>
-      <p>Cada SSTable tem na memória o intervalo de chaves, um Bloom filter e um índice esparso. A maioria das tabelas é descartada sem tocar o disco, e nas outras só um bloco é lido. A compaction limita quantas tabelas existem. No leveled, há no máximo uma tabela candidata por nível.</p></details>
-    <details><summary>Como funciona o delete?</summary>
-      <p>Grava um tombstone, uma entrada que marca a chave como apagada. Ele esconde as versões antigas nas tabelas mais velhas e só pode ser descartado na compaction quando nenhuma tabela mais antiga (e nenhuma réplica atrasada) ainda tiver a chave. Muitos deletes num mesmo intervalo deixam as leituras lentas.</p></details>
-    <details><summary>Size-tiered ou leveled?</summary>
-      <p>Size-tiered: menos reescrita (bom para escrita pesada), mas mais espaço e mais tabelas por leitura. Leveled: espaço e leitura limitados (no máximo uma tabela por nível para cada chave), mas cada byte é reescrito muitas vezes. É a troca entre amplificação de escrita, leitura e espaço.</p></details>
-    <details><summary>O que acontece num crash?</summary>
-      <p>A memtable se perde, mas as escritas dela estão no WAL. Na volta, o WAL é reaplicado. O que se perde depende do fsync: a cada escrita, nada; com group commit ou fsync periódico, as escritas desde o último fsync. As SSTables são imutáveis, então nunca ficam pela metade: um arquivo incompleto simplesmente não entra no manifesto.</p></details>
-    <details><summary>LSM tree ou B-tree para este sistema?</summary>
-      <p>Pergunte pelo padrão de acesso. Muita escrita, chaves novas o tempo todo, séries temporais: LSM. Leituras pontuais e scans muito frequentes, transações com atualização no lugar: B-tree. Diga também o custo escondido de cada um: a compaction da LSM (picos de latência, uso de disco) e a escrita aleatória e a fragmentação da B-tree.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como funciona uma LSM tree?</summary>
+    <p>Escritas vão para um WAL (durabilidade) e para uma memtable ordenada na memória. Quando a memtable enche, vira uma SSTable imutável no disco. Leituras procuram na memtable e depois nas SSTables, da mais nova para a mais antiga, e a primeira versão encontrada vence. A compaction junta SSTables em segundo plano para limitar o número de tabelas e descartar versões velhas e tombstones. No cenário 1, 14 escritas viram 3 SSTables e nenhuma edita nada no lugar.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que a memtable é ordenada?" Para o flush gravar a SSTable em ordem de uma vez, sem ordenar no disco, e para permitir scans e índice esparso.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o WAL e dizer que a escrita "vai para a memória". Sem log, um crash perde tudo o que não virou SSTable.</p></details>
+  <details><summary>Por que as escritas são rápidas?</summary>
+    <p>Porque são sequenciais: append no WAL e, no flush, um arquivo inteiro de uma vez. Não há leitura antes da escrita nem atualização no lugar. Disco e SSD são bem mais rápidos em escrita sequencial do que em aleatória, e arquivos grandes e imutáveis comprimem bem.</p>
+    <p class="fu"><b>Follow-up:</b> "Então a LSM escreve menos bytes que uma B-tree?" Não necessariamente: com leveled, cada byte é reescrito várias vezes (5,9× no cenário 5). Ela escreve mais, mas em sequência.</p>
+    <p class="pit"><b>Erro comum:</b> contar só a escrita do usuário e esquecer a compaction, que é onde está a maior parte da escrita em disco.</p></details>
+  <details><summary>Como funciona o delete?</summary>
+    <p>Grava um tombstone, uma entrada que marca a chave como apagada. Ele esconde as versões antigas nas tabelas mais velhas (no cenário 2, o tombstone de <code>user:bia</code> para a busca antes da versão RJ) e só pode ser descartado na compaction quando nenhuma tabela mais antiga, e nenhuma réplica atrasada, ainda tiver a chave.</p>
+    <p class="fu"><b>Follow-up:</b> "Apagar libera espaço?" Não na hora: o delete ocupa espaço até a compaction juntar o tombstone com as versões antigas e descartar os dois.</p>
+    <p class="pit"><b>Erro comum:</b> achar que apagar muito deixa o banco mais leve. No curto prazo, deixa as leituras daquele intervalo mais lentas.</p></details>
+  <details><summary>O que acontece num crash?</summary>
+    <p>A memtable se perde, mas as escritas dela estão no WAL e são reaplicadas na volta. O que se perde depende do fsync: no cenário 3, sem WAL se perdem as 1.050 escritas; com fsync a cada escrita, nenhuma (1.050 fsyncs); com group commit a cada 100, 10 fsyncs e as 50 últimas em risco. As SSTables são imutáveis e só entram no manifesto quando completas.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando o WAL pode ser apagado?" Depois que a memtable que ele protege virou SSTable durável.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que "o WAL garante durabilidade" sem falar do fsync. Um append no buffer do sistema operacional não sobrevive a uma queda de energia.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como uma leitura não fica lenta com muitas SSTables?</summary>
+    <p>Cada SSTable tem na memória o intervalo de chaves, um Bloom filter (<a href="17-bloom-filter.html">exemplo 17</a>) e um índice esparso. A maioria das tabelas é descartada sem tocar o disco, e nas outras só um bloco é lido. No cenário 4, sem filtro uma chave ausente lê 355,60 blocos; com ele, 3,66. A compaction limita quantas tabelas existem: no leveled, no máximo uma candidata por nível.</p>
+    <p class="fu"><b>Follow-up:</b> "E um scan de intervalo?" O filtro não ajuda; o scan junta todas as tabelas que cruzam o intervalo: 357 sem compaction, 6 com size-tiered e 2 com leveled.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o Bloom filter resolve tudo. Ele não reduz espaço nem o custo de scans; só a compaction faz isso.</p></details>
+  <details><summary>Size-tiered ou leveled?</summary>
+    <p>Size-tiered junta tabelas de tamanho parecido: pouca reescrita (3,4× no cenário 5), mas 2,9× de espaço e mais tabelas por leitura. Leveled mantém cada nível como uma sequência ordenada: 1,2× de espaço e no máximo uma tabela por nível, pagando 5,9× de escrita. Escrita pesada e pouca leitura: tiered. Leitura e atualização: leveled.</p>
+    <p class="fu"><b>Follow-up:</b> "E para séries temporais com TTL?" Nenhuma das duas: compaction por janela de tempo (TWCS), que apaga arquivos inteiros quando expiram.</p>
+    <p class="pit"><b>Erro comum:</b> escolher pela fama ("leveled é melhor") sem olhar a razão leitura/escrita e o espaço disponível.</p></details>
+  <details><summary>Quais são as três amplificações?</summary>
+    <p>Escrita (bytes gravados no disco por byte do usuário), leitura (quanto se lê por consulta) e espaço (disco por byte de dado vivo). Não dá para minimizar as três ao mesmo tempo: sem compaction, a escrita é 1,0× e o espaço 9,9×; com leveled, o espaço cai para 1,2× e a escrita sobe para 5,9×.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual delas importa mais num SSD?" A de escrita, porque desgasta o SSD e disputa banda; a de espaço, porque custa dinheiro. Por isso o ajuste depende do que é mais caro em cada caso.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o WAL na conta de escrita: ele soma mais 1× a qualquer estratégia.</p></details>
+  <details><summary>Por que não descartar o tombstone logo?</summary>
+    <p>Enquanto alguma tabela mais antiga tiver a chave, apagar o tombstone faz o valor velho reaparecer. No cenário 6, metade dos tombstones (os que chegaram ao último nível) já tinha sido descartada; os outros esperam. Em banco replicado, também é preciso esperar que réplicas atrasadas recebam o delete: o <code>gc_grace_seconds</code> do Cassandra, 10 dias por padrão.</p>
+    <p class="fu"><b>Follow-up:</b> "Posso baixar o <code>gc_grace_seconds</code>?" Só se o repair rodar com folga dentro do novo prazo.</p>
+    <p class="pit"><b>Erro comum:</b> zerar o prazo para "limpar" tombstones e ver dados apagados voltarem.</p></details>
+  <details><summary>O que é um write stall?</summary>
+    <p>É o motor freando ou parando as escritas porque a compaction ficou para trás: arquivos demais em L0 (no RocksDB, 20 para atrasar e 36 para parar, por padrão), memtables cheias esperando flush, ou dívida de compaction acima do limite. É um freio de proteção: sem ele, a leitura degradaria sem limite.</p>
+    <p class="fu"><b>Follow-up:</b> "Como evitar?" Mais threads ou banda para compaction, disco mais rápido, ou controle de admissão antes do motor, como faz o CockroachDB.</p>
+    <p class="pit"><b>Erro comum:</b> só subir os limites de stall; isso troca a pausa na escrita por leituras cada vez mais lentas.</p></details>
+  <details><summary>E se os valores forem grandes?</summary>
+    <p>Cada compaction reescreveria os valores só para reordenar as chaves. A saída é separar chave e valor (WiscKey, BlobDB do RocksDB, Badger): a árvore guarda a chave e um ponteiro, e os valores ficam num log à parte, com coleta de lixo própria.</p>
+    <p class="fu"><b>Follow-up:</b> "E o custo?" Scans viram leituras aleatórias no log de valores, e a coleta de lixo do log é mais um trabalho de fundo para dimensionar.</p>
+    <p class="pit"><b>Erro comum:</b> separar valores pequenos, que só ganham uma leitura indireta a mais.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>LSM tree ou B-tree para este sistema?</summary>
+    <p>Pergunte pelo padrão de acesso. Muita escrita, chaves novas o tempo todo, séries temporais: LSM. Leituras pontuais e scans frequentes, transações com atualização no lugar: B-tree (<a href="30-btree.html">exemplo 30</a>). Diga o custo escondido de cada um: compaction na LSM (picos de latência, disco) e escrita aleatória e fragmentação na B-tree.</p>
+    <p class="fu"><b>Follow-up:</b> "E o Facebook trocando InnoDB por MyRocks?" O ganho foi principalmente espaço e escrita em SSD, não velocidade de leitura.</p>
+    <p class="pit"><b>Erro comum:</b> responder "LSM é para escrita e B-tree para leitura" e parar aí, sem falar das amplificações.</p></details>
+  <details><summary>O banco ficou lento depois de um grande delete. Por quê?</summary>
+    <p>Tombstones. Cada leitura do intervalo apagado passa por eles até a compaction juntar tudo. No cenário 6, ler 10 tarefas lê 9.990 entradas e pula 4.990 tombstones; depois da compaction completa, lê 10.</p>
+    <p class="fu"><b>Follow-up:</b> "Como resolver agora?" Compaction manual do intervalo afetado (com cuidado com o disco) e, a longo prazo, mudar a modelagem: apagar partições inteiras ou usar TTL com TWCS.</p>
+    <p class="pit"><b>Erro comum:</b> procurar o problema no hardware ou no índice, quando a causa é o próprio delete.</p></details>
+  <details><summary>Métricas com retenção de 30 dias: como configurar?</summary>
+    <p>Chave com o tempo, inserção em ordem, TTL de 30 dias e compaction por janela (TWCS com janela de 1 dia, por exemplo). Cada dia vira um arquivo; quando ele inteiro expira, é apagado sem reescrever nada, e não sobra tombstone a pular.</p>
+    <p class="fu"><b>Follow-up:</b> "E se chegarem pontos atrasados?" Eles caem na janela atual e misturam tempos; aceite um atraso limitado ou descarte o que chega fora dele.</p>
+    <p class="pit"><b>Erro comum:</b> usar deletes explícitos para expirar dados antigos, criando milhões de tombstones.</p></details>
+  <details><summary>O p99 de leitura tem picos periódicos. O que você olha?</summary>
+    <p>Se coincidem com compactions ou flushes: disputa de disco e CPU, cache de blocos invalidado por arquivos novos, ou L0 crescendo numa rajada de escrita. Olhe arquivos em L0, bytes pendentes, banda de compaction e o tempo de stall junto com o p99.</p>
+    <p class="fu"><b>Follow-up:</b> "E o ajuste?" Limitar a banda da compaction, espalhar o trabalho (mais threads, compactions menores) e, se for leitura pesada, preferir leveled.</p>
+    <p class="pit"><b>Erro comum:</b> desligar ou atrasar a compaction para tirar os picos; a dívida volta maior.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: memtable de 4 entradas nos cenários 1 e 2 e de 500 nos cenários 4 e 5; 200 mil escritas em 20 mil chaves com semente fixa; Bloom filter de 1%; "blocos lidos" contados no disco simulado, não medidos em tempo; amplificação de escrita contada só nas SSTables (o WAL soma mais 1×). A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/lsmtree/LsmTreeDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=18</code>.</p>
 </section>
 

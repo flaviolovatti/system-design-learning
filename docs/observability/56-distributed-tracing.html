@@ -10,7 +10,8 @@
 <style>
 /* Layout: família visual da série, acento verde-floresta do tema observabilidade (exemplos 55–56).
    Trace ao vivo no topo (cascata, caminho crítico, propagação, clock skew, fila, amostragem); depois
-   spans e traceparent → propagação quebrada → caminho crítico → amostragem → custo → filas → clock skew → exemplars → produção → entrevista. */
+   spans e traceparent → propagação quebrada → caminho crítico → amostragem → custo → filas → clock skew → exemplars →
+   como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -166,6 +167,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -454,36 +468,150 @@ ajuste (centralizar o filho dentro do pai):
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de artigos, blogs de engenharia e da documentação pública dos projetos. Detalhes de versão e de limites mudam; o desenho por trás é o mesmo deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · Dapper (relatório técnico, 2010)</span><h3>Tracing sem pedir nada às equipes</h3>
+      <p><b>Problema:</b> uma busca passava por dezenas de serviços, e ninguém conseguia dizer qual deles deixava uma requisição lenta.</p>
+      <p><b>Escolha:</b> instrumentar as bibliotecas comuns de RPC e de threads, para que todo serviço ganhasse spans com pai e filho sem mudar código, e coletar fora do caminho da requisição. A amostragem começou uniforme e baixa (o artigo cita 1 em 1.024) e depois passou a se ajustar ao volume.</p>
+      <p><b>Trade-off:</b> amostra uniforme e baixa quase nunca pega o evento raro. No cenário 4, head de 1% guarda só 4 dos 184 traces lentos e 3 dos 115 com erro.</p></div>
+    <div class="case"><span class="who">Twitter · Zipkin e os cabeçalhos B3</span><h3>Um formato de propagação por ferramenta</h3>
+      <p><b>Problema:</b> levar a ideia do Dapper para serviços abertos, em várias linguagens.</p>
+      <p><b>Escolha:</b> o Zipkin, aberto pelo Twitter, propagava o contexto nos cabeçalhos <code>X-B3-TraceId</code>, <code>X-B3-SpanId</code>, <code>X-B3-ParentSpanId</code> e <code>X-B3-Sampled</code> (depois também num cabeçalho único <code>b3</code>). Outras ferramentas criaram os seus.</p>
+      <p><b>Trade-off:</b> com um formato por fornecedor, um serviço que só entende outro cabeçalho parte o trace como no cenário 2: se o serviço do meio não propaga, 71,4% dos spans viram órfãos. Foi isso que o W3C Trace Context veio resolver.</p></div>
+    <div class="case"><span class="who">W3C · Trace Context (Recomendação, 2020) e Baggage</span><h3>Um cabeçalho que todo mundo entende</h3>
+      <p><b>Problema:</b> traces que cruzam proxies, nuvens e APMs de fornecedores diferentes.</p>
+      <p><b>Escolha:</b> o <code>traceparent</code> com versão, traceId de 16 bytes, id do span pai de 8 bytes e flags (o bit 01 diz "amostrado"), como no cenário 1; o <code>tracestate</code> para dados de cada fornecedor; e, numa especificação separada, o cabeçalho <code>baggage</code> para pares chave-valor que viajam com a requisição.</p>
+      <p><b>Trade-off:</b> o baggage vai em toda chamada, inclusive para terceiros. Serve para um id de tenant ou de experimento; dado pessoal ou carga grande ali vaza e encarece cada salto.</p></div>
+    <div class="case"><span class="who">Uber · Jaeger e a amostragem remota</span><h3>O backend decide a probabilidade de cada endpoint</h3>
+      <p><b>Problema:</b> com milhares de endpoints, uma probabilidade fixa enche o armazenamento com o endpoint popular e quase nunca guarda os raros.</p>
+      <p><b>Escolha:</b> os SDKs perguntam ao backend qual estratégia usar por serviço e por operação, e o modo adaptativo recalcula as probabilidades para mirar um número de traces por segundo em cada operação.</p>
+      <p><b>Trade-off:</b> é o que o cenário 4 mostra: com o mesmo orçamento por endpoint, o <code>/admin/relatorio</code> passa de 0 para 93 de 93 traces guardados, mas a adaptativa não acha mais erros que o head (6 de 115). Para isso é preciso decidir no fim.</p></div>
+    <div class="case"><span class="who">OpenTelemetry · Collector com tail sampling</span><h3>Decidir depois de ver o trace inteiro</h3>
+      <p><b>Problema:</b> guardar todo trace lento ou com erro sem guardar tudo.</p>
+      <p><b>Escolha:</b> o OpenTelemetry (fusão de OpenTracing e OpenCensus, anunciada em 2019) tem um Collector com o processador <code>tail_sampling</code>: segura os spans de cada trace por uma janela e aplica políticas (latência, status de erro, probabilidade). Na frente, um exportador de balanceamento manda todos os spans de um traceId para a mesma instância.</p>
+      <p><b>Trade-off:</b> no cenário 4, o tail guarda 184 de 184 lentos e 115 de 115 erros, mas 429.751 spans precisam chegar ao coletor. No cenário 5, uma janela de 10 s segura ~90.273 spans (25 MB), e 36 spans de consumidor de fila (0,72%) chegam depois da decisão.</p></div>
+    <div class="case"><span class="who">Grafana · Tempo e os exemplars</span><h3>Guardar barato, achar pelo traceId</h3>
+      <p><b>Problema:</b> indexar todos os atributos de todos os spans custa caro; quase sempre se chega a um trace a partir de outro sinal.</p>
+      <p><b>Escolha:</b> guardar traces em object storage e buscar principalmente pelo traceId, chegando a ele por exemplars nas métricas ou pelo id nos logs.</p>
+      <p><b>Trade-off:</b> sem índice rico, a navegação depende da correlação. No cenário 8, o exemplar da faixa de até 1 s leva a um trace em que o pagamento ocupa 98% do caminho crítico; sem o exemplar, seria preciso procurar entre 345 pedidos. Ver as métricas na <a href="55-metrics-timeseries.html">55</a> e os logs na <a href="72-log-pipeline.html">72</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa. Histogramas e percentis estão na <a href="55-metrics-timeseries.html">55</a>; cauda e hedging, na <a href="../traffic/53-tail-latency.html">53</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>OpenTelemetry SDK</td><td class="param"><code>OTEL_TRACES_SAMPLER</code> · <code>OTEL_TRACES_SAMPLER_ARG</code></td><td>amostragem no início: <code>always_on</code>, <code>traceidratio</code>, <code>parentbased_*</code>; o argumento é a proporção</td><td><code>parentbased_always_on</code></td><td>usar <code>traceidratio</code> sem <code>parentbased</code>: cada serviço sorteia por conta própria e sobram traces pela metade</td></tr>
+      <tr><td>OpenTelemetry SDK</td><td class="param"><code>OTEL_PROPAGATORS</code></td><td>quais cabeçalhos o serviço lê e escreve (<code>tracecontext</code>, <code>baggage</code>, <code>b3</code>…)</td><td><code>tracecontext,baggage</code></td><td>um serviço só com <code>b3</code> no meio de outros com W3C parte o trace sem erro nenhum (cenário 2); em migração, liste os dois</td></tr>
+      <tr><td>OpenTelemetry SDK</td><td class="param"><code>OTEL_SERVICE_NAME</code></td><td>nome do serviço em todos os spans</td><td><code>unknown_service</code> (com sufixo da linguagem)</td><td>esquecer e ter o caminho crítico do cenário 3 dividido entre "unknown_service" e ninguém</td></tr>
+      <tr><td>OpenTelemetry SDK</td><td class="param"><code>OTEL_BSP_SCHEDULE_DELAY</code> · <code>OTEL_BSP_MAX_QUEUE_SIZE</code> · <code>OTEL_BSP_MAX_EXPORT_BATCH_SIZE</code></td><td>exportação em lote e assíncrona dos spans</td><td>5000 ms · 2048 · 512</td><td>fila cheia descarta spans em silêncio; acompanhe os descartes. E não use o processador simples (síncrono) em produção</td></tr>
+      <tr><td>OpenTelemetry SDK</td><td class="param"><code>OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT</code> · <code>OTEL_SPAN_EVENT_COUNT_LIMIT</code> · <code>OTEL_SPAN_LINK_COUNT_LIMIT</code></td><td>teto de atributos, eventos e links por span</td><td>128 · 128 · 128</td><td>pôr corpo de requisição como atributo: os ~280 bytes por span do cenário 5 viram kilobytes, e a conta cresce com cada span</td></tr>
+      <tr><td>OpenTelemetry SDK</td><td class="param"><code>OTEL_EXPORTER_OTLP_ENDPOINT</code> · <code>OTEL_EXPORTER_OTLP_PROTOCOL</code></td><td>para onde os spans vão e por qual protocolo</td><td>porta 4317 (gRPC) · 4318 (HTTP)</td><td>porta de um protocolo com o outro configurado: nada chega e o serviço segue normal</td></tr>
+      <tr><td>OpenTelemetry Collector</td><td class="param"><code>tail_sampling</code>: <code>decision_wait</code> · <code>num_traces</code> · <code>policies</code></td><td>segura os spans de cada trace e decide por latência, status, probabilidade</td><td>30 s · 50000</td><td>rodar várias instâncias sem rotear por traceId: cada uma vê pedaços e decide errado; e janela curta perde spans tardios (cenário 5: 0,72%)</td></tr>
+      <tr><td>OpenTelemetry Collector</td><td class="param"><code>loadbalancing</code> exporter (<code>routing_key: traceID</code>)</td><td>manda todos os spans de um trace para a mesma instância de tail sampling</td><td>por traceID</td><td>esquecer que mudar o número de instâncias remapeia traces em andamento</td></tr>
+      <tr><td>OpenTelemetry Collector</td><td class="param"><code>memory_limiter</code> · <code>batch</code> (<code>send_batch_size</code> · <code>timeout</code>)</td><td>recusa dados antes de estourar a memória; agrupa antes de exportar</td><td><code>batch</code>: 8192 · 200 ms</td><td>pôr o <code>memory_limiter</code> depois de outros processadores: ele precisa ser o primeiro da pipeline</td></tr>
+      <tr><td>OpenTelemetry Collector</td><td class="param"><code>probabilistic_sampler</code> (<code>sampling_percentage</code>)</td><td>amostragem pela própria traceId, igual em qualquer instância</td><td>—</td><td>combinar com outra amostragem no SDK e multiplicar as taxas sem perceber (1% × 10% = 0,1%)</td></tr>
+      <tr><td>Jaeger</td><td class="param">estratégias de amostragem (<code>default_strategy</code>, <code>per_operation_strategies</code>) · modo adaptativo</td><td>o backend diz a cada SDK a probabilidade por serviço e operação</td><td>—</td><td>endpoint raro com a mesma taxa do popular: o <code>/admin</code> do cenário 4 sai com 0 de 93 no head 1%</td></tr>
+      <tr><td>W3C</td><td class="param"><code>traceparent</code> · <code>tracestate</code> · <code>baggage</code></td><td>contexto do trace; dados por fornecedor; pares de negócio que viajam junto</td><td><code>tracestate</code>: até 32 entradas</td><td>baggage com dado pessoal ou que cresce a cada salto; ele vai para todo serviço chamado, inclusive externos</td></tr>
+      <tr><td>Zipkin (B3)</td><td class="param"><code>X-B3-*</code> · <code>b3</code></td><td>formato de propagação anterior ao W3C, ainda comum</td><td>—</td><td>traceId de 64 bits em sistemas antigos e de 128 bits nos novos: os ids não batem na fronteira</td></tr>
+      <tr><td>Filas (Kafka, SQS…)</td><td class="param">contexto nos cabeçalhos da mensagem · span links</td><td>o consumidor abre o próprio trace e aponta para o publicador</td><td>—</td><td>fazer o consumidor filho do publicador: o p50 vai de 44,0 ms para 1.413,9 ms e 62,4% dos traces estouram o SLO (cenário 6)</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>--enable-feature=exemplar-storage</code> · formato OpenMetrics</td><td>guarda exemplars (traceId) ao lado das faixas do histograma</td><td>desligado</td><td>ligar no servidor e esquecer que o alvo precisa expor OpenMetrics; sem isso, o exemplar não chega</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>OpenTelemetry</h3><p>O padrão aberto: APIs e SDKs por linguagem, instrumentação automática, o protocolo OTLP e o Collector, que recebe, processa (inclusive tail sampling) e exporta para qualquer backend. O <code>traceparent</code> é o W3C Trace Context.</p></div>
-    <div class="note"><h3>Dapper</h3><p>O sistema do Google descrito em 2010 popularizou o modelo de spans com pai e filho, a amostragem baixa e a instrumentação nas bibliotecas comuns de RPC, para que as equipes não precisassem fazer nada.</p></div>
-    <div class="note"><h3>Jaeger, Zipkin, Tempo</h3><p>Backends abertos para guardar e consultar traces. O Zipkin nasceu no Twitter, inspirado no Dapper; o Jaeger, na Uber; o Grafana Tempo guarda traces em object storage e busca por traceId.</p></div>
-    <div class="note"><h3>Nuvem e APM</h3><p>AWS X-Ray, Google Cloud Trace, Datadog, New Relic e Honeycomb oferecem o mesmo modelo com coleta gerenciada, e a maioria já aceita OpenTelemetry na entrada.</p></div>
+    <div class="note"><h3>Propagação em toda borda</h3><p>Proxy, gateway, fila, job agendado e pool de threads são os lugares onde o contexto se perde. Um teste de contrato por serviço ("recebi traceparent, repassei traceparent") pega o caso do cenário 2 antes da produção.</p></div>
+    <div class="note"><h3>Amostragem em duas camadas</h3><p>Head por proporção no SDK para controlar volume, tail no Collector para erros e lentos, e taxas por endpoint para os raros. Registre a taxa efetiva junto do trace: sem ela, ninguém sabe quanto um trace representa.</p></div>
+    <div class="note"><h3>Nome de span estável</h3><p><code>GET /pedidos/{id}</code>, não <code>GET /pedidos/8812</code>. O nome agrupa spans, alimenta métricas derivadas e decide a amostragem por operação; id no nome explode a cardinalidade (<a href="55-metrics-timeseries.html">55</a>).</p></div>
+    <div class="note"><h3>Atributos com orçamento</h3><p>Ids, status, tamanhos e versão do deploy, sim. Corpo de requisição, token e dado pessoal, não. Os limites do SDK protegem o custo; uma lista de atributos proibidos protege o usuário.</p></div>
+    <div class="note"><h3>Os três sinais ligados</h3><p>traceId em toda linha de log e exemplars nos histogramas de latência. É o caminho do cenário 8: o gráfico mostra a cauda, o exemplar leva ao trace, o trace aponta o serviço e os logs explicam o porquê (<a href="72-log-pipeline.html">72</a>).</p></div>
+    <div class="note"><h3>Monitore o próprio pipeline</h3><p>Spans descartados na fila do SDK, recusas do <code>memory_limiter</code>, traces sem raiz e taxa de amostragem efetiva. Tracing quebrado não dá erro: só deixa de mostrar o que você precisava ver.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é um trace e um span?</summary>
-      <p>Um span é uma operação com nome, serviço, início, fim, status e atributos. Um trace é o conjunto de spans de uma requisição, ligados pelo mesmo traceId e organizados em árvore pelo parentId. A raiz é o primeiro serviço que recebeu a requisição.</p></details>
-    <details><summary>Como o contexto passa de um serviço para outro?</summary>
-      <p>Num cabeçalho da chamada, como o <code>traceparent</code> do W3C (versão, traceId, spanId do chamador e flags). Em filas, vai nos cabeçalhos da mensagem. Quem recebe cria o seu span como filho. Se um serviço não repassa, tudo abaixo dele vira traces separados.</p></details>
-    <details><summary>Head-based ou tail-based sampling?</summary>
-      <p>Head decide no início, é barato e consistente, mas perde quase todos os traces lentos e com erro (aqui, 4 de 184). Tail decide no fim, com o trace completo, e guarda todos os interessantes, ao custo de mandar 100% dos spans a um coletor que os segura até decidir e que precisa receber todos os spans de um trace no mesmo lugar.</p></details>
-    <details><summary>Como achar o que deixou uma requisição lenta?</summary>
-      <p>Pelo caminho crítico: andando do fim do trace para trás, a sequência de spans que de fato segurou a resposta. Spans paralelos que terminaram antes não importam. Para a cauda, olhar os traces lentos (via tail sampling ou exemplars), não a média.</p></details>
-    <details><summary>Como representar trabalho assíncrono numa fila?</summary>
-      <p>Com span links: o consumidor abre um trace próprio que referencia o span do publicador. Como filho, o tempo de espera na fila infla a duração do trace original (aqui, de 44 ms para 1,4 s no p50).</p></details>
-    <details><summary>Por que um span filho aparece antes do pai?</summary>
-      <p>Clock skew: cada span é medido no relógio da sua máquina. As ferramentas ajustam o filho para dentro da janela do pai, supondo latência de rede simétrica, mas é uma estimativa. Durações medidas numa mesma máquina são confiáveis.</p></details>
-    <details><summary>Quanto custa o tracing?</summary>
-      <p>Spans por requisição × bytes por span × requisições por segundo, mais o overhead de CPU para criar e exportar. Aqui, ~0,2 TB/dia a 2.000 req/s guardando tudo. Por isso amostrar, exportar em lote e assíncrono, e limitar atributos.</p></details>
-  </div>
+  <p>Cada resposta traz o follow-up que o entrevistador costuma fazer e o erro mais comum. Os números vêm dos cenários do demo.</p>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um trace e um span?</summary>
+    <p>Um span é uma operação com nome, serviço, início, fim, status e atributos. Um trace é o conjunto de spans de uma requisição, ligados pelo mesmo traceId e organizados em árvore pelo parentId. A raiz é o primeiro serviço que recebeu a requisição. No cenário 1, um checkout tem 7 spans e 51,9 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "Quem gera o traceId?" O primeiro serviço instrumentado que não recebeu contexto, normalmente o gateway; todos os outros herdam.</p>
+    <p class="pit"><b>Erro comum:</b> confundir a soma das durações dos spans com a latência da requisição: spans em paralelo se sobrepõem.</p></details>
+  <details><summary>Como o contexto passa de um serviço para outro?</summary>
+    <p>Num cabeçalho da chamada, como o <code>traceparent</code> do W3C (versão, traceId, spanId do chamador e flags). Em filas, vai nos cabeçalhos da mensagem. Quem recebe cria o seu span como filho. Se um serviço não repassa, tudo abaixo dele vira traces separados: no cenário 2, com o serviço do meio sem propagar, cada pedido vira 5 traces e 71,4% dos spans ficam órfãos.</p>
+    <p class="fu"><b>Follow-up:</b> "E dentro do processo, entre threads?" O contexto fica numa variável de contexto; executores e callbacks precisam ser envolvidos para levá-la junto.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o service mesh resolve sozinho: o proxy vê a entrada e a saída, mas é a aplicação que precisa copiar o cabeçalho de uma para a outra.</p></details>
+  <details><summary>Tracing, logs e métricas: o que cada um responde?</summary>
+    <p>Métricas dizem que algo mudou e quanto, baratas e agregadas. Traces dizem onde, numa requisição: qual serviço e qual chamada. Logs dizem por quê, com o detalhe do evento. No cenário 8 os três se encontram pelo traceId: o histograma mostra 345 pedidos entre 500 ms e 1 s, o exemplar leva a um deles e o trace mostra o pagamento com 98% do caminho crítico.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para tirar métricas dos traces?" Dá, contando spans por nome e status antes da amostragem; depois dela, os números ficam distorcidos.</p>
+    <p class="pit"><b>Erro comum:</b> calcular taxa de erro a partir dos traces amostrados como se fossem 100% do tráfego.</p></details>
+  <details><summary>Como representar trabalho assíncrono numa fila?</summary>
+    <p>Com span links: o consumidor abre um trace próprio que referencia o span do publicador. Como filho, o tempo de espera na fila infla a duração do trace original: no cenário 6, o p50 vai de 44,0 ms para 1.413,9 ms e 62,4% dos traces passam do SLO de 1 s, contra 0% com link.</p>
+    <p class="fu"><b>Follow-up:</b> "E um consumidor que processa um lote de 100 mensagens?" Um span de lote com 100 links, um para cada publicador (<a href="../messaging/22-partitioned-log.html">22</a>).</p>
+    <p class="pit"><b>Erro comum:</b> não levar o contexto nos cabeçalhos da mensagem e perder a ligação de vez.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Head-based ou tail-based sampling?</summary>
+    <p>Head decide no início, é barato e consistente, mas perde quase todos os traces lentos e com erro: no cenário 4, 4 de 184 e 3 de 115. Tail decide no fim, com o trace completo, e guarda todos os interessantes (184 e 115), ao custo de mandar 100% dos spans a um coletor (429.751 contra 4.544) que os segura até decidir.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para combinar?" Sim: head alto (ou 100%) no SDK, tail no Collector, e um teto de traces por segundo para os "normais".</p>
+    <p class="pit"><b>Erro comum:</b> decidir no head pela latência: no início da requisição ninguém sabe se ela vai ser lenta.</p></details>
+  <details><summary>Como achar o que deixou uma requisição lenta?</summary>
+    <p>Pelo caminho crítico: andando do fim do trace para trás, a sequência de spans que de fato segurou a resposta. No cenário 3, o pagamento ocupa 69,2% do caminho crítico e o estoque 0,3%: acelerar o estoque 2× não muda o p50 (43,0 ms), acelerar o pagamento 2× leva o p50 a 30,8 ms. Para a cauda, olhar os traces lentos (via tail sampling ou exemplars), não a média.</p>
+    <p class="fu"><b>Follow-up:</b> "Pagamento 2× mais rápido resolve o p99?" Quase nada (712,9 → 699,3 ms): a cauda é o pagamento lento, que não depende da mediana (<a href="../traffic/53-tail-latency.html">53</a>).</p>
+    <p class="pit"><b>Erro comum:</b> otimizar o serviço com a maior duração média em vez do que está no caminho crítico.</p></details>
+  <details><summary>Por que um span filho aparece antes do pai?</summary>
+    <p>Clock skew: cada span é medido no relógio da sua máquina. No cenário 7, com relógios até 25 ms fora, os 10.000 traces têm filhos fora do pai; o ajuste centraliza o filho na janela do pai, supondo latência de rede simétrica, com erro médio de 2,34 ms no início. Durações medidas numa mesma máquina são confiáveis (<a href="../partitioning/28-logical-clocks.html">28</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "Então a ordem dos spans no trace é confiável?" A ordem causal sim, pelos ids; a ordem por horário entre máquinas, não.</p>
+    <p class="pit"><b>Erro comum:</b> concluir que um serviço respondeu antes de ser chamado e caçar um bug que é só relógio.</p></details>
+  <details><summary>Como não perder endpoints raros na amostragem?</summary>
+    <p>Com taxa por endpoint: um orçamento de traces por operação, e a probabilidade ajustada ao tráfego de cada uma. No cenário 4, a adaptativa usa 0,37% para <code>/home</code>, 3,35% para <code>/checkout</code> e 100% para <code>/admin/relatorio</code>, e guarda 93 de 93 traces do admin, contra 0 no head 1%.</p>
+    <p class="fu"><b>Follow-up:</b> "Ela também acha mais erros?" Não (6 de 115): erros são raros dentro de cada endpoint. Para eles, tail sampling.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer de registrar a taxa usada: um trace a 0,37% vale 270 requisições, um a 100% vale uma.</p></details>
+  <details><summary>Tail sampling com vários coletores: o que pode dar errado?</summary>
+    <p>Cada instância precisa receber todos os spans de um trace, senão decide vendo pedaços. Por isso uma camada na frente roteia por traceId. E a janela de espera é um compromisso: no cenário 5, 10 s seguram ~90.273 spans (25 MB) na memória, e ainda assim 36 spans de consumidor de fila (0,72% dos checkouts) chegam depois da decisão.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu escalar os coletores de 3 para 6?" O roteamento muda e traces em andamento se dividem entre instâncias por alguns segundos; prefira hash estável e mudanças fora do pico (<a href="../partitioning/71-rendezvous-jump-hash.html">71</a>).</p>
+    <p class="pit"><b>Erro comum:</b> pôr um balanceador comum (round robin) na frente do tail sampling.</p></details>
+  <details><summary>Quanto custa o tracing?</summary>
+    <p>Spans por requisição × bytes por span × requisições por segundo, mais o overhead de CPU para criar e exportar. No cenário 5, o checkout tem 9 spans e ~2,5 KB por requisição; a 2.000 req/s são 9.004 spans/s e ~0,2 TB/dia guardando tudo, ou 2 GB/dia com head 1%. Por isso amostrar, exportar em lote e assíncrono, e limitar atributos.</p>
+    <p class="fu"><b>Follow-up:</b> "Onde o custo explode primeiro?" No armazenamento e na rede até o coletor; a criação dos spans no processo costuma ser pequena se a exportação for em lote.</p>
+    <p class="pit"><b>Erro comum:</b> instrumentar cada função com um span e multiplicar os spans por requisição sem ganhar informação útil.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"O p99 do checkout subiu. Como você acha a causa?"</summary>
+    <p>Pelo histograma de latência até um exemplar da faixa lenta, dele ao trace, e no trace ao caminho crítico. No cenário 8, os exemplars de 250 ms a 1 s mostram o pagamento com 84% a 98% do caminho crítico. Depois, os logs do span do pagamento com o mesmo traceId.</p>
+    <p class="fu"><b>Follow-up:</b> "E se não houver exemplars?" Tail sampling com política de latência, ou busca por traces com duração acima do limite no período.</p>
+    <p class="pit"><b>Erro comum:</b> abrir um trace aleatório: com 1% de head, quase todos são rápidos.</p></details>
+  <details><summary>"Depois de trocar o gateway, metade dos traces aparece quebrada."</summary>
+    <p>Propagação: o gateway novo não repassa o cabeçalho, ou usa outro formato (B3 × W3C). O sintoma é o do cenário 2: mais traces por pedido e spans sem pai. Confira <code>OTEL_PROPAGATORS</code> dos dois lados e se o gateway copia <code>traceparent</code> e <code>tracestate</code>.</p>
+    <p class="fu"><b>Follow-up:</b> "Como migrar de B3 para W3C sem quebrar?" Configure os serviços para ler e escrever os dois durante a migração e só tire o antigo quando nenhum serviço depender dele.</p>
+    <p class="pit"><b>Erro comum:</b> olhar só a taxa de spans recebidos, que continua igual: o problema é a ligação entre eles.</p></details>
+  <details><summary>"O que você colocaria no baggage?"</summary>
+    <p>Pouca coisa, de baixa cardinalidade e sem dado pessoal: id de tenant, de experimento, de região de origem. Ele viaja em toda chamada seguinte, inclusive para serviços externos, e cada item soma bytes a cada salto. Para dados da requisição em si, atributos no span de quem os conhece.</p>
+    <p class="fu"><b>Follow-up:</b> "Baggage vira atributo do span?" Só se você copiar; são coisas separadas.</p>
+    <p class="pit"><b>Erro comum:</b> colocar e-mail ou token no baggage e mandá-lo para um fornecedor externo junto com a chamada.</p></details>
+  <details><summary>"Como você testa a instrumentação?"</summary>
+    <p>Com um exportador em memória nos testes: rodar a operação e conferir a árvore (nomes, pais, status, atributos), como no cenário 1. Entre serviços, testes de contrato da propagação. E em produção, alertas em traces sem raiz e em spans descartados.</p>
+    <p class="fu"><b>Follow-up:</b> "E a amostragem?" Com gerador de tráfego de semente fixa, como o cenário 4: conte quantos lentos, erros e endpoints raros cada política guarda.</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz síncrono: fila, retry e thread pool são onde o contexto se perde.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: traces sintéticos com sementes fixas e relógio simulado. Nos cenários 2, 3 e 7, 10 mil <code>/checkout</code>; no 4, 100 mil requisições (90% <code>/home</code>, 9,9% <code>/checkout</code>, 0,1% <code>/admin/relatorio</code>), lento acima de 500 ms; no 5, 2.000 req/s e janela de tail de 10 s; no 6, 5 mil <code>/checkout</code> e SLO de 1 s; no 7, relógios de pagamento −15 ms, estoque +8 ms, cache +25 ms e frete −3 ms. São números do modelo, não de um backend real. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/observability/tracing/TracingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=56</code>.</p>
 </section>
 

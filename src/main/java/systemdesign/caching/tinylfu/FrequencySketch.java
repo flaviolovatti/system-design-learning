@@ -17,6 +17,7 @@ final class FrequencySketch {
     private final int doorBits;
     private int additions;
     int resets;
+    long hashes;                 // hashes calculados (para contar o trabalho por acesso, sem medir tempo)
 
     FrequencySketch(int width, boolean aging, int sampleSize, int doorBits) {
         this.width = ceilPow2(width);
@@ -40,11 +41,13 @@ final class FrequencySketch {
     }
 
     private int counter(int row, long key) {
+        hashes++;
         int idx = (int) (mix(key, SEEDS[row]) & (width - 1));
         return (int) ((rows[row][idx >>> 4] >>> ((idx & 15) << 2)) & 0xF);
     }
 
     private boolean incrementAt(int row, long key) {
+        hashes++;
         int idx = (int) (mix(key, SEEDS[row]) & (width - 1));
         int shift = (idx & 15) << 2;
         long word = rows[row][idx >>> 4];
@@ -55,6 +58,7 @@ final class FrequencySketch {
 
     private boolean doorContains(long key) {
         for (int i = 0; i < 3; i++) {
+            hashes++;
             int b = (int) (mix(key, SEEDS[i] + 7) & (doorBits - 1));
             if ((door[b >>> 6] & (1L << (b & 63))) == 0) return false;
         }
@@ -63,6 +67,7 @@ final class FrequencySketch {
 
     private void doorPut(long key) {
         for (int i = 0; i < 3; i++) {
+            hashes++;
             int b = (int) (mix(key, SEEDS[i] + 7) & (doorBits - 1));
             door[b >>> 6] |= 1L << (b & 63);
         }

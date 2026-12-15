@@ -14,7 +14,7 @@ import java.util.Random;
  * Acompanhe a saída junto com docs/traffic/67-session-vs-jwt.html.
  *
  * Tudo roda com relógio simulado e sementes fixas. As latências do store são um modelo declarado
- * em {@link SessionStore}; o custo de validar um JWT é medido de verdade nesta máquina.
+ * em {@link SessionStore}; o custo de validar um JWT é uma premissa declarada (JWT_VERIFY_US), não uma medição.
  */
 public class AuthDemo {
 
@@ -33,6 +33,9 @@ public class AuthDemo {
     }
 
     // ---------------------------------------------------------------------------------------
+    /** Premissa (não é medição): custo de CPU de validar um JWT HS256 localmente; ordem de grandeza de microssegundos. */
+    static final double JWT_VERIFY_US = 2.0;
+
 
     /** Cada requisição autenticada: uma consulta ao store × uma conta de HMAC local. */
     static double scenario1_costPerRequest() {
@@ -68,23 +71,21 @@ public class AuthDemo {
         readsCache = store.reads;
         long hits = Arrays.stream(caches).mapToLong(c -> c.hits).sum();
 
-        // JWT: validação local, medida de verdade
+        // JWT: validação local de verdade (conta quantos passam); o custo de CPU é a premissa JWT_VERIFY_US
         byte[] key = newKey();
         Map<String, byte[]> keys = Map.of("k1", key);
         String[] tokens = new String[1000];
         for (int i = 0; i < tokens.length; i++) tokens[i] = Jwt.sign("k1", key, new Jwt.Claims("u" + i, 1, 0, 0, 3600, "cliente"));
-        for (int i = 0; i < 50_000; i++) Jwt.verify(tokens[i % 1000], keys, 10, 0);    // aquece a JIT
         int n = 200_000;
-        long t0 = System.nanoTime();
         int ok = 0;
         for (int i = 0; i < n; i++) if (Jwt.verify(tokens[i % 1000], keys, 10, 0) == Jwt.Check.OK) ok++;
-        double us = (System.nanoTime() - t0) / 1000.0 / n;
+        double us = JWT_VERIFY_US;
 
         System.out.printf("  %-34s %14s %10s %10s%n", "", "consultas ao store", "p50", "p99");
         System.out.printf("  %-34s %14s %9.2f ms %8.2f ms%n", "sessão, sem cache", fmt(readsNoCache), pct(noCache, 50), pct(noCache, 99));
         System.out.printf("  %-34s %14s %9.2f ms %8.2f ms%n", "sessão, cache local de 5 s", fmt(readsCache), pct(withCache, 50), pct(withCache, 99));
         System.out.printf("  %-34s %14s %9.4f ms %10s%n", "JWT (HS256), validação local*", "0", us / 1000, "—");
-        System.out.printf("  cache local: %.1f%% de acerto · JWT: %d de %d válidos · * medido nesta máquina: %.2f µs por validação%n",
+        System.out.printf("  cache local: %.1f%% de acerto · JWT: %d de %d válidos · * premissa: %.1f µs de CPU por validação HS256%n",
                 100.0 * hits / requests, ok, n, us);
         System.out.println("  » A sessão custa uma ida à rede por requisição. Com 10 servidores e 20 mil usuários, o cache de 5 s quase não acerta:");
         System.out.println("    cada usuário volta a um servidor diferente. O JWT troca a rede por alguns microssegundos de CPU.");
@@ -266,7 +267,7 @@ public class AuthDemo {
         System.out.printf("  %-48s %16d %10.3f ms %10.3f ms%n", "só o gateway valida (o resto confia na rede)", 0, jwtVerifyUs / 1000, jwtVerifyUs / 1000);
         System.out.printf("  %-48s %16d %10.3f ms %10.3f ms%n", "cada serviço valida o JWT localmente*", 0, hops * jwtVerifyUs / 1000, hops * jwtVerifyUs / 1000);
         System.out.printf("  %-48s %16d %10.2f ms %10.2f ms%n", "cada serviço pergunta ao IdP (introspecção)", hops, pct(introspect, 50), pct(introspect, 99));
-        System.out.println("  * custo de CPU medido no cenário 1; a latência do IdP usa o modelo do store");
+        System.out.println("  * custo de CPU = premissa do cenário 1; a latência do IdP usa o modelo do store");
         System.out.println("  » Validar só na borda é barato, mas um serviço interno alcançado por outro caminho aceita qualquer coisa.");
         System.out.println("  » Validar o JWT em cada serviço custa microssegundos; perguntar ao IdP em cada salto soma a cauda 6 vezes.");
     }

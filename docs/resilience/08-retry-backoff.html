@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06 e 07).
-   Comparador de estratégias (efeito manada) no topo; depois esperas → decisão → amplificação → idempotência → deadline → o que repetir → produção → entrevista. */
+   Comparador de estratégias (efeito manada) no topo; depois esperas → decisão → amplificação → idempotência → deadline → o que repetir → como o mercado usa →
+   tecnologias e configurações → gRPC e Envoy na prática → em produção → entrevista (básicas / aprofundamento / follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F3F2F8;
   --surface: #FFFFFF;
@@ -160,6 +161,20 @@ table.num td:not(:first-child), table.num th:not(:first-child) { text-align: rig
 .note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
 .note h3 { font-size: 1rem; }
 .note p { font-size: 0.92rem; color: var(--muted); }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 
 details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
 details + details { margin-top: 8px; }
@@ -177,6 +192,9 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="07-bulkhead.html">07 · Bulkhead</a>
     <a href="08-retry-backoff.html" aria-current="page">08 · Retry com backoff</a>
     <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
+    <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
+    <a href="63-multi-tenancy.html">63 · Multi-tenancy e isolamento</a>
+    <a href="70-autoscaling.html">70 · Autoscaling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 08 · resiliência</span>
   <h1>Retry with Backoff</h1>
@@ -731,9 +749,75 @@ resultado: falhou rápido em t=0 ms</pre>
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Casos reais</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Seis lugares onde backoff, jitter e orçamento de retries aparecem de fato, cada um com o problema, a escolha e o preço que se paga. As ligações com os cenários do demo estão indicadas.</p>
+  <div class="cases">
+    <div class="case"><span class="who">AWS Architecture Blog · 2015</span><h3>"Exponential Backoff And Jitter"</h3>
+      <p><b>Problema:</b> clientes disputando o mesmo recurso (escritas com controle otimista) colidiam, falhavam juntos e voltavam juntos.</p>
+      <p><b>Escolha:</b> o texto de Marc Brooker comparou, por simulação, sem jitter, full jitter, equal jitter e decorrelated jitter, e recomendou ter jitter sempre, com full jitter como escolha simples e boa.</p>
+      <p><b>Por quê:</b> o exponencial sozinho reduz a frequência, mas mantém as ondas sincronizadas; é exatamente o 160 de 1.000 contra 1.000 de 1.000 do cenário 2.</p>
+      <p><b>Trade-off:</b> full jitter às vezes espera quase zero (o 2 ms do cenário 1); equal jitter garante um piso ao custo de um pouco mais de espera total.</p></div>
+    <div class="case"><span class="who">AWS SDKs · modos de retry</span><h3>Retry padrão com cota no cliente</h3>
+      <p><b>Problema:</b> milhões de clientes de SDK, cada um repetindo por conta própria, podem virar uma tempestade contra um serviço já degradado.</p>
+      <p><b>Escolha:</b> modos de retry configuráveis (<code>legacy</code>, <code>standard</code>, <code>adaptive</code>). O <code>standard</code> faz até 3 tentativas no total, com backoff exponencial com jitter e teto de 20 s, e mantém uma cota de retries no cliente que se esgota quando muitas chamadas falham. O <code>adaptive</code> soma um limitador de taxa no cliente, que desacelera ao receber respostas de throttling.</p>
+      <p><b>Por quê:</b> é o orçamento do cenário 3 aplicado no cliente: em falha geral a cota acaba e o SDK para de repetir.</p>
+      <p><b>Trade-off:</b> o <code>adaptive</code> pode atrasar chamadas do próprio processo para respeitar a taxa aprendida; é um bom padrão para jobs em lote, nem sempre para chamadas interativas.</p></div>
+    <div class="case"><span class="who">gRPC · gRFC A6</span><h3>Retry, throttling e hedging no service config</h3>
+      <p><b>Problema:</b> cada linguagem implementava retry de um jeito, e retries automáticos em todos os clientes multiplicavam a carga.</p>
+      <p><b>Escolha:</b> política declarativa por método (<code>retryPolicy</code>, com <code>maxAttempts</code> limitado a 5), um orçamento por canal (<code>retryThrottling</code>: falhas gastam tokens, sucessos devolvem uma fração; abaixo da metade do máximo, os retries param) e, como alternativa, <code>hedgingPolicy</code>, que dispara cópias da chamada sem esperar a falha.</p>
+      <p><b>Por quê:</b> o servidor também pode mandar o cliente não repetir (pushback em metadados), e o cliente só repete enquanto a resposta não foi entregue à aplicação.</p>
+      <p><b>Trade-off:</b> hedging corta a cauda de latência, mas exige operação idempotente e aumenta a carga; veja o <a href="../traffic/53-tail-latency.html">exemplo 53</a>.</p></div>
+    <div class="case"><span class="who">Envoy · proxy</span><h3>Retry na malha, com orçamento por cluster</h3>
+      <p><b>Problema:</b> serviços em várias linguagens, cada um com sua política de retry, impossíveis de auditar e de coordenar.</p>
+      <p><b>Escolha:</b> retry no proxy: <code>retry_on</code> diz quais falhas repetir, <code>num_retries</code> quantas vezes, <code>per_try_timeout</code> o prazo de cada tentativa, e um <code>retry_budget</code> no cluster limita os retries simultâneos a uma fração das requisições ativas.</p>
+      <p><b>Por quê:</b> o orçamento escala com o tráfego, ao contrário de um número fixo de retries simultâneos; o predicado <code>previous_hosts</code> faz o retry tentar outra instância, não a mesma que acabou de falhar.</p>
+      <p><b>Trade-off:</b> retry no proxy e na aplicação ao mesmo tempo é o 27× do cenário 3. Escolha uma camada.</p></div>
+    <div class="case"><span class="who">Google · livro de SRE</span><h3>Limite por requisição e por cliente</h3>
+      <p><b>Problema:</b> em sobrecarga, retries em várias camadas transformavam uma falha parcial numa falha em cascata.</p>
+      <p><b>Escolha:</b> o capítulo sobre sobrecarga descreve três regras: no máximo 3 tentativas por requisição, um orçamento por cliente que mantém os retries abaixo de cerca de 10% das requisições, e retry numa camada só, com um erro específico de "sobrecarregado, não repita" para as camadas de cima. Os prazos (deadlines) são propagados de chamada em chamada.</p>
+      <p><b>Por quê:</b> é a conta do cenário 3: com 10% de orçamento, a amplificação cai de 27× para cerca de 1,4×.</p>
+      <p><b>Trade-off:</b> com orçamento, uma falha real e passageira em muitas requisições ao mesmo tempo é menos mascarada: mais erros chegam ao usuário, em troca de o serviço sobreviver.</p></div>
+    <div class="case"><span class="who">Twitter · Finagle</span><h3>Orçamento de retries como padrão da biblioteca</h3>
+      <p><b>Problema:</b> clientes RPC em JVM repetindo sem limite durante incidentes.</p>
+      <p><b>Escolha:</b> o Finagle trata retry com dois objetos: uma política (quais falhas e com qual backoff) e um <code>RetryBudget</code>, que permite retries como uma porcentagem das requisições recentes, com um mínimo por segundo para clientes de pouco tráfego.</p>
+      <p><b>Por quê:</b> o mínimo garante que um cliente com 1 requisição por minuto ainda consiga repetir uma falha isolada; a porcentagem impede a tempestade em quem tem muito tráfego.</p>
+      <p><b>Trade-off:</b> a janela do orçamento é deslizante; logo depois de um período calmo há saldo para uma rajada, como o saldo inicial de 10 tokens do cenário 3.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o número de tentativas, as esperas e o orçamento estudados nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. As configurações de disjuntor e de limites do Envoy estão no <a href="06-circuit-breaker.html">exemplo 06</a> e as de compartimento no <a href="07-bulkhead.html">exemplo 07</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Resilience4j</td><td class="param"><code>maxAttempts</code> · <code>waitDuration</code></td><td>tentativas no total (a primeira conta) e espera entre elas</td><td>3 · 500 ms</td><td>espera fixa: sem trocar a função de intervalo, todos os clientes voltam juntos (fixo 1 s do cenário 2)</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>IntervalFunction.ofExponentialRandomBackoff</code></td><td>exponencial com jitter entre as tentativas</td><td>—</td><td>usar <code>ofExponentialBackoff</code>, sem o "Random", e manter as ondas sincronizadas</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>retryExceptions</code> · <code>ignoreExceptions</code></td><td>quais exceções repetem e quais falham na hora</td><td>repete qualquer exceção</td><td>repetir <code>CallNotPermittedException</code> do disjuntor ou erros de validação: tentativas que nunca vão dar certo</td></tr>
+      <tr><td>Spring Retry</td><td class="param"><code>@Retryable(maxAttempts)</code> · <code>@Backoff(delay, multiplier, random)</code></td><td>retry declarativo em métodos de beans</td><td>3 · 1000 ms, sem multiplicador</td><td>chamar o método da própria classe: o proxy não intercepta e o retry não acontece</td></tr>
+      <tr><td>AWS SDKs</td><td class="param"><code>retry_mode</code> / <code>AWS_RETRY_MODE</code></td><td><code>legacy</code>, <code>standard</code> ou <code>adaptive</code></td><td>depende do SDK e da versão</td><td>supor o mesmo comportamento em linguagens diferentes; fixe o modo explicitamente</td></tr>
+      <tr><td>AWS SDKs</td><td class="param"><code>max_attempts</code> / <code>AWS_MAX_ATTEMPTS</code></td><td>tentativas no total, a primeira inclusa</td><td>3 no modo <code>standard</code></td><td>subir para 10 "para garantir": multiplica a carga justamente quando o serviço está mal</td></tr>
+      <tr><td>gRPC</td><td class="param"><code>retryPolicy.maxAttempts</code> · <code>initialBackoff</code> · <code>maxBackoff</code> · <code>backoffMultiplier</code></td><td>política por método no service config; o backoff já é aleatorizado</td><td>sem retry se não configurado; <code>maxAttempts</code> limitado a 5</td><td>pôr <code>DEADLINE_EXCEEDED</code> em <code>retryableStatusCodes</code>: o prazo já acabou</td></tr>
+      <tr><td>gRPC</td><td class="param"><code>retryThrottling.maxTokens</code> · <code>tokenRatio</code></td><td>orçamento por canal: falha gasta 1 token, sucesso devolve <code>tokenRatio</code>; retries param abaixo de metade do máximo</td><td>sem throttling se não configurado</td><td>configurar retry sem throttling: nada segura a tempestade</td></tr>
+      <tr><td>gRPC</td><td class="param"><code>hedgingPolicy.hedgingDelay</code> · <code>nonFatalStatusCodes</code></td><td>dispara cópias da chamada depois do atraso, sem esperar a falha</td><td>—</td><td>usar em operação que não é idempotente, ou sem throttling: a carga dobra na hora errada</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>retry_on</code> · <code>num_retries</code></td><td>quais falhas repetir (<code>5xx</code>, <code>reset</code>, <code>connect-failure</code>, <code>retriable-4xx</code>…) e quantas vezes</td><td>sem retry se a rota não pedir; <code>num_retries</code> 1</td><td>incluir <code>5xx</code> em rotas de escrita sem idempotência (cenário 4)</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>per_try_timeout</code> · <code>retry_back_off</code></td><td>prazo de cada tentativa e backoff entre elas</td><td>sem prazo por tentativa; base 25 ms, teto 10× a base</td><td><code>per_try_timeout</code> igual ao timeout da rota: a primeira tentativa consome tudo e não sobra tempo para repetir</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>retry_budget.budget_percent</code> · <code>min_retry_concurrency</code></td><td>retries simultâneos limitados a uma fração das requisições ativas do cluster</td><td>20% · 3 (quando o orçamento é ligado)</td><td>deixar só o limite fixo de retries simultâneos, que não acompanha o tráfego</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>retry_host_predicate: previous_hosts</code></td><td>o retry evita as instâncias que já falharam nesta requisição</td><td>desligado</td><td>repetir na mesma instância lenta e somar duas esperas</td></tr>
+      <tr><td>Polly v8 (.NET)</td><td class="param"><code>MaxRetryAttempts</code> · <code>Delay</code> · <code>BackoffType</code> · <code>UseJitter</code></td><td>retries depois da primeira tentativa, espera base, tipo de crescimento e jitter</td><td>3 · 2 s · <code>Constant</code> · false</td><td>manter os padrões: espera constante e sem jitter, a combinação que sincroniza os clientes</td></tr>
+      <tr><td>OkHttp</td><td class="param"><code>retryOnConnectionFailure</code></td><td>repete silenciosamente certas falhas de conexão</td><td>true</td><td>esquecer que existe e somar com o retry da aplicação; ou descobrir só no incidente que uma requisição foi enviada duas vezes</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Retry-After</code> · <code>Idempotency-Key</code></td><td>o servidor diz quando voltar (segundos ou data); o cliente identifica a operação lógica</td><td>—</td><td>ignorar o <code>Retry-After</code> e seguir o próprio backoff (cenário 5b); chave nova a cada tentativa anula a idempotência (<a href="../messaging/14-exactly-once.html">exemplo 14</a>)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Retry em produção</h2>
+  <h2 id="prod-h">gRPC e Envoy na prática</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">gRPC · service config (retry + orçamento)</span>
@@ -772,23 +856,91 @@ resultado: falhou rápido em t=0 ms</pre>
   </div>
 </section>
 
+<section aria-labelledby="op-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="op-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça a razão de retries</h3><p>Retries divididos por requisições originais, por dependência. Em dia normal fica perto de zero; subindo para 30%, 50%, é o primeiro sinal de tempestade, antes de a latência explodir. O orçamento do cenário 3 é exatamente um teto nesse número.</p></div>
+    <div class="note"><h3>Uma camada repete, as outras repassam</h3><p>Decida onde fica o retry (normalmente perto do usuário ou no proxy) e desligue nas outras. As camadas de baixo devolvem um erro que diz "não repita" quando o problema é sobrecarga. É o que derruba o 27× do cenário 3 para 3×.</p></div>
+    <div class="note"><h3>Propague o deadline</h3><p>O prazo restante viaja com a chamada (em gRPC, no próprio protocolo; em HTTP, num cabeçalho seu). Quem recebe uma chamada com 50 ms restantes não começa um trabalho de 200 ms nem agenda um retry que estoura o prazo (cenário 5a).</p></div>
+    <div class="note"><h3>Jitter também na reconexão</h3><p>Depois de um deploy ou de uma queda de rede, milhares de clientes reconectam (websockets, consumidores de fila, cron em várias máquinas). Sem jitter, é o cenário 2 com conexões em vez de requisições.</p></div>
+    <div class="note"><h3>Número da tentativa no log e no cabeçalho</h3><p>Registrar "tentativa 2 de 3" e mandar isso ao servidor ajuda a separar tráfego novo de repetido nos gráficos e a encontrar quem está repetindo demais. Alguns servidores usam a informação para priorizar a primeira tentativa.</p></div>
+    <div class="note"><h3>Teste com falha injetada</h3><p>Uma política de retry só é verificada quando a dependência falha. Injete 503, timeouts e respostas perdidas em teste, com relógio falso e semente fixa, como neste demo, e confira as contagens, não só que "deu certo no fim". Combine com o disjuntor do <a href="06-circuit-breaker.html">exemplo 06</a>.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Por que backoff exponencial, e por que só ele não basta?</summary>
-      <p>Espaçar as tentativas dá tempo ao servidor para se recuperar e reduz a carga extra. Mas clientes que falharam juntos calculam as mesmas esperas e voltam juntos, em ondas sincronizadas. O jitter (aleatoriedade) desfaz as ondas. No Cenário 2, o exponencial puro recuperou 16% dos clientes; com full jitter, 100%, e com 38% menos tentativas.</p></details>
+      <p>Espaçar as tentativas dá tempo ao servidor para se recuperar e reduz a carga extra. Mas clientes que falharam juntos calculam as mesmas esperas e voltam juntos, em ondas sincronizadas. O jitter (aleatoriedade) desfaz as ondas. No cenário 2, o exponencial puro recuperou 160 de 1.000 clientes, com 11.440 tentativas; com full jitter, 1.000 de 1.000, com 7.074 tentativas (38% menos).</p>
+      <p class="fu"><b>Follow-up:</b> "E o teto do exponencial?" Sem teto, a 10ª espera passa de 50 s; com teto de 20 s, o crescimento para e o cliente não fica esperando mais do que o problema dura.</p>
+      <p class="pit"><b>Erro comum:</b> dizer "exponencial" e parar aí. A maior onda depois da volta do servidor no cenário 2 é de 1.000 tentativas para 20 vagas, com ou sem exponencial.</p></details>
     <details><summary>O que é uma tempestade de retries (retry storm)?</summary>
-      <p>Quando os retries viram a maior parte da carga: o servidor fica lento, os clientes repetem, a carga aumenta, o servidor fica mais lento. Com várias camadas, as tentativas se multiplicam (3 × 3 × 3 = 27). Proteções: orçamento de retries, retry numa camada só, circuit breaker e backoff com jitter.</p></details>
-    <details><summary>Como tornar seguro o retry de uma operação que não é idempotente?</summary>
-      <p>Com uma chave de idempotência: o cliente gera um identificador único por operação lógica e o envia em todas as tentativas; o servidor guarda o resultado associado à chave e, ao ver a mesma chave de novo, devolve o resultado guardado em vez de executar outra vez. Gravar a chave e executar a operação precisam ser atômicos.</p></details>
+      <p>Quando os retries viram a maior parte da carga: o servidor fica lento, os clientes repetem, a carga aumenta, o servidor fica mais lento. Com várias camadas, as tentativas se multiplicam (3 × 3 × 3 = 27 chamadas por requisição no cenário 3). Proteções: orçamento de retries, retry numa camada só, circuit breaker e backoff com jitter.</p>
+      <p class="fu"><b>Follow-up:</b> "Como você detecta uma?" A razão de retries por requisição original sobe antes da latência; o tráfego total cresce sem o tráfego de usuários crescer.</p>
+      <p class="pit"><b>Erro comum:</b> responder só com "backoff". Backoff espaça; não limita quantas tentativas cada camada soma.</p></details>
+    <details><summary>Quais erros devem ser repetidos?</summary>
+      <p>Os transitórios e seguros: 503, 429 (respeitando <code>Retry-After</code>), falha de conexão antes do envio, reset. Timeout só se a operação for idempotente. Não repita erros do cliente (400, 401, 404, validação) nem respostas de negócio: no cenário 4, "cartão recusado" tem 1 tentativa só, porque repetir não muda a resposta.</p>
+      <p class="fu"><b>Follow-up:</b> "E o 500?" Depende: um 500 por bug determinístico vai falhar de novo; trate como não retentável salvo indicação do servidor.</p>
+      <p class="pit"><b>Erro comum:</b> repetir "qualquer exceção", inclusive a do disjuntor aberto e as de validação.</p></details>
     <details><summary>Quantas tentativas configurar?</summary>
-      <p>Poucas: normalmente 2 ou 3 no total. O objetivo é atravessar falhas de milissegundos ou poucos segundos. Falhas mais longas são trabalho do circuit breaker e do fallback, não do retry. O que manda de verdade é o deadline: o número de tentativas só precisa caber nele.</p></details>
-    <details><summary>Retry e circuit breaker: quem fica por fora?</summary>
-      <p>O retry fica por fora do disjuntor, e cada tentativa conta como uma chamada para ele. Quando o disjuntor abre, a exceção dele não é retentável, então o retry para imediatamente. É a ordem padrão do Resilience4j: <code>Retry(CircuitBreaker(Bulkhead(chamada)))</code>.</p></details>
+      <p>Poucas: normalmente 2 ou 3 no total. O objetivo é atravessar falhas de milissegundos ou poucos segundos. Falhas mais longas são trabalho do circuit breaker e do fallback, não do retry. O que manda de verdade é o deadline: o número de tentativas só precisa caber nele.</p>
+      <p class="fu"><b>Follow-up:</b> "E um job em lote que pode esperar horas?" Aí cabem mais tentativas com esperas longas, ou devolver à fila com atraso e, no fim, à DLQ (<a href="../messaging/13-dead-letter-queue.html">exemplo 13</a>).</p>
+      <p class="pit"><b>Erro comum:</b> 10 tentativas numa chamada síncrona com timeout de 2 s: o usuário espera 20 s para receber o mesmo erro.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
     <details><summary>Full jitter, equal jitter ou decorrelated?</summary>
-      <p>Na simulação da AWS, full jitter e decorrelated fazem menos trabalho total; equal jitter garante uma espera mínima (metade do exponencial), o que é útil quando esperar quase zero seria inútil. Na prática, full jitter é o padrão recomendado e o mais fácil de explicar. O que importa mesmo é ter jitter.</p></details>
+      <p>Na simulação da AWS, full jitter e decorrelated fazem menos trabalho total; equal jitter garante uma espera mínima (metade do exponencial). No cenário 2: full jitter 7.074 tentativas e 1.000 de 1.000, equal 6.857 e 1.000 de 1.000, decorrelated 6.621, mas 991 de 1.000. Na prática, full jitter é o padrão recomendado e o mais fácil de explicar. O que importa mesmo é ter jitter.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que o decorrelated perdeu 9 clientes?" A espera depende da anterior e pode encolher (no cenário 1, de 633 ms para 256 ms); alguns clientes gastam as 12 tentativas cedo demais.</p>
+      <p class="pit"><b>Erro comum:</b> gerar o jitter com a mesma semente em todos os clientes (ou com o horário em segundos): a aleatoriedade some.</p></details>
+    <details><summary>Retry e circuit breaker: quem fica por fora?</summary>
+      <p>O retry fica por fora do disjuntor, e cada tentativa conta como uma chamada para ele. Quando o disjuntor abre, a exceção dele não é retentável, então o retry para imediatamente. É a ordem padrão do Resilience4j: <code>Retry(CircuitBreaker(Bulkhead(chamada)))</code>. Detalhes no <a href="06-circuit-breaker.html">exemplo 06</a>.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o retry ficasse por dentro?" O disjuntor veria uma chamada só para 3 tentativas e demoraria mais para abrir.</p>
+      <p class="pit"><b>Erro comum:</b> deixar <code>CallNotPermittedException</code> na lista de exceções retentáveis.</p></details>
+    <details><summary>Como tornar seguro o retry de uma operação que não é idempotente?</summary>
+      <p>Com uma chave de idempotência: o cliente gera um identificador único por operação lógica e o envia em todas as tentativas; o servidor guarda o resultado associado à chave e devolve o resultado guardado ao ver a mesma chave. No cenário 4, sem chave, 190 pedidos foram cobrados mais de uma vez (228 cobranças a mais); com chave, 0, e 191 respostas vieram do registro. Gravar a chave e executar a operação precisam ser atômicos (<a href="../messaging/14-exactly-once.html">exemplo 14</a>).</p>
+      <p class="fu"><b>Follow-up:</b> "Duas tentativas chegam ao mesmo tempo com a mesma chave?" A segunda espera ou recebe um conflito até a primeira terminar; nunca executa em paralelo.</p>
+      <p class="pit"><b>Erro comum:</b> gerar a chave dentro do loop de retry. Cada tentativa vira uma operação nova.</p></details>
+    <details><summary>Como funciona um orçamento de retries?</summary>
+      <p>É um token bucket aplicado aos retries: cada requisição original deposita uma fração de token (0,1, por exemplo) e cada retry gasta um. Em dia normal sempre há saldo; numa falha geral, o saldo acaba e o cliente para de repetir. No cenário 3, com retry em todas as camadas e orçamento de 10%, as chamadas ao serviço caído caem de 27.000 para 1.361 (1,4× em vez de 27×).</p>
+      <p class="fu"><b>Follow-up:</b> "Por que 1,4× e não 1,33×?" Pelo saldo inicial de 10 tokens, que permite uma rajada logo no começo; gRPC, Envoy e Finagle têm o mesmo efeito de saldo.</p>
+      <p class="pit"><b>Erro comum:</b> confundir orçamento com número máximo de tentativas. Três tentativas por requisição não impedem 3× de carga em todas as requisições ao mesmo tempo.</p></details>
+    <details><summary>Deadline ou timeout por tentativa?</summary>
+      <p>Os dois, com papéis diferentes. O timeout por tentativa corta uma chamada lenta; o deadline vale para a operação inteira e decide se ainda cabe outra tentativa. No cenário 5a, com deadline de 1 s, o cliente faz 4 tentativas e desiste em t=700 ms, porque esperar 800 ms estouraria o prazo. No 5b, com <code>Retry-After: 2 s</code> e prazo de 1,5 s, desiste em t=0 em vez de dormir para falhar.</p>
+      <p class="fu"><b>Follow-up:</b> "E as chamadas que o serviço faz a outros?" Recebem o prazo restante, não um timeout novo e cheio.</p>
+      <p class="pit"><b>Erro comum:</b> timeout por tentativa igual ao timeout total, como no <code>per_try_timeout</code> do Envoy configurado igual ao da rota: não sobra tempo para a segunda tentativa.</p></details>
+    <details><summary>Qual a diferença entre retry e hedging?</summary>
+      <p>Retry espera a falha (ou o timeout) para tentar de novo; hedging dispara uma segunda cópia depois de um atraso curto, sem esperar a primeira terminar, e fica com a resposta que chegar antes. Hedging ataca a cauda de latência (o p99), retry ataca falhas. O gRPC tem os dois como políticas alternativas por método; mais no <a href="../traffic/53-tail-latency.html">exemplo 53</a>.</p>
+      <p class="fu"><b>Follow-up:</b> "Que atraso usar para o hedge?" Algo perto do p95 da chamada: só 5% das requisições disparam a cópia.</p>
+      <p class="pit"><b>Erro comum:</b> hedge sem orçamento e em escritas: dobra a carga justamente quando o servidor está lento e grava duas vezes.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>"Em qual camada você colocaria o retry?"</summary>
+      <p>Numa só: na borda (gateway ou cliente que fala com o usuário) ou no proxy da malha, onde há contexto do deadline e visão do tráfego. No cenário 3, retry só na borda dá 3.000 chamadas ao serviço caído em vez de 27.000. As camadas internas repassam o erro, de preferência marcado como "não repita" quando é sobrecarga.</p>
+      <p class="fu"><b>Follow-up:</b> "E se uma camada interna tiver uma falha transitória própria, como uma conexão que caiu?" Um retry imediato e único, de conexão, é aceitável; repetir a requisição de negócio, não.</p>
+      <p class="pit"><b>Erro comum:</b> deixar o padrão de cada biblioteca ligado: SDK, cliente HTTP, proxy e aplicação, cada um repetindo 3 vezes.</p></details>
+    <details><summary>"O servidor está sobrecarregado. Como ele avisa os clientes?"</summary>
+      <p>Respondendo cedo e barato: 429 ou 503 com <code>Retry-After</code>, ou um código específico de "sobrecarga, não repita" entre serviços. O cliente espera pelo menos o que o servidor pediu, mesmo que o backoff sugira menos, e desiste na hora se a espera não cabe no prazo (cenário 5b). O gRPC permite ao servidor mandar o cliente não repetir pelos metadados da resposta.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o servidor estiver tão mal que nem responde?" Aí é timeout, e o orçamento e o disjuntor do cliente fazem o trabalho.</p>
+      <p class="pit"><b>Erro comum:</b> devolver 500 genérico em sobrecarga: o cliente não distingue de um bug e não tem como esperar o tempo certo.</p></details>
+    <details><summary>"Depois de um deploy, todo mundo reconecta ao mesmo tempo. O que fazer?"</summary>
+      <p>Jitter na reconexão, exatamente como no retry: cada cliente espera um tempo aleatório antes de voltar, e o servidor novo aceita conexões em ritmo controlado. No cenário 2, a maior onda depois da volta cai de 1.000 tentativas (fixo ou exponencial) para 145 com full jitter, contra capacidade de 20 por 100 ms. Do lado do servidor, um deploy gradual (<a href="57-progressive-delivery.html">exemplo 57</a>) fecha conexões aos poucos.</p>
+      <p class="fu"><b>Follow-up:</b> "E jobs agendados para meia-noite em mil máquinas?" Mesmo remédio: atraso aleatório no início do job.</p>
+      <p class="pit"><b>Erro comum:</b> reconectar com espera fixa de 1 s: é a linha "fixo 1 s" do cenário 2, com 220 de 1.000 clientes recuperados.</p></details>
+    <details><summary>"Como você testaria a política de retry?"</summary>
+      <p>Com relógio falso e sementes fixas, como neste demo: a falha é injetada (503, respostas perdidas, servidor fora até t=1 s), o tempo avança sem dormir, e o teste confere contagens exatas: tentativas, esperas, cobranças duplicadas. Depois, um teste de caos em ambiente real com uma dependência falhando de propósito.</p>
+      <p class="fu"><b>Follow-up:</b> "O que você verificaria primeiro?" Que erros não retentáveis não são repetidos e que o deadline é respeitado; são os bugs mais comuns.</p>
+      <p class="pit"><b>Erro comum:</b> testar só o caminho feliz ("na terceira tentativa deu certo") e nunca o que acontece quando todas falham.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: a saída do demo é a mesma em toda execução (relógio simulado e sementes fixas). Cenário 1: base de 100 ms e teto de 20 s. Cenário 2: 1.000 clientes, servidor fora até t=1 s e depois 200 req/s, aceitando até 20 requisições a cada 100 ms, até 12 tentativas por cliente. Cenário 3: 1.000 requisições pela cadeia Edge → A → B → C com C fora, 3 tentativas por camada e orçamento de 10% com saldo inicial de 10 tokens. Cenário 4: 1.000 pagamentos, 20% das respostas perdidas na rede, até 4 tentativas com full jitter. Cenário 5: servidor sempre fora (a) ou respondendo 429 com <code>Retry-After: 2 s</code> (b). São números do modelo, não de um sistema real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/retry/RetryDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=08</code>.</p>
 </section>
 

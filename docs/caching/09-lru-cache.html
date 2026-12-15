@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento rosa para o tema de cache.
-   Três políticas lado a lado no topo; depois a estrutura → políticas × cargas → tamanho → escrita → invalidação → stampede → produção → entrevista. */
+   Três políticas lado a lado no topo; depois a estrutura → políticas × cargas → tamanho → escrita → invalidação → stampede →
+   como o mercado usa (casos) → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F3F4;
   --surface: #FFFFFF;
@@ -166,6 +167,21 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+code, pre { font-variant-ligatures: none; }
+.prod-notes { margin-top: 18px; }
 </style>
 
 <main>
@@ -173,9 +189,10 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
-    <a href="../partitioning/04-consistent-hashing.html">04 · Consistent hashing</a>
     <a href="09-lru-cache.html" aria-current="page">09 · Cache LRU</a>
-    <a href="76-tinylfu.html">76 · W-TinyLFU</a>
+    <a href="76-tinylfu.html">76 · W-TinyLFU e admissão</a>
+    <a href="77-cache-invalidation.html">77 · Invalidação de cache</a>
+    <a href="78-cache-cluster.html">78 · Cluster de cache</a>
   </nav>
   <span class="eyebrow">System design · exemplo 09 · cache</span>
   <h1>LRU Cache</h1>
@@ -585,7 +602,7 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <line class="divider" x1="460" y1="10" x2="460" y2="280"/>
 </svg>
     </div>
-    <figcaption>A chave mais acessada expira e 100 requisições dão miss no mesmo instante. Sem proteção, as 100 fazem a mesma consulta pesada: <strong>100 consultas</strong>, exatamente na chave mais quente. Com single-flight, a primeira busca e as outras esperam o resultado dela: <strong>1 consulta</strong>, e o tempo total praticamente igual (106 ms contra 113 ms).</figcaption>
+    <figcaption>A chave mais acessada expira e 100 requisições dão miss no mesmo instante. Sem proteção, as 100 fazem a mesma consulta pesada: <strong>100 consultas</strong>, exatamente na chave mais quente. Com single-flight, a primeira busca e as outras esperam o resultado dela: <strong>1 consulta</strong>, e as 99 que esperam ficam prontas junto com ela. Num modelo com 10 conexões no banco e 100 ms por consulta, a última resposta sai em ~1.000 ms sem proteção (as 100 consultas fazem fila nas conexões) e em ~100 ms com single-flight.</figcaption>
   </figure>
   <div class="split">
     <div class="codecol">
@@ -614,6 +631,67 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Quase nenhum sistema grande usa o LRU exato do cenário 1. Os conhecidos usam uma aproximação mais barata, ou um LRU dividido em partes para resistir às varreduras do cenário 2. A ideia de fundo é a mesma: manter o que foi usado recentemente e tirar o resto.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Redis</span><h3>LRU aproximado por amostragem</h3>
+      <p><b>Problema:</b> manter uma lista duplamente encadeada com milhões de chaves custaria dois ponteiros por chave e um ajuste na lista a cada leitura, como na estrutura desta página.</p>
+      <p><b>Escolha:</b> cada objeto guarda só um relógio de último acesso. Quando a memória passa de <code>maxmemory</code>, o Redis sorteia algumas chaves (<code>maxmemory-samples</code>) e despeja a mais antiga entre elas, com um pequeno pool de candidatos entre rodadas. A partir do Redis 4.0 existe também <code>allkeys-lfu</code>, com um contador logarítmico por chave que decai com o tempo.</p>
+      <p><b>Trade-off:</b> quase nenhuma memória extra e despejo barato, em troca de às vezes despejar uma chave que o LRU exato manteria. Com mais amostras o resultado fica mais perto do exato, mas cada despejo custa mais CPU.</p></div>
+    <div class="case"><span class="who">Memcached</span><h3>LRU por classe de tamanho, segmentado</h3>
+      <p><b>Problema:</b> a memória é dividida em slabs por faixa de tamanho de item, e um LRU único com uma lista global não combina com esse alocador. Além disso, uma varredura empurra para fora os itens quentes (cenário 2).</p>
+      <p><b>Escolha:</b> um LRU por classe de slab. Nas versões 1.5 em diante, cada um é segmentado em HOT, WARM e COLD, com uma thread de manutenção que move os itens entre segmentos. Um item só chega ao WARM se for acessado de novo, então quem é lido uma vez só sai pelo COLD.</p>
+      <p><b>Trade-off:</b> resiste a varreduras e reduz a disputa de lock na leitura. Em compensação, a memória pode ficar presa numa classe de tamanho que já não é usada ("calcificação" dos slabs), e por isso existe o rebalanceamento automático de slabs.</p></div>
+    <div class="case"><span class="who">MySQL InnoDB</span><h3>Inserção no meio da lista</h3>
+      <p><b>Problema:</b> um <code>SELECT</code> sem índice ou um backup lógico lê a tabela inteira uma vez e, num LRU puro, expulsa do buffer pool as páginas quentes. É a carga "Zipf + varreduras" do cenário 2, em que o LRU cai de 58,6% para 48,9%.</p>
+      <p><b>Escolha:</b> a lista é dividida em uma parte "nova" e uma "velha". Uma página lida do disco entra no começo da parte velha, não no topo da lista. Ela só passa para a parte nova se for acessada de novo depois de um tempo mínimo (<code>innodb_old_blocks_time</code>).</p>
+      <p><b>Trade-off:</b> uma varredura passa sem expulsar as páginas quentes. Em troca, há dois parâmetros a mais para ajustar, e uma página que vai ser usada várias vezes demora um pouco mais para ser protegida.</p></div>
+    <div class="case"><span class="who">PostgreSQL</span><h3>Clock sweep e buffers em anel</h3>
+      <p><b>Problema:</b> mexer numa lista a cada acesso exige lock compartilhado entre todos os processos, o gargalo do cenário 7.</p>
+      <p><b>Escolha:</b> os <code>shared_buffers</code> usam o algoritmo do relógio (CLOCK): cada página tem um contador de uso, que sobe quando ela é acessada e desce quando o ponteiro passa por ela. O ponteiro despeja a primeira página com contador zero. Leituras sequenciais grandes e <code>VACUUM</code> usam um pequeno anel de buffers próprio, para não poluir o cache.</p>
+      <p><b>Trade-off:</b> acessar uma página só incrementa um contador, sem lock na lista. Em troca, a escolha da vítima é menos precisa que no LRU. O PostgreSQL também depende do page cache do sistema operacional, então a mesma página pode estar guardada duas vezes.</p></div>
+    <div class="case"><span class="who">Linux · page cache</span><h3>Listas ativa e inativa</h3>
+      <p><b>Problema:</b> ler um arquivo grande uma única vez, como um backup ou um <code>cat</code> de um log, não deveria expulsar as páginas que os processos usam o tempo todo.</p>
+      <p><b>Escolha:</b> cada página nova entra na lista inativa e só sobe para a ativa num segundo acesso. A reclamação de memória tira primeiro da inativa. É uma variação do 2Q. Kernels recentes trazem também o MGLRU (multi-generational LRU), que divide as páginas em várias gerações por idade.</p>
+      <p><b>Trade-off:</b> resiste a leituras sequenciais grandes, mas a página que só vai ser usada duas vezes paga um miss a mais. Encontrar a próxima página a ser reclamada também tem custo e é ajustado pelo próprio kernel.</p></div>
+    <div class="case"><span class="who">Guava → Caffeine</span><h3>Da concorrência por segmentos à admissão</h3>
+      <p><b>Problema:</b> um LRU com um lock só, como o deste exemplo, para de escalar quando muitas threads leem ao mesmo tempo (cenário 7).</p>
+      <p><b>Escolha:</b> o cache do Guava divide o espaço em segmentos, cada um com seu LRU e seu lock (<code>concurrencyLevel</code>), então o LRU é só aproximadamente global. O Caffeine, sucessor dele, registra os acessos em buffers e aplica a política em lote, e troca o LRU pelo W-TinyLFU, que decide quem merece entrar (veja o <a href="76-tinylfu.html">exemplo 76</a>).</p>
+      <p><b>Trade-off:</b> leituras quase sem disputa e taxa de acerto maior que o LRU nas cargas do cenário 2. Em troca, o despejo é assíncrono, então por um instante o tamanho pode passar um pouco do limite, e a lógica fica bem mais complexa que a da estrutura desta página.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o tamanho, a política de despejo, a expiração ou a resistência a varreduras estudados nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Redis</td><td class="param"><code>maxmemory</code></td><td>limite de memória para os dados; ao passar dele, entra a política de despejo</td><td>0 (sem limite) em 64 bits</td><td>sem limite, o Redis cresce até o sistema operacional fazer swap ou matar o processo; deixe folga para buffers de réplica e de clientes, que não contam como dados</td></tr>
+      <tr><td>Redis</td><td class="param"><code>maxmemory-policy</code></td><td>quem sai quando a memória enche: <code>allkeys-lru</code>, <code>allkeys-lfu</code>, <code>volatile-*</code> (só chaves com TTL), <code>noeviction</code></td><td><code>noeviction</code></td><td>usar o Redis como cache com o padrão: quando enche, as escritas passam a falhar com erro de memória em vez de despejar; com <code>volatile-*</code> e chaves sem TTL, o efeito é o mesmo</td></tr>
+      <tr><td>Redis</td><td class="param"><code>maxmemory-samples</code></td><td>quantas chaves são sorteadas a cada despejo; mais amostras deixam o resultado mais perto do LRU exato</td><td>5</td><td>subir muito para "ter LRU exato" e pagar CPU em cada escrita; 10 já fica muito perto do exato</td></tr>
+      <tr><td>Redis</td><td class="param"><code>lfu-log-factor</code> · <code>lfu-decay-time</code></td><td>com <code>allkeys-lfu</code>: quão devagar o contador sobe e a cada quantos minutos ele cai</td><td>10 · 1</td><td>trocar para LFU sem olhar o decaimento: uma chave que foi muito popular ontem pode demorar a sair</td></tr>
+      <tr><td>Redis</td><td class="param"><code>OBJECT IDLETIME</code> · <code>OBJECT FREQ</code></td><td>mostram há quanto tempo a chave não é usada e o contador LFU dela</td><td>—</td><td><code>OBJECT FREQ</code> só funciona com uma política LFU ativa</td></tr>
+      <tr><td>Redis</td><td class="param"><code>EXPIRE</code> · <code>hz</code></td><td>TTL por chave; chaves vencidas saem quando são lidas ou por uma varredura periódica por amostragem, que roda <code>hz</code> vezes por segundo</td><td><code>hz</code> 10</td><td>achar que a chave vencida libera memória na hora: até a varredura passar, ela ainda ocupa espaço e pode empurrar chaves vivas para fora</td></tr>
+      <tr><td>Memcached</td><td class="param"><code>-m</code></td><td>memória total para itens, em MB</td><td>64</td><td>esquecer de mudar e ter um cache de 64 MB numa máquina de 64 GB; o hit ratio baixo parece culpa da aplicação</td></tr>
+      <tr><td>Memcached</td><td class="param"><code>-o slab_reassign,slab_automove</code></td><td>deixa a memória migrar entre classes de tamanho quando o perfil dos valores muda</td><td>depende da versão</td><td>em versões antigas sem isso, uma mudança no tamanho médio dos valores deixa memória presa numa classe que ninguém usa</td></tr>
+      <tr><td>Caffeine</td><td class="param"><code>maximumSize</code> · <code>maximumWeight</code> + <code>weigher</code></td><td>limite por número de itens ou por peso (por exemplo, bytes) de cada valor</td><td>sem limite</td><td>esquecer o limite e criar um vazamento de memória; ou limitar por itens quando os valores variam de 1 KB a 5 MB</td></tr>
+      <tr><td>Caffeine</td><td class="param"><code>expireAfterWrite</code> · <code>expireAfterAccess</code> · <code>refreshAfterWrite</code></td><td>TTL fixo, TTL renovado a cada leitura, e recarga em segundo plano depois do intervalo</td><td>desligados</td><td><code>refreshAfterWrite</code> só recarrega quando a chave é lida depois do intervalo, não periodicamente; e <code>expireAfterAccess</code> sozinho deixa uma chave muito lida nunca expirar</td></tr>
+      <tr><td>Caffeine</td><td class="param"><code>recordStats</code></td><td>liga as contagens de hit, miss, carga e despejo</td><td>desligado</td><td>operar o cache sem saber o hit ratio; não dá para saber se aumentar o tamanho ajudaria (cenário 3)</td></tr>
+      <tr><td>Java</td><td class="param"><code>new LinkedHashMap&lt;&gt;(n, 0.75f, true)</code> + <code>removeEldestEntry</code></td><td>LRU em poucas linhas: o terceiro argumento liga a ordem por acesso</td><td><code>accessOrder</code> = false</td><td>esquecer o <code>true</code> e ter um FIFO; e lembrar que não é thread-safe: <code>Collections.synchronizedMap</code> põe um lock global, o gargalo do cenário 7</td></tr>
+      <tr><td>Guava</td><td class="param"><code>concurrencyLevel</code></td><td>quantos segmentos independentes, cada um com seu LRU e seu lock</td><td>4</td><td>esperar LRU exato: com segmentos, o despejo é escolhido dentro do segmento da chave nova, não no cache todo</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_old_blocks_pct</code> · <code>innodb_old_blocks_time</code></td><td>tamanho da parte "velha" da lista e quanto tempo uma página fica nela antes de poder ser promovida</td><td>37% · 1000 ms</td><td>zerar o tempo achando que "promove mais rápido": volta a deixar uma varredura expulsar as páginas quentes</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_buffer_pool_size</code></td><td>tamanho do cache de páginas do banco</td><td>128 MB</td><td>deixar o padrão em produção; ou passar da memória da máquina e fazer swap, que é pior que o miss</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>shared_buffers</code></td><td>cache de páginas do próprio banco, na frente do page cache do sistema operacional</td><td>128 MB</td><td>dar quase toda a memória para ele: a mesma página fica guardada duas vezes e sobra pouco para o sistema operacional</td></tr>
+      <tr><td>HTTP · CDN</td><td class="param"><code>Cache-Control: max-age</code> · <code>s-maxage</code> · <code>stale-while-revalidate</code></td><td>TTL no navegador, TTL nos caches compartilhados, e servir o valor velho enquanto recarrega</td><td>—</td><td>não mandar nenhum cabeçalho: os caches podem calcular sozinhos um tempo de validade a partir do <code>Last-Modified</code></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
   <h2 id="prod-h">Cache em produção</h2>
@@ -637,27 +715,99 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
       <p class="hint">O Redis não mantém uma lista encadeada com todas as chaves: isso custaria memória em cada uma. Ele sorteia algumas e despeja a menos recente entre elas. Com 10 amostras, o resultado fica muito perto do LRU exato. Para chaves quentes num cluster, combine com um cache local pequeno na aplicação, como discutido no <a href="../partitioning/04-consistent-hashing.html">exemplo 04</a>.</p>
     </div>
   </div>
+  <div class="notes prod-notes">
+    <div class="note"><h3>Meça hit ratio e despejos</h3><p>Tamanho ocupado não diz nada; o que diz é a taxa de acerto, a taxa de despejo e a latência do miss. Despejos subindo com hit ratio caindo é o sinal de que o cache ficou pequeno para o conjunto quente (cenário 3).</p></div>
+    <div class="note"><h3>Limite por bytes, não por itens</h3><p>Um limite de 10 mil itens funciona até alguém guardar valores de 5 MB. Limite por peso, e alerte quando o tamanho médio do valor muda: um valor gigante expulsa centenas de valores pequenos.</p></div>
+    <div class="note"><h3>O banco precisa aguentar o cache vazio</h3><p>No cenário 3, o cache derruba a latência média de 20 ms para 8,6 ms com 5% das chaves. Um restart ou deploy que esvazia o cache leva o banco a ver toda a carga de uma vez. Dimensione para isso ou aqueça antes (veja o <a href="78-cache-cluster.html">exemplo 78</a>).</p></div>
+    <div class="note"><h3>Duas camadas, TTLs diferentes</h3><p>Um cache pequeno em processo na frente de um cache distribuído corta latência e rede. Dê ao local um TTL bem menor que o do distribuído, porque ele não recebe invalidação nenhuma (veja o <a href="77-cache-invalidation.html">exemplo 77</a>).</p></div>
+    <div class="note"><h3>Versão no nome da chave</h3><p>Quando o formato do valor muda num deploy, um prefixo como <code>v3:produto:42</code> evita que a versão nova leia um valor antigo que ela não entende. As chaves antigas saem sozinhas, pelo TTL ou pelo despejo.</p></div>
+    <div class="note"><h3>Erros não são valores</h3><p>Não guarde uma falha do banco como se fosse a resposta, ou o cache vai servir o erro até o TTL vencer. Para "não existe" de verdade, use cache negativo com TTL curto.</p></div>
+  </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Implemente um cache LRU com get e put em O(1).</summary>
-      <p>HashMap da chave para um nó de uma lista duplamente encadeada. O get acha o nó no mapa e o move para a frente; o put insere na frente e, se passou da capacidade, remove o nó do fim (do mapa também). Use sentinelas para não tratar lista vazia. Em Java, <code>LinkedHashMap</code> com <code>accessOrder=true</code> e <code>removeEldestEntry</code> faz isso em poucas linhas.</p></details>
-    <details><summary>LRU ou LFU?</summary>
-      <p>LRU é simples e reage rápido quando a popularidade muda. LFU acerta mais quando os populares são estáveis e resiste a varreduras, mas demora a esquecer quem já foi popular e custa contadores. Na prática, use algo que combine os dois (W-TinyLFU no Caffeine, <code>allkeys-lfu</code> no Redis com decaimento) ou meça com o seu tráfego.</p></details>
-    <details><summary>Qual a diferença entre despejo (eviction) e expiração (TTL)?</summary>
-      <p>Despejo acontece porque o cache encheu: a política escolhe quem sai. Expiração acontece porque o dado ficou velho demais, mesmo com espaço sobrando. Um protege a memória; o outro limita quanto tempo um dado desatualizado pode ser servido.</p></details>
-    <details><summary>Cache-aside, write-through ou write-behind?</summary>
-      <p>Cache-aside por padrão: simples, só cacheia o que é lido, e o sistema funciona sem o cache. Write-through quando leituras logo depois de escritas são comuns e a escrita pode ser um pouco mais lenta. Write-behind só quando perder as últimas escritas numa queda é aceitável (contadores, métricas) ou quando há um log durável por baixo.</p></details>
-    <details><summary>Como manter o cache consistente com o banco?</summary>
-      <p>Não dá para ter consistência forte barata; o objetivo é limitar o erro. TTL sempre, apagar em vez de atualizar na escrita, versão no valor para recusar dados antigos, e, em sistemas maiores, invalidação dirigida pelo log de mudanças do banco (CDC), para que nenhuma escrita esqueça de invalidar.</p></details>
-    <details><summary>O que é cache stampede e como evitar?</summary>
-      <p>Muitas requisições dão miss na mesma chave ao mesmo tempo (normalmente quando uma chave quente expira) e todas vão ao banco. Defesas: single-flight (uma busca, os outros esperam), refresh-ahead, servir o valor velho enquanto recarrega, e TTL com jitter.</p></details>
-    <details><summary>E chaves que não existem (cache penetration)?</summary>
-      <p>Se alguém pede milhares de IDs que não existem, todo pedido é miss e vai ao banco, que também não acha nada. Defesas: guardar o "não existe" no cache com TTL curto (cache negativo), ou um filtro de Bloom com as chaves válidas na frente do cache.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Implemente um cache LRU com get e put em O(1).</summary>
+    <p>HashMap da chave para um nó de uma lista duplamente encadeada. O get acha o nó no mapa e o move para a frente; o put insere na frente e, se passou da capacidade, remove o nó do fim (do mapa também). Use sentinelas para não tratar lista vazia. Em Java, <code>LinkedHashMap</code> com <code>accessOrder=true</code> e <code>removeEldestEntry</code> faz isso em poucas linhas.</p>
+    <p class="fu"><b>Follow-up:</b> "e se for usado por várias threads?" Um lock em volta de get e put é correto, porque até o get altera a lista. Para escalar, segmente ou registre os acessos em buffers, como o Caffeine.</p>
+    <p class="pit"><b>Erro comum:</b> usar uma lista simples e procurar o nó para remover: o get vira O(n). Outro erro é esquecer de apagar a chave do mapa ao despejar o nó do fim.</p>
+  </details>
+  <details><summary>Qual a diferença entre despejo (eviction) e expiração (TTL)?</summary>
+    <p>Despejo acontece porque o cache encheu: a política escolhe quem sai. Expiração acontece porque o dado ficou velho demais, mesmo com espaço sobrando. Um protege a memória; o outro limita quanto tempo um dado desatualizado pode ser servido.</p>
+    <p class="fu"><b>Follow-up:</b> "a chave expirou, ela sai na hora?" No Redis, não: sai quando alguém a lê ou quando a varredura periódica por amostragem a encontra. Até lá, ocupa memória.</p>
+    <p class="pit"><b>Erro comum:</b> confiar só no despejo e não ter TTL. Um valor errado gravado no cache fica para sempre se a chave for popular, porque o LRU nunca a escolhe como vítima.</p>
+  </details>
+  <details><summary>Cache-aside, write-through ou write-behind?</summary>
+    <p>Cache-aside por padrão: simples, só cacheia o que é lido, e o sistema funciona sem o cache. Write-through quando leituras logo depois de escritas são comuns e a escrita pode ser um pouco mais lenta: no cenário 4, as leituras no banco caem de 2.601 para 1.212. Write-behind só quando perder as últimas escritas numa queda é aceitável (contadores, métricas) ou quando há um log durável por baixo: 3.314 escritas viraram 1.275 no banco, e uma queda naquele instante perderia 96 chaves.</p>
+    <p class="fu"><b>Follow-up:</b> "no cache-aside, na escrita você atualiza ou apaga a chave?" Apaga: atualizar abre uma corrida entre dois escritores em que o valor mais antigo pode ficar por último.</p>
+    <p class="pit"><b>Erro comum:</b> chamar write-behind de "write-through assíncrono" sem dizer que o banco fica atrás e que a queda perde dados.</p>
+  </details>
+  <details><summary>LRU ou LFU?</summary>
+    <p>LRU é simples e reage rápido quando a popularidade muda. LFU acerta mais quando os populares são estáveis e resiste a varreduras (65,7% contra 58,6% no Zipf do cenário 2, e 66,1% contra 48,9% com varreduras), mas demora a esquecer quem já foi popular e custa contadores. Na prática, use algo que combine os dois (W-TinyLFU no Caffeine, <code>allkeys-lfu</code> no Redis com decaimento) ou meça com o seu tráfego.</p>
+    <p class="fu"><b>Follow-up:</b> "como o LFU esquece?" Com decaimento: o contador cai com o tempo, como o <code>lfu-decay-time</code> do Redis, ou é dividido periodicamente, como no TinyLFU (<a href="76-tinylfu.html">exemplo 76</a>).</p>
+    <p class="pit"><b>Erro comum:</b> dizer que LFU é sempre melhor. No laço do cenário 2, LRU e LFU zeram; e com popularidade que muda rápido, um LFU sem decaimento guarda as estrelas de ontem.</p>
+  </details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como manter o cache consistente com o banco?</summary>
+    <p>Não dá para ter consistência forte barata; o objetivo é limitar o erro. TTL sempre, apagar em vez de atualizar na escrita, versão no valor para recusar dados antigos, e, em sistemas maiores, invalidação dirigida pelo log de mudanças do banco (CDC), para que nenhuma escrita esqueça de invalidar. O <a href="77-cache-invalidation.html">exemplo 77</a> aprofunda leases e versões.</p>
+    <p class="fu"><b>Follow-up:</b> "apagar na escrita resolve tudo?" Não: no cenário 5, um leitor lento grava o valor velho depois da invalidação, e o erro dura até o TTL de 60 s.</p>
+    <p class="pit"><b>Erro comum:</b> prometer consistência forte com "invalida na escrita" e não ter TTL como rede de proteção.</p>
+  </details>
+  <details><summary>O que é cache stampede e como evitar?</summary>
+    <p>Muitas requisições dão miss na mesma chave ao mesmo tempo (normalmente quando uma chave quente expira) e todas vão ao banco. No cenário 6, 100 requisições viram 100 consultas sem proteção e 1 com single-flight. Defesas: single-flight (uma busca, os outros esperam), refresh-ahead, servir o valor velho enquanto recarrega, e TTL com jitter.</p>
+    <p class="fu"><b>Follow-up:</b> "e com 50 servidores, cada um com seu single-flight?" Ainda são até 50 consultas. Para uma só, use um lock distribuído com prazo curto ou recarregue a chave antes de ela vencer.</p>
+    <p class="pit"><b>Erro comum:</b> pôr o mesmo TTL em todas as chaves carregadas juntas num warmup: elas vencem juntas e criam um stampede em massa.</p>
+  </details>
+  <details><summary>E chaves que não existem (cache penetration)?</summary>
+    <p>Se alguém pede milhares de IDs que não existem, todo pedido é miss e vai ao banco, que também não acha nada. Defesas: guardar o "não existe" no cache com TTL curto (cache negativo), ou um filtro de Bloom com as chaves válidas na frente do cache (<a href="../storage/17-bloom-filter.html">exemplo 17</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "e se os IDs inexistentes forem aleatórios, um diferente por pedido?" O cache negativo não ajuda, porque nenhum se repete; aí o filtro de Bloom e o rate limiting por cliente são as defesas.</p>
+    <p class="pit"><b>Erro comum:</b> TTL longo no cache negativo: quando a chave passa a existir, o cache continua dizendo que não existe.</p>
+  </details>
+  <details><summary>Qual tamanho de cache você escolheria?</summary>
+    <p>O que dá o ganho de latência ou de carga no banco que você precisa, medido com o tráfego real. No cenário 3, com Zipf em 10 mil chaves, 5% das chaves dão 58,6% de acerto e 10% dão 67,4%: cada dobra rende uns 8 a 11 pontos, então o ganho por item cai pela metade a cada dobra. A conta é latência média = hit × custo do hit + (1 − hit) × custo do miss.</p>
+    <p class="fu"><b>Follow-up:</b> "como medir sem testar todos os tamanhos em produção?" Gravando uma amostra dos acessos e simulando vários tamanhos offline, como o cenário 3 faz; ou com uma curva de taxa de acerto por tamanho calculada a partir da distância entre reusos.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar por "quanta memória sobra na máquina", sem olhar a curva: depois do joelho, dobrar a memória quase não muda o resultado.</p>
+  </details>
+  <details><summary>Como evitar que uma varredura destrua o cache?</summary>
+    <p>Separando quem foi visto uma vez de quem voltou. No cenário 2, o LRU cai de 58,6% para 48,9% com varreduras, e o LFU fica em 66,1%. Sistemas reais fazem LRU segmentado: Memcached com HOT, WARM e COLD, InnoDB com inserção no meio da lista, Linux com listas ativa e inativa, PostgreSQL com anel de buffers para leituras sequenciais grandes.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o job de varredura é seu?" Faça ele não passar pelo cache: leia direto do banco ou de uma réplica, ou use uma opção de leitura que não popula o cache.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o cache para "caber a varredura": ela lê o banco inteiro, e qualquer tamanho menor que isso perde o conjunto quente do mesmo jeito.</p>
+  </details>
+  <details><summary>O LRU com um lock global não escala. O que fazer?</summary>
+    <p>Até um get altera a lista, então toda leitura disputa o mesmo lock (cenário 7). Opções: dividir em segmentos com um LRU cada (Guava), registrar os acessos num buffer e aplicar em lote (Caffeine), ou trocar a lista por uma aproximação que só marca um bit ou contador no acesso, como o CLOCK do PostgreSQL ou a amostragem do Redis.</p>
+    <p class="fu"><b>Follow-up:</b> "o que você perde com segmentos?" O despejo deixa de ser global: a vítima é a menos recente do segmento, não do cache todo; com muitas chaves isso quase não muda a taxa de acerto.</p>
+    <p class="pit"><b>Erro comum:</b> trocar o lock por um <code>ReadWriteLock</code> e achar que leituras ficam paralelas: o get escreve na lista, então precisa do lock de escrita.</p>
+  </details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"Seu Redis encheu. O que acontece?"</summary>
+    <p>Depende de <code>maxmemory-policy</code>. Com o padrão <code>noeviction</code>, as escritas passam a falhar com erro de memória e as leituras continuam. Com <code>allkeys-lru</code> ou <code>allkeys-lfu</code>, ele despeja por amostragem e segue. Com <code>volatile-*</code>, só despeja chaves que têm TTL; sem nenhuma, volta a falhar como no <code>noeviction</code>.</p>
+    <p class="fu"><b>Follow-up:</b> "e se <code>maxmemory</code> não estiver configurado?" O Redis cresce até o sistema operacional fazer swap ou matar o processo, e a latência piora muito antes disso.</p>
+    <p class="pit"><b>Erro comum:</b> responder "ele despeja os mais antigos" sem saber que o padrão é não despejar.</p>
+  </details>
+  <details><summary>"Por que o Redis não implementa LRU exato?"</summary>
+    <p>Porque a lista com todas as chaves custaria dois ponteiros por chave e um ajuste a cada leitura, num processo que guarda milhões de chaves pequenas. Ele guarda só um relógio por objeto, sorteia <code>maxmemory-samples</code> chaves a cada despejo e tira a mais antiga entre elas, mantendo um pequeno pool de candidatos.</p>
+    <p class="fu"><b>Follow-up:</b> "isso piora muito o hit ratio?" Pouco para cargas com popularidade concentrada: as chaves quentes quase nunca são as mais antigas da amostra. Subir as amostras aproxima do exato em troca de CPU.</p>
+    <p class="pit"><b>Erro comum:</b> descrever o Redis com a estrutura do cenário 1, HashMap e lista encadeada, como se ele fizesse LRU exato.</p>
+  </details>
+  <details><summary>"O hit ratio caiu de 90% para 60% depois de um deploy. Como você investiga?"</summary>
+    <p>Primeiro, separe "cache frio" de "mudança permanente": se volta sozinho em minutos, foi só o restart esvaziando o cache. Se não volta, procure mudanças na chave (um campo novo, um prefixo de versão), no tamanho do valor (menos itens cabem), no TTL, ou um padrão novo de acesso, como uma varredura.</p>
+    <p class="fu"><b>Follow-up:</b> "e como você evitaria o cache frio no próximo deploy?" Deploy gradual, para nunca esvaziar tudo de uma vez, aquecimento das chaves mais acessadas antes de receber tráfego, e um cache distribuído que sobrevive ao restart da aplicação (<a href="78-cache-cluster.html">exemplo 78</a>).</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o cache como primeira reação, sem olhar se o conjunto de chaves mudou.</p>
+  </details>
+  <details><summary>"Você conhece o CLOCK? Por que usar em vez de LRU?"</summary>
+    <p>É uma aproximação do LRU: as entradas ficam num anel, cada uma com um bit ou contador de uso que o acesso só liga. Para despejar, um ponteiro gira, zera os bits que encontra ligados e despeja a primeira entrada com bit zero. O acesso fica quase de graça e sem lock na lista; é o que o PostgreSQL usa nos <code>shared_buffers</code>, com contadores em vez de bits.</p>
+    <p class="fu"><b>Follow-up:</b> "qual é o pior caso?" Quando todos os bits estão ligados, o ponteiro dá uma volta inteira antes de achar uma vítima; o despejo fica O(n) naquele momento.</p>
+    <p class="pit"><b>Erro comum:</b> achar que CLOCK é outra política, como LFU. É o LRU com uma estrutura mais barata, e despeja quase as mesmas chaves.</p>
+  </details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: cargas sintéticas com semente fixa (Zipf em 10 mil chaves quando não dito outra coisa), hit de 0,5 ms e miss de 20 ms no cenário 3, e escritas de 30 ms no banco no cenário 4. No cenário 6, o tempo vem de um modelo declarado (10 conexões no banco, 100 ms por consulta), não de medição. No cenário 7, hit ratio (75,0%) e despejos (398.242) vêm das 8 sequências intercaladas uma operação por vez; a execução com 8 threads de verdade só confere que lista e mapa continuam de acordo. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/caching/lru/LruCacheDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=09</code>.</p>
 </section>
 

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–16, 20, 22).
-   Tópico ao vivo no topo (partições, consumer group, offsets, lag); depois a ideia → ordem por chave → paralelismo → crash e commit → chave quente → grupos e replay → retenção e compaction → log × fila → produção → entrevista. */
+   Tópico ao vivo no topo (partições, consumer group, offsets, lag); depois a ideia → ordem por chave → paralelismo → crash e commit → chave quente → grupos e replay → retenção e compaction → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F3F4EF;
   --surface: #FFFFFF;
@@ -62,7 +62,7 @@ p { margin: 0; max-width: 68ch; }
 .eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
 .lede { font-size: 1.1rem; color: var(--muted); }
 .hint { color: var(--muted); font-size: 0.92rem; }
-code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; overflow-wrap: anywhere; }
 p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 .series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
@@ -188,6 +188,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -196,9 +209,14 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
+    <a href="15-saga.html">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
     <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
     <a href="22-partitioned-log.html" aria-current="page">22 · Log particionado</a>
     <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
   </nav>
   <span class="eyebrow">System design · exemplo 22 · mensageria</span>
   <h1>Log particionado e consumer groups</h1>
@@ -444,36 +462,161 @@ primeiros offsets: [3593, 4186, 4373, 4735, 4795]
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>O modelo deste exemplo (partições, offsets por grupo, retenção) é o mesmo nos sistemas abaixo. O que muda é onde os dados moram, como as réplicas se coordenam e como se escala além do número de partições.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Apache Kafka · replicação</span><h3>ISR: quem pode virar líder</h3>
+      <p><b>Problema:</b> a partição do cenário 3 vive num broker só; se o disco dele morre, o log se perde.</p>
+      <p><b>Escolha:</b> cada partição tem um líder e seguidores que copiam o log dele. As réplicas que acompanham o líder formam o ISR (in-sync replicas). Com <code>acks=all</code>, o líder só confirma depois que todo o ISR gravou, e o consumidor só lê até o <em>high watermark</em>, o último offset que todo o ISR já tem.</p>
+      <p><b>Trade-off:</b> se o ISR encolhe para só o líder, <code>acks=all</code> vira "acks=1" na prática; por isso existe <code>min.insync.replicas</code>, que recusa escritas em vez de aceitar sem cópia. A ideia de líder e seguidores é a do <a href="../partitioning/27-leader-follower-replication.html">exemplo 27</a>.</p></div>
+    <div class="case"><span class="who">Kafka · KRaft (KIP-500)</span><h3>Os metadados também viraram um log</h3>
+      <p><b>Problema:</b> quem é líder de cada partição, quem está no ISR e a lista de tópicos ficavam num ZooKeeper à parte, com outro sistema para operar e um limite prático no número de partições.</p>
+      <p><b>Escolha:</b> um grupo de controllers replica os metadados num log interno usando Raft; os brokers leem esse log como consumidores leem um tópico. O ZooKeeper foi removido no Kafka 4.0.</p>
+      <p><b>Trade-off:</b> um sistema a menos e failover de controller mais rápido, em troca de uma migração cuidadosa nos clusters antigos. O consenso por trás é o do <a href="../partitioning/11-raft-consensus.html">exemplo 11</a>.</p></div>
+    <div class="case"><span class="who">Kafka · tiered storage (KIP-405)</span><h3>Segmentos antigos no armazenamento de objetos</h3>
+      <p><b>Problema:</b> o cenário 6 mostra que quem para mais tempo que a retenção perde dados; aumentar a retenção em disco local custa caro e deixa a reposição de um broker lenta.</p>
+      <p><b>Escolha:</b> os segmentos fechados são copiados para um armazenamento de objetos (como no <a href="../storage/58-object-storage.html">exemplo 58</a>), e o broker guarda localmente só o final do log. A leitura de offsets antigos busca o segmento remoto.</p>
+      <p><b>Trade-off:</b> retenção longa e brokers mais leves, com leitura do histórico mais lenta; o segmento ativo continua local, então a escrita não muda.</p></div>
+    <div class="case"><span class="who">Apache Pulsar · BookKeeper</span><h3>Servir separado de guardar</h3>
+      <p><b>Problema:</b> no Kafka, mover uma partição para outro broker é copiar o log inteiro dela.</p>
+      <p><b>Escolha:</b> os brokers do Pulsar não guardam dados; o log de cada partição é uma sequência de ledgers gravados em nós BookKeeper (bookies). Trocar o broker dono de uma partição é só trocar quem serve. As assinaturas têm tipos: exclusive, failover, shared e key_shared.</p>
+      <p><b>Trade-off:</b> com <em>key_shared</em>, mais consumidores que partições ainda mantêm ordem por chave, o que contorna o teto do cenário 2; em troca, há duas camadas para operar (brokers e bookies).</p></div>
+    <div class="case"><span class="who">Amazon Kinesis Data Streams</span><h3>Shards com teto de vazão</h3>
+      <p><b>Problema:</b> o mesmo modelo como serviço gerenciado, cobrado por shard.</p>
+      <p><b>Escolha:</b> cada shard aceita até 1 MB/s ou 1.000 registros/s de escrita; a chave de partição decide o shard. Um shard quente se divide (<em>split</em>) e shards frios se juntam (<em>merge</em>). A biblioteca KCL guarda os checkpoints de cada consumidor numa tabela do DynamoDB.</p>
+      <p><b>Trade-off:</b> o limite por shard torna a chave quente do cenário 4 um erro explícito de throttling, e não lag silencioso; dividir o shard não ajuda se a carga é de uma só chave.</p></div>
+    <div class="case"><span class="who">Redpanda</span><h3>O mesmo protocolo, outra implementação</h3>
+      <p><b>Problema:</b> manter os clientes e ferramentas do Kafka com outro perfil de operação.</p>
+      <p><b>Escolha:</b> um broker em C++ que fala o protocolo do Kafka, com Raft por partição e sem ZooKeeper.</p>
+      <p><b>Trade-off:</b> como a semântica de partição e grupo é a mesma, os limites deste exemplo valem igual: um dono por partição no grupo (cenário 2), commit antes ou depois (cenário 3) e chave quente (cenário 4) não dependem da implementação.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros de broker, réplica, partição e retenção que mudam o comportamento estudado aqui. Os de consumidor (prazo de poll, commit automático, estratégia de atribuição) estão na tabela do <a href="80-pubsub.html">exemplo 80</a>, e os de transação no <a href="14-exactly-once.html">exemplo 14</a>. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Kafka</td><td class="param"><code>replication.factor</code> / <code>default.replication.factor</code></td><td>quantas cópias de cada partição existem, em brokers diferentes</td><td>1 (tópico criado sem informar)</td><td>tópico de produção com 1 réplica: um disco perdido é a partição perdida. 3 é o valor comum</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>min.insync.replicas</code></td><td>com <code>acks=all</code>, mínimo de réplicas no ISR para aceitar a escrita</td><td>1</td><td>com RF = 3 e o padrão 1, <code>acks=all</code> confirma com só o líder; use 2. Não tem efeito com <code>acks=1</code></td></tr>
+      <tr><td>Kafka</td><td class="param"><code>unclean.leader.election.enable</code></td><td>deixa uma réplica fora do ISR virar líder quando o ISR inteiro caiu</td><td>false</td><td>ligar troca indisponibilidade por perda silenciosa: registros já confirmados somem e os offsets são reaproveitados</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>replica.lag.time.max.ms</code></td><td>quanto tempo um seguidor pode ficar sem alcançar o líder antes de sair do ISR</td><td>30 s nas versões recentes</td><td>um seguidor lento sai do ISR; se isso deixa o ISR abaixo de <code>min.insync.replicas</code>, as escritas passam a falhar</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>num.partitions</code> / <code>auto.create.topics.enable</code></td><td>partições de um tópico criado automaticamente</td><td>1</td><td>um tópico criado por engano com 1 partição tem paralelismo 1 (cenário 2). Em produção, crie tópicos de forma explícita</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>kafka-topics.sh --alter --partitions</code></td><td>aumenta o número de partições (nunca diminui)</td><td>—</td><td>muda o <code>mod n</code> de <code>partitionFor</code>: chaves existentes passam para outra partição e a ordem por chave quebra na transição</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>segment.bytes</code> / <code>segment.ms</code></td><td>quando o segmento ativo fecha e um novo começa</td><td>1 GiB / 7 dias</td><td>retenção e compaction só agem em segmentos fechados (cenário 6): num tópico de pouco volume, dados ficam além do <code>retention.ms</code></td></tr>
+      <tr><td>Kafka</td><td class="param"><code>delete.retention.ms</code></td><td>quanto tempo um tombstone sobrevive depois da compaction</td><td>1 dia</td><td>um consumidor que reconstrói o estado do zero mais devagar que isso pode não ver o delete e manter a chave apagada</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>min.cleanable.dirty.ratio</code></td><td>fração do log ainda não compactada que dispara a compaction</td><td>0,5</td><td>um tópico compactado pode ocupar perto do dobro do estado; baixar o valor compacta mais vezes, com mais I/O</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>offsets.retention.minutes</code></td><td>quanto tempo o broker guarda os offsets de um grupo sem membros</td><td>7 dias (2.0+)</td><td>um grupo parado por mais tempo perde os offsets e volta pelo <code>auto.offset.reset</code>, como o grupo relatorio do cenário 6</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>group.instance.id</code></td><td>membro estático: reiniciar dentro do session timeout não dispara rebalance</td><td>não definido (membro dinâmico)</td><td>dois processos com o mesmo id se derrubam um ao outro; combine com o assignor cooperativo para deploys sem a parada eager do cenário 3</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>message.max.bytes</code> (broker) / <code>max.message.bytes</code> (tópico)</td><td>maior lote de registros aceito</td><td>cerca de 1 MB</td><td>aumentar só no broker: o produtor (<code>max.request.size</code>) e o consumidor (<code>max.partition.fetch.bytes</code>) também limitam</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>remote.log.storage.system.enable</code>, <code>remote.storage.enable</code>, <code>local.retention.ms</code></td><td>tiered storage: segmentos fechados vão para o armazenamento remoto; o disco local guarda só o final</td><td>desligado</td><td>exige um plugin de armazenamento remoto; leituras do histórico ficam mais lentas e custam requisições ao armazenamento de objetos</td></tr>
+      <tr><td>Kinesis</td><td class="param">shard (<code>SplitShard</code> / <code>MergeShards</code>)</td><td>escrita de até 1 MB/s ou 1.000 registros/s por shard; leitura de 2 MB/s por shard, dividida entre os consumidores (ou 2 MB/s por consumidor com enhanced fan-out)</td><td>retenção de 24 h, ampliável até 365 dias</td><td>chave quente vira <code>ProvisionedThroughputExceededException</code>; dividir o shard não resolve uma chave única</td></tr>
+      <tr><td>Pulsar</td><td class="param"><code>SubscriptionType.Key_Shared</code></td><td>vários consumidores por partição, com ordem garantida por chave</td><td><code>Exclusive</code></td><td>ao entrar ou sair consumidor, as chaves mudam de dono e a entrega pode segurar até as mensagens pendentes serem confirmadas</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Kafka</h3><p>Cada partição é replicada em vários brokers (líder e seguidores); o produtor com <code>acks=all</code> só recebe confirmação quando as réplicas em sincronia gravaram. Os offsets dos grupos ficam no próprio Kafka, num tópico compactado.</p></div>
-    <div class="note"><h3>Redpanda, Pulsar, Kinesis</h3><p>O Redpanda fala o protocolo do Kafka. O Pulsar separa servir (brokers) de guardar (BookKeeper). No Kinesis, partição se chama shard, com limites de vazão por shard: o mesmo problema da chave quente.</p></div>
-    <div class="note"><h3>Exactly-once</h3><p>As transações do Kafka gravam a saída e o offset consumido numa só transação (um 2PC interno, como no <a href="20-two-phase-commit.html">exemplo 20</a>). Isso resolve o caso Kafka para Kafka; efeitos externos ainda pedem idempotência (<a href="14-exactly-once.html">exemplo 14</a>).</p></div>
-    <div class="note"><h3>Monitorar o lag</h3><p>O sinal principal de saúde de um consumidor é o lag por partição. Lag crescendo em todas: falta consumidor (ou partição). Em uma só: chave quente ou mensagem que trava o processamento.</p></div>
+    <div class="note"><h3>Monitorar o lag por partição</h3><p>O sinal principal de saúde de um consumidor é o lag de cada partição, de preferência também em tempo (idade do último registro processado). Lag crescendo em todas: falta consumidor ou partição. Em uma só: chave quente (cenário 4) ou um registro que trava o processamento.</p></div>
+    <div class="note"><h3>Durabilidade é uma combinação</h3><p>RF = 3, <code>min.insync.replicas=2</code> e <code>acks=all</code> no produtor: um broker pode cair sem parar as escritas e sem perder nada confirmado. Qualquer um dos três sozinho não garante isso.</p></div>
+    <div class="note"><h3>Réplicas em zonas diferentes</h3><p>Com <code>broker.rack</code> configurado, o Kafka espalha as réplicas de cada partição por racks ou zonas de disponibilidade; sem isso, as três cópias podem cair juntas.</p></div>
+    <div class="note"><h3>Partições com folga, desde o início</h3><p>Escolha o número pensando no maior grupo de consumidores que você espera ter (cenário 2), porque aumentar depois quebra a ordem por chave. Partições demais também custam: mais arquivos abertos, eleições mais longas e mais memória no cliente.</p></div>
+    <div class="note"><h3>Deploy sem parada geral</h3><p>Cada consumidor reiniciado num grupo eager para todos (cenário 3). Membros estáticos (<code>group.instance.id</code>) e o assignor cooperativo fazem um deploy em rolagem mexer só nas partições de quem está reiniciando.</p></div>
+    <div class="note"><h3>Exactly-once é Kafka para Kafka</h3><p>As transações gravam a saída e o offset consumido juntos (um 2PC interno, como no <a href="20-two-phase-commit.html">exemplo 20</a>). Efeitos externos, como e-mail ou cobrança, ainda pedem consumidor idempotente (<a href="14-exactly-once.html">exemplo 14</a>).</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Qual a diferença entre um log como o Kafka e uma fila?</summary>
-      <p>Na fila, a mensagem é entregue e apagada quando confirmada. No log, os registros ficam pelo tempo de retenção; cada consumer group guarda só o seu offset. Por isso vários grupos leem o mesmo tópico independentemente, um grupo novo pode ler o histórico, e reprocessar é voltar o offset.</p></details>
-    <details><summary>Como o Kafka garante ordem?</summary>
-      <p>Só dentro de uma partição. Registros com a mesma chave vão para a mesma partição (hash da chave mod número de partições), e cada partição é lida por um único consumidor do grupo, em ordem de offset. Entre partições não há ordem.</p></details>
-    <details><summary>Quantos consumidores posso ter num grupo?</summary>
-      <p>Úteis, no máximo um por partição. Os que passarem disso ficam ociosos (servem de reserva). O paralelismo é decidido ao escolher o número de partições, que é difícil de aumentar depois sem quebrar a ordem por chave.</p></details>
-    <details><summary>O que acontece quando um consumidor cai?</summary>
-      <p>Depois do session timeout sem heartbeat, o grupo rebalanceia e as partições dele vão para outros membros, que começam no último offset commitado. O que ele processou depois do último commit é processado de novo (at-least-once), por isso o consumidor deve ser idempotente. Se commitava antes de processar, o que faltava se perde (at-most-once).</p></details>
-    <details><summary>O que é uma partição quente e como resolver?</summary>
-      <p>Uma chave (um cliente, uma loja) com muito mais tráfego que as outras sobrecarrega a partição dela, e só um consumidor pode lê-la. Opções: escolher uma chave mais fina, adicionar um sufixo à chave quente (perdendo a ordem entre seus eventos), ou tratá-la num tópico próprio.</p></details>
-    <details><summary>Retenção ou compaction?</summary>
-      <p>Retenção (por tempo ou tamanho) para eventos, em que o histórico recente importa. Compaction para estado, em que só o último valor de cada chave importa e o tópico serve para reconstruir uma tabela; tombstones apagam chaves.</p></details>
-    <details><summary>Como ter exactly-once com Kafka?</summary>
-      <p>Produtor idempotente (o broker descarta reenvios pelo número de sequência) e transações que gravam a saída e o commit do offset atomicamente, com consumidores em <code>read_committed</code>. Vale para ler e escrever no Kafka; para efeitos externos, o consumidor ainda precisa ser idempotente.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Qual a diferença entre um log como o Kafka e uma fila?</summary>
+    <p>Na fila, a mensagem é entregue e apagada quando confirmada. No log, os registros ficam pelo tempo de retenção, e cada consumer group guarda só o seu offset. Por isso vários grupos leem o mesmo tópico sem se atrapalhar, um grupo novo pode ler o histórico (1.000 registros com <code>earliest</code> no cenário 5), e reprocessar é voltar o offset.</p>
+    <p class="fu"><b>Follow-up:</b> "então por que ainda usar fila?" Quando o que importa é distribuir trabalho entre qualquer número de workers, com confirmação e DLQ por mensagem, e o histórico não tem valor.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o Kafka "apaga a mensagem quando o consumidor lê". Ler só avança o offset do grupo; quem apaga é a retenção.</p>
+  </details>
+  <details><summary>Como o Kafka garante ordem?</summary>
+    <p>Só dentro de uma partição. Registros com a mesma chave vão para a mesma partição (hash da chave mod número de partições), e cada partição tem um único dono no grupo, que lê em ordem de offset. No cenário 1, com chave, 0 de 300 pedidos saem fora de ordem; sem chave, 177.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o produtor reenviar depois de um erro?" Sem produtor idempotente, um reenvio pode inverter dois registros da mesma partição; com ele, o broker descarta e ordena pelo número de sequência.</p>
+    <p class="pit"><b>Erro comum:</b> prometer ordem global do tópico. Ordem global exige uma partição só, e aí o paralelismo é 1.</p>
+  </details>
+  <details><summary>Quantos consumidores posso ter num grupo?</summary>
+    <p>Úteis, no máximo um por partição. No cenário 2, com 6 partições, o 7º e o 8º consumidores ficam ociosos. Com 4 consumidores a divisão é desigual (2, 2, 1, 1): quem tem 2 partições não dá conta, e o lag chega a 29.842 mesmo com capacidade total sobrando.</p>
+    <p class="fu"><b>Follow-up:</b> "consumidor ocioso serve para alguma coisa?" Serve de reserva: assume partições num rebalance sem esperar subir uma instância nova.</p>
+    <p class="pit"><b>Erro comum:</b> escalar o grupo por CPU sem olhar o número de partições: as instâncias novas sobem e não recebem nada.</p>
+  </details>
+  <details><summary>Retenção ou compaction?</summary>
+    <p>Retenção (por tempo ou tamanho) para eventos, em que o histórico recente importa. Compaction para estado, em que só o último valor de cada chave importa: no cenário 6, 10.100 registros viram 1.000 e o estado lido do zero é idêntico. Tombstones (valor nulo) apagam chaves.</p>
+    <p class="fu"><b>Follow-up:</b> "dá para usar os dois?" Sim, <code>cleanup.policy=compact,delete</code>: compacta e ainda apaga o que passar da retenção.</p>
+    <p class="pit"><b>Erro comum:</b> achar que compaction deixa o log sem buracos. Os offsets não mudam; o consumidor precisa aceitar saltos (3593, 4186… no cenário 6).</p>
+  </details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece quando um consumidor cai no meio de um lote?</summary>
+    <p>Depois do session timeout sem heartbeat, o grupo rebalanceia e as partições dele vão para outros membros, que começam no último offset commitado. No cenário 3, com commit depois de processar, 26 registros são processados de novo; com commit antes, 24 nunca são processados. As partições ficam 3,5 s sem dono (3 s para notar e 0,5 s de rebalance).</p>
+    <p class="fu"><b>Follow-up:</b> "e os outros consumidores?" No rebalance eager, c1 e c3 também param (998 ms no total); no cooperative, só as partições órfãs mudam de dono e eles não param.</p>
+    <p class="pit"><b>Erro comum:</b> achar que commitar a cada registro resolve. Diminui a janela, mas o crash entre processar e commitar continua possível; a saída é consumidor idempotente.</p>
+  </details>
+  <details><summary>O que é uma partição quente e como resolver?</summary>
+    <p>Uma chave com muito mais tráfego que as outras sobrecarrega a partição dela, e só um consumidor pode lê-la. No cenário 4, P3 recebe 2.482 registros/s para um consumidor de 1.000/s e termina com lag de 88.973; com o sufixo <code>loja-mega#0..59</code>, o lag total cai para 26.</p>
+    <p class="fu"><b>Follow-up:</b> "e a ordem das vendas da loja-mega?" Com o sufixo ela deixa de existir entre os sufixos. Se for necessária, a alternativa é uma chave mais fina (por pedido) ou um tópico só para essa loja.</p>
+    <p class="pit"><b>Erro comum:</b> sugerir mais consumidores ou mais partições. A chave continua indo para uma partição só.</p>
+  </details>
+  <details><summary>Como escolher o número de partições?</summary>
+    <p>Pela vazão e pelo paralelismo que você espera no futuro: partições ≥ vazão alvo ÷ vazão de um consumidor, com folga, e ≥ o maior grupo de consumidores. No cenário 2, 4.500 registros/s com consumidores de 1.000/s pedem pelo menos 5 consumidores; com 6 partições, só 6 consumidores dividem por igual e zeram o lag.</p>
+    <p class="fu"><b>Follow-up:</b> "por que não 10.000 partições de uma vez?" Cada partição custa arquivos abertos, memória e réplicas no broker, e torna mais lentos os rebalances e a recuperação de um broker.</p>
+    <p class="pit"><b>Erro comum:</b> contar com aumentar depois sem custo. Com chave, aumentar muda o <code>hash mod n</code> e quebra a ordem durante a transição.</p>
+  </details>
+  <details><summary>Como o Kafka evita perder um registro já confirmado?</summary>
+    <p>Replicação com ISR: o líder confirma uma escrita com <code>acks=all</code> só quando todas as réplicas em sincronia a gravaram, e <code>min.insync.replicas</code> recusa a escrita se sobrar réplica de menos. Com RF = 3 e mínimo 2, um broker pode cair sem perda e sem parar as escritas.</p>
+    <p class="fu"><b>Follow-up:</b> "e com <code>acks=1</code>?" O líder confirma sozinho; se ele cai antes de os seguidores copiarem, o registro confirmado some.</p>
+    <p class="pit"><b>Erro comum:</b> achar que <code>acks=all</code> basta. Com <code>min.insync.replicas=1</code> (o padrão), o ISR pode encolher até só o líder e a confirmação continua chegando.</p>
+  </details>
+  <details><summary>O que é o high watermark?</summary>
+    <p>O maior offset que todas as réplicas do ISR já têm. O consumidor só lê até ali, então nunca vê um registro que poderia sumir numa troca de líder.</p>
+    <p class="fu"><b>Follow-up:</b> "e o que acontece com o que está acima dele quando o líder cai?" O novo líder trunca o log dos seguidores até o seu próprio fim; registros não replicados (e não confirmados com <code>acks=all</code>) somem.</p>
+    <p class="pit"><b>Erro comum:</b> confundir high watermark com o fim do log do líder. A diferença entre os dois é justamente o que ainda não é seguro.</p>
+  </details>
+  <details><summary>O que é unclean leader election e quando ligar?</summary>
+    <p>Permitir que uma réplica fora do ISR vire líder quando todo o ISR está fora. A partição volta a aceitar escritas, mas com o log da réplica atrasada: registros já confirmados se perdem e seus offsets são reaproveitados.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o negócio prefere disponibilidade?" Só faz sentido para dados que aceitam perda, como métricas; para pedidos e pagamentos, deixe desligado (o padrão) e espere uma réplica do ISR voltar.</p>
+    <p class="pit"><b>Erro comum:</b> ligar no cluster inteiro para "não ficar fora do ar" sem perceber que os consumidores podem ter lido offsets que agora apontam para outros registros.</p>
+  </details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Um consumidor ficou parado uma semana. O que ele encontra ao voltar?</summary>
+    <p>Depende de duas retenções. Se os registros dele já foram apagados (<code>retention.ms</code>), o offset dele está fora do log e vale o <code>auto.offset.reset</code>: no cenário 6, <code>earliest</code> perde 300 registros e <code>latest</code> perde 800. Se o grupo ficou sem membros por mais que <code>offsets.retention.minutes</code>, o offset em si foi esquecido.</p>
+    <p class="fu"><b>Follow-up:</b> "como evitar?" Alertar pelo lag em tempo bem antes da retenção, e ter retenção maior que o maior atraso tolerado (com tiered storage, isso fica barato).</p>
+    <p class="pit"><b>Erro comum:</b> achar que o Kafka avisa. Não há erro no consumidor; só um reset de offset no log do cliente.</p>
+  </details>
+  <details><summary>Encontramos um bug no consumidor. Como reprocessar a última hora?</summary>
+    <p>Pare o grupo, mova os offsets para um instante ou um offset (por exemplo, com <code>kafka-consumer-groups.sh --reset-offsets --to-datetime</code>) e suba de novo. No cenário 5, voltar 100 offsets por partição reprocessa 300 registros. Os outros grupos não percebem nada.</p>
+    <p class="fu"><b>Follow-up:</b> "e os efeitos que já foram feitos?" Por isso o consumidor precisa ser idempotente: o reprocessamento repete o que já tinha dado certo.</p>
+    <p class="pit"><b>Erro comum:</b> criar um grupo novo com <code>latest</code> para "recomeçar": ele pula exatamente o que precisava ser reprocessado (0 registros no cenário 5).</p>
+  </details>
+  <details><summary>Todo deploy causa um pico de lag. Por quê?</summary>
+    <p>Cada instância que reinicia sai e volta ao grupo, e no protocolo eager cada saída para o grupo inteiro (cenário 3). Num deploy em rolagem de 20 instâncias, podem ser até 40 rebalances, uma saída e uma volta por instância.</p>
+    <p class="fu"><b>Follow-up:</b> "o que muda?" Membros estáticos (<code>group.instance.id</code>) não disparam rebalance se voltam dentro do session timeout, e o assignor cooperativo move só as partições de quem saiu.</p>
+    <p class="pit"><b>Erro comum:</b> só aumentar o <code>session.timeout.ms</code>: diminui os rebalances no deploy, mas um consumidor que morreu de verdade passa a demorar mais para ser substituído.</p>
+  </details>
+  <details><summary>Kafka, Kinesis ou Pulsar?</summary>
+    <p>Todos são logs particionados com offsets por consumidor. O Kinesis é gerenciado e cobra por shard, com teto de vazão por shard. O Pulsar separa brokers de armazenamento (BookKeeper) e aceita mais consumidores que partições com ordem por chave (<code>Key_Shared</code>). O Kafka tem o ecossistema maior (Connect, Streams) e é o padrão de mercado do protocolo.</p>
+    <p class="fu"><b>Follow-up:</b> "o que pesa mais na escolha?" Quem vai operar, se precisa de retenção longa e replay, e quantos consumidores independentes vão ler cada tópico.</p>
+    <p class="pit"><b>Erro comum:</b> comparar só vazão de benchmark. Os limites deste exemplo (dono por partição, chave quente, commit) aparecem nos três.</p>
+  </details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado, sementes fixas e taxas declaradas em cada cenário. São números do modelo, não de um cluster real; a saída do demo é a mesma a cada execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/partitionedlog/PartitionedLogDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=22</code>.</p>
 </section>
 

@@ -10,7 +10,8 @@
 <style>
 /* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
    Cluster ao vivo no topo (estratégia, nós, carga; barras por nó); depois formas de cortar → scatter-gather → chave quente →
-   resharding → split dinâmico → migração online → índices secundários → escolhendo → produção → entrevista.
+   resharding → split dinâmico → migração online → índices secundários → escolhendo → como o mercado usa →
+   tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Barras: série única em --chart (validada nas duas superfícies no exemplo 19). */
 :root {
   --bg: #F1F4F6;
@@ -177,6 +178,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -185,9 +199,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
     <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
     <a href="29-sharding.html" aria-current="page">29 · Sharding e resharding</a>
     <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 29 · particionamento e replicação</span>
   <h1>Sharding e resharding</h1>
@@ -450,38 +476,147 @@ String key = <span class="k">"feed:celebridade#"</span> + rnd.nextInt(k);
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Todo sistema que divide dados entre máquinas faz as mesmas três escolhas desta página: como cortar (faixa, hash ou diretório), quantas partições lógicas criar e como mover dados quando o cluster cresce. Os casos abaixo mostram essas escolhas e o que cada uma custou.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Bigtable (OSDI 2006) · HBase</span><h3>Faixas que se dividem sozinhas</h3>
+      <p><b>Problema:</b> tabelas com bilhões de linhas, ordenadas pela chave, precisam de scans por intervalo e crescer sem planejamento manual.</p>
+      <p><b>Escolha:</b> a tabela é dividida em faixas contíguas de chaves (tablets no Bigtable, regions no HBase), e uma faixa que passa do tamanho máximo se divide em duas e pode ir para outro servidor. É o split dinâmico do cenário 5.</p>
+      <p><b>Trade-off:</b> chave crescente (horário, id sequencial) manda toda escrita para a última faixa, como o shard 7 com 100,0% do cenário 1. A saída documentada é prefixar a chave com um sal ou um hash curto, aceitando que o scan por tempo passe a ler vários pedaços, e criar a tabela já dividida (pre-split) quando a carga nasce grande.</p></div>
+    <div class="case"><span class="who">MongoDB</span><h3>Chave por faixa ou por hash, e trocar a chave depois</h3>
+      <p><b>Problema:</b> a mesma coleção precisa servir consultas por chave e crescer de 1 para dezenas de shards.</p>
+      <p><b>Escolha:</b> a shard key pode ser por faixa ou com hash. Os dados ficam em faixas (chunks) que um balanceador move entre shards. Desde a 4.4, <code>refineCollectionShardKey</code> acrescenta campos ao fim da chave; desde a 5.0, <code>reshardCollection</code> troca a chave com a coleção no ar.</p>
+      <p><b>Trade-off:</b> trocar a chave é reescrever a coleção inteira em outro layout, com cópia e aplicação das escritas que chegam no meio, como no cenário 6. Funciona, mas custa espaço em disco e horas de cópia; a escolha da chave continua sendo a decisão mais cara.</p></div>
+    <div class="case"><span class="who">Vitess (MySQL) · YouTube</span><h3>Vindexes e resharding como workflow</h3>
+      <p><b>Problema:</b> um MySQL por shard, com o roteamento escondido da aplicação e resharding sem parar o serviço.</p>
+      <p><b>Escolha:</b> o vindex primário diz como a chave vira keyspace ID (hash, por exemplo); um lookup vindex é uma tabela à parte que mapeia outro campo para esse ID, ou seja, um índice global do cenário 7. O resharding é um workflow: copia, aplica as mudanças por replicação, compara com <code>VDiff</code> e troca o tráfego com <code>SwitchTraffic</code>.</p>
+      <p><b>Trade-off:</b> o lookup vindex dá busca direta por e-mail (2,0 requisições no cenário 7), mas cada escrita passa a tocar dois lugares (1,93 shards por escrita). Consultas sem vindex viram scatter-gather para todos os shards.</p></div>
+    <div class="case"><span class="who">Instagram (blog de 2012)</span><h3>Milhares de shards lógicos em poucos servidores</h3>
+      <p><b>Problema:</b> crescer de poucos para muitos bancos PostgreSQL sem recalcular onde cada foto mora.</p>
+      <p><b>Escolha:</b> milhares de shards lógicos (schemas do Postgres), distribuídos por poucos servidores físicos. Crescer é mover shards lógicos inteiros para máquinas novas. O id de 64 bits carrega o shard: 41 bits de tempo, 13 bits do shard lógico e 10 bits de sequência, gerado por uma função no próprio banco.</p>
+      <p><b>Trade-off:</b> é o modelo de slots fixos do cenário 4 (11,1% movido de 8 para 9 nós, e nenhuma chave recalculada). O número de shards lógicos vira um teto que precisa ser escolhido grande no começo.</p></div>
+    <div class="case"><span class="who">Notion (blog de 2021)</span><h3>480 shards lógicos e migração com dupla escrita</h3>
+      <p><b>Problema:</b> um único PostgreSQL perto do limite, com dados que pertencem sempre a um workspace.</p>
+      <p><b>Escolha:</b> a chave é o id do workspace, e os dados foram divididos em 480 shards lógicos sobre 32 bancos físicos. A migração gravou nos dois lugares, copiou o histórico, comparou os resultados e só depois trocou as leituras.</p>
+      <p><b>Trade-off:</b> é o roteiro do cenário 6: sem a escrita dupla e a cópia condicional, chaves alteradas no meio da cópia ficam velhas no destino (4.875 erradas contra 0). 480 foi escolhido por ter muitos divisores, o que permite crescer o número de bancos físicos sem desequilibrar.</p></div>
+    <div class="case"><span class="who">DynamoDB · Spanner</span><h3>Índice global atrasado e chave que não pode crescer</h3>
+      <p><b>Problema:</b> buscar por um atributo que não é a chave de partição, e evitar que escritas novas caiam todas no mesmo lugar.</p>
+      <p><b>Escolha:</b> no DynamoDB, o índice secundário local fica junto da partição (mesma partition key) e o global é outra tabela particionada pelo atributo, atualizada de forma assíncrona. No Spanner, a tabela se divide automaticamente por tamanho e carga, e a documentação recomenda evitar chaves primárias que só crescem, usando UUID aleatório ou sequências com bits invertidos.</p>
+      <p><b>Trade-off:</b> o índice global do DynamoDB só oferece leitura eventual: é o "atualizado depois" do cenário 7. A chave quente por tenant no DynamoDB está no <a href="../resilience/63-multi-tenancy.html">exemplo 63</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros que definem como os dados são cortados, quando as partes se dividem e como elas mudam de lugar. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. Slots do Redis Cluster estão no <a href="../caching/78-cache-cluster.html">exemplo 78</a>, o anel no <a href="04-consistent-hashing.html">04</a>, e Citus por tenant no <a href="../resilience/63-multi-tenancy.html">63</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>MongoDB</td><td class="param"><code>sh.shardCollection(ns, {k: 1})</code> × <code>{k: "hashed"}</code></td><td>chave por faixa ou com hash (cenário 1)</td><td>faixa, se não pedir hash</td><td>faixa com chave crescente (data, ObjectId) manda toda escrita nova para um shard</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>chunkSize</code></td><td>tamanho em que uma faixa é considerada grande para o balanceador</td><td>128 MB desde a 6.0 (antes 64 MB)</td><td>chave com poucos valores distintos gera faixas que não podem ser divididas (jumbo)</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>reshardCollection</code> · <code>refineCollectionShardKey</code></td><td>troca a chave de shard no ar (5.0+) · acrescenta campos ao fim da chave (4.4+)</td><td>—</td><td>reshard reescreve a coleção inteira: precisa de espaço livre e de tempo, e trava as escritas por um instante no fim</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>sh.setBalancerState</code> · janela do balanceador</td><td>liga, desliga ou restringe o horário em que faixas mudam de shard</td><td>ligado, sem janela</td><td>balanceador movendo dados no pico de tráfego; e desligá-lo por meses deixa os shards desequilibrados</td></tr>
+      <tr><td>HBase</td><td class="param"><code>hbase.hregion.max.filesize</code></td><td>tamanho em que uma region se divide (cenário 5)</td><td>10 GB</td><td>tabela nova nasce com uma region só, num servidor só: toda a carga inicial vai para ele</td></tr>
+      <tr><td>HBase</td><td class="param"><code>create 't', 'cf', SPLITS =&gt; [...]</code></td><td>cria a tabela já dividida (pre-split)</td><td>1 region</td><td>pontos de corte que não seguem a distribuição real das chaves, como o "user:4" com 55% dos dados no cenário 5</td></tr>
+      <tr><td>HBase</td><td class="param"><code>hbase.regionserver.region.split.policy</code></td><td>quando dividir: tamanho fixo, por número de regions no servidor ou desligado</td><td><code>SteppingSplitPolicy</code> no 2.x</td><td>desligar o split e esquecer de dividir à mão</td></tr>
+      <tr><td>Vitess</td><td class="param">VSchema <code>vindexes</code>: <code>hash</code>, <code>consistent_lookup_unique</code></td><td>como a chave vira keyspace ID · índice global por outro campo (cenário 7)</td><td>—</td><td>tabela sem vindex primário adequado: toda consulta vira scatter-gather</td></tr>
+      <tr><td>Vitess</td><td class="param"><code>Reshard</code> · <code>VDiff</code> · <code>SwitchTraffic</code> · <code>ReverseTraffic</code></td><td>cópia com replicação contínua, comparação, troca de leituras e escritas, e volta</td><td>—</td><td>trocar o tráfego sem rodar <code>VDiff</code>; ou não ter o caminho de volta testado</td></tr>
+      <tr><td>Citus</td><td class="param"><code>citus.shard_count</code> · <code>alter_distributed_table(…, shard_count := n)</code></td><td>número de shards lógicos de uma tabela distribuída nova · mudar depois</td><td>32</td><td>poucos shards lógicos limitam até onde o cluster cresce; mudar depois reescreve a tabela</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>PARTITION BY RANGE</code> · <code>HASH</code> · <code>LIST</code></td><td>particiona dentro de um banco só: mesmas escolhas de corte, sem rede no meio</td><td>—</td><td>pular direto para sharding quando partição por tempo e réplicas de leitura resolviam</td></tr>
+      <tr><td>DynamoDB</td><td class="param">LSI × GSI</td><td>índice local (mesma partition key) × global (outra chave, atualizado de forma assíncrona)</td><td>—</td><td>LSI só pode ser criado junto com a tabela e limita cada partition key a 10 GB; GSI só tem leitura eventual</td></tr>
+      <tr><td>Spanner</td><td class="param">chave primária · <code>bit_reversed_positive</code></td><td>splits automáticos por tamanho e carga; sequência com bits invertidos espalha ids</td><td>—</td><td>chave primária que só cresce (timestamp, sequência comum) concentra as escritas num split</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>_split</code> · <code>_shrink</code></td><td>muda o número de shards primários criando um índice novo</td><td>—</td><td>o número novo precisa ser múltiplo (split) ou divisor (shrink) do atual, e o índice fica só leitura durante a operação</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Vitess (MySQL)</h3><p>Usado pelo YouTube e pelo Slack. Cada tabela tem um vindex que mapeia a chave para um keyspace ID; o resharding é um workflow (VReplication) que copia por CDC, verifica e troca o tráfego com <code>SwitchTraffic</code>.</p></div>
-    <div class="note"><h3>Citus (PostgreSQL)</h3><p>Tabelas distribuídas por uma coluna (o tenant, tipicamente), em 32 shards lógicos por padrão. Tabelas com a mesma coluna de distribuição ficam co-localizadas, então joins por tenant não cruzam nós.</p></div>
-    <div class="note"><h3>MongoDB</h3><p>A chave de shard define chunks (faixas, ou hash da chave). Os chunks se dividem ao crescer e o balanceador os move entre shards. Trocar a chave de shard de uma coleção existente é uma operação pesada.</p></div>
-    <div class="note"><h3>DynamoDB</h3><p>A partition key passa por hash. Partições se dividem por tamanho ou por carga, e cada uma tem limite de vazão, por isso uma chave quente é o problema clássico. Índices secundários globais são atualizados de forma assíncrona.</p></div>
-    <div class="note"><h3>Redis Cluster</h3><p><code>CRC16(chave) mod 16384</code> escolhe o slot. Hash tags (<code>{user:42}:perfil</code> e <code>{user:42}:feed</code>) forçam chaves para o mesmo slot, para operações com várias chaves. Os slots migram entre nós com o cluster no ar.</p></div>
-    <div class="note"><h3>Kafka e Elasticsearch</h3><p>O número de partições ou de shards primários é escolhido na criação. Aumentar partições no Kafka muda o mapeamento chave → partição (e a ordem por chave, do <a href="../messaging/22-partitioned-log.html">exemplo 22</a>); no Elasticsearch, exige split ou reindex.</p></div>
+    <div class="note"><h3>Escolha a chave com a carga real</h3><p>Pegue um dia de consultas de produção e conte quantas trazem a chave candidata, quantos valores distintos ela tem e quanto pesa o maior. É a decisão mais cara de desfazer: no MongoDB, trocar a chave reescreve a coleção.</p></div>
+    <div class="note"><h3>Shards lógicos muito mais que físicos</h3><p>Crie desde o começo dezenas ou milhares de partições lógicas por máquina. Crescer passa a ser mover partições inteiras (11,1% de 8 para 9 nós no cenário 4), sem recalcular chave nenhuma.</p></div>
+    <div class="note"><h3>Olhe o maior shard, não a média</h3><p>Painel com tamanho, escritas por segundo e p99 por shard. A média esconde exatamente o problema: no cenário 3, um shard faz 5,51 vezes o trabalho médio enquanto os outros 15 parecem ociosos.</p></div>
+    <div class="note"><h3>Consulta sem chave é alarme</h3><p>Conte as consultas que vão para todos os shards. Com 64 shards, o p90 vai de 6,4 ms para 111,8 ms no cenário 2. Uma que fica popular precisa de índice global, de outra tabela ou de outra chave (latência de cauda no <a href="../traffic/53-tail-latency.html">exemplo 53</a>).</p></div>
+    <div class="note"><h3>Roteamento é dado versionado</h3><p>A tabela de "qual partição está em qual nó" precisa de dono e de versão, e o cliente precisa saber reagir a "não está mais aqui". Muitos sistemas guardam isso num serviço de coordenação (<a href="48-coordination-service.html">exemplo 48</a>).</p></div>
+    <div class="note"><h3>Migração com verificação e volta</h3><p>Depois da cópia, compare contagens e checksums por faixa antes do cutover (árvores de Merkle no <a href="24-merkle-anti-entropy.html">exemplo 24</a>), troque primeiro as leituras e mantenha a escrita dupla até poder voltar. A cópia condicional do cenário 6 fecha a janela das 82 chaves erradas.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Particionar por faixa ou por hash?</summary>
-      <p>Por faixa quando há consultas por intervalo (tempo, ordem alfabética) e as chaves novas não são sempre crescentes; o risco é o hotspot. Por hash quando o acesso é por chave exata e a carga precisa se espalhar; o preço é que scans viram scatter-gather. Chaves compostas (tenant + tempo) combinam os dois: hash no tenant, faixa dentro dele.</p></details>
-    <details><summary>Como escolher a chave de shard?</summary>
-      <p>Pelas consultas mais frequentes: elas devem trazer a chave, para tocar um shard só. A chave precisa ter cardinalidade alta e carga parecida entre valores. Cliente, tenant ou conta costumam funcionar; data, status ou país costumam criar shards quentes ou gigantes.</p></details>
-    <details><summary>O que fazer com uma chave quente?</summary>
-      <p>Para leitura, cache (do <a href="../caching/09-lru-cache.html">exemplo 09</a>) e réplicas de leitura. Para escrita, dividir a chave com um sufixo (salting) e juntar os pedaços na leitura, só para as chaves que precisam. Num feed, tratar celebridades à parte (fan-out na leitura em vez de na escrita).</p></details>
-    <details><summary>Por que não usar hash mod N?</summary>
-      <p>Porque mudar N muda o shard de quase toda chave: de 8 para 9 nós, 88,9% das chaves mudam de lugar. Consistent hashing ou um número fixo de partições lógicas maior que o de nós movem só ~1/N dos dados.</p></details>
-    <details><summary>Como migrar dados entre shards sem parar o sistema?</summary>
-      <p>Dupla escrita (ou CDC) para capturar o que muda, cópia em segundo plano do que já existe, com escrita condicional por versão para não sobrescrever valores novos, verificação, e cutover das leituras. Durante a migração, o roteamento sabe que aquele pedaço está "em movimento".</p></details>
-    <details><summary>Índice secundário local ou global?</summary>
-      <p>Local: a escrita fica num shard só e a busca pergunta a todos. Global: a busca é direta, mas a escrita toca o shard do dado e o do índice, exigindo transação entre shards ou aceitando um índice eventualmente consistente.</p></details>
-    <details><summary>Quando fazer sharding?</summary>
-      <p>O mais tarde possível. Antes, esgotar uma máquina maior, réplicas de leitura, cache e particionamento de tabela dentro do mesmo banco. Sharding traz consultas entre shards, transações distribuídas (<a href="../messaging/20-two-phase-commit.html">exemplo 20</a>) e operações mais difíceis; vale quando a escrita ou o volume realmente não cabem.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Particionar por faixa ou por hash?</summary>
+    <p>Por faixa quando há consultas por intervalo (tempo, ordem alfabética) e as chaves novas não são sempre crescentes. Por hash quando o acesso é por chave exata e a carga precisa se espalhar. No cenário 1, com chave pelo horário, a faixa manda 100,0% das escritas novas para o shard 7, e o hash fica em 1,01 vezes a média; em troca, "pedidos de ontem" lê 1 shard por faixa e 8 por hash.</p>
+    <p class="fu"><b>Follow-up:</b> e se precisar dos dois? Chave composta: hash no cliente ou tenant para espalhar, faixa por tempo dentro dele, para que o scan seja de um cliente.</p>
+    <p class="pit"><b>Erro comum:</b> escolher faixa por causa dos scans sem olhar se a chave cresce sempre. Data e id sequencial criam um único shard quente.</p></details>
+  <details><summary>Como escolher a chave de shard?</summary>
+    <p>Pelas consultas mais frequentes: elas devem trazer a chave, para tocar um shard só. A chave precisa de cardinalidade alta e de carga parecida entre os valores. Cliente, tenant ou conta costumam funcionar; data, status ou país costumam criar shards quentes ou gigantes.</p>
+    <p class="fu"><b>Follow-up:</b> e as consultas que não trazem a chave? Scatter-gather, que paga a cauda de todos os shards (cenário 2), ou um índice global por aquele campo (cenário 7).</p>
+    <p class="pit"><b>Erro comum:</b> escolher pela distribuição dos dados e esquecer as consultas. Uma chave que espalha perfeitamente, mas que nenhuma consulta traz, faz toda leitura ir a todos os shards.</p></details>
+  <details><summary>Por que não usar hash mod N?</summary>
+    <p>Porque mudar N muda o shard de quase toda chave: de 8 para 9 nós, 88,9% das chaves mudam de lugar no cenário 4, contra os 11,1% ideais. Consistent hashing (10,9%, <a href="04-consistent-hashing.html">exemplo 04</a>) ou um número fixo de partições lógicas maior que o de nós (11,1%) movem só o necessário.</p>
+    <p class="fu"><b>Follow-up:</b> slots fixos ou anel? Slots fixos dão equilíbrio exato (1,00) e uma tabela pequena de slot para nó; o anel com 100 vnodes por nó fica em 1,28 e não precisa escolher um número máximo de partições.</p>
+    <p class="pit"><b>Erro comum:</b> dobrar N achando que mod N fica bom. De 8 para 16, mod N move 50,0%, igual ao ideal, mas só porque 16 é múltiplo de 8; qualquer outro passo move quase tudo.</p></details>
+  <details><summary>Quando fazer sharding?</summary>
+    <p>O mais tarde possível. Antes, máquina maior, réplicas de leitura, cache e particionamento de tabela dentro do mesmo banco. Sharding traz consultas entre shards, transações distribuídas (<a href="../messaging/20-two-phase-commit.html">exemplo 20</a>) e operações mais difíceis; vale quando a escrita ou o volume realmente não cabem numa máquina.</p>
+    <p class="fu"><b>Follow-up:</b> como saber que chegou a hora? Escrita perto do limite do primário mesmo com réplicas, tempo de backup e restauração inaceitável, ou um índice que não cabe mais em memória.</p>
+    <p class="pit"><b>Erro comum:</b> shardar cedo "para escalar". Cada consulta e cada transação passa a ter de saber onde o dado está, e isso fica para sempre.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que fazer com uma chave quente?</summary>
+    <p>Para leitura, cache (<a href="../caching/09-lru-cache.html">exemplo 09</a>) e réplicas. Para escrita, dividir só aquela chave com um sufixo e juntar os pedaços na leitura. No cenário 3, uma celebridade com 30% do tráfego deixa um shard em 5,51 vezes a média; com sufixo de 0 a 15, cai para 1,31, e ler o feed dela passa a juntar 16 pedaços.</p>
+    <p class="fu"><b>Follow-up:</b> como saber quais chaves precisam? Contar as mais frequentes com um sketch (Count-Min, <a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>) e aplicar o sufixo só a elas.</p>
+    <p class="pit"><b>Erro comum:</b> pôr sufixo em todas as chaves. Toda leitura passa a juntar k pedaços, inclusive as das chaves frias.</p></details>
+  <details><summary>Como migrar dados entre shards sem parar o sistema?</summary>
+    <p>Escrita dupla (ou CDC) para capturar o que muda, cópia em segundo plano do que já existe com escrita condicional por versão, verificação e troca das leituras. No cenário 6, só copiar deixa 4.875 chaves erradas no destino; com escrita dupla e cópia às cegas, ainda 82; com cópia condicional, 0.</p>
+    <p class="fu"><b>Follow-up:</b> por que a cópia às cegas erra mesmo com escrita dupla? Porque o copiador lê o valor antigo, uma escrita nova chega nos dois lados, e o copiador grava o antigo por cima 50 ms depois.</p>
+    <p class="pit"><b>Erro comum:</b> trocar as escritas para o destino e desligar a origem no mesmo passo. Sem a origem atualizada, não há volta se algo der errado.</p></details>
+  <details><summary>Índice secundário local ou global?</summary>
+    <p>Local: a escrita fica num shard só e a busca pergunta a todos (16 requisições no cenário 7). Global: a busca é direta (2,0), mas a escrita toca o shard do dado e o do índice (1,93 shards por escrita; 93,5% tocam dois).</p>
+    <p class="fu"><b>Follow-up:</b> e a consistência do índice global? Ou transação entre shards a cada escrita, ou atualização assíncrona e leitura que pode ver o índice atrasado, como os GSIs do DynamoDB.</p>
+    <p class="pit"><b>Erro comum:</b> índice global atualizado depois, usado para checar unicidade (e-mail já cadastrado). Duas escritas próximas passam pela checagem.</p></details>
+  <details><summary>Shards lógicos e shards físicos: por que separar?</summary>
+    <p>Porque a regra "chave → shard lógico" nunca muda, e só a tabela "shard lógico → máquina" muda quando o cluster cresce. Crescer vira mover partições inteiras: de 8 para 9 nós, 1.820 de 16.384 slots mudam de dono no cenário 4, e nenhuma chave é recalculada.</p>
+    <p class="fu"><b>Follow-up:</b> quantos shards lógicos? O bastante para o maior cluster previsto ter vários por máquina, com folga; números com muitos divisores, como os 480 do Notion, facilitam dividir por quantidades diferentes de bancos.</p>
+    <p class="pit"><b>Erro comum:</b> um shard lógico por máquina. É hash mod N com outro nome.</p></details>
+  <details><summary>Por que a consulta em todos os shards fica lenta, se cada um é rápido?</summary>
+    <p>Porque ela espera o mais lento. Com 1% de respostas lentas por shard, uma consulta a 1 shard sofre em 1% dos casos; a 64, quase metade pega pelo menos um shard lento. No cenário 2, o p99 vai de 11,4 ms (1 shard) para 123,8 ms (64), e o p90 de 6,4 para 111,8 ms.</p>
+    <p class="fu"><b>Follow-up:</b> como reduzir? Trazer a chave na consulta, hedging nos pedidos aos shards (<a href="../traffic/53-tail-latency.html">exemplo 53</a>) ou aceitar resposta parcial com prazo.</p>
+    <p class="pit"><b>Erro comum:</b> testar com 4 shards e projetar para 64. A cauda cresce com o número de shards, não com o tamanho de cada um.</p></details>
+  <details><summary>Split dinâmico ou pre-split?</summary>
+    <p>Split dinâmico divide uma faixa quando ela passa do limite, e se adapta à distribuição real: no cenário 5, "user:4" é 10% do espaço de chaves, recebeu 55% dos dados e ficou com 18 das 32 faixas. Mas a tabela começa com uma faixa só, num nó só.</p>
+    <p class="fu"><b>Follow-up:</b> então por que não sempre pre-split? Porque os cortes precisam conhecer a distribuição das chaves; cortes uniformes num espaço desigual criam faixas vazias e faixas enormes.</p>
+    <p class="pit"><b>Erro comum:</b> carregar milhões de linhas numa tabela nova e se surpreender com um único servidor a 100% enquanto os outros esperam os splits.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>A chave de shard escolhida está errada e o sistema já está em produção. E agora?</summary>
+    <p>É uma migração para um layout novo: criar o destino particionado pela chave nova, escrever nos dois, copiar o histórico com escrita condicional (cenário 6), comparar, trocar as leituras e só então as escritas. Alguns bancos fazem isso pronto (<code>reshardCollection</code> no MongoDB, <code>Reshard</code> no Vitess).</p>
+    <p class="fu"><b>Follow-up:</b> dá para evitar a migração? Às vezes: uma tabela derivada por outra chave, mantida por CDC (<a href="../dataprocessing/38-change-data-capture.html">exemplo 38</a>), atende as consultas novas sem mexer na original.</p>
+    <p class="pit"><b>Erro comum:</b> estimar a migração pelo tempo de cópia. O que demora é verificar, ensaiar a volta e mudar o código que assumia a chave antiga.</p></details>
+  <details><summary>Como fazer joins e transações que cruzam shards?</summary>
+    <p>Primeiro, evitar: co-localizar o que é consultado junto pela mesma chave (pedidos e itens pelo cliente). Quando não dá, join na aplicação ou num serviço de consulta, e para escrita, commit em duas fases (<a href="../messaging/20-two-phase-commit.html">exemplo 20</a>) ou saga com compensação (<a href="../messaging/15-saga.html">exemplo 15</a>).</p>
+    <p class="fu"><b>Follow-up:</b> e tabelas pequenas usadas por todo mundo (países, planos)? Replicar inteiras em todos os shards; o join passa a ser local.</p>
+    <p class="pit"><b>Erro comum:</b> escolher a chave de shard sem olhar as transações. Uma transferência entre contas em shards diferentes vira transação distribuída em toda operação.</p></details>
+  <details><summary>Como gerar ids únicos sem um contador central?</summary>
+    <p>Cada shard gera o próprio id com tempo, número do shard e sequência local, como os 64 bits do Instagram (41 de tempo, 13 de shard lógico, 10 de sequência). O id já diz onde o dado mora e fica ordenado mais ou menos por tempo.</p>
+    <p class="fu"><b>Follow-up:</b> e se o relógio voltar? A sequência dentro do mesmo milissegundo precisa aguentar, e o gerador deve esperar ou recusar se o tempo andar para trás (relógios no <a href="28-logical-clocks.html">exemplo 28</a>).</p>
+    <p class="pit"><b>Erro comum:</b> usar esse id ordenado por tempo como chave de um banco particionado por faixa. Volta o shard quente do cenário 1.</p></details>
+  <details><summary>Como testar uma estratégia de sharding antes de ir para produção?</summary>
+    <p>Repetir chaves e consultas reais contra o roteador, como os cenários deste demo: distribuição por shard (maior ÷ média), fração de consultas que vão a todos os shards, chaves movidas ao acrescentar um nó, e uma migração completa com escritas acontecendo no meio, conferindo 0 chaves erradas no fim.</p>
+    <p class="fu"><b>Follow-up:</b> e o comportamento sob falha? Derrubar um shard e ver quantas consultas falham; com scatter-gather sem resposta parcial, é 100%.</p>
+    <p class="pit"><b>Erro comum:</b> testar com chaves sintéticas uniformes. Os problemas aparecem com a distribuição real, como os 55% em "user:4" do cenário 5.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo em memória, com sementes fixas, e a saída é a mesma em toda execução. 8 shards e chave pelo horário no cenário 1; latência por shard de 4 ms mais exponencial de média 1 ms, com 1% das respostas entre 40 e 120 ms, em 20 mil consultas (cenário 2); 16 shards, 1 milhão de escritas e uma chave com 30% do tráfego (cenário 3); 1 milhão de chaves e 100 vnodes por nó (cenário 4); limite de 10 mil chaves por faixa (cenário 5); 100 mil chaves de 1 KB, 2.000 escritas/s, cópia em lotes de 1.000 a 20 mil chaves/s com 50 ms entre ler e gravar (cenário 6); 16 shards por user_id (cenário 7). São números do modelo, não de um banco real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/sharding/ShardingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=29</code>.</p>
 </section>
 

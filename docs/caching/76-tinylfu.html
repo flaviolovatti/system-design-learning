@@ -12,7 +12,8 @@
    Simulador no topo (as políticas da demo, traduzidas, rodando o mesmo trace de 1 milhão de acessos no navegador,
    com java.util.Random e o hash do sketch reimplementados bit a bit) e passo a passo da admissão; depois
    admissão × substituição → sketch → hit rate × tamanho → scan → popularidade que muda → one-hit wonders →
-   janela → memória e custo → produção → entrevista.
+   janela → memória e trabalho por acesso → como o mercado usa → tecnologias e configurações →
+   produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Séries: LRU azul, LFU laranja, 2Q violeta, W-TinyLFU verde-água, Bélády tracejado no tom do texto.
    Validadas pelo validador do dataviz nos dois temas (ordem adjacente; as 3 do gráfico de linhas também em todos os pares).
    O acento rosa não é cor de série. */
@@ -202,6 +203,20 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 .decisions li.ok { border-left-color: var(--ok); }
 .decisions li.bad { border-left-color: var(--bad); }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+code, pre { font-variant-ligatures: none; }
 </style>
 
 <main>
@@ -212,6 +227,7 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="09-lru-cache.html">09 · Cache LRU</a>
     <a href="76-tinylfu.html" aria-current="page">76 · W-TinyLFU e admissão</a>
     <a href="77-cache-invalidation.html">77 · Invalidação de cache</a>
+    <a href="78-cache-cluster.html">78 · Cluster de cache</a>
   </nav>
   <span class="eyebrow">System design · exemplo 76 · cache</span>
   <h1>W-TinyLFU e políticas de admissão</h1>
@@ -647,46 +663,173 @@ admitidas 1, rejeitadas 4</code></pre>
 
 <section aria-labelledby="co-h">
   <span class="eyebrow">Custo</span>
-  <h2 id="co-h">Memória e tempo por acesso</h2>
+  <h2 id="co-h">Memória e trabalho por acesso</h2>
   <div class="table-wrap">
     <table class="num">
-      <thead><tr><th>política</th><th>ns por acesso</th><th>estado além das chaves</th></tr></thead>
+      <thead><tr><th>política</th><th>hit rate</th><th>hashes do sketch por acesso</th><th>comparações de admissão por acesso</th><th>estado além das chaves</th></tr></thead>
       <tbody>
-        <tr><td>LRU</td><td>32</td><td>lista duplamente ligada</td></tr>
-        <tr><td>LFU (O(1), baldes)</td><td>129</td><td>contador por chave + baldes por frequência</td></tr>
-        <tr><td>2Q</td><td>55</td><td>fantasmas: 50% da capacidade em chaves</td></tr>
-        <tr class="us"><td>W-TinyLFU</td><td>71</td><td>sketch + doorkeeper: 4,9 B por item</td></tr>
-        <tr><td>W-TinyLFU adaptativo</td><td>77</td><td>o mesmo + 4 números do hill climber</td></tr>
+        <tr><td>LRU</td><td>60,3%</td><td>0</td><td>—</td><td>lista duplamente ligada</td></tr>
+        <tr><td>LFU (O(1), baldes)</td><td>66,1%</td><td>0</td><td>—</td><td>contador por chave + baldes por frequência</td></tr>
+        <tr><td>2Q</td><td>64,9%</td><td>0</td><td>—</td><td>fantasmas: 50% da capacidade em chaves</td></tr>
+        <tr class="us"><td>W-TinyLFU</td><td>66,6%</td><td>10,26</td><td>0,324</td><td>sketch + doorkeeper: 4,9 B por item</td></tr>
+        <tr><td>W-TinyLFU adaptativo</td><td>65,7%</td><td>10,30</td><td>0,333</td><td>o mesmo + 4 números do hill climber</td></tr>
       </tbody>
     </table>
   </div>
-  <p class="hint">Medido na demo com 10.000 itens e 1 milhão de acessos Zipf (melhor de 5 rodadas, depois de aquecer o JIT). Os números variam com a máquina; vale a ordem de grandeza. As implementações usam <code>LinkedHashMap</code> com <code>Long</code> encaixotado, e o custo é dominado pelos mapas. O sketch custa 8 hashes e alguns acessos a <code>long[]</code> por operação.</p>
-  <p>O W-TinyLFU custa o dobro do LRU nesta implementação, e o Caffeine esconde boa parte disso. Os acertos só gravam o evento num buffer, e o sketch e as listas são atualizados em lote, fora do caminho da leitura. Pela memória, 4,9 bytes por item é quase nada perto do valor guardado. O ganho é de 10 pontos de hit rate num cache de 1.000 itens, o mesmo que o LRU teria com uns 2 a 3 mil itens (pela tabela de Zipf: 44,6% com 1.000 contra 51,4% do LRU com 5.000).</p>
+  <p class="hint">Cenário 8 da demo, com 10.000 itens e 1 milhão de acessos Zipf. O trabalho é contado, não medido: tempo em nanossegundos muda a cada execução e de máquina para máquina, e esta página só usa números que se repetem. Nas cinco políticas, o trabalho dos mapas e listas é parecido; a tabela mostra o que o W-TinyLFU faz a mais. O sketch envelheceu 11 vezes nesse trace.</p>
+  <p>Cada acesso incrementa o sketch: consulta o doorkeeper (até 3 hashes); na primeira vez dentro da amostra só marca o doorkeeper (mais 3), e nas seguintes incrementa as 4 linhas. Em cerca de um terço dos acessos há uma comparação candidata × vítima, que estima as duas frequências (7 hashes cada). Somado, dá uns 10 hashes e alguns acessos a <code>long[]</code> por acesso, tudo em memória contígua e sem alocação. É pouco perto do custo de um <code>HashMap</code> com <code>Long</code> encaixotado, mas não é zero, e por isso o Caffeine tira esse trabalho do caminho da leitura: os acertos só gravam o evento num buffer, e o sketch e as listas são atualizados em lote. Pela memória, 4,9 bytes por item é quase nada perto do valor guardado. O ganho é de 10 pontos de hit rate num cache de 1.000 itens, o mesmo que o LRU teria com uns 2 a 3 mil itens (pela tabela de Zipf: 44,6% com 1.000 contra 51,4% do LRU com 5.000).</p>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>A ideia de separar "quem entra" de "quem sai" aparece em caches de biblioteca, de CDN e de sistema de arquivos. Os casos abaixo são os conhecidos e documentados; cada um resolve um dos cenários da demo de um jeito diferente.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Einziger, Friedman e Manes</span><h3>O artigo do TinyLFU</h3>
+      <p><b>Problema:</b> políticas de frequência funcionam bem em cargas Zipf, mas precisam guardar contagens de chaves que nem estão no cache e esquecer o passado.</p>
+      <p><b>Escolha:</b> separar a admissão da substituição. Um sketch aproximado (Count-Min com contadores pequenos e doorkeeper) estima a frequência recente de qualquer chave e decide se a candidata vale mais que a vítima; o envelhecimento divide tudo por 2 periodicamente. A versão W-TinyLFU acrescenta a janela LRU para rajadas.</p>
+      <p><b>Trade-off:</b> estado de poucos bytes por item e hit rate perto do ótimo em muitos traces (cenários 2 e 5), em troca de uma estimativa que pode errar por colisão e de mais um parâmetro, o tamanho da janela (cenário 6).</p></div>
+    <div class="case"><span class="who">Caffeine (Java)</span><h3>W-TinyLFU com janela que se ajusta</h3>
+      <p><b>Problema:</b> nenhum tamanho fixo de janela serve para todas as cargas: 1% é ótimo em Zipf e ruim em rajadas.</p>
+      <p><b>Escolha:</b> a janela começa pequena e um hill climber a ajusta pela variação do hit rate entre amostras, como o "adapt." da demo. O sketch tem contadores de 4 bits, profundidade 4, é dimensionado pela capacidade máxima e não usa doorkeeper. Para resistir a ataques de colisão, admite ao acaso uma fração pequena de candidatas que perderiam a comparação.</p>
+      <p><b>Trade-off:</b> raramente é o melhor em uma carga específica, mas fica perto do melhor em quase todas. Na demo, a adaptativa perde 2 pontos para a janela de 1% em Zipf e ganha 26 pontos dela nas rajadas (57,1% contra 31,4%).</p></div>
+    <div class="case"><span class="who">Ristretto (Dgraph, Go)</span><h3>Admissão por frequência, despejo por custo</h3>
+      <p><b>Problema:</b> itens com tamanhos muito diferentes e muitas goroutines lendo e escrevendo ao mesmo tempo.</p>
+      <p><b>Escolha:</b> TinyLFU com doorkeeper só para a admissão; na substituição, sorteia algumas chaves e expulsa a de menor frequência estimada, considerando o custo de cada item. Leituras e escritas passam por buffers, e sob disputa uma parte dos eventos é descartada em vez de travar.</p>
+      <p><b>Trade-off:</b> vazão alta e controle por custo, em troca de um <code>Set</code> que pode não entrar (rejeitado pela admissão ou descartado do buffer). Quem chama precisa aceitar que o cache é uma dica, não um armazenamento.</p></div>
+    <div class="case"><span class="who">Redis</span><h3>LFU sem admissão</h3>
+      <p><b>Problema:</b> o Redis é também armazenamento: um <code>SET</code> não pode ser recusado.</p>
+      <p><b>Escolha:</b> com <code>allkeys-lfu</code>, a frequência só decide quem sai. Toda chave entra, com um contador logarítmico que começa em 5 para não ser a próxima vítima, e o contador decai com o tempo.</p>
+      <p><b>Trade-off:</b> resolve o "LFU que nunca esquece" do cenário 4 pelo decaimento, mas não o scan nem os one-hit wonders dos cenários 3 e 5: cada chave fria ainda entra e ocupa memória até ser despejada.</p></div>
+    <div class="case"><span class="who">ARC · IBM, ZFS, PostgreSQL</span><h3>Recência e frequência com fantasmas</h3>
+      <p><b>Problema:</b> equilibrar recência e frequência sem um parâmetro fixo.</p>
+      <p><b>Escolha:</b> o ARC (Megiddo e Modha, IBM) mantém uma lista de itens vistos uma vez e outra de vistos mais vezes, cada uma com fantasmas (chaves sem valor), e desloca o espaço entre elas conforme acertos nos fantasmas. O ZFS usa uma variação como cache em memória. O PostgreSQL chegou a adotar o ARC e o trocou por causa da patente da IBM, primeiro por 2Q e depois pelo clock sweep.</p>
+      <p><b>Trade-off:</b> adaptativo e resistente a scan, mas os fantasmas custam chaves (como no 2Q da demo, 50% da capacidade) em vez de 4,9 B por item, e a patente pesou em projetos abertos.</p></div>
+    <div class="case"><span class="who">CDNs · Akamai</span><h3>Guardar só no segundo pedido</h3>
+      <p><b>Problema:</b> numa CDN, boa parte dos objetos é pedida uma única vez; gravá-los em disco gasta escrita e expulsa o que é popular.</p>
+      <p><b>Escolha:</b> a Akamai descreveu publicamente o uso de um filtro de Bloom para só guardar um objeto quando ele é pedido pela segunda vez, que é o doorkeeper desta página aplicado à escrita em disco.</p>
+      <p><b>Trade-off:</b> o primeiro pedido de cada objeto sempre vai à origem, mesmo para os que vão ficar populares, em troca de não escrever os one-hit wonders. É o mesmo efeito do cenário 5, onde a admissão leva o hit rate de 13,5% (LRU) para 21,8%.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam a admissão, o tamanho do histórico de frequência ou o caminho da leitura estudados nesta página. Configurações de despejo por LRU e de expiração estão no <a href="09-lru-cache.html">exemplo 09</a>. Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Caffeine</td><td class="param"><code>maximumSize</code></td><td>capacidade; também dimensiona o sketch de frequência</td><td>sem limite</td><td>sem limite de tamanho não há despejo, e a admissão por frequência nunca entra em ação</td></tr>
+      <tr><td>Caffeine</td><td class="param"><code>maximumWeight</code> + <code>weigher</code></td><td>capacidade em peso (bytes, custo) em vez de número de itens</td><td>—</td><td>a admissão continua comparando frequência; um item grande e pouco popular ainda pode entrar e expulsar vários pequenos</td></tr>
+      <tr><td>Caffeine</td><td class="param"><code>executor</code></td><td>onde roda a manutenção (aplicar buffers, despejar)</td><td><code>ForkJoinPool.commonPool()</code></td><td>em teste, o despejo acontece depois da asserção; use <code>Runnable::run</code> ou chame <code>cleanUp()</code></td></tr>
+      <tr><td>Caffeine</td><td class="param"><code>policy().eviction()</code> → <code>setMaximum</code></td><td>muda a capacidade em tempo de execução</td><td>—</td><td>reduzir de uma vez causa uma rajada de despejos; o sketch acompanha a nova capacidade</td></tr>
+      <tr><td>Ristretto</td><td class="param"><code>NumCounters</code></td><td>número de contadores do sketch de admissão</td><td>—</td><td>a documentação recomenda cerca de 10× o número de itens esperados; poucos contadores saturam (cenário 5, sketch 0,25× sem doorkeeper: 13,9%)</td></tr>
+      <tr><td>Ristretto</td><td class="param"><code>MaxCost</code> + custo no <code>Set</code></td><td>capacidade em custo; o despejo considera o custo de cada item</td><td>—</td><td>passar custo 1 para tudo e achar que <code>MaxCost</code> está em bytes</td></tr>
+      <tr><td>Ristretto</td><td class="param"><code>BufferItems</code></td><td>tamanho dos lotes do buffer de leituras</td><td>— (a documentação sugere 64)</td><td>tratar o retorno de <code>Set</code> como garantia: ele pode ser rejeitado ou descartado, e a escrita é assíncrona</td></tr>
+      <tr><td>nginx</td><td class="param"><code>proxy_cache_min_uses</code></td><td>só guarda a resposta depois de N pedidos: admissão por contagem</td><td>1</td><td>com 2 ou mais, todo objeto novo vai à origem N vezes; combine com <code>proxy_cache_lock</code> para não mandar N pedidos juntos</td></tr>
+      <tr><td>ZFS</td><td class="param"><code>primarycache</code> (por dataset)</td><td><code>all</code>, <code>metadata</code> ou <code>none</code>: quem pode entrar no ARC</td><td><code>all</code></td><td>deixar um dataset de backup ou de streaming disputar o ARC com o banco: é o scan do cenário 3</td></tr>
+      <tr><td>ZFS</td><td class="param"><code>secondarycache</code> e <code>l2arc_noprefetch</code></td><td>admissão no L2ARC (SSD); se leituras de prefetch entram nele</td><td><code>all</code>; prefetch fora</td><td>mandar leitura sequencial para o L2ARC gasta escrita de SSD com dado que não volta</td></tr>
+      <tr><td>Linux</td><td class="param"><code>posix_fadvise</code> (<code>POSIX_FADV_DONTNEED</code>) e <code>O_DIRECT</code></td><td>a aplicação avisa que o dado não deve ficar no page cache</td><td>—</td><td>um job de backup ou ETL sem isso faz o scan do cenário 3 no page cache do servidor de banco</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Cache-Control: no-store</code> / <code>private</code></td><td>a origem diz que a resposta não deve entrar no cache (ou só no do cliente)</td><td>—</td><td>usar <code>no-cache</code> achando que é <code>no-store</code>: <code>no-cache</code> guarda e revalida</td></tr>
+    </tbody>
+  </table></div>
 </section>
 
 <section aria-labelledby="pr-h">
   <h2 id="pr-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Caffeine (Java)</h3><p>É o W-TinyLFU desta página, com janela adaptativa por hill climbing e sketch Count-Min de 4 bits e profundidade 4, dimensionado pela capacidade máxima e com aging a cada 10 × capacidade. Não tem doorkeeper. Contra ataque de colisão de hash, admite ao acaso uma pequena fração de candidatas com frequência média. As leituras vão para buffers e o estado é atualizado em lote.</p></div>
-    <div class="note"><h3>Ristretto (Go)</h3><p>O cache do Dgraph usa TinyLFU só para admissão, com doorkeeper e contadores de 4 bits. Na substituição, sorteia algumas chaves e expulsa a de menor frequência estimada, levando em conta o custo de cada item. Sob carga, descarta parte dos eventos de leitura em vez de travar.</p></div>
-    <div class="note"><h3>Redis <code>allkeys-lfu</code></h3><p>Desde o 4.0, a <code>maxmemory-policy</code> aceita <code>allkeys-lfu</code> e <code>volatile-lfu</code>. Cada chave tem um contador logarítmico de 8 bits (tipo Morris) e o minuto do último decaimento, no lugar do relógio do LRU. <code>lfu-log-factor</code> controla quantos acessos saturam o contador, <code>lfu-decay-time</code> controla o aging, e chaves novas começam com 5 para não sair logo. A expulsão é aproximada, por amostragem de <code>maxmemory-samples</code> chaves.</p></div>
-    <div class="note"><h3>ARC e companhia</h3><p>O ARC (IBM, usado no ZFS) equilibra uma lista de recência e uma de frequência com fantasmas, ajustando o tamanho das duas como a janela adaptativa. O 2Q desta página é o antecessor simples. Em bancos de dados, o buffer pool do InnoDB usa uma variação de LRU com ponto médio, que também protege a região quente de scans.</p></div>
+    <div class="note"><h3>Replay antes de trocar</h3><p>Grave uma amostra de chaves de produção e rode cada política e tamanho offline, como esta demo. A troca de LRU por W-TinyLFU ganha 10 pontos em Zipf e pode perder em rajadas (cenário 6); só o trace real diz qual é o seu caso.</p></div>
+    <div class="note"><h3>Meça a admissão, não só o hit rate</h3><p>Exporte admitidas e rejeitadas. Muitas rejeições com hit rate parado sugerem chaves novas que voltam logo e são barradas: janela pequena demais para a carga.</p></div>
+    <div class="note"><h3>Admissão economiza escrita</h3><p>Num cache em disco ou SSD (CDN, L2ARC), cada chave admitida é uma escrita. Barrar one-hit wonders reduz desgaste e banda de disco, além de proteger o que é popular.</p></div>
+    <div class="note"><h3>Semente de hash por processo</h3><p>Um sketch com hash previsível pode ser manipulado por quem escolhe as chaves (ids de usuário, URLs). Semente aleatória na partida e um pouco de admissão aleatória tiram a previsibilidade.</p></div>
+    <div class="note"><h3>Teste com manutenção síncrona</h3><p>Caches com buffers aplicam despejos depois. Em teste, rode a manutenção na mesma thread para que o resultado seja determinístico, como a saída desta demo.</p></div>
+    <div class="note"><h3>Não confie no cache como armazenamento</h3><p>Com admissão, um <code>put</code> pode não ficar. Código que lê logo depois de escrever e trata a ausência como erro quebra; a origem tem que continuar sendo a fonte.</p></div>
   </div>
-  <p>Para escolher a política, grave um trace real (ou uma amostra dele) e faça o replay offline com cada candidata e tamanho, como esta demo. Compare com Bélády para saber quanto acerto ainda há. Num cache distribuído, a admissão também economiza rede e escrita: uma chave rejeitada não é copiada para o nó. Veja <a href="09-lru-cache.html">LRU (09)</a>, <a href="../storage/23-hyperloglog-count-min.html">Count-Min (23)</a> e <a href="../storage/17-bloom-filter.html">Bloom filter (17)</a>.</p>
+  <p>Num cache distribuído, a admissão também economiza rede e escrita: uma chave rejeitada não é copiada para o nó. Veja <a href="09-lru-cache.html">LRU (09)</a>, <a href="77-cache-invalidation.html">invalidação (77)</a>, <a href="78-cache-cluster.html">cluster de cache (78)</a>, <a href="../storage/23-hyperloglog-count-min.html">Count-Min (23)</a> e <a href="../storage/17-bloom-filter.html">Bloom filter (17)</a>.</p>
 </section>
 
 <section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <details><summary>Qual a diferença entre política de admissão e política de substituição?</summary><p>A substituição escolhe a vítima quando o cache está cheio; a admissão decide se a chave nova entra no lugar dela. O LRU tem só substituição: toda chave entra. O W-TinyLFU compara a frequência da candidata com a da vítima e rejeita a candidata se não for maior. Na demo, com one-hit wonders, isso vale 21,8% contra 13,5% do LRU.</p></details>
-  <details><summary>Por que um scan destrói um cache LRU?</summary><p>Cada chave do scan entra como a mais recente e empurra uma chave quente para fora, e ela nunca vai ser lida de novo. Na demo, com o scan misturado ao tráfego, o LRU caiu de 34,1% para 27,2%, e o W-TinyLFU ficou em 44,7%. Defesas: admissão por frequência (TinyLFU), uma fila de entrada com fantasmas (2Q), inserção no meio da lista (InnoDB) ou desligar o cache para o job de relatório.</p></details>
-  <details><summary>LFU guarda frequência. Por que não basta?</summary><p>Ele conta só quem está no cache e nunca esquece. Uma chave que foi muito pedida no passado fica presa, e uma chave nova sai antes de juntar contagem. Na demo, quando o ranking muda, o LFU vai de 43,4% para 3,1% na fase 5. O TinyLFU conta todo mundo num sketch e divide os contadores por 2 a cada 10 × capacidade incrementos.</p></details>
-  <details><summary>Como guardar a frequência de milhões de chaves que nem estão no cache?</summary><p>Num Count-Min Sketch com contadores de 4 bits: 4 contadores por chave, estimativa pelo mínimo, saturação em 15. A largura acompanha a capacidade do cache, não o número de chaves. Na demo, 49 KB para um cache de 10.000 itens, contra 5,8 MB de um mapa exato. Só precisamos comparar duas chaves, e um erro pequeno na contagem não muda quem ganha.</p></details>
-  <details><summary>Para que serve a janela LRU do W-TinyLFU?</summary><p>Para dar uma chance a chaves novas que vão repetir logo. Sem a janela, uma chave nova chega ao filtro com frequência 1 e perde sempre. Na demo, no trace de rajadas, a janela de 1% dá 31,4%, a de 20% dá 58,1% e o LRU dá 53,1%. Como o tamanho certo depende da carga, o Caffeine ajusta a janela por hill climbing.</p></details>
-  <details><summary>O sketch pode ser atacado?</summary><p>Sim. Quem conhece a função de hash pode criar chaves que colidem com a vítima e inflar a frequência estimada dela, ou fazer uma chave fria parecer quente. Defesas: hash com semente aleatória por processo, e admitir ao acaso uma pequena fração de candidatas para que nenhuma vítima fique para sempre (o Caffeine usa a admissão aleatória). Saturação também é um risco: na demo, um sketch pequeno demais sem doorkeeper ficou com todos os contadores em 15 e nunca envelheceu.</p></details>
-  <details><summary>Como você avaliaria uma política de cache antes de colocar em produção?</summary><p>Com replay de um trace real em vários tamanhos de cache, medindo hit rate (ou bytes economizados e latência, se os itens têm custos diferentes), e comparando com Bélády como teto. Inclua traces adversos: scan, mudança de popularidade e rajada. Na demo, nenhuma política com parâmetros fixos ganhou em todos: o W-TinyLFU de janela 1% bateu o LRU no Zipf, no scan e nos one-hit wonders, mas perdeu nas rajadas (31,4% contra 53,1%) e, com 10.000 itens, por pouco no trace de popularidade que muda.</p></details>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Qual a diferença entre política de admissão e política de substituição?</summary>
+    <p>A substituição escolhe a vítima quando o cache está cheio; a admissão decide se a chave nova entra no lugar dela. O LRU tem só substituição: toda chave entra. O W-TinyLFU compara a frequência da candidata com a da vítima e rejeita a candidata se não for maior. Na demo, com one-hit wonders, isso vale 21,8% contra 13,5% do LRU.</p>
+    <p class="fu"><b>Follow-up:</b> "então por que não aplicar admissão em qualquer cache?" Porque nem todo cache pode recusar: um Redis usado como armazenamento precisa guardar o <code>SET</code>. Admissão cabe quando o cache é só uma cópia e a origem continua disponível.</p>
+    <p class="pit"><b>Erro comum:</b> achar que LFU é uma política de admissão. LFU puro só escolhe a vítima pela frequência; a chave nova entra mesmo assim e costuma ser a próxima a sair.</p>
+  </details>
+  <details><summary>Por que um scan destrói um cache LRU?</summary>
+    <p>Cada chave do scan entra como a mais recente e empurra uma chave quente para fora, e ela nunca vai ser lida de novo. Na demo, com o scan misturado ao tráfego, o hit rate do LRU nos acessos normais caiu de 34,1% para 27,2% durante o scan, e o W-TinyLFU ficou em 44,7%.</p>
+    <p class="fu"><b>Follow-up:</b> "e se você não puder trocar a política?" Isole o job: <code>posix_fadvise</code> ou <code>O_DIRECT</code> no Linux, <code>primarycache</code> no ZFS, anel de buffers no PostgreSQL, ou um cache separado para o relatório.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que basta aumentar o cache. Um scan maior que o cache continua expulsando tudo; só cresce o tempo até acontecer.</p>
+  </details>
+  <details><summary>LFU guarda frequência. Por que não basta?</summary>
+    <p>Ele conta só quem está no cache e nunca esquece. Uma chave muito pedida no passado fica presa, e uma chave nova sai antes de juntar contagem. Na demo, quando o ranking muda, o LFU vai de 43,4% para 3,1% na fase 5, enquanto o W-TinyLFU fica em 42,6%.</p>
+    <p class="fu"><b>Follow-up:</b> "como o W-TinyLFU esquece?" Dividindo todos os contadores por 2 a cada 10 × capacidade incrementos. Sem isso, no mesmo cenário, ele cai para 4,1% na fase 5, quase como o LFU.</p>
+    <p class="pit"><b>Erro comum:</b> propor um contador por chave com timestamp e decaimento exato: funciona, mas custa memória por chave, inclusive das que já saíram, que é justamente o que o sketch evita.</p>
+  </details>
+  <details><summary>Como guardar a frequência de milhões de chaves que nem estão no cache?</summary>
+    <p>Num Count-Min Sketch com contadores de 4 bits: 4 contadores por chave, estimativa pelo mínimo, saturação em 15. A largura acompanha a capacidade do cache, não o número de chaves. Na demo, 49 KB para um cache de 10.000 itens, contra 5,8 MB de um mapa exato (119×).</p>
+    <p class="fu"><b>Follow-up:</b> "e o erro do sketch?" Ele só superestima, por colisão. Para a admissão, basta saber qual de duas chaves é mais frequente, e um erro pequeno raramente inverte a comparação.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar o sketch pelo número de chaves distintas. Com envelhecimento, só a frequência recente importa, e ela é limitada pelo tamanho da amostra (10 × capacidade).</p>
+  </details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Para que serve a janela LRU do W-TinyLFU?</summary>
+    <p>Para dar uma chance a chaves novas que vão repetir logo. Sem a janela, uma chave nova chega ao filtro com frequência 1 e perde sempre. Na demo, no trace de rajadas, a janela de 1% dá 31,4%, a de 20% dá 58,1% e o LRU dá 53,1%. Como o tamanho certo depende da carga, o Caffeine ajusta a janela por hill climbing.</p>
+    <p class="fu"><b>Follow-up:</b> "como o hill climbing decide?" Compara o hit rate de uma amostra com o da anterior: se melhorou, continua mexendo a janela na mesma direção; se piorou, inverte. Na demo, a janela final ficou entre 11,5% e 55,3% conforme o trace.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a janela é um cache de "chaves novas" separado. Ela faz parte da capacidade total: cada ponto percentual dado a ela sai do espaço protegido pela admissão.</p>
+  </details>
+  <details><summary>Para que serve o doorkeeper?</summary>
+    <p>É um filtro de Bloom na frente do sketch: a primeira ocorrência de uma chave dentro da amostra só marca o filtro e não gasta contadores. Com metade dos acessos a chaves únicas, isso impede que o sketch sature. Na demo, um sketch de 0,25 × capacidade sem doorkeeper dá 13,9% e nunca envelhece; com doorkeeper, 21,2%.</p>
+    <p class="fu"><b>Follow-up:</b> "por que o Caffeine não usa?" Porque com o sketch dimensionado pela capacidade a saturação é rara; na demo, com sketch 1×, o doorkeeper muda de 21,7% para 21,8%. Ele vale mais quando a memória do sketch é muito apertada.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o doorkeeper é um cache das chaves vistas. Ele guarda bits, não chaves, e é limpo a cada envelhecimento.</p>
+  </details>
+  <details><summary>O sketch pode ser atacado?</summary>
+    <p>Sim. Quem conhece a função de hash pode criar chaves que colidem com a vítima e inflar a frequência estimada dela, ou fazer uma chave fria parecer quente. Defesas: hash com semente aleatória por processo, e admitir ao acaso uma pequena fração de candidatas para que nenhuma vítima fique para sempre (o Caffeine usa a admissão aleatória).</p>
+    <p class="fu"><b>Follow-up:</b> "e a saturação?" Também é um risco: na demo, um sketch pequeno demais sem doorkeeper ficou com os contadores em 15 e nunca envelheceu (0 resets no cenário 5).</p>
+    <p class="pit"><b>Erro comum:</b> usar <code>String.hashCode()</code> direto no sketch. Ele é determinístico e fácil de colidir de propósito.</p>
+  </details>
+  <details><summary>Quanto custa o W-TinyLFU por acesso, comparado ao LRU?</summary>
+    <p>O trabalho extra é o sketch: na demo, cerca de 10 hashes por acesso e uma comparação candidata × vítima em um terço dos acessos, tudo em <code>long[]</code> sem alocação. A memória é 4,9 B por item. O resto (mapas e listas) é o mesmo de um LRU segmentado.</p>
+    <p class="fu"><b>Follow-up:</b> "como deixar isso fora da latência do get?" Como o Caffeine: o acerto grava o evento num buffer e a manutenção aplica em lote, numa thread de fundo.</p>
+    <p class="pit"><b>Erro comum:</b> citar nanossegundos de um microbenchmark como verdade. O número muda com a máquina, o JIT e a carga; compare trabalho e hit rate, e meça no seu ambiente.</p>
+  </details>
+  <details><summary>Como o W-TinyLFU se compara ao ARC?</summary>
+    <p>Os dois equilibram recência e frequência. O ARC usa duas listas com fantasmas e muda o espaço entre elas pelos acertos nos fantasmas; o W-TinyLFU usa uma janela LRU, um sketch e uma comparação na entrada. O ARC paga em chaves fantasmas, o W-TinyLFU em poucos bytes de sketch.</p>
+    <p class="fu"><b>Follow-up:</b> "por que o PostgreSQL saiu do ARC?" Pela patente da IBM: trocou por 2Q e depois pelo clock sweep, que é mais simples e funciona bem com o anel de buffers para scans.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o ARC tem admissão. Ele não recusa a chave nova; só decide em qual lista ela entra e de qual lista sai a vítima.</p>
+  </details>
+  <details><summary>Como você avaliaria uma política de cache antes de colocar em produção?</summary>
+    <p>Com replay de um trace real em vários tamanhos de cache, medindo hit rate (ou bytes economizados e latência, se os itens têm custos diferentes), e comparando com Bélády como teto. Inclua traces adversos: scan, mudança de popularidade e rajada. Na demo, nenhuma política com parâmetros fixos ganhou em todos: o W-TinyLFU de janela 1% bateu o LRU no Zipf, no scan e nos one-hit wonders, mas perdeu nas rajadas (31,4% contra 53,1%) e, com 10.000 itens, por pouco no trace de popularidade que muda (58,4% contra 59,7%).</p>
+    <p class="fu"><b>Follow-up:</b> "o que é Bélády?" A política ótima offline: expulsa a chave cujo próximo acesso está mais longe. Não dá para implementar online, mas mostra quanto acerto ainda existe (53,3% contra 44,6% do W-TinyLFU com 1.000 itens em Zipf).</p>
+    <p class="pit"><b>Erro comum:</b> avaliar com um gerador Zipf só. Cargas reais misturam scans, rajadas e mudança de popularidade, e são elas que separam as políticas.</p>
+  </details>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Trocamos LRU por TinyLFU e o hit rate caiu. O que aconteceu?</summary>
+    <p>Provavelmente a carga tem rajadas: chaves novas pedidas algumas vezes em seguida e depois esquecidas. Com janela pequena, elas saem da janela antes de juntar frequência e são barradas. É o cenário 6: janela de 1% com 31,4% contra 53,1% do LRU.</p>
+    <p class="fu"><b>Follow-up:</b> "como confirmar?" Exporte admitidas e rejeitadas e compare a distância entre repetições da mesma chave com o tamanho da janela; rode o trace com janelas maiores ou a adaptativa.</p>
+    <p class="pit"><b>Erro comum:</b> voltar para o LRU sem medir. A janela adaptativa (57,1% na demo) costuma recuperar as rajadas sem perder o ganho em Zipf.</p>
+  </details>
+  <details><summary>Como você faria um cache de CDN com objetos de tamanhos muito diferentes?</summary>
+    <p>Admissão que considere custo: guardar só no segundo pedido (doorkeeper, como a Akamai descreveu, ou <code>proxy_cache_min_uses</code> no nginx), capacidade em bytes, e despejo que pese frequência e tamanho, como o Ristretto faz com custo por item.</p>
+    <p class="fu"><b>Follow-up:</b> "e o primeiro pedido?" Ele sempre vai à origem; com <code>proxy_cache_lock</code> (ou coalescência de pedidos), só um vai, mesmo com mil clientes ao mesmo tempo.</p>
+    <p class="pit"><b>Erro comum:</b> contar a capacidade em número de objetos: um vídeo de 1 GB e um ícone de 1 KB valem o mesmo e o hit rate em bytes despenca.</p>
+  </details>
+  <details><summary>Como implementar isso com muitas threads lendo ao mesmo tempo?</summary>
+    <p>Não atualize o sketch e as listas sob lock em cada leitura. Leituras registram o acesso num buffer por thread (ou com perdas), e uma tarefa de manutenção aplica os eventos em lote. Escritas vão para uma fila, para não perder despejos.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o buffer encher?" Pode descartar eventos de leitura: perder algumas contagens quase não muda a admissão. Escritas não podem ser descartadas.</p>
+    <p class="pit"><b>Erro comum:</b> pôr um <code>synchronized</code> em volta de tudo. Até o get altera o estado (sketch, ordem da lista), então o lock vira gargalo em todas as leituras.</p>
+  </details>
+  <details><summary>Como testar uma política de cache de forma reprodutível?</summary>
+    <p>Trace fixo com semente, manutenção síncrona e métricas contadas (hit rate, admitidas, rejeitadas, envelhecimentos), não tempo. É o que esta demo faz: toda execução dá a mesma saída.</p>
+    <p class="fu"><b>Follow-up:</b> "e o desempenho?" Benchmark separado (JMH no Java), com aquecimento e várias rodadas, e lido como faixa, não como número exato.</p>
+    <p class="pit"><b>Erro comum:</b> testar com manutenção assíncrona e <code>sleep</code>: o teste fica instável e o resultado depende da máquina.</p>
+  </details>
 </section>
 
-<section>
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: 100 mil chaves com Zipf s = 0,9 e semente fixa, traces de 1 milhão de acessos (1,2 milhão com o scan), capacidades de 100 a 10.000 itens, sketch de 4 bits e profundidade 4 com envelhecimento a cada 10 × capacidade. O custo por acesso é contado (hashes e comparações), não medido em tempo, para que toda execução dê a mesma saída. São números do modelo, não de um cache real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/caching/tinylfu/TinyLfuDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=76</code>.</p>
 </section>
 

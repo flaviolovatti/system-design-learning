@@ -64,37 +64,27 @@ public class InvertedIndexDemo {
         Analyzer a = new Analyzer(Analyzer.Options.FULL);
         List<List<String>> tokenized = corpus.stream().map(d -> a.terms(d.text())).toList();
         long totalTokens = tokenized.stream().mapToLong(List::size).sum();
-        long t0 = System.nanoTime();
         InvertedIndex idx = InvertedIndex.build(corpus.stream().map(Corpus.Doc::text).toList(), a);
-        long buildMs = (System.nanoTime() - t0) / 1_000_000;
-        System.out.printf("  %s termos (sem contar stopwords) · %s termos distintos no dicionário · índice construído em %d ms%n",
-                fmt(totalTokens), fmt(idx.terms()), buildMs);
-        System.out.printf("  %-10s %10s %20s %18s %14s %12s%n", "consulta", "docs", "varredura: termos", "índice: postings", "varredura", "índice");
+        System.out.printf("  %s termos (sem contar stopwords) · %s termos distintos no dicionário%n",
+                fmt(totalTokens), fmt(idx.terms()));
+        System.out.printf("  %-10s %10s %20s %18s %14s%n", "consulta", "docs", "varredura: termos", "índice: postings", "varredura/índice");
         for (String q : List.of("museu", "ônibus", "juros", "banco")) {
             String term = idx.queryTerms(q).get(0);
-            // varredura: olha cada termo de cada documento (repetido 5 vezes para medir tempo com menos ruído)
+            // varredura: olha cada termo de cada documento e para no 1º acerto do doc
             int found = 0;
-            long scanned = 0, s0 = System.nanoTime();
-            for (int rep = 0; rep < 5; rep++) {
-                found = 0;
-                scanned = 0;
-                for (List<String> doc : tokenized) {
-                    for (String t : doc) {
-                        scanned++;
-                        if (t.equals(term)) { found++; break; }
-                    }
+            long scanned = 0;
+            for (List<String> doc : tokenized) {
+                for (String t : doc) {
+                    scanned++;
+                    if (t.equals(term)) { found++; break; }
                 }
             }
-            double scanUs = (System.nanoTime() - s0) / 5 / 1000.0;
-            long i0 = System.nanoTime();
-            int[] hits = null;
-            for (int rep = 0; rep < 5; rep++) hits = idx.postings(term).docIds();
-            double idxUs = (System.nanoTime() - i0) / 5 / 1000.0;
-            System.out.printf("  %-10s %10s %20s %18s %11.0f µs %9.1f µs%n", q, fmt(found), fmt(scanned), fmt(hits.length), scanUs, idxUs);
+            int[] hits = idx.postings(term).docIds();
+            System.out.printf("  %-10s %10s %20s %18s %15.0fx%n", q, fmt(found), fmt(scanned), fmt(hits.length), scanned / (double) hits.length);
         }
         System.out.println("  » A varredura lê milhões de termos qualquer que seja a consulta (para no 1º acerto de cada doc).");
         System.out.println("  » O índice lê só a lista do termo: o custo é proporcional aos documentos que casam, não ao tamanho do acervo.");
-        System.out.println("  (os tempos variam de máquina para máquina; as contagens não)");
+        System.out.println("  (o trabalho é contado em itens lidos, não em tempo: a saída é a mesma em qualquer máquina)");
     }
 
     /** Recall e precisão de cada etapa da análise, medidos contra os lemas que o gerador usou. */

@@ -24,17 +24,13 @@ public class AutocompleteDemo {
     public static void main(String[] args) {
         Locale.setDefault(Locale.forLanguageTag("pt-BR"));
         QueryLog log = new QueryLog(49);
-        long t0 = System.nanoTime();
         long[] counts = log.count(LOG_SEARCHES, 1);
-        long countMs = (System.nanoTime() - t0) / 1_000_000;
-        t0 = System.nanoTime();
         Trie trie = Trie.build(log.queries, counts, K, id -> true);
-        long buildMs = (System.nanoTime() - t0) / 1_000_000;
 
         scenario1_keystrokes(log, trie);
         List<Session> sessions = sessions(log, trie, 100_000, 7);
         scenario2_estimates(sessions);
-        scenario3_structures(log, trie, counts, sessions, countMs, buildMs);
+        scenario3_structures(log, trie, counts, sessions);
         scenario4_freshness(log, counts);
         scenario5_realtimeCost(log, counts);
         scenario6_prefixCache(sessions);
@@ -128,7 +124,10 @@ public class AutocompleteDemo {
 
     // ---------------------------------------------------------------------------------------
 
-    static void scenario3_structures(QueryLog log, Trie trie, long[] counts, List<Session> sessions, long countMs, long buildMs) {
+    /** Premissa do custo modelado (não é medição): nanossegundos por item olhado numa consulta. */
+    static final double NS_PER_ITEM = 5.0;
+
+    static void scenario3_structures(QueryLog log, Trie trie, long[] counts, List<Session> sessions) {
         title("Cenário 3 — Três jeitos de responder (prefixos reais das sessões, debounce de 150 ms)");
         List<String> reqs = new ArrayList<>();
         for (Session s : sessions) reqs.addAll(requests(s, 150));
@@ -145,33 +144,19 @@ public class AutocompleteDemo {
             topWork[i] = top.work();
             if (!sub.ids().equals(top.ids())) mismatch++;
         }
-        double scanUs = timeUs(sample, p -> linearScan(text, counts, p, K));
-        double subUs = timeUs(sample, p -> trie.scanSubtree(p, K));
-        double topUs = timeUs(sample, p -> trie.topK(p, K));
-        System.out.printf("  %-34s %14s %12s %16s%n", "", "itens olhados", "p99", "tempo médio*");
-        System.out.printf("  %-34s %14s %12s %13.1f µs%n", "varrer todas as buscas", fmt(avg(scanWork)), fmt(p99(scanWork)), scanUs);
-        System.out.printf("  %-34s %14s %12s %13.1f µs%n", "trie, percorrendo a subárvore", fmt(avg(subWork)), fmt(p99(subWork)), subUs);
-        System.out.printf("  %-34s %14s %12s %13.2f µs%n", "trie com top-10 em cada nó", fmt(avg(topWork)), fmt(p99(topWork)), topUs);
-        System.out.printf("  as duas tries deram a mesma resposta em %d de %d prefixos (* tempo medido nesta máquina, varia)%n", sample.size() - mismatch, sample.size());
+        System.out.printf("  %-34s %14s %12s %16s%n", "", "itens olhados", "p99", "custo médio*");
+        System.out.printf("  %-34s %14s %12s %13.1f µs%n", "varrer todas as buscas", fmt(avg(scanWork)), fmt(p99(scanWork)), mean(scanWork) * NS_PER_ITEM / 1000);
+        System.out.printf("  %-34s %14s %12s %13.1f µs%n", "trie, percorrendo a subárvore", fmt(avg(subWork)), fmt(p99(subWork)), mean(subWork) * NS_PER_ITEM / 1000);
+        System.out.printf("  %-34s %14s %12s %13.2f µs%n", "trie com top-10 em cada nó", fmt(avg(topWork)), fmt(p99(topWork)), mean(topWork) * NS_PER_ITEM / 1000);
+        System.out.printf("  as duas tries deram a mesma resposta em %d de %d prefixos (* modelo: %.0f ns por item olhado, não é medição)%n", sample.size() - mismatch, sample.size(), NS_PER_ITEM);
         Trie.Result worst = trie.scanSubtree("c", K);
         System.out.printf("  pior caso, prefixo \"c\": a subárvore tem %s nós; com top-10 pré-calculado, 1 nó%n", fmt(worst.work() - 1));
         long bare = trie.nodes;
         System.out.printf("  memória: %s nós na trie; top-10 em cada nó = %s ids guardados (%.1f por nó)%n", fmt(bare), fmt(trie.topEntries), (double) trie.topEntries / bare);
         System.out.printf("  modelo de bytes (40 B por nó + 8 B por filho + 4 B por id): trie %.0f MB → com top-10 %.0f MB%n",
                 (bare * 40 + (bare - 1) * 8) / 1e6, (bare * 40 + (bare - 1) * 8 + trie.topEntries * 4) / 1e6);
-        System.out.printf("  construção offline: contar %s buscas em %d ms, montar a trie com os top-10 em %d ms%n", fmt(LOG_SEARCHES), countMs, buildMs);
+        System.out.printf("  construção offline: contar %s buscas do log e montar os %s nós com os top-10, fora do caminho da consulta%n", fmt(LOG_SEARCHES), fmt(bare));
         System.out.println("  » Pré-calcular troca memória e tempo de construção por uma consulta que só desce |prefixo| nós.");
-    }
-
-    static List<Integer> linearScan(String[] text, long[] counts, String p, int k) {
-        java.util.PriorityQueue<Integer> heap = new java.util.PriorityQueue<>((a, b) -> Long.compare(counts[a], counts[b]));
-        for (int id = 0; id < text.length; id++) {
-            if (counts[id] > 0 && text[id].startsWith(p)) {
-                heap.add(id);
-                if (heap.size() > k) heap.poll();
-            }
-        }
-        return new ArrayList<>(heap);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -232,20 +217,15 @@ public class AutocompleteDemo {
         Random rnd = new Random(5);
         int n = 200_000;
         long path = 0, changed = 0;
-        long t0 = System.nanoTime();
         for (int i = 0; i < n; i++) {
             int id = log.sample(rnd);
             path += log.queries[id].length() + 1;
             changed += trie.increment(id, 1);
         }
-        double us = (System.nanoTime() - t0) / 1e3 / n;
-        System.out.printf("  %s buscas aplicadas uma a uma: %.1f nós no caminho por busca, %.2f listas de top-10 alteradas, %.2f µs por busca*%n",
-                fmt(n), (double) path / n, (double) changed / n, us);
-        long[] fresh = counts.clone();
-        long t1 = System.nanoTime();
-        Trie.build(log.queries, fresh, K, id -> true);
-        long rebuildMs = (System.nanoTime() - t1) / 1_000_000;
-        System.out.printf("  reconstruir a trie inteira: %d ms* (* medido nesta máquina, varia)%n", rebuildMs);
+        System.out.printf("  %s buscas aplicadas uma a uma: %.1f nós no caminho por busca, %.2f listas de top-10 alteradas%n",
+                fmt(n), (double) path / n, (double) changed / n);
+        Trie rebuilt = Trie.build(log.queries, counts.clone(), K, id -> true);
+        System.out.printf("  reconstruir a trie inteira: refaz %s nós e %s ids de top-10 de uma vez, fora do caminho%n", fmt(rebuilt.nodes), fmt(rebuilt.topEntries));
         System.out.printf("  » Cada busca toca uns %.0f nós, mas quase sempre só soma: a lista só muda quando a busca entra ou sobe no top-10.%n", (double) path / n);
         System.out.println("  » Em produção, a escrita ao vivo concorre com milhares de leituras por segundo na mesma árvore; por isso o comum");
         System.out.println("    é reconstruir um snapshot imutável fora do caminho e trocar o ponteiro de uma vez.");
@@ -374,13 +354,7 @@ public class AutocompleteDemo {
 
     // ---------- helpers ----------
 
-    static double timeUs(List<String> sample, java.util.function.Consumer<String> f) {
-        for (int i = 0; i < Math.min(2_000, sample.size()); i++) f.accept(sample.get(i));    // aquece a JIT
-        int n = Math.min(5_000, sample.size());
-        long t0 = System.nanoTime();
-        for (int i = 0; i < n; i++) f.accept(sample.get(i));
-        return (System.nanoTime() - t0) / 1e3 / n;
-    }
+    static double mean(long[] a) { double t = 0; for (long v : a) t += v; return a.length == 0 ? 0 : t / a.length; }
 
     static long avg(long[] a) {
         return Math.round(Arrays.stream(a).average().orElse(0));

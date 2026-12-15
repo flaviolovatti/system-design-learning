@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do grupo particionamento e replicação (acento verde-azulado).
-   Linha do tempo interativa no topo; depois lease → pausa → fencing → release seguro → renovação → relógios → Redlock → produção → entrevista. */
+   Linha do tempo interativa no topo; depois lease → pausa → fencing → release seguro → renovação → relógios → Redlock → eficiência × corretude → etcd e ZooKeeper na prática → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -64,7 +64,7 @@ p { margin: 0; max-width: 68ch; }
 .eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
 .lede { font-size: 1.1rem; color: var(--muted); }
 .hint { color: var(--muted); font-size: 0.92rem; }
-code { font-family: var(--font-mono); font-size: 0.88em; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
 p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 .series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
@@ -127,6 +127,7 @@ svg .mk { fill: currentColor; }
 pre {
   margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
   font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
 }
 pre .c { color: var(--muted); font-style: italic; }
 pre .k { color: var(--accent); font-weight: 600; }
@@ -155,6 +156,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -163,9 +177,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
     <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
     <a href="12-distributed-lock.html" aria-current="page">12 · Lock distribuído</a>
     <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 12 · particionamento e replicação</span>
   <h1>Distributed Lock</h1>
@@ -404,7 +430,7 @@ t=23.000 worker-1 tenta renovar → <span class="hl">PERDEU o lock</span>
 
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Locks distribuídos em produção</h2>
+  <h2 id="prod-h">etcd e ZooKeeper na prática</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">etcd · lock com lease, e a revision como fencing token</span>
@@ -431,30 +457,152 @@ t=23.000 worker-1 tenta renovar → <span class="hl">PERDEU o lock</span>
   </div>
   <div class="notes">
     <div class="note"><h3>Por que vigiar só o anterior</h3><p>Se todos vigiassem o dono atual, cada liberação acordaria todos os clientes esperando ao mesmo tempo (o efeito manada do <a href="../resilience/08-retry-backoff.html">exemplo 08</a>). Vigiando só o anterior, cada liberação acorda exatamente um.</p></div>
-    <div class="note"><h3>Dentro de um banco só</h3><p>Se todos os clientes usam o mesmo PostgreSQL, <code>pg_advisory_lock(42)</code> ou <code>SELECT … FOR UPDATE</code> resolvem sem serviço extra. O lock morre com a conexão, e o próprio banco é o recurso.</p></div>
-    <div class="note"><h3>Chubby</h3><p>O serviço de lock do Google (2006) já entregava um <em>sequencer</em> (o fencing token) para os servidores conferirem. A ideia não é nova; o que costuma faltar é o recurso conferir.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os mesmos três problemas aparecem em todos: quanto tempo dura o lease, o que acontece quando o dono pausa e quem confere o token. O que muda é onde cada sistema coloca a garantia.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · Chubby (OSDI 2006)</span><h3>Locks grossos, com sequencer</h3>
+      <p><b>Problema:</b> eleger mestres (do GFS, do Bigtable) e guardar pouca configuração, com milhares de clientes.</p>
+      <p><b>Escolha:</b> um serviço de lock replicado por Paxos, para locks de <em>granularidade grossa</em>, seguros por horas e não por milissegundos. O dono pode pedir um <em>sequencer</em> (nome do lock, modo e número de geração) e repassá-lo aos servidores, que conferem: é o fencing token do cenário 2. Para servidores que não conferem, o lock liberado por queda fica um tempo sem novo dono (o <em>lock-delay</em>).</p>
+      <p><b>Trade-off:</b> lock grosso troca pouco de dono, então o custo do consenso é aceitável. Lock fino, por item, fica para o banco (<a href="47-paxos.html">exemplo 47</a>).</p></div>
+    <div class="case"><span class="who">Redis · SET NX PX e Redlock</span><h3>Rápido, mas sem token</h3>
+      <p><b>Problema:</b> evitar que dois workers façam o mesmo trabalho caro, com latência de submilissegundo.</p>
+      <p><b>Escolha:</b> <code>SET chave valor NX PX ttl</code> numa instância; o Redlock estende para 5 instâncias independentes e conta a validade descontando o tempo da aquisição e uma margem de relógio (cenário 6).</p>
+      <p><b>Trade-off:</b> com uma instância e réplica assíncrona, um failover pode promover uma réplica que nunca viu o lock, e dois clientes o têm. O debate de 2016 entre Kleppmann e Antirez deixou a regra prática: bom para <em>eficiência</em>; para corretude, falta o token que o recurso confere.</p></div>
+    <div class="case"><span class="who">ZooKeeper · Apache Curator</span><h3>A receita pronta</h3>
+      <p><b>Problema:</b> a receita de lock do ZooKeeper (nós efêmeros sequenciais, vigiar só o anterior) é fácil de errar à mão.</p>
+      <p><b>Escolha:</b> o Curator empacota a receita em <code>InterProcessMutex</code>, com reentrância e timeout, e expõe o estado da conexão (<code>SUSPENDED</code>, <code>LOST</code>) para o cliente parar de agir quando a sessão está em dúvida.</p>
+      <p><b>Trade-off:</b> a sessão é o lease: quem pausa mais que o <code>sessionTimeout</code> perde o lock como o A do cenário 2. O número do nó sequencial serve de token, mas só protege se o recurso o conferir. Receitas de coordenação em geral ficam no <a href="48-coordination-service.html">exemplo 48</a>.</p></div>
+    <div class="case"><span class="who">etcd · concurrency.Mutex</span><h3>A revision como fencing token</h3>
+      <p><b>Problema:</b> ter um token que cresce sempre, sem um contador separado.</p>
+      <p><b>Escolha:</b> o lock é uma chave presa a um lease com KeepAlive automático (o renovador do cenário 4). A revision da chave do lock é global e só cresce, então serve de token sem nenhum código extra; o <code>etcdctl lock</code> a entrega ao comando em <code>ETCD_LOCK_REV</code>.</p>
+      <p><b>Trade-off:</b> o etcd garante a ordem das aquisições; levar a revision até o banco, a fila ou o arquivo e recusar a menor continua sendo trabalho da aplicação.</p></div>
+    <div class="case"><span class="who">Kubernetes · Lease e leader election</span><h3>Um líder por componente</h3>
+      <p><b>Problema:</b> o kube-controller-manager e o kube-scheduler rodam em várias réplicas, e só uma pode agir.</p>
+      <p><b>Escolha:</b> um objeto <code>Lease</code> (<code>coordination.k8s.io</code>) renovado pelo líder, com os valores padrão dos componentes: lease de 15 s, prazo de renovação de 10 s e nova tentativa a cada 2 s. Quem não renova a tempo deixa de liderar, e a biblioteca <code>client-go</code> chama o callback de perda.</p>
+      <p><b>Trade-off:</b> a documentação da própria biblioteca avisa que ela não oferece fencing: um líder pausado pode agir depois de perder o lease. Os componentes reduzem o risco encerrando o processo ao perder a liderança, como o worker que aborta no cenário 4.</p></div>
+    <div class="case"><span class="who">PostgreSQL · advisory locks</span><h3>Quando o recurso é o próprio banco</h3>
+      <p><b>Problema:</b> serializar um job (uma migração, um fechamento de mês) entre várias instâncias que já usam o mesmo Postgres.</p>
+      <p><b>Escolha:</b> <code>pg_advisory_lock(chave)</code>, preso à sessão, ou <code>pg_advisory_xact_lock(chave)</code>, preso à transação. O lock morre com a conexão, que é o lease, e o recurso protegido está no mesmo banco, então a própria transação faz o papel do fencing.</p>
+      <p><b>Trade-off:</b> com um pooler em modo transação, a sessão do lock não é a sua (<a href="../traffic/69-connection-pooling.html">exemplo 69</a>); use a versão por transação. E o lock só vale para quem fala com aquele banco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros que decidem por quanto tempo um dono morto segura o lock e se um dono vivo sabe que o perdeu. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Redis</td><td class="param"><code>SET chave token NX PX 30000</code></td><td>adquire só se a chave não existe, com TTL em ms, numa operação só</td><td>—</td><td><code>SETNX</code> seguido de <code>EXPIRE</code>: se o cliente cai entre os dois, o lock fica eterno; e um valor fixo em vez de um token único impede o release seguro</td></tr>
+      <tr><td>Redis</td><td class="param">release com <code>EVAL</code> (GET, compara, DEL)</td><td>libera só se o valor ainda é o seu, de forma atômica</td><td>—</td><td><code>DEL</code> cego ou GET e DEL em comandos separados: libera o lock do próximo dono (cenário 3)</td></tr>
+      <tr><td>Redis</td><td class="param"><code>WAIT numreplicas timeout</code></td><td>espera réplicas confirmarem a escrita do lock</td><td>—</td><td>achar que isso torna o lock seguro no failover: a replicação continua assíncrona e o comando só reduz a janela</td></tr>
+      <tr><td>Redisson</td><td class="param"><code>lockWatchdogTimeout</code></td><td>TTL que o watchdog renova enquanto o processo vive</td><td>30 s</td><td>passar um <code>leaseTime</code> explícito no <code>lock()</code> desliga o watchdog: um job mais longo que ele perde o lock no meio</td></tr>
+      <tr><td>etcd (Go)</td><td class="param"><code>concurrency.NewSession(cli, concurrency.WithTTL(n))</code></td><td>TTL do lease da sessão; o KeepAlive é automático</td><td>60 s</td><td>TTL longo demais: uma queda segura o lock por um minuto; curto demais: uma pausa de GC perde o lock</td></tr>
+      <tr><td>etcd (Go)</td><td class="param"><code>mutex.Header().Revision</code></td><td>revision da aquisição: cresce sempre, serve de fencing token</td><td>—</td><td>pegar o lock e não mandar a revision ao recurso: o etcd ordena, mas ninguém confere</td></tr>
+      <tr><td>Curator</td><td class="param"><code>InterProcessMutex.acquire(tempo, unidade)</code></td><td>espera o lock até um limite</td><td>sem limite na versão sem argumentos</td><td>usar o <code>acquire()</code> sem prazo num caminho de requisição: um dono travado trava todos</td></tr>
+      <tr><td>Curator</td><td class="param"><code>ConnectionStateListener</code> (<code>SUSPENDED</code>, <code>LOST</code>)</td><td>avisa quando a sessão está em dúvida ou perdida</td><td>—</td><td>continuar trabalhando em <code>SUSPENDED</code>: o lock pode já ser de outro quando a sessão expira</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>--leader-elect-lease-duration</code> · <code>--leader-elect-renew-deadline</code> · <code>--leader-elect-retry-period</code></td><td>duração do lease, prazo para o líder renovar, intervalo das tentativas</td><td>15 s · 10 s · 2 s</td><td>baixar tudo para trocar de líder mais rápido: um API server lento derruba a liderança à toa</td></tr>
+      <tr><td>client-go</td><td class="param"><code>ReleaseOnCancel</code></td><td>libera o <code>Lease</code> ao sair, sem esperar expirar</td><td>false</td><td>deixar desligado: cada deploy fica até 15 s sem líder esperando o lease vencer</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pg_advisory_lock</code> × <code>pg_advisory_xact_lock</code></td><td>lock por sessão × por transação</td><td>—</td><td>lock de sessão atrás de um pooler em modo transação: outra requisição herda ou libera o seu lock</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pg_try_advisory_lock</code></td><td>tenta sem bloquear e devolve true ou false</td><td>—</td><td>ignorar o booleano e seguir como se tivesse o lock</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>lock_timeout</code></td><td>tempo máximo esperando qualquer lock</td><td>0 (sem limite)</td><td>deixar em 0 e ver requisições presas atrás de um job que segura o lock por minutos</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>GET_LOCK(nome, timeout)</code> · <code>RELEASE_LOCK(nome)</code></td><td>lock nomeado preso à conexão</td><td>—</td><td>esquecer que ele morre com a conexão: um reconnect automático do driver solta o lock sem avisar</td></tr>
+      <tr><td>Recurso protegido</td><td class="param"><code>UPDATE … SET token = :t WHERE token &lt; :t</code></td><td>escrita condicional: o recurso recusa token antigo</td><td>—</td><td>conferir só na escrita: no cenário 5 ainda sobram 23 atualizações perdidas; conferindo também na leitura, 0</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Decida o tipo de lock antes da ferramenta</h3><p>Eficiência (evitar trabalho duplicado) aceita Redis e um raro dono duplo. Corretude (não corromper dados) pede token conferido pelo recurso, ou escrita condicional sem lock nenhum.</p></div>
+    <div class="note"><h3>O token vai até o recurso</h3><p>Banco, fila, arquivo ou API precisam receber o token e recusar o menor. Se o recurso não sabe conferir, o lock não dá garantia de corretude, por melhor que seja o serviço de lock.</p></div>
+    <div class="note"><h3>TTL a partir do trabalho real</h3><p>TTL maior que o p99 do trabalho, mais a pior pausa que você aceita, e renovação a cada terço dele (no cenário 4: lease de 10 s, renovação a cada 3 s). Medir o tempo segurando o lock é o que permite ajustar.</p></div>
+    <div class="note"><h3>Perdeu, para</h3><p>Todo cliente precisa de um caminho para abortar quando a renovação falha ou a sessão cai: o callback de perda do Kubernetes, o <code>LOST</code> do Curator. Muitos componentes simplesmente encerram o processo.</p></div>
+    <div class="note"><h3>Meça o lock</h3><p>Tempo de espera, tempo segurando, leases expirados sem release e renovações que falharam. Lease que expira muito é sinal de pausas ou de TTL curto; espera alta é sinal de lock disputado demais.</p></div>
+    <div class="note"><h3>Poucos locks, grossos</h3><p>Lock distribuído é para coisas que trocam pouco de dono (liderança, um job por vez). Para "cada worker pega um item", uma fila ou <code>SKIP LOCKED</code> no banco (<a href="../messaging/15-saga.html">exemplo 15</a>) escala melhor.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que um lock distribuído precisa de TTL?</summary>
-      <p>Porque o serviço de lock não sabe distinguir um cliente que morreu de um que está lento ou isolado. Sem prazo, uma queda prenderia o recurso para sempre. Com prazo, o lock se libera sozinho, ao custo de um cliente lento poder continuar trabalhando depois de perder o lock.</p></details>
-    <details><summary>Como dois clientes podem achar que têm o mesmo lock?</summary>
-      <p>O cliente A pega o lock e pausa (GC, swap, VM migrada) por mais que o lease. O lease expira, B pega o lock. A acorda sem saber que o tempo passou e continua como se fosse dono. Conferir o lease antes de agir não ajuda, porque a pausa pode vir entre a conferência e a ação.</p></details>
-    <details><summary>O que é um fencing token?</summary>
-      <p>Um número que cresce a cada aquisição do lock e vai junto com cada operação no recurso protegido. O recurso guarda o maior token visto e recusa tokens menores, então a operação de um dono antigo é rejeitada. Ele precisa ser conferido pelo recurso, de preferência também nas leituras.</p></details>
-    <details><summary>Como implementar um lock com Redis?</summary>
-      <p><code>SET chave valor-único NX PX ttl</code> para adquirir, e um script Lua que só faz DEL se o valor ainda for o seu para liberar. Para jobs longos, renove o TTL periodicamente. Isso é bom para locks de eficiência. Para corretude, um Redis sozinho pode perder o lock num failover, e nem ele nem o Redlock emitem fencing tokens.</p></details>
-    <details><summary>Redlock é seguro?</summary>
-      <p>É mais robusto a quedas que um Redis só, mas depende de suposições de tempo (pausas e diferenças de relógio limitadas) e não oferece fencing. Para locks em que perder a exclusão corrompe dados, prefira um serviço com consenso (etcd, ZooKeeper) e fencing token, ou escrita condicional no próprio armazenamento.</p></details>
-    <details><summary>Como evitar o efeito manada quando o lock é liberado?</summary>
-      <p>Com uma fila: na receita do ZooKeeper, cada cliente cria um nó sequencial e vigia só o nó imediatamente anterior. Quando um lock é liberado, só o próximo da fila acorda.</p></details>
-    <details><summary>Dá para não usar lock?</summary>
-      <p>Muitas vezes, sim. Operações idempotentes dispensam o lock de eficiência. Para corretude, a escrita condicional no próprio banco (<code>UPDATE … WHERE versão = X</code>, compare-and-set, transações) já resolve, e a versão faz o papel do fencing token.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que um lock distribuído precisa de TTL?</summary>
+    <p>Porque o serviço de lock não distingue um cliente que morreu de um lento ou isolado. Sem prazo, uma queda prenderia o recurso para sempre. No cenário 1, B cai sem liberar e C espera até o lease vencer, em t=12.100, para conseguir o lock.</p>
+    <p class="fu"><b>Follow-up:</b> e o custo do TTL? Um cliente lento pode continuar trabalhando depois de perdê-lo, que é o problema do cenário 2.</p>
+    <p class="pit"><b>Erro comum:</b> resolver a demora com TTL enorme. A queda passa a segurar o recurso por todo esse tempo.</p></details>
+  <details><summary>Como dois clientes podem achar que têm o mesmo lock?</summary>
+    <p>A pega o lock e pausa (GC, swap, VM migrada) por mais que o lease. O lease vence e B pega o lock. A acorda sem saber que o tempo passou. No cenário 2, a pausa de 15 s com lease de 10 s faz a gravação de A apagar a de B.</p>
+    <p class="fu"><b>Follow-up:</b> conferir o lease antes de gravar resolve? Não: a pausa pode vir entre a conferência e a gravação.</p>
+    <p class="pit"><b>Erro comum:</b> achar que pausas longas são raras demais para importar. GC, swap e migração de VM acontecem toda semana numa frota grande.</p></details>
+  <details><summary>O que é um fencing token?</summary>
+    <p>Um número que cresce a cada aquisição (33, 34, 35 no cenário 1) e vai junto com cada operação no recurso. O recurso guarda o maior que já viu e recusa os menores. No cenário 2, a gravação atrasada de A com o token 33 é recusada porque o recurso já viu o 34.</p>
+    <p class="fu"><b>Follow-up:</b> de onde vem o número? Do serviço de lock: a revision do etcd, o nó sequencial do ZooKeeper, o sequencer do Chubby.</p>
+    <p class="pit"><b>Erro comum:</b> usar um UUID ou um timestamp do cliente. Precisa ser monotônico e emitido por quem ordena as aquisições.</p></details>
+  <details><summary>Dá para não usar lock?</summary>
+    <p>Muitas vezes, sim. Operações idempotentes dispensam o lock de eficiência. Para corretude, a escrita condicional no próprio banco (<code>UPDATE … WHERE versão = X</code>, compare-and-set) já resolve, e a versão é o fencing token. O lock vira só uma otimização para não desperdiçar tentativas.</p>
+    <p class="fu"><b>Follow-up:</b> quando o lock ainda vale a pena? Quando o trabalho é caro e repeti-lo tem custo, mesmo sem corromper nada.</p>
+    <p class="pit"><b>Erro comum:</b> pôr um lock distribuído na frente de um banco que já tem transações e versão de linha.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como implementar um lock com Redis?</summary>
+    <p><code>SET chave token-único NX PX ttl</code> para adquirir e um script Lua que só faz DEL se o valor ainda for o seu para liberar. No cenário 3, o DEL cego de A libera o lock de B e deixa B e C trabalhando juntos; com compare-and-delete, a liberação de A é ignorada.</p>
+    <p class="fu"><b>Follow-up:</b> e se o Redis primário cair? A réplica assíncrona pode não ter o lock, e outro cliente o pega depois do failover.</p>
+    <p class="pit"><b>Erro comum:</b> <code>SETNX</code> e <code>EXPIRE</code> em comandos separados.</p></details>
+  <details><summary>Redlock é seguro?</summary>
+    <p>É mais robusto a quedas que um Redis só, mas depende de pausas e diferenças de relógio limitadas e não emite fencing token. No cenário 6, um relógio 20% mais lento dá 2,5 s com dois donos num lease de 10 s. Para corretude, consenso com token, ou escrita condicional no recurso.</p>
+    <p class="fu"><b>Follow-up:</b> então por que usar? Para eficiência, em que um dono duplo raro só repete trabalho.</p>
+    <p class="pit"><b>Erro comum:</b> tratar a escolha como Redis × etcd. A pergunta certa é se o recurso confere o token.</p></details>
+  <details><summary>Como evitar o efeito manada quando o lock é liberado?</summary>
+    <p>Com uma fila: na receita do ZooKeeper, cada cliente cria um nó efêmero sequencial e vigia só o imediatamente anterior. Cada liberação acorda exatamente um cliente, e a ordem de chegada é respeitada.</p>
+    <p class="fu"><b>Follow-up:</b> e no Redis? Sem fila, os clientes tentam de novo com backoff e jitter (<a href="../resilience/08-retry-backoff.html">exemplo 08</a>).</p>
+    <p class="pit"><b>Erro comum:</b> todos vigiarem o dono atual e acordarem juntos a cada liberação.</p></details>
+  <details><summary>Como escolher o TTL e a renovação?</summary>
+    <p>TTL acima do tempo normal de trabalho mais a pausa que você aceita, e renovação a cada terço dele. No cenário 4, um job de 30 s com lease de 10 s renovado a cada 3 s segura o lock. Quando o processo congela por 11 s, o lease vence em t=19.000 e o worker-2 assume em t=23.000.</p>
+    <p class="fu"><b>Follow-up:</b> o que o worker-1 faz quando acorda? A primeira renovação falha e ele aborta sem gravar. Se gravasse antes de renovar, só o fencing o barraria.</p>
+    <p class="pit"><b>Erro comum:</b> renovar numa thread separada e achar que isso cobre pausas. A pausa congela o processo inteiro, renovador junto.</p></details>
+  <details><summary>Conferir o token só na escrita basta?</summary>
+    <p>Quase. No cenário 5, sem lock perdem-se 118.763 de 152.778 atualizações (78%); com lock e sem token, 7.164 de 48.481 (15%); com token só na escrita, 23; com token na leitura e na escrita, 0. As 23 vêm do dono antigo que acorda entre a leitura e a escrita do novo dono, antes de o recurso ver o token novo.</p>
+    <p class="fu"><b>Follow-up:</b> como conferir na leitura? A leitura também leva o token e o recurso registra o maior visto, como o <code>FencedStorage</code> do demo.</p>
+    <p class="pit"><b>Erro comum:</b> concluir que o lock sem fencing "quase resolve". 15% de perda numa carga com pausas é corrupção certa.</p></details>
+  <details><summary>Os relógios importam num lock com lease?</summary>
+    <p>Importam para o cliente, que estima até quando o lease vale. No cenário 6, um relógio 5% mais lento dá 0,5 s com dois donos, e 20% mais lento, 2,5 s. Por isso o cliente desconta o tempo da aquisição e uma margem. O token não depende de relógio nenhum, e é ele que garante.</p>
+    <p class="fu"><b>Follow-up:</b> o serviço de lock usa relógio de parede? Deve usar relógio monotônico para medir o lease.</p>
+    <p class="pit"><b>Erro comum:</b> comparar timestamps de máquinas diferentes para decidir quem é o dono.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>O recurso é uma API externa que não aceita token. E agora?</summary>
+    <p>O lock vira só de eficiência. Para corretude, use o que a API oferece: chave de idempotência (<a href="../messaging/14-exactly-once.html">exemplo 14</a>), escrita condicional com versão ou ETag, ou um intermediário seu que confere o token antes de chamar.</p>
+    <p class="fu"><b>Follow-up:</b> e se nada disso existir? Aceite o risco, documente e reduza a janela: TTL curto, abortar ao perder o lease.</p>
+    <p class="pit"><b>Erro comum:</b> prometer exclusão mútua garantida sem um recurso que confira nada.</p></details>
+  <details><summary>Numa eleição de líder com Lease no Kubernetes, o líder antigo ainda pode agir?</summary>
+    <p>Pode. A biblioteca troca o líder quando o lease vence, mas um líder pausado acorda achando que ainda lidera. Os componentes do Kubernetes encerram o processo ao perder a liderança, e o que eles escrevem passa pelo API server com controle de versão do objeto, que funciona como escrita condicional.</p>
+    <p class="fu"><b>Follow-up:</b> quanto tempo fica sem líder numa queda? Até o lease de 15 s vencer, menos se o líder sair liberando com <code>ReleaseOnCancel</code>.</p>
+    <p class="pit"><b>Erro comum:</b> confiar que "só um pod é líder" sem nenhuma conferência no destino das escritas.</p></details>
+  <details><summary>Depois de um failover do Redis, dois workers rodaram o mesmo job. O que aconteceu?</summary>
+    <p>O lock estava no primário e ainda não tinha ido para a réplica, que foi promovida sem ele. O segundo worker pegou um lock que o primeiro ainda achava seu. É o limite de um Redis com replicação assíncrona.</p>
+    <p class="fu"><b>Follow-up:</b> como resolver? Se o job é só caro, aceite e torne-o idempotente; se corrompe dados, token conferido pelo recurso ou serviço com consenso.</p>
+    <p class="pit"><b>Erro comum:</b> pôr <code>WAIT</code> e considerar o problema resolvido.</p></details>
+  <details><summary>Como testar um lock distribuído?</summary>
+    <p>Com tempo simulado e pausas injetadas, como o demo: o relógio é falso, as pausas e quedas são sorteadas com semente fixa, e um verificador compara escritas aceitas com o valor final. No ambiente real, pause processos de propósito (<code>SIGSTOP</code>), derrube o primário e atrase relógios.</p>
+    <p class="fu"><b>Follow-up:</b> que métrica decide se passou? Atualizações perdidas igual a 0, como na última linha do cenário 5.</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz com dois clientes e concluir que o lock funciona.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: relógio simulado (nenhum <code>sleep</code> de verdade), um serviço de lock em memória que emite tokens crescentes a partir de 33, lease de 10 s nos cenários 1, 2 e 6, de 5 s no cenário 3 e de 1 s no cenário 5. No cenário 5, 5 clientes incrementam o mesmo contador por 2 minutos simulados, em 20 execuções com sementes fixas; cada ciclo trabalha cerca de 25 ms, e 3% dos ciclos sofrem uma pausa de cerca de 1,5 s em média. A saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/distlock/DistributedLockDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=12</code>.</p>
 </section>
 

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23).
-   Dois sketches ao vivo no topo; depois HLL (ideia → precisão → faixa pequena → merge) → Count-Min (ideia → erro → dimensionamento → top-k) → comparação → produção → entrevista.
+   Dois sketches ao vivo no topo; depois HLL (ideia → precisão → faixa pequena → merge) → Count-Min (ideia → erro → dimensionamento → top-k) → comparação → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas / aprofundamento / follow-ups) → rodando o exemplo.
    Gráfico: teoria (acento) × medido (laranja), mesma paleta validada da página 17. */
 :root {
   --bg: #F1F4F8;
@@ -186,6 +186,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -195,8 +208,15 @@ details .table-wrap { margin-top: 10px; border: none; }
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
     <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
     <a href="23-hyperloglog-count-min.html" aria-current="page">23 · HyperLogLog e Count-Min Sketch</a>
     <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 23 · armazenamento</span>
   <h1>HyperLogLog e Count-Min Sketch</h1>
@@ -460,34 +480,147 @@ o exato guardou 49.703 contadores</pre>
   <p>As três probabilísticas aceitam merge, e isso é o que as torna úteis em sistemas distribuídos: cada servidor mantém o seu sketch, e juntar é uma operação barata e exata sobre estruturas pequenas, sem mandar os dados brutos pela rede.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Flajolet et al. (2007) · HLL++ do Google (2013)</span><h3>Da fórmula ao algoritmo que se usa hoje</h3>
+      <p><b>Problema:</b> o HyperLogLog original erra muito com poucos elementos e satura com hash de 32 bits em cardinalidades de bilhões.</p>
+      <p><b>Escolha:</b> o HLL++ (Heule, Nunkesser e Hall, EDBT 2013) passou a usar hash de 64 bits, uma correção de viés empírica na transição entre linear counting e a fórmula, e uma representação esparsa enquanto há poucos elementos.</p>
+      <p><b>Trade-off:</b> é o cenário 3: com 10 elementos a fórmula bruta diz 11.821; com a correção, 10. O preço é código mais complexo e tabelas de viés por precisão, mas a mesma memória fixa.</p></div>
+    <div class="case"><span class="who">Redis · PFADD, PFCOUNT, PFMERGE</span><h3>12 KB por contador, esparso no começo</h3>
+      <p><b>Problema:</b> contar distintos por chave (por página, por campanha) com milhões de chaves no mesmo servidor.</p>
+      <p><b>Escolha:</b> um HLL de 16.384 registradores de 6 bits, 12 KB no pior caso e erro padrão de 0,81%. Enquanto há poucos elementos, a chave usa uma codificação esparsa bem menor e só vira densa ao passar de um limite.</p>
+      <p><b>Trade-off:</b> é o p = 14 do cenário 2 (0,81% teórico e medido, pior caso de 1,73% nas 20 execuções). Milhões de chaves pequenas custam pouco; cada chave grande custa 12 KB, não importa se tem mil ou um bilhão de distintos.</p></div>
+    <div class="case"><span class="who">Reddit · contagem de visualizações (2017)</span><h3>Exato enquanto é pequeno, HLL depois</h3>
+      <p><b>Problema:</b> mostrar quantas pessoas distintas viram cada post, em tempo quase real, sem guardar o conjunto de usuários de cada post.</p>
+      <p><b>Escolha:</b> segundo o blog de engenharia, eventos de visualização passam por um log, um consumidor decide se conta e atualiza um HLL por post no Redis; contagens pequenas ficam exatas e passam a aproximadas quando crescem.</p>
+      <p><b>Trade-off:</b> o número exibido é aproximado, o que é aceitável para "visualizações" e nunca seria para cobrança. É a regra do cenário 2: 12 KB por post contra os 10,4 MB que um conjunto exato de 1 milhão de chaves ocuparia.</p></div>
+    <div class="case"><span class="who">BigQuery · Trino · Spark</span><h3>Guardar o sketch, não o número</h3>
+      <p><b>Problema:</b> painéis pedem "únicos por semana, por mês, por país", e recalcular sobre os eventos brutos sai caro.</p>
+      <p><b>Escolha:</b> funções que devolvem o próprio sketch (<code>HLL_COUNT.INIT</code> no BigQuery, <code>approx_set</code> no Trino) são gravadas em tabelas agregadas por dia; depois, <code>HLL_COUNT.MERGE</code> ou <code>merge</code> respondem qualquer intervalo.</p>
+      <p><b>Trade-off:</b> é o cenário 4: somar os 7 dias dá 1.645.964, a união exata é 885.623 e o merge dos 7 HLLs dá 893.059 (0,84% de erro). Quem guarda só o número diário não consegue mais chegar ao total da semana.</p></div>
+    <div class="case"><span class="who">Apache DataSketches · Druid</span><h3>Quando também é preciso interseção</h3>
+      <p><b>Problema:</b> "quantos usuários viram a campanha A e também a B?". O HLL junta bem, mas interseção só sai por inclusão-exclusão, com erro grande quando a interseção é pequena.</p>
+      <p><b>Escolha:</b> a biblioteca DataSketches (originada no Yahoo, hoje projeto Apache) oferece, além de HLL, o Theta sketch, que suporta união, interseção e diferença. O Druid usa esses sketches como colunas pré-agregadas.</p>
+      <p><b>Trade-off:</b> o Theta ocupa mais memória que um HLL para o mesmo erro. Escolhe-se pelo tipo de pergunta: só "quantos distintos" é HLL; conjuntos combinados é Theta.</p></div>
+    <div class="case"><span class="who">Count-Min e top-k · redes e RedisBloom</span><h3>Achar os pesados sem contar todos</h3>
+      <p><b>Problema:</b> descobrir quais IPs, chaves ou hashtags dominam o tráfego agora, com memória fixa e uma passada só (Cormode e Muthukrishnan, 2005).</p>
+      <p><b>Escolha:</b> equipamentos e sistemas de telemetria de rede usam Count-Min para heavy hitters; o RedisBloom oferece <code>CMS.*</code> e um <code>TOPK.*</code> baseado em HeavyKeeper. Em caches, o mesmo sketch decide admissão no <a href="../caching/76-tinylfu.html">exemplo 76</a> e acha chaves quentes no <a href="../caching/78-cache-cluster.html">78</a>.</p>
+      <p><b>Trade-off:</b> é o cenário 7: 10 de 10 hashtags certas com 39,1 KB, contra 49.703 contadores do exato. Mas o erro é absoluto (cenário 5): ótimo para os frequentes, inútil para os raros.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Redis</td><td class="param"><code>PFADD</code> · <code>PFCOUNT</code> · <code>PFMERGE</code></td><td>HLL de 16.384 registradores; o merge é o máximo registrador a registrador (cenário 4)</td><td>12 KB · 0,81%</td><td><code>PFCOUNT</code> com várias chaves faz um merge temporário a cada chamada; para consultas repetidas, guarde o resultado com <code>PFMERGE</code></td></tr>
+      <tr><td>Redis</td><td class="param"><code>hll-sparse-max-bytes</code></td><td>até que tamanho a chave fica na codificação esparsa antes de virar densa</td><td>3000</td><td>subir muito economiza memória mas deixa <code>PFADD</code> e <code>PFCOUNT</code> mais caros em CPU</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>CMS.INITBYDIM</code> · <code>CMS.INITBYPROB</code></td><td>cria o Count-Min por largura × profundidade ou por ε e δ (cenário 6)</td><td>—</td><td><code>CMS.MERGE</code> só junta sketches com as mesmas dimensões; decida o tamanho antes de espalhar por servidores</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>TOPK.RESERVE k width depth decay</code></td><td>top-k com HeavyKeeper: contadores que decaem quando outro item disputa a célula</td><td>width 8 · depth 7 · decay 0,9</td><td>manter os padrões com milhões de itens distintos: o top-k fica instável; dimensione a largura pelo volume</td></tr>
+      <tr><td>BigQuery</td><td class="param"><code>APPROX_COUNT_DISTINCT</code></td><td>distintos aproximados com HLL++ numa consulta</td><td>—</td><td>guardar o resultado por dia e somar depois: o número não se junta, só o sketch (cenário 4)</td></tr>
+      <tr><td>BigQuery</td><td class="param"><code>HLL_COUNT.INIT(x, precision)</code> · <code>MERGE</code> · <code>EXTRACT</code></td><td>gera um sketch armazenável, junta e extrai a contagem</td><td>precisão 15</td><td>gravar sketches com precisões diferentes em tabelas que depois serão juntadas</td></tr>
+      <tr><td>Trino</td><td class="param"><code>approx_distinct(x, e)</code> · <code>approx_set</code> · <code>merge</code></td><td>erro padrão escolhido por consulta; <code>approx_set</code> devolve o HLL</td><td>e = 2,3%</td><td>pedir <code>e</code> pequeno demais e não perceber o custo de memória por grupo num <code>GROUP BY</code> grande</td></tr>
+      <tr><td>Spark</td><td class="param"><code>approx_count_distinct(col, rsd)</code></td><td>HLL++ com erro relativo máximo <code>rsd</code></td><td>0,05</td><td>usar o padrão de 5% num relatório que vai ser comparado com o exato e achar que "deu errado"</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>cardinality</code> · <code>precision_threshold</code></td><td>abaixo do limite, a contagem é praticamente exata; acima, HLL++</td><td>3000 (máx. 40.000)</td><td>limite alto dentro de agregações aninhadas: a memória é por bucket e multiplica</td></tr>
+      <tr><td>Druid · DataSketches</td><td class="param"><code>thetaSketch</code> · <code>size</code></td><td>tamanho do Theta sketch; permite união, interseção e diferença</td><td>16384</td><td>usar Theta onde só se pergunta "quantos distintos": ocupa mais que um HLL para o mesmo erro</td></tr>
+      <tr><td>DataSketches</td><td class="param">HLL <code>lgK</code> · <code>HLL_4</code>/<code>HLL_6</code>/<code>HLL_8</code></td><td>número de registradores (2<sup>lgK</sup>) e bits por registrador</td><td>—</td><td>juntar sketches de <code>lgK</code> diferentes e esperar a precisão do maior: o resultado fica com a do menor</td></tr>
+      <tr><td>PostgreSQL</td><td class="param">extensão <code>hll</code> · <code>hll_add_agg</code> · <code>hll_union_agg</code> · <code>log2m</code></td><td>coluna do tipo HLL, agregação e união dentro do banco</td><td><code>log2m</code> 11</td><td>misturar sketches criados com parâmetros diferentes; a união exige os mesmos</td></tr>
+      <tr><td>qualquer implementação</td><td class="param">função de hash e tamanho (32 × 64 bits)</td><td>o sketch só funciona se o hash espalhar bem; 64 bits evitam colisões em bilhões de itens</td><td>—</td><td>trocar a função de hash ou a semente entre serviços: sketches deixam de ser comparáveis e o merge vira lixo</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Redis</h3><p><code>PFADD</code>, <code>PFCOUNT</code> e <code>PFMERGE</code> são um HyperLogLog de 12 KB com 0,81% de erro padrão, com representação esparsa enquanto há poucos elementos. O módulo RedisBloom (Redis Stack) tem Count-Min (<code>CMS.INCRBY</code>, <code>CMS.QUERY</code>) e top-k (<code>TOPK.ADD</code>, com o algoritmo HeavyKeeper).</p></div>
-    <div class="note"><h3>Bancos analíticos</h3><p><code>APPROX_COUNT_DISTINCT</code> no BigQuery (HLL++), <code>approx_distinct</code> no Presto/Trino (erro padrão de 2,3% por padrão) e a agregação <code>cardinality</code> do Elasticsearch (HLL++). Druid guarda sketches já agregados por intervalo de tempo.</p></div>
-    <div class="note"><h3>Redes e segurança</h3><p>Roteadores e sistemas anti-DDoS usam Count-Min para achar os IPs que mais mandam pacotes (heavy hitters) em tempo real, com memória fixa e linha de cache por linha da tabela.</p></div>
-    <div class="note"><h3>Caches</h3><p>A política TinyLFU (usada pelo Caffeine, em Java) estima com um Count-Min de contadores pequenos quantas vezes cada chave foi pedida e só deixa entrar no cache quem é mais frequente que o candidato a sair. Complementa o <a href="../caching/09-lru-cache.html">exemplo 09</a>.</p></div>
+    <div class="note"><h3>Guarde o sketch, não o número</h3><p>Um número diário de únicos não se junta (cenário 4: somar dá 1.645.964 para 885.623 reais). Grave o sketch por intervalo e calcule qualquer janela por merge.</p></div>
+    <div class="note"><h3>Mesmos parâmetros em todo lugar</h3><p>Precisão, dimensões do Count-Min, função de hash e semente fazem parte do formato. Mude só com migração planejada, como um esquema de dados.</p></div>
+    <div class="note"><h3>Exato no começo</h3><p>Para poucos elementos, conjunto exato ou codificação esparsa (Redis, <code>precision_threshold</code> do Elasticsearch). O sketch aparece quando a cardinalidade justifica.</p></div>
+    <div class="note"><h3>Mostre que é aproximado</h3><p>Rotule "≈" na interface e no relatório, e documente o erro esperado (0,8% com 12 KB). Evita o chamado "o painel não bate com o banco".</p></div>
+    <div class="note"><h3>Janela para o que é "agora"</h3><p>Top-k e trending precisam esquecer o passado: um sketch por minuto somados numa janela, ou decaimento, como sugere o cenário 7.</p></div>
+    <div class="note"><h3>Confira com uma amostra exata</h3><p>De tempos em tempos, compare o sketch com a contagem exata de uma amostra. Erro bem acima do teórico costuma ser hash ruim ou chaves que não são o que se pensa.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como contar visitantes únicos de um site com bilhões de acessos?</summary>
-      <p>Com um HyperLogLog por intervalo (dia, hora): 12 KB cada, ~0,8% de erro, e o merge por máximo responde qualquer intervalo maior sem reprocessar. Guardar os IDs num conjunto exigiria memória proporcional aos visitantes e seria caro de juntar entre servidores.</p></details>
-    <details><summary>Como o HyperLogLog funciona?</summary>
-      <p>Hash de cada elemento; os primeiros p bits escolhem um dos m = 2<sup>p</sup> registradores, e o resto dá o rank (posição do primeiro bit 1). Cada registrador guarda o maior rank que viu. A estimativa é α·m² dividido pela soma de 2<sup>−M[j]</sup> (média harmônica), com linear counting quando muitos registradores ainda estão em 0. Erro padrão ≈ 1,04/√m.</p></details>
-    <details><summary>Por que repetir um elemento não muda o HLL?</summary>
-      <p>O mesmo elemento sempre gera o mesmo hash, logo o mesmo registrador e o mesmo rank. Como o registrador guarda o máximo, oferecer o mesmo valor de novo não muda nada. É por isso que ele conta distintos, e não eventos.</p></details>
-    <details><summary>Como funciona o Count-Min Sketch e qual é o erro?</summary>
-      <p>d linhas × w colunas de contadores e uma função de hash por linha. Adicionar soma 1 numa coluna de cada linha; consultar devolve o mínimo dos d contadores. Colisões só somam, então nunca subestima. Com w = ⌈e/ε⌉ e d = ⌈ln(1/δ)⌉, o excesso é no máximo ε·N com probabilidade 1 − δ.</p></details>
-    <details><summary>Como achar os k itens mais frequentes num fluxo infinito?</summary>
-      <p>Count-Min para estimar a frequência de qualquer item e um heap (ou conjunto) com os k candidatos atuais; a cada evento, o item entra se a estimativa passar do menor candidato. Memória fixa. Alternativas: Space-Saving / Misra-Gries e HeavyKeeper. Para "trending", use janelas de tempo ou decaimento.</p></details>
-    <details><summary>Quando NÃO usar essas estruturas?</summary>
-      <p>Quando a resposta precisa ser exata (cobrança, saldo, auditoria), quando o conjunto cabe folgado na memória, ou quando se precisa listar os elementos: sketches respondem contagens, não devolvem os itens. E o Count-Min não serve para contar itens raros, porque o erro absoluto engole a contagem.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como contar visitantes únicos de um site com bilhões de acessos?</summary>
+    <p>Com um HyperLogLog por intervalo (dia, hora): 12 KB cada, ~0,8% de erro, e o merge por máximo responde qualquer intervalo maior sem reprocessar. Guardar os IDs num conjunto exige memória proporcional aos visitantes: 10,4 MB só para o texto de 1 milhão de chaves no cenário 2, e caro de juntar entre servidores.</p>
+    <p class="fu"><b>Follow-up:</b> "E se precisar ser exato?" Então é conjunto (ou bitmap, se os IDs forem inteiros densos), com o custo de memória e de merge que isso traz. Exatidão e memória fixa não vêm juntas.</p>
+    <p class="pit"><b>Erro comum:</b> contar eventos com <code>COUNT(*)</code> e chamar de "únicos", ou somar os únicos de cada servidor.</p></details>
+  <details><summary>Como o HyperLogLog funciona?</summary>
+    <p>Hash de cada elemento; os primeiros p bits escolhem um dos m = 2<sup>p</sup> registradores, e o resto dá o rank (posição do primeiro bit 1). Cada registrador guarda o maior rank que viu. A estimativa é α·m² dividido pela soma de 2<sup>−M[j]</sup> (média harmônica), com linear counting quando muitos registradores ainda estão em 0. Erro padrão ≈ 1,04/√m.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que média harmônica?" Porque um registrador com rank alto por sorte puxaria uma média aritmética para cima; a harmônica é dominada pelos valores pequenos e amortece esses azares.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o HLL "guarda uma amostra" dos elementos. Ele não guarda elemento nenhum, só o máximo rank por registrador.</p></details>
+  <details><summary>Por que repetir um elemento não muda o HLL?</summary>
+    <p>O mesmo elemento sempre gera o mesmo hash, logo o mesmo registrador e o mesmo rank. Como o registrador guarda o máximo, oferecer o mesmo valor de novo não muda nada ("gato" 3 vezes no cenário 1 conta como 1). É por isso que ele conta distintos, e não eventos.</p>
+    <p class="fu"><b>Follow-up:</b> "Isso ajuda em sistemas distribuídos?" Sim: reprocessar um evento ou recebê-lo duas vezes não altera o resultado. O HLL é idempotente por natureza, ao contrário de um contador.</p>
+    <p class="pit"><b>Erro comum:</b> tratar "user_id" e "USER_ID " como iguais sem normalizar antes do hash. Para o sketch, são elementos diferentes.</p></details>
+  <details><summary>Quando NÃO usar essas estruturas?</summary>
+    <p>Quando a resposta precisa ser exata (cobrança, saldo, auditoria), quando o conjunto cabe folgado na memória, ou quando se precisa listar os elementos: sketches respondem contagens, não devolvem os itens. E o Count-Min não serve para contar itens raros, porque o erro absoluto engole a contagem.</p>
+    <p class="fu"><b>Follow-up:</b> "E para deduplicar eventos?" Aí a pergunta é "este já passou?", que é de <a href="17-bloom-filter.html">Bloom filter</a> ou de um conjunto com TTL, não de HLL.</p>
+    <p class="pit"><b>Erro comum:</b> usar sketch "porque é escalável" em um volume que cabe num <code>HashSet</code> e depois explicar diferenças de 1% para o financeiro.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como funciona o Count-Min Sketch e qual é o erro?</summary>
+    <p>d linhas × w colunas de contadores e uma função de hash por linha. Adicionar soma 1 numa coluna de cada linha; consultar devolve o mínimo dos d contadores. Colisões só somam, então nunca subestima. Com w = ⌈e/ε⌉ e d = ⌈ln(1/δ)⌉, o excesso é no máximo ε·N com probabilidade 1 − δ. No cenário 5, 0 subestimativas e 100% dos produtos dentro de ε·N = 1.359.</p>
+    <p class="fu"><b>Follow-up:</b> "O erro é relativo?" Não, absoluto: +82 num produto com 82.928 cliques é nada; +240 num com 9 é quase tudo.</p>
+    <p class="pit"><b>Erro comum:</b> usar a média dos d contadores em vez do mínimo. A média carrega todas as colisões; o mínimo pega a linha menos poluída.</p></details>
+  <details><summary>Como achar os k itens mais frequentes num fluxo infinito?</summary>
+    <p>Count-Min para estimar a frequência de qualquer item e um heap com os k candidatos atuais; a cada evento, o item entra se a estimativa passar do menor candidato. Memória fixa: no cenário 7, 10 de 10 certos com 39,1 KB contra 49.703 contadores exatos. Alternativas: Space-Saving, Misra-Gries e HeavyKeeper.</p>
+    <p class="fu"><b>Follow-up:</b> "E se um item novo explodir agora?" Ele entra assim que passar do menor candidato, como "#final-da-copa"; para o ranking esquecer o passado, janela ou decaimento.</p>
+    <p class="pit"><b>Erro comum:</b> manter um contador exato por item "só para os candidatos" sem limite: o conjunto de candidatos cresce e vira o mapa exato de novo.</p></details>
+  <details><summary>Por que o HLL precisa de correção com poucos elementos?</summary>
+    <p>Com quase todos os registradores em 0, a fórmula devolve algo perto de α·m: 11.821 para 10 elementos no cenário 3. O linear counting (m·ln(m/zerados)) é muito melhor nessa faixa; o HLL++ ainda corrige um viés na transição e usa representação esparsa enquanto é pequeno.</p>
+    <p class="fu"><b>Follow-up:</b> "E com cardinalidade enorme?" Com hash de 32 bits, colisões começam a pesar perto de bilhões; por isso o HLL++ usa 64 bits.</p>
+    <p class="pit"><b>Erro comum:</b> implementar a fórmula do artigo sem as correções e concluir que "HLL não funciona" ao testar com poucos itens.</p></details>
+  <details><summary>Dá para fazer interseção de HyperLogLogs?</summary>
+    <p>União sim, exata sobre os sketches: máximo registrador a registrador (893.059 para 885.623 no cenário 4). Interseção não tem operação direta; só |A| + |B| − |A ∪ B|, e o erro absoluto dos três termos se soma, enorme quando a interseção é pequena perto dos conjuntos.</p>
+    <p class="fu"><b>Follow-up:</b> "Então como responder 'viu A e B'?" Com um sketch que suporta interseção, como o Theta do DataSketches, ou com contagem exata nessa pergunta específica.</p>
+    <p class="pit"><b>Erro comum:</b> apresentar o resultado da inclusão-exclusão com o mesmo erro de 0,8% do HLL. O erro relativo da interseção pode ser de dezenas de por cento.</p></details>
+  <details><summary>O que é conservative update no Count-Min?</summary>
+    <p>Em vez de somar 1 nas d células, soma só nas que estão no valor mínimo (as outras já estão acima da estimativa). No cenário 6, com a mesma memória de 39,1 KB, o erro médio cai de 146,5 para 80,7 e o erro no top-100 de 9,20% para 0,00%.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não usar sempre?" Porque perde a linearidade: não dá mais para subtrair (decrementar) nem somar sketches com a mesma garantia.</p>
+    <p class="pit"><b>Erro comum:</b> aplicar conservative update e depois usar o sketch numa janela deslizante que subtrai os eventos que saem.</p></details>
+  <details><summary>Largura ou profundidade: onde pôr memória no Count-Min?</summary>
+    <p>A largura w controla o tamanho do erro (ε ≈ e/w); a profundidade d controla a chance de errar muito (δ ≈ e<sup>−d</sup>). No cenário 6, 4× mais colunas (500 → 2.000) derrubam o erro médio de 820,9 para 146,5; ir de 5 para 10 linhas só leva a 124,7.</p>
+    <p class="fu"><b>Follow-up:</b> "Quantas linhas, então?" Poucas (4 a 7 costumam bastar), e o resto da memória em largura.</p>
+    <p class="pit"><b>Erro comum:</b> dobrar a profundidade para "ter mais precisão": dobra o custo de cada operação e quase não mexe no erro típico.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Quanta memória para contar 1 bilhão de usuários com 1% de erro?</summary>
+    <p>Pela fórmula, m ≈ (1,04/0,01)² ≈ 10.816 registradores; arredonda-se para 2<sup>14</sup> = 16.384, cerca de 12 KB com 6 bits cada. E o ponto central: a memória não depende de n. Os mesmos 12 KB servem para 10 ou 10 milhões (cenário 3).</p>
+    <p class="fu"><b>Follow-up:</b> "E para 0,1%?" 100 vezes mais registradores (erro cai com √m): perto de 1 MB. Precisão extra fica cara depressa.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar o HLL pelo número esperado de elementos, como se fosse um Bloom filter.</p></details>
+  <details><summary>Únicos dos últimos 30 dias, atualizado todo dia. Como?</summary>
+    <p>Um HLL por dia (12 KB × 30 = 360 KB por métrica) e, a cada consulta, o merge dos 30 mais recentes. A janela anda descartando o dia mais velho; nada é reprocessado.</p>
+    <p class="fu"><b>Follow-up:</b> "E por hora, para a última semana?" 168 sketches; ou dois níveis, horas para o dia corrente e dias para o resto, para reduzir quantos se juntam por consulta.</p>
+    <p class="pit"><b>Erro comum:</b> tentar "remover" do HLL os usuários do dia que saiu da janela. HLL não suporta remoção; a janela se faz com sketches por intervalo.</p></details>
+  <details><summary>O painel soma os únicos por país e dá mais que o total global. Bug?</summary>
+    <p>Não necessariamente. Se um usuário aparece em dois países (viagem, VPN), ele é único em cada um; a soma conta duas vezes, como os 1.645.964 contra 885.623 do cenário 4. O total certo é o merge dos sketches, não a soma.</p>
+    <p class="fu"><b>Follow-up:</b> "E se cada usuário só pode ter um país?" Aí a soma deveria bater dentro do erro, e uma diferença grande aponta para chave mal normalizada ou eventos duplicados com IDs diferentes.</p>
+    <p class="pit"><b>Erro comum:</b> "corrigir" escalando os números por país para fechar com o total, escondendo a pergunta real.</p></details>
+  <details><summary>O relatório de produtos menos vendidos, feito com Count-Min, está estranho. Por quê?</summary>
+    <p>Porque o erro é absoluto e só para mais: no cenário 5, um produto com 1 clique aparece com 168, outro com 9 aparece com 249. Para os raros, o ruído das colisões é maior que o sinal; a ordem entre eles é aleatória.</p>
+    <p class="fu"><b>Follow-up:</b> "Então como fazer esse relatório?" Contagem exata (no banco, em lote), ou um sketch só para os frequentes e um job exato para a cauda.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar a profundidade esperando resolver; o que reduz o erro absoluto é a largura, e mesmo assim os raros continuam no ruído.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: chaves sintéticas com semente fixa, hash de 64 bits, 20 conjuntos diferentes de 1 milhão de chaves no cenário 2, 7 dias de ~235 mil visitantes no cenário 4, 1 milhão de cliques em 100 mil produtos com distribuição Zipf nos cenários 5 e 6, e 2 milhões de posts no cenário 7. Nada é medido em tempo; a saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/sketches/SketchesDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=23</code>.</p>
 </section>
 

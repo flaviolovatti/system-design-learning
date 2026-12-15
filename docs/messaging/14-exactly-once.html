@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento oliva do tema mensageria (mesmo do exemplo 13).
-   Pipeline com quedas no topo; depois semânticas → escrita dupla e outbox → consumidor idempotente → efeitos externos → ponta a ponta → Kafka → entrevista. */
+   Pipeline com quedas no topo; depois semânticas → escrita dupla e outbox → consumidor idempotente → efeitos externos → ponta a ponta → Kafka →
+   como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas / aprofundamento / follow-ups). */
 :root {
   --bg: #F3F4EF;
   --surface: #FFFFFF;
@@ -160,6 +161,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -170,6 +184,12 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
     <a href="14-exactly-once.html" aria-current="page">14 · Exactly-once</a>
+    <a href="15-saga.html">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
   </nav>
   <span class="eyebrow">System design · exemplo 14 · mensageria</span>
   <h1>Exactly-Once Messaging</h1>
@@ -416,23 +436,162 @@ pedidos com exatamente 1 e-mail: <span class="hl">9.804 de 9.804</span></pre>
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Casos públicos e bem conhecidos, descritos em blogs de engenharia, propostas de melhoria (KIPs) e na documentação dos próprios projetos. O foco é a escolha de desenho e o motivo; detalhes de produto mudam com o tempo, então confira a documentação da versão que você usa.</p>
+  <div class="cases">
+    <article class="case">
+      <span class="who">Stripe · API de pagamentos</span>
+      <h3>Retry seguro do lado do cliente</h3>
+      <p><b>Problema:</b> o cliente manda "cobre R$ 100", a conexão cai e ele não sabe se a cobrança aconteceu. Repetir pode cobrar duas vezes; não repetir pode não cobrar.</p>
+      <p><b>Escolha:</b> o cabeçalho <code>Idempotency-Key</code>. O servidor guarda a chave junto com a resposta da primeira execução e, numa repetição com a mesma chave, devolve a mesma resposta sem executar de novo. As chaves expiram depois de um prazo (da ordem de 24 horas).</p>
+      <p><b>Trade-off:</b> é a saída "serviço externo aceita chave" do cenário 4, vista do lado de quem oferece a API. Quem chama precisa gerar a chave antes da primeira tentativa e reaproveitá-la em todas; uma chave nova a cada retry não protege nada.</p>
+    </article>
+    <article class="case">
+      <span class="who">Debezium · outbox por CDC</span>
+      <h3>O relay lendo o log do banco</h3>
+      <p><b>Problema:</b> o relay que consulta a tabela outbox em intervalos (polling) adiciona latência e carga ao banco.</p>
+      <p><b>Escolha:</b> capturar as inserções na outbox direto do log de replicação (WAL do PostgreSQL, binlog do MySQL) e roteá-las para tópicos com o transformador Outbox Event Router. É a outbox dos cenários 1 e 2 com o relay trocado por CDC (<a href="../dataprocessing/38-change-data-capture.html">exemplo 38</a>).</p>
+      <p><b>Trade-off:</b> menor latência e nenhuma consulta extra, mas o conector também é "pelo menos uma vez": depois de reiniciar, pode republicar eventos já enviados. O consumidor continua precisando deduplicar pelo id do evento, como no cenário 3.</p>
+    </article>
+    <article class="case">
+      <span class="who">Apache Kafka · KIP-98 e KIP-447</span>
+      <h3>Exactly-once dentro do Kafka</h3>
+      <p><b>Problema:</b> pipelines de streaming que leem de um tópico e escrevem em outro duplicavam resultados quando um processador caía entre escrever a saída e commitar o offset de entrada.</p>
+      <p><b>Escolha:</b> produtor idempotente e transações (KIP-98, Kafka 0.11), depois uma versão mais escalável para o Kafka Streams (KIP-447, <code>exactly_once_v2</code>). Um processador antigo que "volta dos mortos" é barrado pela época do <code>transactional.id</code> (fencing).</p>
+      <p><b>Trade-off:</b> a garantia vale de tópico para tópico. Consumidores com <code>read_committed</code> só veem o resultado quando a transação commita, o que soma latência; e qualquer efeito fora do Kafka volta para a outbox e a idempotência desta página.</p>
+    </article>
+    <article class="case">
+      <span class="who">Apache Flink · sinks em duas fases</span>
+      <h3>Checkpoint como fronteira de transação</h3>
+      <p><b>Problema:</b> um job com estado precisa que o estado interno e a saída para o mundo externo andem juntos depois de uma falha.</p>
+      <p><b>Escolha:</b> o checkpoint (barreiras que percorrem o grafo) marca um ponto consistente; sinks transacionais pré-commitam a saída durante o checkpoint e só confirmam quando ele termina em todo o job. É commit em duas fases (<a href="20-two-phase-commit.html">exemplo 20</a>) coordenado pelo próprio Flink.</p>
+      <p><b>Trade-off:</b> a saída só fica visível a cada checkpoint (latência = intervalo de checkpoint) e o destino precisa suportar transações, ou então a escrita precisa ser idempotente (upsert por chave).</p>
+    </article>
+    <article class="case">
+      <span class="who">AWS Lambda Powertools · idempotência</span>
+      <h3>Biblioteca pronta para o consumidor</h3>
+      <p><b>Problema:</b> funções disparadas por SQS, SNS ou EventBridge recebem o mesmo evento mais de uma vez, e cada time reinventava a tabela de processados.</p>
+      <p><b>Escolha:</b> um utilitário que calcula uma chave a partir do evento (ou de um campo escolhido), grava um registro "em andamento" numa tabela DynamoDB com escrita condicional, executa a função e grava o resultado com prazo de expiração. Repetições recebem o resultado guardado.</p>
+      <p><b>Trade-off:</b> o efeito (numa API ou outro banco) e o registro não estão na mesma transação: é o "idempotente em passos separados" do cenário 3, com a janela reduzida mas não eliminada. Se a função cair depois do efeito, o registro "em andamento" expira e o evento volta a executar.</p>
+    </article>
+    <article class="case">
+      <span class="who">Sistemas de pagamento</span>
+      <h3>Chave de idempotência em cada salto</h3>
+      <p><b>Problema:</b> um pagamento atravessa vários serviços e provedores externos; um retry em qualquer salto pode gerar cobrança dupla.</p>
+      <p><b>Escolha:</b> uma chave de idempotência criada no início do fluxo e propagada a cada chamada, com o estado do pagamento gravado antes e depois de cada chamada externa. A Airbnb descreveu esse desenho em seu blog de engenharia (biblioteca interna chamada Orpheus).</p>
+      <p><b>Trade-off:</b> exige registrar cada etapa e decidir o que fazer com chamadas cujo resultado é desconhecido (consultar o provedor antes de repetir). Ver o <a href="../casestudies/41-payment-system.html">exemplo 41</a> para o fluxo completo.</p>
+    </article>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente as garantias estudadas nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Kafka produtor</td><td class="param"><code>enable.idempotence</code></td><td>o broker descarta reenvios do produtor por (producer id, sequência) em cada partição</td><td><code>true</code> desde o 3.0</td><td>exige <code>acks=all</code> e no máximo 5 requisições em voo; só cobre retries da mesma sessão do produtor, não um processo novo que republica</td></tr>
+      <tr><td>Kafka produtor</td><td class="param"><code>transactional.id</code></td><td>habilita transações e identifica o produtor entre reinícios, para barrar instâncias antigas (fencing)</td><td>nenhum (sem transações)</td><td>gerar um id aleatório a cada start perde o fencing; o id deve ser estável por instância lógica</td></tr>
+      <tr><td>Kafka produtor</td><td class="param"><code>transaction.timeout.ms</code></td><td>quanto tempo uma transação pode ficar aberta antes de o coordenador abortá-la</td><td>60 s</td><td>uma transação longa aberta segura a leitura de quem usa <code>read_committed</code> naquela partição</td></tr>
+      <tr><td>Kafka consumidor</td><td class="param"><code>isolation.level</code></td><td><code>read_committed</code> esconde mensagens de transações abortadas ou ainda abertas</td><td><code>read_uncommitted</code></td><td>esquecer esta linha anula as transações do produtor: o consumidor lê o que depois foi abortado</td></tr>
+      <tr><td>Kafka consumidor</td><td class="param"><code>enable.auto.commit</code></td><td>commita offsets periodicamente em segundo plano</td><td><code>true</code></td><td>o commit automático pode acontecer antes do processamento terminar: vira at-most-once por acidente (cenário 3)</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>processing.guarantee</code></td><td><code>exactly_once_v2</code> liga transações em todo o ciclo ler → processar → escrever → commitar</td><td><code>at_least_once</code></td><td>vale entre tópicos do Kafka; chamar uma API ou gravar num banco dentro do processador fica fora da garantia</td></tr>
+      <tr><td>Kafka broker</td><td class="param"><code>transactional.id.expiration.ms</code></td><td>quando o broker esquece um <code>transactional.id</code> sem uso</td><td>7 dias</td><td>um produtor parado mais que isso volta sem o estado anterior; não conte com ele como dedupe de longo prazo</td></tr>
+      <tr><td>SQS FIFO</td><td class="param"><code>ContentBasedDeduplication</code></td><td>usa o hash do corpo como <code>MessageDeduplicationId</code> quando ele não é informado</td><td>desligado</td><td>dois eventos legítimos com o mesmo corpo em 5 minutos viram um só; prefira o id do evento como chave</td></tr>
+      <tr><td>Stripe API</td><td class="param"><code>Idempotency-Key</code> (cabeçalho)</td><td>repetições com a mesma chave devolvem a resposta da primeira execução</td><td>sem chave, sem proteção</td><td>reutilizar a chave com parâmetros diferentes é rejeitado; criar uma chave nova por tentativa anula o mecanismo</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>io.debezium.transforms.outbox.EventRouter</code></td><td>transforma linhas da tabela outbox em eventos roteados por um campo (tipo de agregado)</td><td>—</td><td>a outbox cresce para sempre se ninguém apagar as linhas; o conector reinicia "pelo menos uma vez" e republica</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>INSERT … ON CONFLICT DO NOTHING</code></td><td>grava o id em <code>processados</code> e informa se ele já existia, numa só instrução</td><td>—</td><td>precisa de restrição única no id; conferir antes com <code>SELECT</code> e inserir depois abre a janela dos "passos separados"</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.mode</code> + sink <code>EXACTLY_ONCE</code></td><td>saída transacional confirmada a cada checkpoint</td><td>checkpoint em modo exactly-once quando ligado</td><td>o sink Kafka exige prefixo de <code>transactional.id</code> e consumidores <code>read_committed</code>; a latência mínima vira o intervalo de checkpoint</td></tr>
+      <tr><td>Lambda Powertools</td><td class="param"><code>expires_after_seconds</code></td><td>por quanto tempo o registro de idempotência vale</td><td>1 hora</td><td>menor que a janela de reentrega da fila (retenção, redrive da DLQ) deixa a repetição tardia passar</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Prazo do dedupe ≥ pior reentrega</h3><p>A tabela de processados precisa durar mais que a retenção do broker, mais o tempo máximo em DLQ antes de um redrive, mais uma folga. Um redrive de uma semana atrás contra um dedupe de 1 hora reaplica tudo.</p></div>
+    <div class="note"><h3>Meça as duplicatas ignoradas</h3><p>Conte os eventos descartados pelo dedupe. Um salto nessa métrica indica um relay reiniciando em loop, um rebalanceamento constante ou um prazo de ack curto demais, antes que alguém perceba no saldo.</p></div>
+    <div class="note"><h3>Duas entregas ao mesmo tempo</h3><p>A mesma mensagem pode estar em dois consumidores simultaneamente (prazo de ack vencido no meio). A restrição única no id resolve: a segunda transação falha no conflito e é desfeita. Um "se não existe, insere" sem restrição deixa as duas passarem.</p></div>
+    <div class="note"><h3>Reprocessar de propósito</h3><p>Corrigiu um bug e quer reaplicar eventos antigos? O dedupe vai bloquear. Planeje: uma versão no id do processamento, uma tabela de processados por versão do consumidor, ou efeitos absolutos que podem ser recalculados.</p></div>
+    <div class="note"><h3>Guarde a resposta, não só o id</h3><p>Em APIs, a repetição deve receber a mesma resposta da primeira vez (o mesmo id de pedido, o mesmo status). Guardar só "já vi" obriga a devolver um erro genérico, e o cliente fica sem saber o resultado.</p></div>
+    <div class="note"><h3>Confira perdidos e duplicados separados</h3><p>Como no cenário 3, um total que bate pode esconder 178 perdas e 175 duplicatas que se compensaram. Reconciliações periódicas por id (origem × destino) pegam o que o total esconde.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Exactly-once delivery é possível?</summary>
-      <p>Não, numa rede que pode perder mensagens: quem envia não consegue distinguir "a mensagem se perdeu" de "a confirmação se perdeu" (o problema dos dois generais). O que é possível é o efeito exatamente uma vez: entrega pelo menos uma vez e processamento idempotente, ou com deduplicação atômica.</p></details>
-    <details><summary>O que é o problema da escrita dupla (dual write)?</summary>
-      <p>Gravar no banco e publicar no broker são duas operações em dois sistemas, sem transação entre eles. Uma queda no meio deixa os dois inconsistentes: ou o evento se perde, ou ele é publicado para algo que não foi gravado. Não há ordem que resolva.</p></details>
-    <details><summary>Como funciona a transactional outbox?</summary>
-      <p>O serviço grava o dado de negócio e o evento a publicar numa tabela outbox, na mesma transação do seu próprio banco. Um relay (poller ou CDC) lê a outbox e publica no broker, marcando o que já foi enviado. O evento existe se e só se o dado commitou; o relay pode publicar duplicado, por isso o consumidor precisa ser idempotente.</p></details>
-    <details><summary>Como tornar um consumidor idempotente?</summary>
-      <p>Registrando o id de cada evento processado na mesma transação em que o efeito é aplicado, e ignorando ids já vistos. Ou usando operações naturalmente idempotentes (definir em vez de somar, inserir com o id do evento como chave). O commit do offset vem depois da transação.</p></details>
-    <details><summary>O Kafka não tem exactly-once?</summary>
-      <p>Tem, dentro do Kafka: produtor idempotente e transações que tornam atômico ler, escrever e commitar offsets entre tópicos. Assim que o efeito sai do Kafka (um banco, uma API, um e-mail), essa garantia não cobre mais, e voltam a outbox e a idempotência.</p></details>
-    <details><summary>E efeitos que não ficam no seu banco?</summary>
-      <p>Use a chave de idempotência do serviço externo (o id do evento), se ele oferecer. Se não oferecer, grave a intenção ("e-mail pendente") na mesma transação e envie por um relay; aí a duplicata, se ocorrer, fica restrita a quedas entre enviar e marcar, e pode ser tolerada ou detectada.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Exactly-once delivery é possível?</summary>
+    <p>Não, numa rede que pode perder mensagens: quem envia não consegue distinguir "a mensagem se perdeu" de "a confirmação se perdeu" (o problema dos dois generais). O que é possível é o efeito exatamente uma vez: entrega pelo menos uma vez e processamento idempotente, ou com deduplicação atômica. No cenário 5, 1.056 quedas e 206 eventos duplicados terminam em 9.804 pedidos com exatamente um e-mail.</p>
+    <p class="fu"><b>Follow-up:</b> "então o que os fornecedores querem dizer com exactly-once?" Efeito único dentro de uma fronteira: no Kafka, entre tópicos; no Flink, entre o estado do job e sinks transacionais. Fora da fronteira, volta a ser pelo menos uma vez.</p>
+    <p class="pit"><b>Erro comum:</b> responder "o broker X garante exactly-once" sem dizer até onde vai a garantia.</p></details>
+  <details><summary>O que é o problema da escrita dupla (dual write)?</summary>
+    <p>Gravar no banco e publicar no broker são duas operações em dois sistemas, sem transação entre eles. Uma queda no meio deixa os dois inconsistentes: gravando antes, 212 pedidos ficam sem evento; publicando antes, 212 eventos falam de pedidos que não existem (cenários 1 e 2). Não há ordem que resolva.</p>
+    <p class="fu"><b>Follow-up:</b> "e se eu fizer retry da publicação?" O processo pode cair justamente antes do retry; o retry só ajuda contra falhas do broker, não contra a queda de quem publica.</p>
+    <p class="pit"><b>Erro comum:</b> "publico depois do commit, num bloco <code>finally</code>". O <code>finally</code> não roda se a máquina cair.</p></details>
+  <details><summary>Como funciona a transactional outbox?</summary>
+    <p>O serviço grava o dado de negócio e o evento a publicar numa tabela outbox, na mesma transação do seu próprio banco. Um relay (poller ou CDC) lê a outbox e publica no broker, marcando o que já foi enviado. O evento existe se e só se o dado commitou; o relay pode publicar duplicado (187 duplicatas no cenário 2), por isso o consumidor precisa ser idempotente.</p>
+    <p class="fu"><b>Follow-up:</b> "e a ordem dos eventos?" Um relay por partição lógica (por agregado) e publicação na ordem da outbox preservam a ordem por chave; vários relays concorrentes não.</p>
+    <p class="pit"><b>Erro comum:</b> achar que a outbox elimina duplicatas. Ela troca perdas e fantasmas por duplicatas, que é o único problema que a idempotência resolve.</p></details>
+  <details><summary>Como tornar um consumidor idempotente?</summary>
+    <p>Registrando o id de cada evento processado na mesma transação em que o efeito é aplicado, e ignorando ids já vistos. Ou usando operações naturalmente idempotentes (definir em vez de somar, inserir com o id do evento como chave). O commit do offset vem depois da transação.</p>
+    <p class="fu"><b>Follow-up:</b> "por que não usar o offset como id?" Um evento republicado pelo relay ganha outro offset e passaria pelo filtro; o id precisa nascer com o evento.</p>
+    <p class="pit"><b>Erro comum:</b> conferir, aplicar e registrar em três passos. No cenário 3, isso ainda deixa 201 aplicações a mais.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O Kafka não tem exactly-once?</summary>
+    <p>Tem, dentro do Kafka: produtor idempotente e transações que tornam atômico ler, escrever e commitar offsets entre tópicos. Assim que o efeito sai do Kafka (um banco, uma API, um e-mail), essa garantia não cobre mais, e voltam a outbox e a idempotência.</p>
+    <p class="fu"><b>Follow-up:</b> "o que é fencing?" Cada <code>transactional.id</code> tem uma época; quando uma instância nova inicia com o mesmo id, a época sobe e a antiga, se ainda estiver viva, tem as escritas recusadas.</p>
+    <p class="pit"><b>Erro comum:</b> ligar transações no produtor e esquecer <code>isolation.level=read_committed</code> no consumidor.</p></details>
+  <details><summary>E efeitos que não ficam no seu banco?</summary>
+    <p>Use a chave de idempotência do serviço externo (o id do evento), se ele oferecer. Se não oferecer, grave a intenção ("e-mail pendente") na mesma transação e envie por um relay; aí a duplicata, se ocorrer, fica restrita a quedas entre enviar e marcar, e pode ser tolerada ou detectada. No cenário 4, enviar dentro do handler gerou 405 e-mails duplicados; com chave de idempotência, zero.</p>
+    <p class="fu"><b>Follow-up:</b> "e se a chamada externa der timeout?" O resultado é desconhecido: repita com a mesma chave ou consulte o estado antes de repetir. Nunca trate timeout como falha.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o rollback do banco desfaz o e-mail ou a cobrança.</p></details>
+  <details><summary>Por quanto tempo guardar os ids processados?</summary>
+    <p>Mais que a maior janela possível de reentrega: retenção do broker, tempo em DLQ até um redrive e reprocessamentos planejados, com folga. Depois disso, apaga-se em lote ou por TTL. Para volumes muito grandes, um filtro de Bloom pode responder "com certeza novo" barato, mas um "talvez visto" ainda precisa da consulta exata.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o id for apagado e o evento voltar?" Ele é aplicado de novo. Por isso o prazo é derivado da retenção, não escolhido no chute.</p>
+    <p class="pit"><b>Erro comum:</b> usar só um cache em memória: um reinício do consumidor esquece tudo e as reentregas passam.</p></details>
+  <details><summary>Outbox com polling ou com CDC?</summary>
+    <p>Polling é simples e funciona em qualquer banco, mas consulta a tabela o tempo todo e soma o intervalo à latência. CDC lê o log de replicação, tem latência menor e não pesa nas consultas, mas exige um conector para operar e acesso ao log do banco. Os dois publicam pelo menos uma vez.</p>
+    <p class="fu"><b>Follow-up:</b> "como o poller evita que duas instâncias publiquem a mesma linha?" Bloqueio de linha com <code>SELECT … FOR UPDATE SKIP LOCKED</code>, ou uma só instância ativa por partição.</p>
+    <p class="pit"><b>Erro comum:</b> não apagar as linhas publicadas; a outbox cresce e a consulta do poller fica lenta.</p></details>
+  <details><summary>A mesma mensagem chega a dois consumidores ao mesmo tempo. E agora?</summary>
+    <p>Acontece quando o prazo de ack vence durante o processamento ou num rebalanceamento. Com o id numa coluna de restrição única gravada na mesma transação do efeito, só uma das duas commita; a outra falha no conflito e é desfeita.</p>
+    <p class="fu"><b>Follow-up:</b> "e sem banco transacional?" Escrita condicional (por exemplo, "grava só se não existe" no DynamoDB) para reservar o id, com estado "em andamento" e prazo de expiração, aceitando a janela que isso deixa.</p>
+    <p class="pit"><b>Erro comum:</b> "se não existe, insere" em duas instruções sem restrição única: as duas passam.</p></details>
+  <details><summary>Como você desenharia uma API idempotente?</summary>
+    <p>O cliente gera uma chave por operação lógica e a envia em todas as tentativas. O servidor grava chave, hash dos parâmetros e estado "em andamento" antes de executar, e a resposta final depois. Repetição com a mesma chave recebe a resposta guardada; parâmetros diferentes com a mesma chave são rejeitados; chave em andamento recebe "tente de novo".</p>
+    <p class="fu"><b>Follow-up:</b> "quem gera a chave?" O cliente, antes da primeira tentativa. Se o servidor gerar, uma resposta perdida deixa o cliente sem a chave para repetir.</p>
+    <p class="pit"><b>Erro comum:</b> chave por tentativa (gerada dentro do loop de retry), que torna cada retry uma operação nova.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"Por que não usar 2PC entre o banco e o broker?"</summary>
+    <p>Poucos brokers participam de XA, o coordenador vira ponto de bloqueio quando falha no meio, e todo o caminho fica tão lento quanto o participante mais lento. A outbox usa só a transação local do banco que você já tem. Ver o <a href="20-two-phase-commit.html">exemplo 20</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "e entre vários serviços?" Saga com passos idempotentes e compensações (<a href="15-saga.html">exemplo 15</a>), não uma transação distribuída.</p>
+    <p class="pit"><b>Erro comum:</b> propor 2PC sem falar do que acontece quando o coordenador cai depois do "prepare".</p></details>
+  <details><summary>"Como você provaria que o pipeline não perde nem duplica?"</summary>
+    <p>Injetando quedas em cada ponto perigoso, como este demo faz com 2% por ponto, e contando perdidos e duplicados separadamente, não só o total. Em produção, reconciliando por id entre origem e destino.</p>
+    <p class="fu"><b>Follow-up:</b> "por que separado?" No cenário 3, o at-most-once errou o saldo por só 220 pontos, escondendo 178 perdas e 175 duplicatas.</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz ou só a queda do broker, nunca a do próprio processo entre duas escritas.</p></details>
+  <details><summary>"O evento 'cancelado' chegou antes de 'criado'. O dedupe resolve?"</summary>
+    <p>Não: dedupe trata repetição, não ordem. Mantenha os eventos do mesmo agregado na mesma partição, ou carregue uma versão no evento e ignore versões mais antigas que a aplicada.</p>
+    <p class="fu"><b>Follow-up:</b> "e se precisar de 'criado' para processar 'cancelado'?" Guarde o evento fora de ordem e aplique quando o anterior chegar, com prazo e alerta.</p>
+    <p class="pit"><b>Erro comum:</b> usar o horário do evento como versão, com relógios diferentes entre produtores.</p></details>
+  <details><summary>"Corrigimos um bug e queremos reaplicar uma semana de eventos."</summary>
+    <p>O dedupe vai barrar tudo. Opções: processar com um novo nome de consumidor (tabela de processados nova), incluir a versão da lógica na chave de dedupe, ou recalcular efeitos absolutos a partir dos eventos em vez de reaplicar deltas.</p>
+    <p class="fu"><b>Follow-up:</b> "e os efeitos externos, como e-mails?" Desligue-os no reprocessamento; reprocessar só deve recalcular estado.</p>
+    <p class="pit"><b>Erro comum:</b> limpar a tabela de processados e reaplicar deltas em cima do saldo atual.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/exactlyonce/ExactlyOnceDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=14</code>.</p>
 </section>
 

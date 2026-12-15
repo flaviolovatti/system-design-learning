@@ -99,8 +99,9 @@ public class RaftDemo {
         c.run(100);
         RaftNode old = c.leader();
         String buddy = IDS.stream().filter(x -> !x.equals(old.id())).findFirst().orElseThrow();
-        Set<String> minority = Set.of(old.id(), buddy);
-        Set<String> majority = IDS.stream().filter(x -> !minority.contains(x)).collect(Collectors.toSet());
+        // TreeSet: ordem de iteração fixa (Set.of muda a ordem a cada execução da JVM)
+        Set<String> minority = new java.util.TreeSet<>(List.of(old.id(), buddy));
+        Set<String> majority = IDS.stream().filter(x -> !minority.contains(x)).collect(Collectors.toCollection(java.util.TreeSet::new));
         System.out.printf("%n  saldo=100 commitado. A rede se parte em %s (com o líder %s) e %s.%n", minority, old.id(), majority);
         c.net.partition(minority, majority);
         int idx = old.submit("saldo=0");

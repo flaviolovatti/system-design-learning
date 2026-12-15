@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento slate do tema processamento de dados (exemplos 37–38, 43–44, 65).
-   Tabela ao vivo no topo (catálogo, snapshots e arquivos); depois o lago cru → anatomia → concorrência → tempo → poda → deletes → arquivos pequenos → limpeza → schema → formatos → entrevista. */
+   Tabela ao vivo no topo (catálogo, snapshots e arquivos); depois o lago cru → anatomia → concorrência → tempo → poda → deletes → arquivos pequenos → limpeza → schema → formatos → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas / aprofundamento / follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -178,6 +178,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -185,6 +198,9 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="37-stream-windows-watermarks.html">37 · Janelas e watermarks</a>
+    <a href="38-change-data-capture.html">38 · Change data capture</a>
+    <a href="43-mapreduce.html">43 · MapReduce</a>
     <a href="44-columnar-storage.html">44 · Armazenamento colunar</a>
     <a href="65-lakehouse-table-format.html" aria-current="page">65 · Lakehouse e formato de tabela</a>
   </nav>
@@ -509,34 +525,153 @@ carência 0:   35 apagados, 5 do commit em andamento
       </tbody>
     </table>
   </div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os três formatos nasceram de problemas concretos em empresas grandes e hoje são projetos abertos usados por vários motores. Os casos abaixo vêm de artigos, blogs de engenharia e da documentação pública; detalhes de versão mudam.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix · origem do Apache Iceberg</span><h3>A tabela deixa de ser o diretório</h3>
+      <p><b>Problema:</b> tabelas Hive no S3 eram "o que está nas pastas": planejar uma consulta exigia listar milhares de objetos, leitores viam lotes pela metade e o usuário tinha que lembrar de filtrar a coluna de partição.</p>
+      <p><b>Escolha:</b> guardar a lista de arquivos (com estatísticas) em manifestos imutáveis, publicar cada versão trocando um ponteiro e derivar a partição de uma coluna por uma transformação (partição oculta). O projeto foi doado à Apache.</p>
+      <p><b>Trade-off:</b> resolve o cenário 1 (15,0% de leituras de lote pela metade viram 0; 50 LISTs viram 2 leituras) e o 5 (360 → 42 arquivos sem filtro extra), mas cria metadados que precisam de manutenção, como no cenário 7.</p></div>
+    <div class="case"><span class="who">Databricks · Delta Lake (VLDB 2020)</span><h3>O estado é um log de commits</h3>
+      <p><b>Problema:</b> o mesmo do lago cru, num ambiente centrado no Spark, com muitos jobs gravando nas mesmas tabelas.</p>
+      <p><b>Escolha:</b> um log em <code>_delta_log/</code> com um JSON numerado por commit e um checkpoint em Parquet a cada 10 commits, para o leitor não precisar reler o log inteiro. Commitar é criar o próximo número do log só se ele ainda não existir.</p>
+      <p><b>Trade-off:</b> o "put-if-absent" é o CAS do cenário 3. Em object stores que não ofereciam essa operação, era preciso um coordenador externo para os escritores não se atropelarem; as escritas condicionais do S3 (<a href="../storage/58-object-storage.html">exemplo 58</a>) tiram essa peça.</p></div>
+    <div class="case"><span class="who">Uber · origem do Apache Hudi</span><h3>Upserts incrementais sobre o lago</h3>
+      <p><b>Problema:</b> manter no lago uma cópia de tabelas de banco que mudam o tempo todo, sem reescrever partições inteiras a cada lote e permitindo consultar só o que mudou.</p>
+      <p><b>Escolha:</b> tabelas copy-on-write ou merge-on-read, uma linha do tempo de ações em <code>.hoodie/</code> e consultas incrementais ("o que mudou desde o commit X"), alimentadas pelo <a href="38-change-data-capture.html">CDC</a>.</p>
+      <p><b>Trade-off:</b> é o par do cenário 6: merge-on-read grava 102,5 KB em vez de 1,6 MB para os 10 pedidos de LGPD, mas cada scan abre 100 arquivos de delete até a compactação.</p></div>
+    <div class="case"><span class="who">Catálogos · Hive Metastore, Glue, REST, Nessie</span><h3>Onde mora o ponteiro</h3>
+      <p><b>Problema:</b> o commit precisa de um lugar com compare-and-swap; o object store guarda os arquivos, mas não sabe qual versão é a atual.</p>
+      <p><b>Escolha:</b> o Iceberg delega isso a um catálogo: Hive Metastore, AWS Glue, um serviço que implementa a especificação REST do Iceberg (como Polaris ou Unity Catalog) ou o Nessie, que acrescenta branches e tags sobre várias tabelas.</p>
+      <p><b>Trade-off:</b> o catálogo vira infraestrutura crítica: fora do ar, ninguém commita. Ele também é o ponto de controle de acesso e de disputa, e é nele que os 4.196 CAS perdidos com 16 escritores do cenário 3 acontecem.</p></div>
+    <div class="case"><span class="who">Snowflake · BigQuery · Trino · DuckDB</span><h3>Uma cópia, vários motores</h3>
+      <p><b>Problema:</b> cada warehouse guardava os dados no próprio formato, e trocar de motor ou usar dois ao mesmo tempo significava copiar tudo.</p>
+      <p><b>Escolha:</b> os warehouses passaram a ler e gravar tabelas Iceberg num bucket do cliente, e os motores abertos leem os mesmos arquivos. É o "house" de lakehouse: dados num storage barato, com commits e snapshots de banco.</p>
+      <p><b>Trade-off:</b> recursos que dependem do formato interno (índices próprios, cache, otimizações de layout) nem sempre valem sobre a tabela aberta, e a manutenção (cenários 7 e 8) passa a ser responsabilidade de alguém.</p></div>
+    <div class="case"><span class="who">Delta UniForm · Apache XTable</span><h3>Traduzir metadados, não dados</h3>
+      <p><b>Problema:</b> times diferentes adotaram formatos diferentes sobre os mesmos dados.</p>
+      <p><b>Escolha:</b> como os três guardam os dados em Parquet, dá para gerar os metadados de outro formato apontando para os mesmos arquivos, sem copiar nada.</p>
+      <p><b>Trade-off:</b> só os recursos comuns se traduzem bem (arquivos de delete, deletion vectors e evolução de partição variam), e há uma defasagem entre o commit original e a tradução.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa. Tamanho de row group e codificação dos arquivos Parquet ficam no <a href="44-columnar-storage.html">exemplo 44</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Iceberg</td><td class="param"><code>write.target-file-size-bytes</code></td><td>tamanho alvo dos arquivos de dados gravados</td><td>512 MB</td><td>commits de streaming nunca chegam perto do alvo: o tamanho certo vem da compactação, não deste número (cenário 7)</td></tr>
+      <tr><td>Iceberg</td><td class="param"><code>commit.retry.num-retries</code></td><td>quantas vezes o escritor refaz os metadados depois de perder o CAS</td><td>4</td><td>com muitos escritores na mesma tabela, 4 retentativas acabam; no cenário 3, 16 escritores precisam de 14,11 tentativas por commit</td></tr>
+      <tr><td>Iceberg</td><td class="param"><code>write.delete.mode</code> · <code>write.update.mode</code> · <code>write.merge.mode</code></td><td>copy-on-write × merge-on-read por tipo de operação</td><td>copy-on-write</td><td>ligar merge-on-read sem agendar compactação: a escrita fica barata e a leitura piora a cada lote (cenário 6)</td></tr>
+      <tr><td>Iceberg</td><td class="param"><code>history.expire.max-snapshot-age-ms</code> · <code>history.expire.min-snapshots-to-keep</code></td><td>retenção usada pelo <code>expire_snapshots</code> quando ele roda sem argumentos</td><td>5 dias · 1</td><td>achar que é automático: nada expira até alguém rodar a rotina</td></tr>
+      <tr><td>Iceberg</td><td class="param"><code>write.metadata.delete-after-commit.enabled</code> · <code>write.metadata.previous-versions-max</code></td><td>apagar as versões antigas do arquivo de metadados</td><td>false · 100</td><td>tabelas com commit a cada poucos segundos acumulam milhares de JSONs de metadados</td></tr>
+      <tr><td>Iceberg (Spark)</td><td class="param"><code>rewrite_data_files</code> · <code>rewrite_manifests</code></td><td>compactar arquivos pequenos e reorganizar manifestos</td><td>—</td><td>compactar só os dados: no cenário 7, os GETs só caem de 2.521 para 5 depois de reescrever os manifestos</td></tr>
+      <tr><td>Iceberg (Spark)</td><td class="param"><code>expire_snapshots</code> · <code>remove_orphan_files</code></td><td>esquecer snapshots e apagar o que nenhum snapshot alcança</td><td>órfãos: mais velhos que 3 dias</td><td>baixar a carência dos órfãos para minutos e apagar arquivos de um commit em andamento (cenário 8)</td></tr>
+      <tr><td>Iceberg</td><td class="param"><code>format-version</code></td><td>versão da especificação da tabela; a v2 trouxe os arquivos de delete por linha</td><td>2 nas versões recentes</td><td>misturar motores que não leem a versão da tabela</td></tr>
+      <tr><td>Delta Lake</td><td class="param"><code>delta.checkpointInterval</code></td><td>a cada quantos commits um checkpoint em Parquet resume o log</td><td>10</td><td>logs enormes sem checkpoint fazem cada leitor reler milhares de JSONs</td></tr>
+      <tr><td>Delta Lake</td><td class="param"><code>delta.logRetentionDuration</code></td><td>quanto tempo os arquivos do log ficam, o limite da viagem no tempo</td><td>30 dias</td><td>esperar voltar 60 dias com o padrão</td></tr>
+      <tr><td>Delta Lake</td><td class="param"><code>VACUUM</code> · <code>delta.deletedFileRetentionDuration</code></td><td>apagar arquivos de dados que saíram da tabela</td><td>7 dias</td><td>desligar a checagem de retenção e rodar com 0 horas: leitores e escritores em andamento perdem arquivos</td></tr>
+      <tr><td>Delta Lake</td><td class="param"><code>OPTIMIZE</code> · <code>ZORDER BY</code></td><td>compactar e agrupar por colunas para melhorar o min/max</td><td>—</td><td>Z-order em muitas colunas: cada uma ganha menos poda (o "ordenar é escolher" do cenário 5)</td></tr>
+      <tr><td>Hudi</td><td class="param"><code>hoodie.table.type</code></td><td>tabela copy-on-write ou merge-on-read</td><td><code>COPY_ON_WRITE</code></td><td>escolher pelo nome e não pela frequência de upserts</td></tr>
+      <tr><td>Hudi</td><td class="param"><code>hoodie.cleaner.commits.retained</code></td><td>quantos commits o cleaner preserva (o alcance de consultas incrementais e da viagem no tempo)</td><td>10</td><td>consumidor incremental que atrasa mais que essa janela perde o ponto de partida</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Motores</h3><p>Spark, Trino, Flink, Snowflake, BigQuery, Athena e DuckDB leem e escrevem esses formatos. É o "house" de lakehouse: a mesma tabela num bucket barato serve a vários motores, com garantias de banco.</p></div>
-    <div class="note"><h3>Catálogos</h3><p>O ponteiro do commit precisa de um lugar com compare-and-swap: Hive Metastore, AWS Glue, um catálogo REST (Polaris, Unity), Nessie (com branches, como um git de tabelas).</p></div>
-    <div class="note"><h3>Manutenção não é opcional</h3><p>Compactar arquivos e manifestos, expirar snapshots e remover órfãos são rotinas agendadas (<a href="../casestudies/50-distributed-scheduler.html">exemplo 50</a>). Sem elas, a tabela fica lenta e o bucket só cresce.</p></div>
+    <div class="note"><h3>Manutenção é parte da tabela</h3><p>Compactar arquivos e manifestos, expirar snapshots e remover órfãos são rotinas agendadas (<a href="../casestudies/50-distributed-scheduler.html">exemplo 50</a>), com dono e alarme. No cenário 7, seis horas de streaming sem elas deixam o planejamento em ~37,8 s; com dados e manifestos compactados, ~0,1 s.</p></div>
+    <div class="note"><h3>Commit em lotes</h3><p>Cada commit cria pelo menos um arquivo, um manifesto e uma versão de metadados. Um commit a cada 10 s gera 2.160 arquivos em 6 h; juntar por minuto ou por tamanho corta isso na origem, antes de depender da compactação.</p></div>
+    <div class="note"><h3>Retenção é decisão de negócio</h3><p>Viagem no tempo, custo do bucket e LGPD puxam para lados diferentes. Um delete só some do storage quando os snapshots que ainda apontam para o arquivo expiram; no cenário 8, isso libera 9,4 MB de 10,5 MB. Defina a janela por tabela e documente.</p></div>
+    <div class="note"><h3>Separe quem escreve</h3><p>Muitos escritores na mesma tabela disputam o mesmo ponteiro (cenário 3). Prefira um escritor por tabela ou por partição, e agende a compactação longe do pico de ingestão: ela é a operação que mais conflita.</p></div>
+    <div class="note"><h3>Carência maior que o commit mais longo</h3><p>Órfão recém-gravado pode ser de um commit que ainda vai publicar. A carência do <code>remove_orphan_files</code> tem que passar do tempo do job mais longo, com folga; no cenário 8, carência 0 apaga 5 arquivos de um commit em andamento.</p></div>
+    <div class="note"><h3>Meça o tamanho dos metadados</h3><p>Número de arquivos por partição, de manifestos por snapshot e de snapshots vivos são as métricas que antecipam lentidão. Elas crescem em silêncio muito antes de a consulta ficar lenta.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que um formato de tabela acrescenta a um data lake?</summary>
-      <p>Uma camada de metadados imutáveis (manifestos com estatísticas, snapshots, versões de metadados) e um ponteiro atual trocado por compare-and-swap. Isso dá commits atômicos, isolamento por snapshot para leitores, escritores concorrentes com concorrência otimista, viagem no tempo, deletes e updates, poda por estatísticas e evolução de schema, tudo sobre arquivos imutáveis num object store.</p></details>
-    <details><summary>Como funciona o commit atômico se o object store não tem transação?</summary>
-      <p>Tudo o que o commit grava são objetos novos, invisíveis até alguém apontar para eles. O único passo que publica é trocar o ponteiro dos metadados atuais no catálogo, numa operação atômica (CAS). Antes da troca, ninguém vê nada; depois, vê tudo.</p></details>
-    <details><summary>O que acontece com dois escritores ao mesmo tempo?</summary>
-      <p>Os dois preparam o commit sobre a mesma base. Um troca o ponteiro; o outro falha no CAS, relê a base nova, valida se a mudança ainda faz sentido e tenta de novo. Anexar sempre passa na validação; remover um arquivo que outro já removeu (compactação × delete) é conflito real e a operação precisa ser refeita.</p></details>
-    <details><summary>Copy-on-write ou merge-on-read?</summary>
-      <p>Copy-on-write reescreve os arquivos afetados: escrita cara, leitura limpa, bom para deletes raros. Merge-on-read grava arquivos de delete pequenos e junta na leitura: escrita barata, leitura mais cara até a compactação, bom para upserts frequentes como CDC.</p></details>
-    <details><summary>Por que muitos arquivos pequenos são um problema?</summary>
-      <p>Cada arquivo e cada manifesto custa uma requisição ao object store no planejamento e na leitura. Com milhares de commits pequenos, consultar uma hora pode ler milhares de objetos. A solução é commitar em lotes maiores e compactar arquivos e manifestos periodicamente.</p></details>
-    <details><summary>Como a tabela consegue pular arquivos sem abri-los?</summary>
-      <p>Pela partição (no Iceberg, oculta: derivada de uma coluna por uma transformação como <code>day(ts)</code>) e pelas estatísticas min/max por coluna guardadas nos manifestos. Ordenar os dados dentro dos arquivos pela coluna mais filtrada estreita esses intervalos e aumenta a poda.</p></details>
-    <details><summary>Por que não apagar imediatamente os arquivos que saíram da tabela?</summary>
-      <p>Porque snapshots antigos ainda apontam para eles (viagem no tempo, leitores que começaram antes) e porque arquivos recém-gravados podem ser de um commit em andamento. Expira-se snapshots por política de retenção e remove-se órfãos só depois de uma carência.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que um formato de tabela acrescenta a um data lake?</summary>
+    <p>Uma camada de metadados imutáveis (manifestos com estatísticas, snapshots, versões de metadados) e um ponteiro atual trocado por compare-and-swap. Isso dá commits atômicos, isolamento por snapshot para leitores, escritores concorrentes, viagem no tempo, deletes e updates, poda por estatísticas e evolução de schema, tudo sobre arquivos imutáveis num object store. No cenário 1, leituras de lote pela metade caem de 15,0% para 0, e planejar uma partição com 50 mil arquivos passa de 50 LISTs para 2 leituras.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não usar um banco então?" O formato de tabela mantém os dados num storage barato e aberto, lido por vários motores; um banco guarda dados e índices no próprio formato e serve bem a escrita pequena e frequente.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o formato "é o Parquet". Parquet é o formato dos arquivos; o formato de tabela é a camada que diz quais arquivos fazem parte da tabela agora.</p></details>
+  <details><summary>Como funciona o commit atômico se o object store não tem transação?</summary>
+    <p>Tudo o que o commit grava são objetos novos, invisíveis até alguém apontar para eles. O único passo que publica é trocar o ponteiro dos metadados atuais no catálogo, numa operação atômica (CAS), ou criar o próximo arquivo do log só se ele não existir (Delta). Antes da troca ninguém vê nada; depois, vê tudo. No cenário 2, três commits criam três versões de metadados e só a última é apontada.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o escritor cair no meio?" Os arquivos que ele já gravou ficam órfãos: nenhum snapshot os alcança, nenhum leitor os vê, e a limpeza com carência os remove depois.</p>
+    <p class="pit"><b>Erro comum:</b> confiar em renomear diretórios para ser atômico. No object store, rename é copiar e apagar, objeto por objeto.</p></details>
+  <details><summary>Copy-on-write ou merge-on-read?</summary>
+    <p>Copy-on-write reescreve os arquivos afetados: escrita cara, leitura limpa, bom para deletes raros. Merge-on-read grava arquivos de delete pequenos e junta na leitura: escrita barata, leitura mais cara até a compactação, bom para upserts frequentes como CDC. No cenário 6, 10 pedidos de LGPD gravam 1,6 MB com copy-on-write e 102,5 KB com merge-on-read, mas o scan passa a abrir 100 arquivos de delete.</p>
+    <p class="fu"><b>Follow-up:</b> "E quando apaga muito de uma vez?" Apagar 28% das linhas grava 4,5 MB com copy-on-write e 630,7 KB com merge-on-read; a diferença cai, e uma reescrita completa pode valer mais que milhares de deletes.</p>
+    <p class="pit"><b>Erro comum:</b> ligar merge-on-read e não agendar compactação. A escrita fica barata para sempre, e a leitura piora a cada lote.</p></details>
+  <details><summary>Por que muitos arquivos pequenos são um problema?</summary>
+    <p>Cada arquivo e cada manifesto custa uma requisição ao object store no planejamento e na leitura. No cenário 7, seis horas de commits a cada 10 s geram 2.160 arquivos e 2.521 GETs (~37,8 s a 15 ms cada). Compactar para 9 arquivos ainda deixa 2.165 GETs; só depois de reescrever os manifestos a consulta cai para 5 GETs (~0,1 s).</p>
+    <p class="fu"><b>Follow-up:</b> "Qual o tamanho certo?" Centenas de MB por arquivo para leitura analítica (o alvo padrão do Iceberg é 512 MB), com commits maiores na origem e compactação para o resto.</p>
+    <p class="pit"><b>Erro comum:</b> compactar só os arquivos de dados e esquecer os manifestos, que são a metade do custo de planejamento.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece com dois escritores ao mesmo tempo?</summary>
+    <p>Os dois preparam o commit sobre a mesma base. Um troca o ponteiro; o outro falha no CAS, relê a base nova, valida se a mudança ainda faz sentido e tenta de novo, reaproveitando os arquivos de dados já gravados. No cenário 3, com 16 escritores, cada commit leva 14,11 tentativas em média e 8.392 objetos de metadados são jogados fora.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando a retentativa não basta?" Quando a validação acusa conflito real: uma compactação que leu 10 arquivos, enquanto um delete já os removeu. Sem validação, a compactação ressuscitaria as 10 compras apagadas.</p>
+    <p class="pit"><b>Erro comum:</b> achar que concorrência otimista escala para qualquer número de escritores na mesma tabela. O custo cresce com a disputa pelo ponteiro.</p></details>
+  <details><summary>Como a tabela consegue pular arquivos sem abri-los?</summary>
+    <p>Pela partição (no Iceberg, oculta: derivada de uma coluna por uma transformação como <code>day(ts)</code>) e pelas estatísticas min/max por coluna guardadas nos manifestos. No cenário 5, a semana sai de 360 arquivos para 42 só com o filtro em <code>ts</code>, e ordenar por valor dentro do dia leva a consulta de valor alto a 7.</p>
+    <p class="fu"><b>Follow-up:</b> "E uma consulta por cliente?" Com os dados ordenados por valor, o cliente lê 360 de 360; ordenados por cliente, 60. A ordem serve à consulta mais comum, e as outras pagam.</p>
+    <p class="pit"><b>Erro comum:</b> particionar por uma coluna de alta cardinalidade (cliente) e criar milhões de partições minúsculas, que é o problema dos arquivos pequenos.</p></details>
+  <details><summary>Por que não apagar imediatamente os arquivos que saíram da tabela?</summary>
+    <p>Porque snapshots antigos ainda apontam para eles (viagem no tempo, leitores que começaram antes) e porque arquivos recém-gravados podem ser de um commit em andamento. Expiram-se snapshots por política de retenção e removem-se órfãos só depois de uma carência. No cenário 8, carência 0 apaga 5 arquivos de um commit que ainda vai publicar; com 1 h, nenhum.</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto espaço isso ocupa?" Depois do cenário 7, 10,5 MB em disco para 1,0 MB vivos; expirar os snapshots antigos libera 9,4 MB.</p>
+    <p class="pit"><b>Erro comum:</b> rodar a limpeza com retenção zero para economizar e quebrar leitores longos e commits em andamento.</p></details>
+  <details><summary>Quanto custa voltar no tempo ou desfazer um job?</summary>
+    <p>Ler um snapshot antigo é ler a lista de manifestos daquele instante; os arquivos são os mesmos, nada é reconstruído. Desfazer é gravar uma versão nova dos metadados apontando para o snapshot bom. No cenário 4, o rollback de um job que duplicou um dia grava 17.248 bytes, só metadados.</p>
+    <p class="fu"><b>Follow-up:</b> "Até quando dá para voltar?" Até o snapshot mais antigo ainda não expirado; no Delta, até o fim da retenção do log (30 dias por padrão).</p>
+    <p class="pit"><b>Erro comum:</b> tratar viagem no tempo como backup. Os snapshots vivem no mesmo bucket e na mesma conta; uma exclusão do bucket leva tudo (<a href="../storage/66-backup-disaster-recovery.html">exemplo 66</a>).</p></details>
+  <details><summary>Como mudar o schema sem reescrever os arquivos antigos?</summary>
+    <p>Identificando colunas por id, e não por nome ou posição. Renomear, reordenar e apagar viram mudanças só de metadados, e arquivos antigos continuam sendo lidos certo. No cenário 9, apagar <code>regiao</code> e criar outra com o mesmo nome lê 33,3% dos valores errado por nome e 66,7% por posição; por id, 0%.</p>
+    <p class="fu"><b>Follow-up:</b> "E mudar o tipo?" Só promoções seguras (int para long, float para double, aumentar a precisão de um decimal); o resto exige reescrever.</p>
+    <p class="pit"><b>Erro comum:</b> reaproveitar o nome de uma coluna apagada e ver os valores antigos "ressuscitarem" para quem resolve por nome.</p></details>
+  <details><summary>Dá para mudar a partição de uma tabela que já existe?</summary>
+    <p>No Iceberg, sim: a especificação de partição é versionada, os arquivos antigos ficam com a partição antiga e os novos usam a nova, e o planejador poda os dois. Como a partição é oculta, as consultas filtram pela coluna de origem e não precisam mudar.</p>
+    <p class="fu"><b>Follow-up:</b> "E as consultas antigas ficam lentas?" Sobre os dados antigos a poda é a da partição antiga; reescrever esses arquivos com <code>rewrite_data_files</code> uniformiza quando valer a pena.</p>
+    <p class="pit"><b>Erro comum:</b> esperar que mudar a partição reorganize os dados existentes. Muda só o que se grava dali em diante.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Um cliente pediu exclusão pela LGPD. Quando o dado some de verdade?</summary>
+    <p>Em três passos: o delete (copy-on-write reescreve os arquivos, merge-on-read grava um arquivo de delete), a compactação que materializa o delete, e a expiração dos snapshots antigos seguida da limpeza dos arquivos. Até o último passo, o dado continua no bucket, alcançável por viagem no tempo.</p>
+    <p class="fu"><b>Follow-up:</b> "Com 30 dias de retenção, o prazo legal fecha?" Só se a janela de retenção couber no prazo; senão, expire antes nessa tabela ou cifre por cliente e jogue a chave fora (<a href="../messaging/16-cqrs-event-sourcing.html">exemplo 16</a>).</p>
+    <p class="pit"><b>Erro comum:</b> considerar o delete concluído quando a consulta para de mostrar a linha.</p></details>
+  <details><summary>O streaming grava a cada 10 s e as consultas ficaram lentas. O que você faz?</summary>
+    <p>Mede arquivos e manifestos por snapshot, aumenta o intervalo ou o tamanho dos commits na origem e agenda compactação de dados e de manifestos fora do pico, expirando os snapshots que ela torna inúteis. No cenário 7, a combinação leva a consulta de 2.521 GETs para 5.</p>
+    <p class="fu"><b>Follow-up:</b> "A compactação conflita com o streaming?" Pode: as duas commitam na mesma tabela. Compacte partições que já pararam de receber escrita e deixe a retentativa do lado da compactação.</p>
+    <p class="pit"><b>Erro comum:</b> só aumentar o cluster de consulta; o gargalo são requisições em série ao object store.</p></details>
+  <details><summary>Iceberg, Delta ou Hudi?</summary>
+    <p>Iceberg quando vários motores e catálogos vão ler e gravar, com partição oculta e evolução de partição. Delta quando o ecossistema é centrado no Spark e no Databricks. Hudi quando o centro é ingestão de upserts com consultas incrementais. Os três resolvem o mesmo núcleo (commit atômico, snapshots, deletes), e a escolha costuma vir dos motores e do catálogo já em uso.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a empresa já tem os três?" Traduzir metadados (Delta UniForm, Apache XTable) sobre os mesmos Parquet, aceitando que só os recursos comuns funcionam bem.</p>
+    <p class="pit"><b>Erro comum:</b> comparar só desempenho de benchmark e esquecer catálogo, controle de acesso e quem vai rodar a manutenção.</p></details>
+  <details><summary>Como você testaria um job que grava numa tabela dessas?</summary>
+    <p>Com um object store e um catálogo em memória, como neste demo: dois escritores na mesma base para provar a retentativa e a validação de conflito (cenário 3), um commit interrompido no meio para provar que nada aparece, uma limpeza com carência baixa para provar que ela não apaga arquivos em uso (cenário 8), e reler arquivos antigos depois de cada mudança de schema (cenário 9).</p>
+    <p class="fu"><b>Follow-up:</b> "E em produção?" Snapshot por job com id e métricas no resumo do commit, para auditar e desfazer com rollback.</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz com um escritor; os bugs de formato de tabela aparecem na concorrência e na limpeza.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: object store e catálogo em memória, com semente fixa; vendas sintéticas (3.000 por dia, arquivos de 500 linhas, 60 dias no cenário de poda); um commit por hora no cenário de viagem no tempo e um a cada 10 s no de streaming; 15 ms por requisição ao object store, em série, para estimar o tempo de planejamento do cenário 7. A saída é a mesma em toda execução. São números do modelo, não de um Iceberg, Delta ou Hudi real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/lakehouse/LakehouseDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=65</code>.</p>
 </section>
+
 
 </main>
 

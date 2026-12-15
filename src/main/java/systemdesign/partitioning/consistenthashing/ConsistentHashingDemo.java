@@ -143,35 +143,37 @@ public class ConsistentHashingDemo {
         ConsistentHashRing ring = new ConsistentHashRing(MD5, 100);
         for (String n : List.of("A", "B", "C", "D")) ring.addNode(n);
 
+        // Números fixos dos dois lados (a sobreposição exata entre eles varia, mas não é impressa):
+        // 4 leitores × 200 mil lookups e 1 escritor com 1.000 pares entra/sai de um nó E.
         AtomicLong lookups = new AtomicLong(), errors = new AtomicLong();
-        CountDownLatch done = new CountDownLatch(4);
+        CountDownLatch writerStarted = new CountDownLatch(1);
+        int[] changes = {0};
         try (ExecutorService pool = Executors.newFixedThreadPool(5)) {
+            pool.submit(() -> {
+                writerStarted.countDown();
+                for (int i = 0; i < 1_000; i++) {
+                    ring.addNode("E");
+                    ring.removeNode("E");
+                    changes[0] += 2;
+                }
+            });
             for (int t = 0; t < 4; t++) {
                 int seed = t;
                 pool.submit(() -> {
                     try {
+                        writerStarted.await();
                         for (int i = 0; i < 200_000; i++) {
                             String owner = ring.nodeFor("k:" + seed + ":" + i);
                             if (owner == null) errors.incrementAndGet();   // anel "pela metade" daria null
                             lookups.incrementAndGet();
                         }
-                    } catch (RuntimeException e) {
+                    } catch (RuntimeException | InterruptedException e) {
                         errors.incrementAndGet();
-                    } finally {
-                        done.countDown();
                     }
                 });
             }
-            pool.submit(() -> {
-                int changes = 0;
-                while (done.getCount() > 0) {
-                    ring.addNode("E");
-                    ring.removeNode("E");
-                    changes += 2;
-                }
-                System.out.printf("  Mudanças de topologia durante o teste: %d%n", changes);
-            });
         }
+        System.out.printf("  Mudanças de topologia durante o teste: %,d (1.000 vezes: E entra e sai)%n", changes[0]);
         System.out.printf("  Lookups: %,d | erros: %d%n", lookups.get(), errors.get());
         System.out.println("  » Copy-on-write: cada lookup lê um anel completo e imutável. Sem lock no caminho de leitura.");
     }

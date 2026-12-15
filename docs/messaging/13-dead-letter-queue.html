@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento oliva para o tema de mensageria.
-   Fila ao vivo no topo; depois ciclo de vida → venenosas → FIFO → visibility timeout → falhas transitórias → classificar e redrive → operação → produção → entrevista. */
+   Fila ao vivo no topo; depois ciclo de vida → venenosas → FIFO → visibility timeout → falhas transitórias → classificar e redrive → operação → produção (SQS, RabbitMQ, Kafka) → como o mercado usa → tecnologias e configurações → entrevista (básicas, aprofundamento, follow-ups). */
 :root {
   --bg: #F3F4EF;
   --surface: #FFFFFF;
@@ -173,6 +173,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+/* ---------- Mercado, configurações e entrevista ---------- */
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -182,6 +196,13 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
     <a href="13-dead-letter-queue.html" aria-current="page">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
+    <a href="15-saga.html">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
   </nav>
   <span class="eyebrow">System design · exemplo 13 · mensageria</span>
   <h1>Dead-Letter Queue</h1>
@@ -402,6 +423,8 @@ Alguém olha a DLQ, corrige a validação, faz deploy e reenvia:
     <div class="note"><h3>Guarde o porquê</h3><p>Ao mandar para a DLQ, junte o motivo nos atributos: exceção, mensagem de erro, tentativa, fila de origem, versão do consumidor. Sem isso, investigar é adivinhação.</p></div>
     <div class="note"><h3>Retenção maior na DLQ</h3><p>No SQS, a expiração de uma mensagem conta desde quando ela entrou na fila original. Se a DLQ tiver retenção igual ou menor, uma mensagem que passou dias sendo tentada pode expirar logo depois de chegar. Configure a DLQ com a retenção máxima (14 dias).</p></div>
     <div class="note"><h3>Uma DLQ por fila</h3><p>Uma DLQ compartilhada por várias filas mistura problemas diferentes e complica o redrive. Uma DLQ por fila de origem deixa claro de onde veio e para onde volta.</p></div>
+    <div class="note"><h3>Redrive com freio</h3><p>Reenviar milhares de mensagens de uma vez é uma rajada contra o mesmo serviço que acabou de se recuperar. Faça redrive com taxa limitada, comece por uma amostra e acompanhe a taxa de erro; se as mensagens voltarem para a DLQ, pare.</p></div>
+    <div class="note"><h3>Pico na DLQ é sintoma de deploy</h3><p>Uma mensagem venenosa isolada é dado ruim; centenas por minuto quase sempre são um bug novo no consumidor. Nesse caso, pausar o consumo ou voltar a versão é melhor do que deixar tudo escoar para a DLQ e fazer redrive depois.</p></div>
   </div>
 </section>
 
@@ -440,23 +463,154 @@ queue_declare(<span class="k">"pedidos"</span>, arguments={
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Casos públicos e bem conhecidos, descritos em blogs de engenharia e na documentação dos próprios fornecedores. O foco é a escolha de desenho e o motivo; detalhes de produto mudam com o tempo, então confira a documentação da versão que você usa.</p>
+  <div class="cases">
+    <article class="case">
+      <span class="who">AWS · Lambda lendo SQS</span>
+      <h3>Uma venenosa não pode derrubar o lote inteiro</h3>
+      <p><b>Problema:</b> o Lambda recebe mensagens do SQS em lotes. Se a função lança erro, o lote todo volta para a fila, e as mensagens boas do lote são reprocessadas junto com a venenosa, a cada tentativa, até todas irem parar na DLQ.</p>
+      <p><b>Escolha:</b> resposta parcial do lote (<code>ReportBatchItemFailures</code>): a função devolve só os ids que falharam, e apenas esses voltam para a fila e contam para o <code>maxReceiveCount</code>.</p>
+      <p><b>Trade-off:</b> a função precisa tratar erro por mensagem e ser idempotente, mas o custo de uma venenosa volta a ser o do cenário 2 com DLQ (3 tentativas dela), e não 3 tentativas do lote inteiro.</p>
+    </article>
+    <article class="case">
+      <span class="who">Uber · Kafka com tópicos de retry</span>
+      <h3>Retry sem travar a partição</h3>
+      <p><b>Problema:</b> no Kafka, a ordem é por partição e o consumidor avança um offset; insistir numa mensagem ruim para a partição inteira, o mesmo bloqueio do cenário 3.</p>
+      <p><b>Escolha:</b> o blog de engenharia da Uber descreveu (2018) uma cadeia de tópicos de retry com atraso crescente e, no fim, um tópico de DLQ. O consumidor principal publica a falha no primeiro tópico de retry e segue em frente; consumidores de retry só processam depois do atraso.</p>
+      <p><b>Trade-off:</b> a partição não para e as falhas transitórias têm tempo de passar, como o backoff longo do cenário 5; em troca, a ordem entre a mensagem que falhou e as seguintes se perde, e há mais tópicos para operar.</p>
+    </article>
+    <article class="case">
+      <span class="who">Kafka Connect · erros em conectores sink</span>
+      <h3>Tolerar registro ruim, mas guardar o porquê</h3>
+      <p><b>Problema:</b> um conector que copia um tópico para um banco ou data lake para por completo ao encontrar um registro que não consegue converter.</p>
+      <p><b>Escolha:</b> a configuração de tolerância a erros do Connect (<code>errors.tolerance=all</code>) com um tópico de dead letter (<code>errors.deadletterqueue.topic.name</code>) e o contexto do erro nos headers.</p>
+      <p><b>Trade-off:</b> o pipeline segue andando; sem alerta no tópico de dead letter, porém, ele vira perda silenciosa de dados. É a lição da seção de operação: o número normal na DLQ é zero.</p>
+    </article>
+    <article class="case">
+      <span class="who">Azure Service Bus · subfila de dead letter</span>
+      <h3>DLQ embutida em cada fila, com motivo</h3>
+      <p><b>Problema:</b> configurar e associar uma fila de DLQ separada para cada fila é trabalho manual e fácil de esquecer.</p>
+      <p><b>Escolha:</b> toda fila e assinatura tem uma subfila de dead letter (<code>$DeadLetterQueue</code>). Uma mensagem vai para lá quando passa de <code>MaxDeliveryCount</code>, quando o consumidor a manda explicitamente, com um motivo (<code>DeadLetterReason</code>), ou, se habilitado, quando expira.</p>
+      <p><b>Trade-off:</b> não dá para esquecer de ter DLQ, e o motivo fica junto da mensagem, como recomendado no cenário 6. Mas a subfila não tem consumidor por padrão: alguém precisa monitorá-la e reenviar.</p>
+    </article>
+    <article class="case">
+      <span class="who">Sidekiq · jobs em Ruby</span>
+      <h3>Muitos retries espaçados antes do "morto"</h3>
+      <p><b>Problema:</b> jobs de background falham por motivos transitórios (API externa fora, banco ocupado) com muito mais frequência do que por dado ruim.</p>
+      <p><b>Escolha:</b> por padrão, o Sidekiq tenta de novo 25 vezes com backoff exponencial, espalhadas por cerca de três semanas, e só então move o job para o conjunto de mortos (<em>dead set</em>), de onde ele pode ser reenviado pela interface.</p>
+      <p><b>Trade-off:</b> quedas longas não geram falsos positivos, a regra do cenário 5. Em compensação, um job com dado ruim fica semanas tentando; erros sabidamente permanentes devem ser tratados no código para não repetir.</p>
+    </article>
+    <article class="case">
+      <span class="who">Google Pub/Sub · dead letter topic</span>
+      <h3>Contagem de entregas e backoff na assinatura</h3>
+      <p><b>Problema:</b> com push ou pull em grande escala, a aplicação não tem um contador confiável de quantas vezes já viu cada mensagem.</p>
+      <p><b>Escolha:</b> a própria assinatura conta as tentativas e encaminha para um tópico de dead letter após <code>maxDeliveryAttempts</code>, e uma política de retry (<code>minimumBackoff</code>, <code>maximumBackoff</code>) espaça as reentregas.</p>
+      <p><b>Trade-off:</b> sem código de contagem no consumidor; mas o encaminhamento depende de permissões do agente de serviço do Pub/Sub e a contagem é aproximada, então o consumidor ainda precisa ser idempotente (cenário 4).</p>
+    </article>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>SQS</td><td class="param"><code>RedrivePolicy</code> (<code>maxReceiveCount</code>)</td><td>move para a DLQ depois de N recebimentos (cenários 2 e 5)</td><td>sem DLQ</td><td>o contador sobe a cada recebimento, inclusive quando alguém espia a fila pelo console ou um worker recebe e cai; N muito baixo manda mensagens boas para a DLQ</td></tr>
+      <tr><td>SQS</td><td class="param"><code>VisibilityTimeout</code></td><td>quanto tempo a mensagem fica invisível depois de recebida (cenário 4)</td><td>30 s; máximo 12 h</td><td>menor que o processamento gera duplicatas e queima tentativas do <code>maxReceiveCount</code> sem a mensagem ter culpa</td></tr>
+      <tr><td>SQS</td><td class="param"><code>MessageRetentionPeriod</code></td><td>quanto tempo a mensagem vive antes de expirar</td><td>4 dias; máximo 14</td><td>na fila padrão, a idade conta desde a entrada na fila original: DLQ com retenção igual ou menor perde mensagens logo depois de chegarem</td></tr>
+      <tr><td>SQS</td><td class="param"><code>RedriveAllowPolicy</code></td><td>na DLQ, restringe quais filas podem usá-la como destino</td><td>qualquer fila da conta</td><td>DLQ compartilhada entre filas mistura problemas e complica o redrive</td></tr>
+      <tr><td>SQS</td><td class="param"><code>StartMessageMoveTask</code></td><td>redrive: move mensagens da DLQ de volta para a origem, com taxa opcional</td><td>—</td><td>fazer redrive antes da correção só gira as mensagens de volta para a DLQ (cenário 6)</td></tr>
+      <tr><td>Lambda + SQS</td><td class="param"><code>FunctionResponseTypes</code> = <code>ReportBatchItemFailures</code></td><td>resposta parcial do lote: só as mensagens que falharam voltam</td><td>desligado (o lote volta inteiro)</td><td>ligar e não devolver os ids corretamente faz o lote inteiro ser considerado sucesso ou falha</td></tr>
+      <tr><td>Lambda (assíncrono)</td><td class="param"><code>MaximumRetryAttempts</code>, <code>MaximumEventAgeInSeconds</code></td><td>tentativas e idade máxima de um evento invocado de forma assíncrona; depois, vai para o destino de falha ou DLQ</td><td>2 tentativas; 6 h</td><td>sem destino de falha configurado, o evento é descartado depois das tentativas</td></tr>
+      <tr><td>RabbitMQ</td><td class="param"><code>x-dead-letter-exchange</code>, <code>x-dead-letter-routing-key</code></td><td>para onde vão as mensagens rejeitadas, expiradas ou que estouraram a fila</td><td>sem DLX</td><td><code>basic.nack</code> com <code>requeue=true</code> não vai para a DLX: recoloca a mensagem na fila, e numa fila clássica isso pode girar para sempre</td></tr>
+      <tr><td>RabbitMQ</td><td class="param"><code>x-delivery-limit</code></td><td>em quorum queues, limite de reentregas antes da DLX</td><td>depende da versão</td><td>só existe em quorum queues; em filas clássicas o limite tem de ser feito pela aplicação (por exemplo, com o header <code>x-death</code>)</td></tr>
+      <tr><td>RabbitMQ</td><td class="param"><code>x-message-ttl</code> + DLX</td><td>truque de retry atrasado: uma fila de espera sem consumidor, com TTL, que devolve à fila principal pela DLX</td><td>sem TTL</td><td>uma fila com TTL por fila expira na ordem da cabeça; misturar atrasos diferentes na mesma fila atrasa os curtos</td></tr>
+      <tr><td>Kafka Connect</td><td class="param"><code>errors.tolerance</code>, <code>errors.deadletterqueue.topic.name</code></td><td>em conectores sink, pula registros que falham e os grava num tópico de dead letter</td><td><code>none</code> (o conector para)</td><td><code>all</code> sem tópico de dead letter e sem alerta descarta registros em silêncio</td></tr>
+      <tr><td>Kafka Connect</td><td class="param"><code>errors.deadletterqueue.context.headers.enable</code></td><td>grava nos headers o motivo e a origem do erro</td><td>desligado</td><td>sem o contexto, investigar a DLQ vira adivinhação</td></tr>
+      <tr><td>Spring Kafka</td><td class="param"><code>DefaultErrorHandler</code> + <code>DeadLetterPublishingRecoverer</code></td><td>retry no próprio consumidor e, ao esgotar, publica em <code>&lt;tópico&gt;.DLT</code></td><td>até 10 tentativas sem espera</td><td>retry bloqueante: enquanto tenta, a partição não anda; erros permanentes devem entrar em <code>addNotRetryableExceptions</code></td></tr>
+      <tr><td>Spring Kafka</td><td class="param"><code>@RetryableTopic</code></td><td>retry não bloqueante com tópicos de retry e atraso, no estilo da Uber</td><td>—</td><td>a ordem entre a mensagem em retry e as seguintes da mesma chave se perde</td></tr>
+      <tr><td>Google Pub/Sub</td><td class="param"><code>deadLetterPolicy</code>, <code>retryPolicy</code></td><td>tentativas antes do tópico de dead letter e backoff entre reentregas</td><td>sem dead letter; reentrega imediata</td><td>sem as permissões do agente de serviço, nada é encaminhado</td></tr>
+      <tr><td>Azure Service Bus</td><td class="param"><code>MaxDeliveryCount</code></td><td>entregas antes de ir para a subfila de dead letter</td><td>10</td><td>a subfila não tem consumidor: sem monitoramento, cresce sem ninguém ver</td></tr>
+      <tr><td>Sidekiq</td><td class="param"><code>sidekiq_options retry:</code></td><td>quantos retries antes do dead set</td><td>25</td><td>erros permanentes repetem por semanas; trate-os no código ou use <code>retry: false</code> para jobs que não devem repetir</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <p>Cada resposta traz a versão curta, o follow-up que o entrevistador costuma fazer em seguida e o erro mais comum na resposta.</p>
   <div>
-    <details><summary>O que é uma dead-letter queue e por que usar?</summary>
-      <p>Uma fila separada para mensagens que falharam N vezes. Sem ela, uma mensagem que nunca vai dar certo volta para sempre, gastando consumidores e, numa fila ordenada, bloqueando todas as que vêm depois. A DLQ tira a mensagem do caminho e a guarda para investigação e reprocessamento.</p></details>
-    <details><summary>O que é o visibility timeout?</summary>
-      <p>O tempo em que uma mensagem recebida fica escondida dos outros consumidores. Se o consumidor apagar a mensagem nesse prazo, ela some; se não, ela volta a ficar visível e é reentregue. É o mecanismo que dá a garantia "pelo menos uma vez" sem perder mensagens quando um consumidor cai.</p></details>
-    <details><summary>Como escolher o maxReceiveCount?</summary>
-      <p>Grande o bastante para atravessar falhas transitórias, pequeno o bastante para não desperdiçar recursos com venenosas. Junto com o backoff: a soma das esperas antes da última tentativa deve cobrir a queda mais longa que você quer tolerar. E erros claramente permanentes nem devem esperar: vão direto para a DLQ.</p></details>
-    <details><summary>Por que o consumidor precisa ser idempotente?</summary>
-      <p>Porque a entrega é "pelo menos uma vez": a mesma mensagem pode chegar duas vezes se o consumidor cair depois de processar e antes de apagar, se o processamento passar do visibility timeout, ou num redrive. A idempotência (deduplicação por ID ou operações que não mudam nada na repetição) torna isso inofensivo.</p></details>
-    <details><summary>O que fazer com as mensagens na DLQ?</summary>
-      <p>Alerta assim que chegar a primeira, investigação com o motivo guardado nos atributos, correção do bug ou do dado, e redrive para a fila original. Mensagens que não fazem mais sentido são descartadas de forma consciente e registrada, nunca deixadas para expirar.</p></details>
-    <details><summary>Como uma DLQ funciona numa fila FIFO?</summary>
-      <p>Ela destrava o grupo depois de N tentativas, mas as mensagens seguintes do grupo passam a ser processadas sem a que foi para a DLQ. Se a ordem é uma regra de negócio, isso pode gerar estado inconsistente; o consumidor precisa detectar a lacuna ou o grupo deve ficar parado até a correção.</p></details>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é uma dead-letter queue e por que usar?</summary>
+    <p>Uma fila separada para mensagens que falharam N vezes. Sem ela, uma mensagem que nunca vai dar certo volta para sempre, gastando consumidores e, numa fila ordenada, bloqueando as seguintes. No cenário 2, 150 venenosas consumiram 11.382 tentativas e só 597 de 850 pedidos bons foram feitos em 10 minutos; com DLQ e <code>maxReceiveCount</code> 3, foram 450 tentativas e os 850 terminaram em 63 s.</p>
+    <p class="fu"><b>Follow-up:</b> "e onde fica a mensagem depois?" Na DLQ, com o motivo nos atributos, até alguém corrigir e fazer redrive ou descartá-la de forma registrada.</p>
+    <p class="pit"><b>Erro comum:</b> tratar a DLQ como lixeira. Ela é uma fila de trabalho pendente, com alerta e dono.</p></details>
+  <details><summary>O que é o visibility timeout?</summary>
+    <p>O tempo em que uma mensagem recebida fica escondida dos outros consumidores. Se o consumidor a apagar nesse prazo, ela some; se não, volta a ficar visível e é reentregue com um novo receipt handle (cenário 1). É o que dá a garantia "pelo menos uma vez" sem perder mensagens quando um consumidor cai.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o processamento às vezes leva mais que o prazo?" Heartbeat: o worker estende o prazo enquanto trabalha (<code>ChangeMessageVisibility</code>), em vez de chutar um prazo enorme que atrasaria a recuperação quando ele cai.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o prazo vencido "cancela" o primeiro worker. Ele continua trabalhando; os dois terminam, e no cenário 4 isso deu 705 processamentos para 200 faturas.</p></details>
+  <details><summary>Qual a diferença entre falha transitória e mensagem venenosa?</summary>
+    <p>Transitória depende do ambiente (timeout, 503, throttling, deadlock) e passa sozinha; venenosa depende da mensagem (JSON inválido, validação, registro inexistente, bug que só aquele dado dispara) e nunca passa. A primeira pede retry com backoff; a segunda, DLQ imediata com o motivo (cenário 6).</p>
+    <p class="fu"><b>Follow-up:</b> "e uma exceção que você não conhece?" Trate como transitória com limite de tentativas; se esgotar, vai para a DLQ e alguém classifica.</p>
+    <p class="pit"><b>Erro comum:</b> mandar tudo pelo mesmo caminho. Repetir um 400 só gasta tentativas; mandar um 503 direto para a DLQ cria falsos positivos.</p></details>
+  <details><summary>Por que o consumidor precisa ser idempotente?</summary>
+    <p>Porque a entrega é "pelo menos uma vez": a mesma mensagem chega duas vezes se o consumidor cair depois de processar e antes de apagar, se o processamento passar do visibility timeout ou num redrive. Deduplicação por id da mensagem ou do negócio, ou uma operação que não muda nada na repetição, torna isso inofensivo.</p>
+    <p class="fu"><b>Follow-up:</b> "onde você guarda os ids já processados?" Na mesma transação do efeito (uma tabela com chave única no banco do serviço), para que efeito e registro aconteçam juntos.</p>
+    <p class="pit"><b>Erro comum:</b> deduplicar num cache separado com TTL curto. Uma reentrega depois do TTL, ou um redrive dias depois, passa.</p></details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como escolher o <code>maxReceiveCount</code>?</summary>
+    <p>Grande o bastante para atravessar falhas transitórias, pequeno o bastante para não desperdiçar recursos com venenosas, e sempre junto com o backoff: a soma das esperas antes da última tentativa precisa cobrir a queda mais longa que você quer tolerar. No cenário 5, com a API fora por 60 s e 5 tentativas, esperar só o visibility timeout ou um backoff curto mandou as 300 mensagens boas para a DLQ; um backoff de 8 a 64 s com jitter não mandou nenhuma.</p>
+    <p class="fu"><b>Follow-up:</b> "o SQS padrão não tem backoff por mensagem; como fazer?" Aumente o visibility timeout da mensagem a cada falha com <code>ChangeMessageVisibility</code>, usando o <code>ApproximateReceiveCount</code> para calcular a espera.</p>
+    <p class="pit"><b>Erro comum:</b> escolher o número isolado, sem olhar o tempo. Cinco tentativas em 25 s e cinco em dois minutos são políticas completamente diferentes.</p></details>
+  <details><summary>Como uma DLQ funciona numa fila FIFO?</summary>
+    <p>Ela destrava o grupo depois de N tentativas, mas as mensagens seguintes do grupo passam a ser processadas sem a que saiu. No cenário 3, sem DLQ o cliente-7 ficou com 2 de 20 processadas e 18 presas; com DLQ, 19 de 20. A DLQ de uma fila FIFO também precisa ser FIFO.</p>
+    <p class="fu"><b>Follow-up:</b> "e se a ordem for regra de negócio, como 'criar conta' antes de 'depositar'?" O consumidor detecta a lacuna (número de sequência por grupo) e para aquele grupo com alerta, em vez de seguir adiante.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a DLQ resolve o bloqueio sem custo. Ela troca bloqueio por possível inconsistência.</p></details>
+  <details><summary>No Kafka não existe DLQ nativa. Como você faria?</summary>
+    <p>O consumidor decide: tenta algumas vezes localmente e, se não passar, publica a mensagem num tópico de dead letter (<code>pedidos.DLT</code>) com o motivo nos headers e confirma o offset. Para falhas transitórias longas, tópicos de retry com atraso crescente evitam travar a partição, como descrito pela Uber.</p>
+    <p class="fu"><b>Follow-up:</b> "e a ordem?" Retry bloqueante no próprio consumidor mantém a ordem da partição, mas para tudo atrás; tópicos de retry liberam a partição e perdem a ordem daquela chave.</p>
+    <p class="pit"><b>Erro comum:</b> deixar o consumidor em loop na mesma mensagem. A partição inteira para, o mesmo head-of-line blocking do cenário 3.</p></details>
+  <details><summary>O consumidor recebe lotes. Uma mensagem do lote é venenosa. O que acontece?</summary>
+    <p>Se o lote falha inteiro, todas voltam e as boas são reprocessadas a cada tentativa, gastando o <code>maxReceiveCount</code> delas também; no limite, mensagens boas vão para a DLQ junto com a venenosa. O certo é confirmar por mensagem: apagar as que deram certo e devolver só as que falharam (no Lambda, <code>ReportBatchItemFailures</code>).</p>
+    <p class="fu"><b>Follow-up:</b> "e se o processamento do lote for uma única transação no banco?" Divida ao falhar: reprocesse o lote em partes menores até isolar a mensagem ruim.</p>
+    <p class="pit"><b>Erro comum:</b> medir a saúde da fila pela taxa de lotes com sucesso. Uma venenosa por lote derruba 100% dos lotes.</p></details>
+  <details><summary>O que guardar junto com a mensagem na DLQ, e como monitorar?</summary>
+    <p>O motivo (exceção e mensagem de erro), a fila de origem, o número de tentativas, a versão do consumidor e o horário da primeira falha. Monitore o número de mensagens na DLQ (o normal é zero) e a idade da mais velha na fila principal, que sobe quando algo trava o consumo.</p>
+    <p class="fu"><b>Follow-up:</b> "e dados sensíveis na mensagem?" A DLQ herda a mesma classificação da fila de origem: criptografia, acesso restrito e retenção definida, não um bucket qualquer para debug.</p>
+    <p class="pit"><b>Erro comum:</b> alertar só pelo tamanho da fila principal. Uma DLQ com 16 mensagens e ninguém olhando é perda de dados lenta.</p></details>
+  <details><summary>Como fazer redrive com segurança?</summary>
+    <p>Primeiro a correção (bug, dado ou validação), depois o redrive para a fila de origem, com taxa limitada e consumidor idempotente. No cenário 6, a primeira passada fez 484 cadastros e mandou 16 para a DLQ; depois de corrigir a validação, o redrive das 16 fechou 500 de 500 e zerou a DLQ.</p>
+    <p class="fu"><b>Follow-up:</b> "e se a mensagem ficou velha, como um preço ou um estoque de três dias atrás?" O consumidor confere a validade (versão, timestamp do evento) antes de aplicar; o que não faz mais sentido é descartado de forma registrada.</p>
+    <p class="pit"><b>Erro comum:</b> fazer redrive antes da correção. As mensagens voltam para a DLQ e gastam tentativas à toa.</p></details>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Um deploy novo começou a mandar milhares de mensagens por minuto para a DLQ. E agora?</summary>
+    <p>É um bug do consumidor, não dado ruim. Pare o estrago: volte a versão ou pause o consumo (a fila principal guarda as mensagens com segurança). Depois de corrigir, faça redrive da DLQ.</p>
+    <p class="fu"><b>Follow-up:</b> "dá para evitar isso automaticamente?" Um circuit breaker no consumidor: se a taxa de erro passar de um limite, ele para de consumir em vez de escoar a fila para a DLQ.</p>
+    <p class="pit"><b>Erro comum:</b> deixar tudo escoar porque "está na DLQ, depois a gente reenvia". O redrive em massa vira um segundo incidente, e mensagens com prazo de validade podem já não servir.</p></details>
+  <details><summary>E se a mensagem falhar de novo depois do redrive? Precisa de uma DLQ da DLQ?</summary>
+    <p>Não. A mensagem volta para a fila de origem, que já tem DLQ; se falhar de novo, retorna para a mesma DLQ e isso indica que a correção não resolveu. Conte quantas vezes cada mensagem foi reenviada para não ficar em ciclo.</p>
+    <p class="fu"><b>Follow-up:</b> "e as que nunca vão dar certo?" Descarte consciente: registre o conteúdo e o motivo num armazenamento de auditoria e apague.</p>
+    <p class="pit"><b>Erro comum:</b> deixar as mensagens expirarem na DLQ como forma de "resolver". Isso é perda sem registro.</p></details>
+  <details><summary>Por que não aumentar o visibility timeout para horas e acabar com as duplicatas?</summary>
+    <p>Porque o prazo também é o tempo de recuperação: se o worker cai, a mensagem só volta depois dele. No cenário 4, 45 s e 90 s já zeraram as duplicatas com 15 a 45 s de processamento; horas só atrasariam a reentrega de quem caiu.</p>
+    <p class="fu"><b>Follow-up:</b> "e com processamento de duração muito variável?" Heartbeat com prazo curto, renovado enquanto o worker está vivo.</p>
+    <p class="pit"><b>Erro comum:</b> achar que um prazo grande dispensa idempotência. Quedas depois do processamento e antes do <code>delete</code> continuam gerando duplicatas.</p></details>
+  <details><summary>Você usaria a DLQ para agendar um retry daqui a 1 hora?</summary>
+    <p>Não diretamente: a DLQ é o fim da linha, não um temporizador. Para atraso, use o mecanismo de atraso do sistema (visibility timeout por mensagem no SQS, <code>DelaySeconds</code> até 15 min, fila de espera com TTL no RabbitMQ, tópicos de retry no Kafka) ou um agendador (veja o <a href="31-timing-wheel.html">exemplo 31</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "e um retry depois de um dia?" Grave o trabalho pendente com o horário no banco e deixe um agendador acordá-lo.</p>
+    <p class="pit"><b>Erro comum:</b> misturar "esperar para tentar de novo" com "desistir" na mesma fila. O alerta da DLQ deixa de significar alguma coisa.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/deadletter/DeadLetterQueueDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=13</code>.</p>
 </section>
 

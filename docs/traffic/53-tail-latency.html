@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento índigo do tema tráfego (exemplos 05, 45, 46).
-   Fan-out ao vivo no topo; depois a cauda de um servidor → fan-out → hedge → tied → sob carga → respostas parciais → medir certo → produção → entrevista.
+   Fan-out ao vivo no topo; depois a cauda de um servidor → fan-out → hedge → tied → sob carga → respostas parciais → medir certo → lado a lado → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo.
    Gráfico: teoria (azul) × medido (laranja), par validado com o validador do dataviz nas superfícies desta página. */
 :root {
   --bg: #F2F3F8;
@@ -181,6 +181,19 @@ summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -188,9 +201,12 @@ details .table-wrap { margin-top: 10px; border: none; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
-    <a href="46-service-discovery.html">46 · Service discovery</a>
+    <a href="05-load-balancer.html">05 · Load balancer</a>
+    <a href="45-cdn-edge-cache.html">45 · CDN e cache na borda</a>
+    <a href="46-service-discovery.html">46 · Service discovery e balanceamento global</a>
     <a href="53-tail-latency.html" aria-current="page">53 · Latência de cauda</a>
-    <a href="67-session-vs-jwt.html">67 · Autenticação: sessão × JWT</a>
+    <a href="67-session-vs-jwt.html">67 · Sessão × JWT</a>
+    <a href="69-connection-pooling.html">69 · Connection pooling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 53 · tráfego</span>
   <h1>Latência de cauda em escala</h1>
@@ -463,36 +479,154 @@ details .table-wrap { margin-top: 10px; border: none; }
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis casos conhecidos de quem trata a cauda como requisito. Cada um aponta para o cenário do demo que mostra o mesmo efeito. A configuração de retry e de <code>hedgingPolicy</code> no gRPC está no <a href="../resilience/08-retry-backoff.html">exemplo 08</a>; o balanceamento por fila curta, no <a href="05-load-balancer.html">05</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · "The Tail at Scale" (CACM, 2013)</span><h3>Tolerar a variabilidade em vez de eliminá-la</h3>
+      <p><b>Problema:</b> com fan-out para milhares de servidores, uma pausa rara em qualquer um vira a latência típica da busca (cenário 2: com 100 folhas, 63% das requisições esbarram numa folha acima do p99 dela).</p>
+      <p><b>Escolha:</b> hedged requests depois do p95, tied requests com cancelamento entre réplicas, micro-partições para rebalancear rápido, réplicas extras para itens quentes e respostas "good enough".</p>
+      <p><b>Por quê:</b> não dá para tirar toda fonte de pausa (GC, compactação, vizinhos na máquina); dá para não esperar por ela.</p>
+      <p><b>Trade-off:</b> cópias custam trabalho e exigem operações idempotentes; no cenário 3, o hedge no p95 manda cópia para 3,4% das requisições e leva o p99 de 24,54 ms para 8,37 ms.</p></div>
+    <div class="case"><span class="who">Amazon · artigo do Dynamo (SOSP, 2007)</span><h3>O contrato é escrito no p99,9</h3>
+      <p><b>Problema:</b> a média e a mediana dizem pouco sobre os clientes mais ativos, que fazem mais requisições e por isso caem mais na cauda.</p>
+      <p><b>Escolha:</b> definir os acordos de serviço internos num percentil alto (o artigo cita o 99,9) medido sobre a distribuição inteira.</p>
+      <p><b>Por quê:</b> uma página que chama dezenas de serviços herda a cauda de todos, como no fan-out do cenário 2.</p>
+      <p><b>Trade-off:</b> medir e otimizar o p99,9 exige muitas amostras e histograma com resolução na cauda; no cenário 1, o p99,9 (34,90 ms) é mais de 20× a mediana.</p></div>
+    <div class="case"><span class="who">Gil Tene · HdrHistogram e wrk2</span><h3>Medir a partir do horário planejado</h3>
+      <p><b>Problema:</b> geradores de carga em laço fechado param de mandar enquanto o servidor está travado e deixam de registrar justamente as requisições lentas (coordinated omission).</p>
+      <p><b>Escolha:</b> o wrk2 manda a uma taxa fixa e mede desde o horário em que cada requisição deveria ter saído; o HdrHistogram guarda percentis altos com precisão fixa e corrige amostras omitidas.</p>
+      <p><b>Por quê:</b> no cenário 7, a mesma pausa de 1 s dá p99 de 0,50 ms medida em laço fechado e 950,50 ms medida à taxa fixa.</p>
+      <p><b>Trade-off:</b> a taxa fixa precisa ser escolhida abaixo da capacidade; acima dela, a fila cresce sem parar e o teste mede só a fila.</p></div>
+    <div class="case"><span class="who">Apache Cassandra · speculative retry</span><h3>Hedge com atraso que segue a distribuição</h3>
+      <p><b>Problema:</b> uma réplica lenta (compactação, GC, disco) segura a leitura inteira mesmo com outras réplicas com o dado.</p>
+      <p><b>Escolha:</b> <code>speculative_retry</code> por tabela: se a réplica demorar mais que um percentil observado, o coordenador pede a leitura a outra.</p>
+      <p><b>Por quê:</b> o atraso acompanha a latência real da tabela, como o hedge no p95 do cenário 3, em vez de um número fixo.</p>
+      <p><b>Trade-off:</b> sob carga, um percentil que sobe junto com a fila evita a avalanche do atraso fixo do cenário 5; um valor fixo baixo vira cópia de quase tudo.</p></div>
+    <div class="case"><span class="who">JVM · ZGC e Shenandoah</span><h3>Atacar a pausa na origem</h3>
+      <p><b>Problema:</b> pausas de coleta param todas as threads e aparecem como cauda em todos os clientes ao mesmo tempo (cenário 1: sem as pausas, o p99 cai de 24,54 ms para 8,11 ms).</p>
+      <p><b>Escolha:</b> coletores concorrentes que fazem quase todo o trabalho com a aplicação rodando e mantêm as pausas curtas, independentes do tamanho do heap.</p>
+      <p><b>Por quê:</b> a cauda causada por pausa não melhora com servidores mais rápidos, só com pausas menores ou com cópias em outra réplica.</p>
+      <p><b>Trade-off:</b> mais CPU e memória para a coleta e, em geral, um pouco menos de vazão que coletores com pausa mais longa.</p></div>
+    <div class="case"><span class="who">Linux · cotas de CPU por cgroup (CFS)</span><h3>A pausa que vem do limite de CPU</h3>
+      <p><b>Problema:</b> um contêiner com limite de CPU gasta a cota no começo do período e fica parado até o próximo, mesmo com a máquina ociosa.</p>
+      <p><b>Escolha:</b> olhar as métricas de throttling do cgroup junto com a latência, e rever limites de CPU (ou removê-los e usar só a reserva) em serviços sensíveis à cauda.</p>
+      <p><b>Por quê:</b> o efeito é o mesmo das pausas do cenário 1: poucas requisições afetadas, mas exatamente as que definem o p99.</p>
+      <p><b>Trade-off:</b> sem limite, um serviço pode tomar CPU dos vizinhos; o isolamento passa a depender da reserva e do agendamento (ver o <a href="../resilience/63-multi-tenancy.html">exemplo 63</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente a cauda estudada nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. A política de retry e hedging do gRPC e o orçamento de retentativas do Envoy estão no <a href="../resilience/08-retry-backoff.html">exemplo 08</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cassandra</td><td class="param"><code>speculative_retry</code></td><td>pede a leitura a outra réplica se a primeira passar do limite (percentil como <code>'99p'</code> ou tempo fixo)</td><td><code>99p</code></td><td>tempo fixo baixo: sob carga quase toda leitura passa dele e vira cópia, como o atraso fixo do cenário 5</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>hedge_policy.hedge_on_per_try_timeout</code></td><td>quando o timeout por tentativa estoura, manda outra tentativa sem cancelar a primeira e fica com a que responder antes</td><td>false</td><td>ligar sem <code>per_try_timeout</code> perto do p95: com timeout alto, nunca dispara; com muito baixo, duplica tudo</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>timeout</code> · <code>per_try_timeout</code> da rota</td><td>prazo total da requisição e prazo de cada tentativa</td><td>15 s · sem limite</td><td>deixar o total em 15 s num serviço de p99 de 50 ms: a cauda ruim segura conexões por 15 s antes de falhar</td></tr>
+      <tr><td>HdrHistogram</td><td class="param"><code>numberOfSignificantValueDigits</code></td><td>precisão relativa dos percentis em toda a faixa de valores (de 0 a 5 dígitos)</td><td>escolhido na criação</td><td>usar histograma de faixas fixas largas: o p99,9 cai todo no mesmo balde e some</td></tr>
+      <tr><td>HdrHistogram</td><td class="param"><code>recordValueWithExpectedInterval</code></td><td>completa as amostras que o laço fechado deixou de medir durante uma pausa (cenário 7)</td><td>—</td><td>corrigir duas vezes: usar a correção e também medir desde o horário planejado</td></tr>
+      <tr><td>wrk2</td><td class="param"><code>-R</code> (taxa)</td><td>taxa fixa de requisições, com latência medida desde o horário planejado</td><td>obrigatório</td><td>usar o <code>wrk</code> original, em laço fechado, para medir cauda; ou uma taxa acima da capacidade, que mede só a fila</td></tr>
+      <tr><td>Micrometer</td><td class="param"><code>publishPercentileHistogram</code> · <code>publishPercentiles</code></td><td>exporta o histograma (agregável entre instâncias) ou percentis já calculados em cada instância</td><td>desligados</td><td>somar ou tirar média de p99 calculados por instância: percentil não se agrega, só histograma</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>histogram_quantile</code> sobre <code>_bucket</code></td><td>estima o percentil interpolando dentro do balde</td><td>—</td><td>baldes que não cobrem a faixa do SLO: o p99 estimado fica preso no limite do último balde</td></tr>
+      <tr><td>JVM</td><td class="param"><code>-XX:+UseZGC</code> · <code>-XX:+UseShenandoahGC</code></td><td>coletores concorrentes, com pausas curtas e quase independentes do tamanho do heap</td><td>G1 nas versões atuais</td><td>trocar o coletor e não dar folga de heap e CPU: a coleta concorrente não acompanha e aparecem paradas por alocação</td></tr>
+      <tr><td>JVM (G1)</td><td class="param"><code>-XX:MaxGCPauseMillis</code></td><td>meta de pausa que o G1 tenta cumprir ajustando o trabalho por ciclo</td><td>200 ms</td><td>tratar como garantia; é uma meta, e metas muito baixas aumentam a frequência de coletas</td></tr>
+      <tr><td>Linux cgroup</td><td class="param"><code>cpu.max</code> (v2) · <code>cpu.cfs_quota_us</code>/<code>cpu.cfs_period_us</code> (v1)</td><td>cota de CPU por período; ao gastar a cota, o grupo para até o período seguinte</td><td>sem limite · período de 100 ms</td><td>limite baixo num serviço com rajadas de threads: pausas de dezenas de ms com a máquina ociosa</td></tr>
+      <tr><td>Linux cgroup</td><td class="param"><code>cpu.stat</code>: <code>nr_throttled</code> · <code>throttled_usec</code></td><td>quantas vezes e por quanto tempo o grupo ficou parado pela cota</td><td>—</td><td>olhar só o uso médio de CPU (baixo) e não o throttling, que é o que gera a cauda</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>resources.limits.cpu</code></td><td>vira a cota CFS do contêiner</td><td>sem limite</td><td>pôr o mesmo número de <code>requests</code> e <code>limits</code> por hábito num serviço de baixa latência sem medir o throttling</td></tr>
+      <tr><td>Linux</td><td class="param"><code>transparent_hugepage</code> (<code>enabled</code>/<code>defrag</code>)</td><td>compactação de memória para páginas grandes, que pode rodar no caminho da alocação</td><td>depende da distribuição</td><td>pausas esporádicas de alocação em bancos e caches; vários deles recomendam <code>madvise</code> ou <code>never</code></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Google</h3><p>"The Tail at Scale" (Communications of the ACM, 2013) descreve hedged e tied requests, micro-partições, réplicas seletivas para itens quentes e respostas "good enough" nos sistemas de busca e no Bigtable.</p></div>
-    <div class="note"><h3>Cassandra</h3><p><code>speculative_retry</code> por tabela: se uma réplica demora mais que um percentil observado (por exemplo <code>99p</code>), o coordenador manda a leitura para outra réplica. É um hedge com atraso que acompanha a distribuição.</p></div>
-    <div class="note"><h3>gRPC e Envoy</h3><p>O gRPC tem <code>hedgingPolicy</code> na configuração do serviço (número máximo de tentativas e atraso entre elas). O Envoy pode mandar uma requisição paralela quando o timeout por tentativa estoura (<code>hedge_on_per_try_timeout</code>). Os dois aplicam um orçamento de retentativas.</p></div>
-    <div class="note"><h3>Medição</h3><p>HdrHistogram e wrk2 existem para medir a cauda corretamente, com resolução nos percentis altos e correção de coordinated omission. Média e p50 em painéis escondem exatamente o que esta página mostra.</p></div>
+    <div class="note"><h3>Painel com p99 e p99,9, por rota</h3><p>A média e o p50 escondem exatamente o que esta página mostra. Percentil por rota e por instância, a partir de histogramas que possam ser somados entre instâncias.</p></div>
+    <div class="note"><h3>Cauda por dependência</h3><p>Num serviço com fan-out, meça a latência de cada folha e do agregador. Se o p99 do agregador é bem maior que o das folhas, o problema é o fan-out (cenário 2), não uma folha.</p></div>
+    <div class="note"><h3>Correlacione com pausas</h3><p>GC, compactação, throttling de CPU e deploys: coloque esses eventos no mesmo gráfico da latência. No cenário 1, o servidor fica pausado só 1,5% do tempo e isso basta para triplicar o p99.</p></div>
+    <div class="note"><h3>Hedge com orçamento e alarme</h3><p>Exporte a fração de cópias. Se ela sobe com a carga, o atraso está fixo e o hedge vai virar retentativa em massa (cenário 5); limite por orçamento ou use um atraso que acompanhe o percentil.</p></div>
+    <div class="note"><h3>Teste de carga em taxa fixa</h3><p>Sempre abaixo da capacidade e medido desde o horário planejado. Um teste em laço fechado pode aprovar um serviço com pausas de 1 s (cenário 7).</p></div>
+    <div class="note"><h3>Timeout a partir do percentil</h3><p>O timeout de uma chamada deve sair do p99,9 dela mais uma folga, e caber no prazo da requisição inteira. Prazos padrão de segundos num serviço de milissegundos só seguram recursos.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que o p99 importa mais que a média?</summary>
-      <p>Porque a média esconde a cauda, e a cauda é o que os usuários mais ativos sentem: quem faz muitas requisições esbarra no p99 com frequência. E em sistemas com fan-out, o p99 das peças vira a latência típica do todo.</p></details>
-    <details><summary>Uma busca consulta 100 shards; cada shard tem p99 de 25 ms. Qual o p99 da busca?</summary>
-      <p>Bem maior que 25 ms. A busca espera o shard mais lento, e 1 − 0,99<sup>100</sup> ≈ 63% das buscas incluem pelo menos um shard acima do p99 dele. Na demo, a mediana da busca é 27,6 ms e o p99, 55 ms.</p></details>
-    <details><summary>O que são hedged requests e quando usar?</summary>
-      <p>Mandar uma segunda cópia para outra réplica se a primeira não respondeu em um certo tempo, tipicamente o p95, e ficar com a primeira resposta. Funciona para leituras e operações idempotentes. Custa poucas cópias se o atraso for bem escolhido; sob carga alta, precisa de orçamento e de cancelamento da cópia perdedora.</p></details>
-    <details><summary>Qual a diferença entre hedged e tied requests?</summary>
-      <p>No hedge, a cópia sai depois de um atraso. No tied, as duas saem juntas, cada uma na fila de uma réplica, e a que começar primeiro cancela a outra. O tied corta também o tempo de fila (e o p50), mas pode executar as duas quando as filas estão vazias.</p></details>
-    <details><summary>Hedging pode piorar as coisas?</summary>
-      <p>Sim. Sob carga, mais requisições passam do atraso e mais cópias saem, aumentando a carga justamente sem folga. Sem cancelamento, na demo, a 80% de ocupação o trabalho passa da capacidade e o p99 vai a 13,6 s. Por isso: atraso pelo percentil, orçamento de cópias e cancelamento.</p></details>
-    <details><summary>O que é coordinated omission?</summary>
-      <p>Um erro de medição em que o gerador de carga espera cada resposta antes de mandar a próxima. Quando o servidor trava, o gerador para de mandar, e as requisições que teriam sido lentas nunca são medidas. A correção é medir a partir do horário planejado de cada requisição, numa taxa fixa.</p></details>
-    <details><summary>Como você reduziria a latência de cauda de um serviço com fan-out?</summary>
-      <p>Primeiro medir certo (percentis altos, sem coordinated omission). Depois, nas folhas: hedge no p95 com orçamento, ou tied requests; balanceamento por fila curta; reduzir fontes de pausa (GC, compactação fora do horário). No agregador: responder com resultados parciais quando o produto aceitar e timeouts por percentil. E não usar hedge em operações que não sejam idempotentes.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que o p99 importa mais que a média?</summary>
+    <p>Porque a média esconde a cauda, e a cauda é o que os usuários mais ativos sentem: quem faz muitas requisições esbarra no p99 com frequência. Em sistemas com fan-out, o p99 das peças vira a latência típica do todo. No cenário 1, a média é 2,60 ms e o p99, 24,54 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "E o p99,9?" Para serviços chamados muitas vezes por página, ou com contratos internos, o p99,9 é o número que aparece no fan-out; no cenário 1 ele é 34,90 ms.</p>
+    <p class="pit"><b>Erro comum:</b> tirar a média dos p99 de várias instâncias. Percentil não se agrega; agregue histogramas e calcule o percentil depois.</p></details>
+  <details><summary>Uma busca consulta 100 shards; cada shard tem p99 de 25 ms. Qual o p99 da busca?</summary>
+    <p>Bem maior que 25 ms. A busca espera o shard mais lento, e 1 − 0,99<sup>100</sup> ≈ 63% das buscas incluem pelo menos um shard acima do p99 dele. No cenário 2, a mediana da busca é 27,59 ms e o p99, 55,31 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "E com 1.000 shards?" Praticamente toda busca esbarra numa folha lenta: p50 de 35,97 ms e p99 de 88,24 ms, perto do pior caso de uma folha.</p>
+    <p class="pit"><b>Erro comum:</b> responder 25 ms, ou somar as latências. O fan-out paralelo pega o máximo, não a soma.</p></details>
+  <details><summary>O que são hedged requests e quando usar?</summary>
+    <p>Mandar uma segunda cópia para outra réplica se a primeira não respondeu em um certo tempo, tipicamente o p95, e ficar com a primeira resposta. Funciona para leituras e operações idempotentes. No cenário 3, o hedge no p95 manda cópia para 3,4% das requisições, gasta 1,3% a mais de trabalho e leva o p99 de 24,54 ms para 8,37 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não duplicar logo no p50?" Dá o melhor p99 (4,63 ms), mas metade das requisições ganha cópia e o desperdício vai a 23,6%: é a carga que derruba o servidor no cenário 5.</p>
+    <p class="pit"><b>Erro comum:</b> usar hedge em escrita não idempotente. Duas cópias de um pagamento são dois pagamentos.</p></details>
+  <details><summary>O que é coordinated omission?</summary>
+    <p>Um erro de medição em que o gerador de carga espera cada resposta antes de mandar a próxima. Quando o servidor trava, o gerador para de mandar, e as requisições que teriam sido lentas nunca são medidas. No cenário 7, a mesma pausa de 1 s dá p99 de 0,50 ms em laço fechado e 950,50 ms à taxa fixa.</p>
+    <p class="fu"><b>Follow-up:</b> "Como corrigir?" Taxa fixa medida desde o horário planejado (wrk2), ou completar as amostras omitidas com o intervalo esperado (HdrHistogram).</p>
+    <p class="pit"><b>Erro comum:</b> confiar num benchmark porque "o máximo apareceu". O máximo aparece uma vez; o p99 sai perfeito.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Qual a diferença entre hedged e tied requests?</summary>
+    <p>No hedge, a cópia sai depois de um atraso. No tied, as duas saem juntas, cada uma na fila de uma réplica, e a que começar primeiro cancela a outra. O tied corta também o tempo de fila e o p50: no cenário 4, o p50 vai de 1,60 ms para 1,08 ms e o p99, para 4,33 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual o custo?" Quando as duas filas estão vazias, as duas começam antes do aviso chegar e o trabalho dobra: 18,0% de desperdício com aviso em 0,05 ms, 52,9% com aviso em 1 ms.</p>
+    <p class="pit"><b>Erro comum:</b> implementar tied sem cancelamento rápido entre réplicas. Sem ele, é só mandar tudo duas vezes.</p></details>
+  <details><summary>Hedging pode piorar as coisas?</summary>
+    <p>Sim. Sob carga, mais requisições passam do atraso e mais cópias saem, aumentando a carga justamente sem folga. No cenário 5, a 80% de ocupação, o hedge com 5 ms fixos e sem cancelamento leva o trabalho a 159,7% da capacidade e o p99 a 13.584,7 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "O que segura isso?" Cancelar a perdedora (p99 de 10,4 ms na mesma carga), orçamento de cópias (5% no demo) e atraso que acompanha o percentil.</p>
+    <p class="pit"><b>Erro comum:</b> testar o hedge só com carga baixa, onde ele sempre ajuda, e ligar em produção com atraso fixo.</p></details>
+  <details><summary>A cauda é causada por pausas. Servidores mais rápidos resolvem?</summary>
+    <p>Não. A pausa atinge poucas requisições, mas são exatamente as que definem o p99: no cenário 1, o servidor fica pausado 1,5% do tempo e o p99 vai de 8,11 ms para 24,54 ms. Um servidor mais rápido encolhe o corpo da distribuição, não a pausa.</p>
+    <p class="fu"><b>Follow-up:</b> "Então o que resolve?" Reduzir a pausa na origem (coletor concorrente, sem throttling de CPU, compactação fora do pico) ou não esperar por ela (hedge, tied).</p>
+    <p class="pit"><b>Erro comum:</b> olhar o uso médio de CPU baixo e concluir que não há gargalo, sem ver o throttling do cgroup.</p></details>
+  <details><summary>Como escolher o atraso do hedge?</summary>
+    <p>Pelo percentil da própria chamada, perto do p95: poucas cópias e a maior parte do ganho. No cenário 3, no p90 são 7,8% de cópias (p99 de 6,88 ms), no p95 são 3,4% (8,37 ms) e no p99 só 0,7%, mas o p99 quase não melhora (22,05 ms).</p>
+    <p class="fu"><b>Follow-up:</b> "E se a latência muda com a carga?" Recalcule o percentil continuamente, ou combine com orçamento; um atraso fixo de 5 ms vira cópia de 98,6% das requisições a 95% de carga (cenário 5).</p>
+    <p class="pit"><b>Erro comum:</b> escolher o atraso uma vez, em teste com carga baixa, e nunca mais revisar.</p></details>
+  <details><summary>Quando aceitar uma resposta parcial?</summary>
+    <p>Quando o produto aceita resultados um pouco incompletos: busca, recomendação, feed. No cenário 6, responder com 98 de 100 shards leva o p99 de 55,01 ms para 30,35 ms; com 95, para 16,66 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "E quando todo shard importa?" Ataque a cauda das folhas: esperar os 100 com hedge no p95 em cada folha dá p99 de 21,14 ms com 100% dos dados.</p>
+    <p class="pit"><b>Erro comum:</b> devolver uma resposta parcial sem marcar que é parcial, e um total ou uma contagem sai errado sem ninguém saber.</p></details>
+  <details><summary>Por que a cauda piora tanto perto da capacidade?</summary>
+    <p>Porque o tempo de fila cresce sem limite quando a ocupação se aproxima de 100%: qualquer rajada encontra fila. No cenário 5, sem cópia, o p99 é 24,4 ms a 50%, 37,2 ms a 80%, 59,1 ms a 90% e 96,7 ms a 95%.</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto de folga deixar?" Para serviços sensíveis à cauda, a ocupação alvo fica bem abaixo de 100%; o autoscaling do <a href="../resilience/70-autoscaling.html">exemplo 70</a> e o descarte de carga do <a href="../resilience/32-backpressure-load-shedding.html">32</a> mantêm isso.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar pela vazão média ("aguenta 1.000 req/s") e ignorar que, a 95%, o p99 já quadruplicou.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Como você reduziria a latência de cauda de um serviço com fan-out?</summary>
+    <p>Primeiro medir certo (percentis altos, por folha, sem coordinated omission). Depois, nas folhas: hedge no p95 com orçamento, ou tied requests; balanceamento por fila curta; menos fontes de pausa. No agregador: resposta parcial quando o produto aceitar e timeout derivado do percentil.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual você faria primeiro?" Medir; sem isso, não se sabe se o problema é o fan-out, uma folha ou a fila.</p>
+    <p class="pit"><b>Erro comum:</b> começar por réplicas a mais; com a mesma pausa em cada uma, o fan-out continua pegando a pior.</p></details>
+  <details><summary>O p99 subiu depois de migrar para contêineres, com o mesmo código. O que você investiga?</summary>
+    <p>Throttling de CPU pela cota do cgroup (<code>nr_throttled</code>, <code>throttled_usec</code>), número de threads do runtime calculado pelos núcleos da máquina e não pela cota, e vizinhos barulhentos no nó. São pausas como as do cenário 1, vindas da infraestrutura.</p>
+    <p class="fu"><b>Follow-up:</b> "E se não houver throttling?" GC com heap menor, compactação de memória, rede com mais saltos; correlacione cada evento com a latência no mesmo gráfico.</p>
+    <p class="pit"><b>Erro comum:</b> olhar só o uso médio de CPU do contêiner, que fica baixo mesmo com o grupo parado parte de cada período.</p></details>
+  <details><summary>Seu teste de carga mostra p99 de 2 ms, mas os usuários reclamam de lentidão. Por quê?</summary>
+    <p>Provavelmente coordinated omission: o gerador em laço fechado parou de mandar durante as pausas. Refaça à taxa fixa, medindo desde o horário planejado (cenário 7). Outras causas: carga de teste homogênea demais, sem o fan-out ou as chaves quentes da produção.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o teste à taxa fixa também der 2 ms?" Compare com a latência medida no cliente real e por dependência; a lentidão pode estar no fan-out ou fora do serviço testado.</p>
+    <p class="pit"><b>Erro comum:</b> medir no servidor só o tempo de processamento, sem o tempo de fila antes da requisição ser aceita.</p></details>
+  <details><summary>Que SLO de latência você escreveria para esse serviço?</summary>
+    <p>Um percentil alto sobre uma janela, por rota: por exemplo, "99% das requisições em até X ms em 28 dias". Para serviços chamados em fan-out, um percentil mais alto (p99,9) nas folhas, porque o agregador herda a cauda delas (cenário 2).</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não a média?" Porque uma média boa convive com 1% de requisições paradas por segundos, como no cenário 7.</p>
+    <p class="pit"><b>Erro comum:</b> escrever o SLO do agregador igual ao das folhas, sem contar que ele espera a mais lenta de muitas.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado, sementes fixas e a mesma saída em toda execução. No cenário 1, um servidor com 200 mil requisições a 50% de ocupação e pausas de 30 ms a cada ~2 s. Nos cenários 2 a 6, 10 réplicas com a mesma distribuição de latência; o fan-out usa 20 mil requisições por N. No cenário 5, o hedge usa 5 ms fixos de atraso. No cenário 7, um servidor de 0,5 ms com uma pausa de 1 s. São números do modelo, não de um sistema real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/traffic/taillatency/TailLatencyDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=53</code>.</p>
 </section>
 

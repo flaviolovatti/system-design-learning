@@ -196,13 +196,11 @@ public class CollabEditDemo {
         System.out.printf("  documento final: %s caracteres · log: %s operações%n", fmt(doc.length()), fmt(log.size()));
         for (int every : new int[]{0, 10_000, 1_000}) {
             int replay = every == 0 ? log.size() : log.size() % every == 0 ? every : log.size() % every;
-            long t0 = System.nanoTime();
             StringBuilder rebuilt = new StringBuilder();
             for (Op op : log) op.applyTo(rebuilt);
-            double fullMs = (System.nanoTime() - t0) / 1e6;
             System.out.printf("  %-30s abrir o documento reaplica %7s operações%s%n",
                     every == 0 ? "só o log" : "snapshot a cada " + fmt(every), fmt(replay),
-                    every == 0 ? String.format(" (%.0f ms nesta máquina; o texto confere: %s)", fullMs, rebuilt.toString().contentEquals(doc) ? "sim" : "não") : "");
+                    every == 0 ? String.format(" (o texto confere: %s)", rebuilt.toString().contentEquals(doc) ? "sim" : "não") : "");
         }
         System.out.println("  » O log é o histórico: \"ver como estava às 14h\" é reaplicar até a revisão daquela hora (como no exemplo 16).");
         System.out.println("  » O snapshot é só um atalho: pode ser apagado e refeito do log. Versões nomeadas são snapshots guardados.");

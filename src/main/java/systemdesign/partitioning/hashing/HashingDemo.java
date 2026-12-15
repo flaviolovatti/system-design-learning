@@ -120,27 +120,51 @@ public class HashingDemo {
         System.out.println("  » Maglev move um pouco mais que o mínimo: a tabela é refeita e alguns compartimentos trocam de dono.");
     }
 
+    /**
+     * Custo contado, não cronometrado (tempo varia a cada execução): "passos" por consulta.
+     *  mod N = 1 resto · anel = 1 re-hash do texto + comparações na árvore (⌈log2(pontos)⌉)
+     *  rendezvous = N hashes (chave, nó) · jump = iterações do laço, contadas nas 200 mil chaves
+     *  maglev = 1 leitura de tabela.
+     */
     static void scenario4_cost() {
-        title("Cenário 4 — Custo por consulta e memória (200 mil consultas; tempos medidos nesta máquina, variam)");
+        title("Cenário 4 — Custo por consulta e memória (200 mil consultas; passos contados, não tempo)");
         int q = 200_000;
-        System.out.printf("  %-24s %8s %14s %14s %14s%n", "estratégia", "N", "ns/consulta", "memória", "");
+        System.out.printf("  %-24s %8s %16s %14s%n", "estratégia", "N", "passos/consulta", "memória");
         for (int n : new int[]{10, 100, 1000}) {
             List<String> nodes = Placement.names(n);
             for (Builder b : builders()) {
                 if (b.name().equals("anel, 1 vnode/nó")) continue;
                 Placement p = b.make().apply(nodes);
-                long sink = 0;
-                for (int i = 0; i < q; i++) sink += p.node(H[i]);          // aquecimento
-                long t0 = System.nanoTime();
-                for (int i = 0; i < q; i++) sink += p.node(H[(i * 7) % KEYS]);
-                double ns = (System.nanoTime() - t0) / (double) q;
-                if (sink == 42) System.out.print("");
-                System.out.printf("  %-24s %8d %14.0f %14s%n", b.name(), n, ns, bytes(p.memoryBytes()));
+                double steps = switch (p.name()) {
+                    case "hash mod N" -> 1;
+                    case "rendezvous (HRW)" -> n;
+                    case "jump hash" -> jumpIterations(n, q);
+                    default -> p.name().startsWith("anel") ? 1 + Math.ceil(Math.log(n * 100.0) / Math.log(2))
+                            : 1;   // maglev: uma leitura de tabela
+                };
+                System.out.printf("  %-24s %8d %16.1f %14s%n", b.name(), n, steps, bytes(p.memoryBytes()));
             }
         }
+        System.out.println("  (passos: mod N = 1 resto; anel = 1 re-hash + comparações na árvore; rendezvous = N hashes;");
+        System.out.println("   jump = iterações do laço, média nas 200 mil chaves; maglev = 1 leitura de tabela)");
         System.out.println("  » Rendezvous custa O(N): bom até dezenas ou centenas de nós, caro com milhares.");
         System.out.println("  » Jump não guarda nada e cresce com log N; maglev é uma leitura de tabela (256 KB por backend set).");
-        System.out.println("  » O anel do exemplo 04 recebe texto e re-hasheia: parte do custo dele aqui é isso, não a busca no TreeMap.");
+        System.out.println("  » O anel do exemplo 04 recebe texto e re-hasheia: parte do custo dele é isso, não a busca no TreeMap.");
+    }
+
+    /** Média de iterações do laço do jump hash (mesmo algoritmo de Placement.Jump), contada exatamente. */
+    static double jumpIterations(int numBuckets, int q) {
+        long total = 0;
+        for (int i = 0; i < q; i++) {
+            long key = H[(i * 7) % KEYS], b = -1, j = 0;
+            while (j < numBuckets) {
+                b = j;
+                key = key * 2862933555777941757L + 1;
+                j = (long) ((b + 1) * ((double) (1L << 31) / (double) ((key >>> 33) + 1)));
+                total++;
+            }
+        }
+        return total / (double) q;
     }
 
     static void scenario5_weights() {

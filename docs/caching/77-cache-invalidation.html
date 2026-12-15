@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento rosa para o tema de cache (tokens do exemplo 09).
-   Simulador da corrida no topo; depois onde o valor velho entra → estratégias → réplica → TTL → queda → manada → L1 → read-your-writes → código → produção → entrevista. */
+   Simulador da corrida no topo; depois onde o valor velho entra → estratégias → réplica → TTL → queda → manada → L1 → read-your-writes → código → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas / aprofundamento / follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F3F4;
   --surface: #FFFFFF;
@@ -206,13 +206,28 @@ svg .grid { stroke: var(--line); stroke-width: 1; }
 .stat strong { font-family: var(--font-display); font-size: 1.6rem; font-variant-numeric: tabular-nums; }
 .stat span { font-size: 0.82rem; color: var(--muted); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 <main>
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="09-lru-cache.html">09 · Cache LRU</a>
     <a href="76-tinylfu.html">76 · W-TinyLFU e admissão</a>
     <a href="77-cache-invalidation.html" aria-current="page">77 · Invalidação de cache</a>
+    <a href="78-cache-cluster.html">78 · Cluster de cache</a>
   </nav>
   <span class="eyebrow">System design · exemplo 77 · cache</span>
   <h1>Consistência e invalidação de cache</h1>
@@ -512,31 +527,143 @@ svg .grid { stroke: var(--line); stroke-width: 1; }
   <p class="hint">Simplificado do arquivo real. No Redis, o set por versão vira um script Lua que compara a versão guardada antes de gravar; no memcached, o lease é um token devolvido pelo <code>get</code> que o <code>set</code> precisa apresentar.</p>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Quem opera cache em escala chega quase sempre às mesmas peças desta página: apagar em vez de atualizar, condicionar o set (lease ou versão), tirar a invalidação da aplicação (log de commits) e, na borda, versionar em vez de invalidar.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Facebook · memcache (NSDI 2013)</span><h3>Lease contra o set atrasado e contra a manada</h3>
+      <p><b>Problema:</b> leitores que fazem miss, leem o banco e gravam no cache depois de uma escrita mais nova; e chaves quentes que, a cada delete, mandam centenas de leitores ao banco.</p>
+      <p><b>Escolha:</b> no miss, o memcache entrega um token (lease); o set só vale com um token que nenhum delete invalidou. O servidor também limita a emissão de tokens por chave: quem não ganha o token espera um pouco e relê o cache.</p>
+      <p><b>Por quê:</b> um único mecanismo resolve as duas linhas "apaga + lease" das tabelas: as leituras velhas caem de 820 para 140 (estratégias) e as consultas por invalidação, de 18,4 para 1,0 (manada).</p>
+      <p><b>Trade-off:</b> o lease não pega o miss que lê de uma réplica atrasada (128.785 leituras velhas na tabela da réplica). Para isso, o artigo descreve marcar a chave como "remota" na região que escreveu até a replicação chegar.</p></div>
+    <div class="case"><span class="who">Facebook · mcsqueal</span><h3>O delete sai do log de commits, não da aplicação</h3>
+      <p><b>Problema:</b> um servidor web que cai entre o commit e o delete deixa a chave velha até o TTL, e ninguém fica sabendo.</p>
+      <p><b>Escolha:</b> um daemon em cada banco lê o log do MySQL, extrai as chaves afetadas pela transação e manda os deletes em lote pelos roteadores de memcache.</p>
+      <p><b>Por quê:</b> é o "CDC" da seção da queda: 0 invalidações perdidas contra 47 da aplicação, e o pior episódio cai de 50,2 s para 1,9 s.</p>
+      <p><b>Trade-off:</b> o atraso do leitor de log vira janela de leitura velha (de 889 leituras velhas com 20 ms para 34.407 com 500 ms). Por isso muitos times mantêm também o delete na aplicação, que é imediato.</p></div>
+    <div class="case"><span class="who">Facebook · TAO (USENIX ATC 2013)</span><h3>Cache que entende o dado</h3>
+      <p><b>Problema:</b> o grafo social (objetos e associações) era lido por cache-aside genérico, e cada time reinventava a invalidação de listas.</p>
+      <p><b>Escolha:</b> um cache próprio para o modelo de grafo, em dois níveis (followers na frente de leaders). A escrita passa pelo leader, vai ao banco e atualiza o cache; os outros followers recebem invalidações ou atualizações assíncronas.</p>
+      <p><b>Por quê:</b> quem escreve vê a própria escrita no seu tier (a seção "leia a sua escrita"), e as listas de associações são mantidas pelo cache, sem a aplicação decidir que chaves apagar.</p>
+      <p><b>Trade-off:</b> a consistência entre tiers e regiões é eventual, como no L1 com pub/sub desta página; e é um sistema feito sob medida, não uma biblioteca.</p></div>
+    <div class="case"><span class="who">Debezium · Canal</span><h3>CDC genérico para invalidar</h3>
+      <p><b>Problema:</b> reproduzir o mcsqueal sem escrever um leitor de log próprio.</p>
+      <p><b>Escolha:</b> o Debezium lê o WAL do PostgreSQL (decodificação lógica) ou o binlog do MySQL e publica cada mudança num tópico Kafka; o Canal, da Alibaba, faz o mesmo para o binlog do MySQL e é muito usado justamente para invalidar Redis. Um consumidor transforma cada mudança em delete (ver <a href="../dataprocessing/38-change-data-capture.html">CDC</a>).</p>
+      <p><b>Por quê:</b> a invalidação passa a ter offset e reprocessamento: se o consumidor cai, volta do ponto onde parou e nenhuma invalidação some.</p>
+      <p><b>Trade-off:</b> mais um sistema na rota da consistência. O atraso do conector precisa de alerta, e o slot de replicação parado faz o banco reter log (ver a tabela abaixo).</p></div>
+    <div class="case"><span class="who">CDN · Fastly, Varnish, Cloudflare</span><h3>Invalidar por etiqueta, não por URL</h3>
+      <p><b>Problema:</b> um produto aparece em centenas de páginas (busca, categoria, home). Saber todas as URLs para fazer purge é impossível.</p>
+      <p><b>Escolha:</b> a resposta leva etiquetas (<code>Surrogate-Key</code> na Fastly, <code>Cache-Tag</code> na Cloudflare, o módulo <code>xkey</code> no Varnish), e um purge por etiqueta tira de uma vez todas as páginas que citam aquele produto.</p>
+      <p><b>Por quê:</b> é a invalidação "por dependência" que o cache-aside por chave não tem. O purge "suave" marca como velho em vez de apagar, e a borda continua servindo enquanto revalida.</p>
+      <p><b>Trade-off:</b> etiquetas demais por resposta e purges em rajada custam; para estáticos, o padrão continua sendo versionar a URL e não invalidar nada (ver <a href="../traffic/45-cdn-edge-cache.html">CDN</a>).</p></div>
+    <div class="case"><span class="who">Ruby on Rails · chave com versão</span><h3>Não invalidar: mudar o nome da chave</h3>
+      <p><b>Problema:</b> fragmentos de página aninhados (um pedido, seus itens, cada item) que precisariam de deletes coordenados.</p>
+      <p><b>Escolha:</b> a chave do cache inclui o id e o <code>updated_at</code> do registro; ao salvar, a chave muda e a velha nunca mais é lida. Com <code>touch: true</code>, salvar um item atualiza o <code>updated_at</code> do pedido, e o fragmento de fora também muda de chave ("russian doll").</p>
+      <p><b>Por quê:</b> some a corrida de "apaga e alguém regrava o velho": o valor velho fica sob uma chave que ninguém pede. É a mesma ideia do set por versão, levada para o nome.</p>
+      <p><b>Trade-off:</b> para montar a chave é preciso ler a versão no banco (uma consulta barata, mas uma consulta), e as chaves velhas só saem por despejo do LRU, ocupando memória até lá (ver <a href="09-lru-cache.html">LRU</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente as corridas e janelas estudadas nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Memcached</td><td class="param"><code>mg</code> com <code>N</code>/<code>R</code> · <code>md</code> com <code>I</code></td><td>protocolo meta: no miss, um só cliente recebe o "direito de recarregar" (flag <code>W</code>); <code>md … I</code> marca o item como velho em vez de apagar (flag <code>X</code>) e os outros seguem servindo enquanto ele recarrega</td><td>desligado (comandos clássicos <code>get</code>/<code>set</code>)</td><td>usar <code>get</code>/<code>set</code> clássicos e perder o efeito de lease que a versão 1.6 já oferece</td></tr>
+      <tr><td>Redis</td><td class="param"><code>CLIENT TRACKING ON</code> (<code>BCAST</code>, <code>PREFIX</code>, <code>OPTIN</code>, <code>NOLOOP</code>, <code>REDIRECT</code>)</td><td>cache no cliente (o L1 desta página): o servidor lembra quais chaves cada conexão leu e manda uma invalidação quando alguém as altera</td><td>desligado</td><td>esquecer que a mensagem pode se perder numa reconexão: ao reconectar, o cliente precisa esvaziar o cache local inteiro</td></tr>
+      <tr><td>Redis</td><td class="param"><code>tracking-table-max-keys</code></td><td>quantas chaves o servidor rastreia no modo padrão; ao passar, invalida chaves rastreadas para abrir espaço</td><td>1.000.000</td><td>com muitos clientes lendo muitas chaves, a tabela enche e gera rajadas de invalidação que parecem "cache que não segura nada"</td></tr>
+      <tr><td>Redis</td><td class="param">script Lua (<code>EVAL</code>) ou <code>WATCH</code> + <code>MULTI</code></td><td>"set por versão": só grava se a versão guardada for menor que a nova, numa operação atômica</td><td>—</td><td>comparar a versão no cliente e depois fazer <code>SET</code>: são duas operações, e a corrida volta entre elas</td></tr>
+      <tr><td>Spring</td><td class="param"><code>@CacheEvict(beforeInvocation = …)</code></td><td>apagar antes ou depois do método</td><td><code>false</code> (depois)</td><td>dentro de <code>@Transactional</code>, "depois do método" pode ser antes do commit: o delete acontece, um leitor repovoa com o valor antigo e o commit vem depois. <code>TransactionAwareCacheDecorator</code> adia a operação para depois do commit</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>wal_level</code></td><td>quanto o WAL registra; o CDC precisa de <code>logical</code></td><td><code>replica</code></td><td>mudar exige restart, e descobrir isso no dia de ligar o CDC</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>max_slot_wal_keep_size</code></td><td>teto de WAL retido por um slot de replicação parado</td><td><code>-1</code> (sem teto)</td><td>consumidor de CDC parado segura WAL até encher o disco do primário; com teto, o slot é invalidado e o CDC precisa de novo snapshot</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>binlog_format</code> · <code>binlog_row_image</code></td><td>o CDC precisa do binlog por linha para saber que chave mudou</td><td><code>ROW</code> · <code>FULL</code> (versões recentes)</td><td>binlog em <code>STATEMENT</code> num servidor antigo: o leitor de log não consegue extrair as chaves</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>heartbeat.interval.ms</code></td><td>grava eventos de batimento para o offset avançar mesmo sem mudanças nas tabelas capturadas</td><td><code>0</code> (desligado)</td><td>no PostgreSQL, tabelas capturadas paradas e outras tabelas movimentadas fazem o slot reter WAL sem parar</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>snapshot.mode</code></td><td>o que fazer na primeira vez: ler as tabelas inteiras antes de seguir o log</td><td><code>initial</code></td><td>para invalidar cache, o snapshot inicial gera um delete por linha da tabela; filtre ou pule o snapshot</td></tr>
+      <tr><td>Fastly</td><td class="param"><code>Surrogate-Key</code> · purge suave (<code>Fastly-Soft-Purge: 1</code>)</td><td>etiquetas na resposta; o purge por etiqueta tira todas as páginas que a citam; o suave marca como velho em vez de apagar</td><td>—</td><td>purge "duro" numa etiqueta popular esvazia milhares de objetos de uma vez e manda a manada para a origem</td></tr>
+      <tr><td>Cloudflare · Varnish</td><td class="param"><code>Cache-Tag</code> · <code>ban()</code> e <code>xkey</code></td><td>mesma ideia de etiqueta; no Varnish, <code>ban</code> é uma regra avaliada contra os objetos e <code>xkey</code> indexa por etiqueta</td><td>purge por etiqueta depende do plano na Cloudflare</td><td>acumular bans: cada um fica na lista até o processo de fundo verificar todos os objetos</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>ETag</code> + <code>If-None-Match</code> · <code>Cache-Control: immutable</code></td><td>revalidação barata (<code>304</code> sem corpo) e, para URLs versionadas, "nunca revalide"</td><td>—</td><td><code>immutable</code> numa URL sem versão: o navegador nunca mais pergunta, e não há purge que alcance o cache do usuário</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>stale-if-error</code></td><td>servir o valor velho por até N segundos se a origem falhar</td><td>—</td><td>tratar como substituto de consistência; é disponibilidade: o usuário vê o velho de propósito</td></tr>
+      <tr><td>Rails</td><td class="param"><code>cache_key_with_version</code> · <code>touch: true</code></td><td>chave com <code>updated_at</code>; <code>touch</code> propaga a mudança do filho para o pai</td><td>—</td><td>esquecer o <code>touch</code> numa associação: o fragmento do pai fica com o item velho dentro</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Facebook / memcache</h3><p>Leases contra o set atrasado e contra a manada. O <code>mcsqueal</code> lê o log do MySQL e envia os deletes, como o CDC daqui, e as réplicas em outras regiões marcam a chave como "remota" até a replicação chegar.</p></div>
-    <div class="note"><h3>Delete duplo com atraso</h3><p>Comum em times que leem de réplicas MySQL: apaga, espera mais que o atraso típico da réplica e apaga de novo, muitas vezes por uma fila com entrega atrasada.</p></div>
+    <div class="note"><h3>Meça a idade do que o cache devolve</h3><p>Hit rate não diz nada sobre consistência. Amostre uma fração das leituras com hit, leia também do banco e registre a diferença de versão e há quanto tempo ela existe. É a "leitura velha" das tabelas desta página, só que em produção.</p></div>
+    <div class="note"><h3>Delete duplo com atraso</h3><p>Comum em times que leem de réplicas MySQL: apaga, espera mais que o atraso típico da réplica e apaga de novo, muitas vezes por uma fila com entrega atrasada. Na tabela da réplica, 117.046 leituras velhas viram 2.187.</p></div>
     <div class="note"><h3>Versão na linha</h3><p>Uma coluna <code>version</code> ou o LSN do commit acompanha o valor. O cache só aceita versões maiores. É o mesmo princípio dos <a href="../partitioning/28-logical-clocks.html">relógios lógicos</a>: ordenar pelo dado, não pela hora de chegada.</p></div>
-    <div class="note"><h3>TTL com jitter</h3><p>Um TTL aleatório em uma faixa (por exemplo, 50 a 70 s) evita que milhares de chaves expirem juntas. Ele é sempre a última linha de defesa: toda chave deve ter TTL.</p></div>
-    <div class="note"><h3>CDN e borda</h3><p>Na <a href="../traffic/45-cdn-edge-cache.html">CDN</a>, o purge é caro e lento; por isso o padrão é versionar a URL (<code>app.3f2a.js</code>) e deixar o TTL longo.</p></div>
+    <div class="note"><h3>Alerte o atraso do invalidador</h3><p>Com CDC, o atraso do conector é a janela de leitura velha: 20 ms dão 889 leituras velhas, 500 ms dão 34.407. Monitore o atraso do consumidor e o WAL retido pelo slot, não só se o processo está de pé.</p></div>
+    <div class="note"><h3>TTL com jitter</h3><p>Um TTL aleatório em uma faixa (por exemplo, 50 a 70 s) evita que milhares de chaves expirem juntas. Ele é sempre a última linha de defesa: toda chave deve ter TTL, mesmo com invalidação por evento.</p></div>
+    <div class="note"><h3>Botão de emergência</h3><p>Tenha um jeito testado de invalidar um prefixo ou uma etiqueta inteira (ou de trocar o prefixo de versão das chaves) quando um bug grava valores errados. Teste antes com o banco aguentando o miss em massa.</p></div>
+    <div class="note"><h3>CDN e borda</h3><p>Na <a href="../traffic/45-cdn-edge-cache.html">CDN</a>, o purge é caro e lento; por isso o padrão é versionar a URL (<code>app.3f2a.js</code>) e deixar o TTL longo. Para HTML e APIs, etiquetas e purge suave.</p></div>
     <div class="note"><h3>Dados que não podem ser velhos</h3><p>Saldo, estoque na hora de comprar e permissões são lidos do primário, ou com o cache apenas como dica. O cache serve para o que tolera alguns segundos de atraso.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="int-h">
   <h2 id="int-h">Perguntas de entrevista</h2>
-  <details><summary>Por que apagar a chave em vez de atualizar o cache com o valor novo?</summary><p>Apagar é idempotente e não depende da ordem: dois deletes fora de ordem dão o mesmo resultado. Dois sets fora de ordem deixam o valor mais velho. Apagar também não gasta memória com valores que ninguém vai ler e não exige montar o objeto do cache na escrita. O custo é um miss extra depois de cada escrita.</p></details>
-  <details><summary>Apagar depois de gravar ainda tem corrida. Qual é?</summary><p>Um leitor faz miss, lê o valor antigo, pausa; o escritor grava e apaga; o leitor acorda e grava o valor antigo no cache, que fica velho até o TTL. A correção é condicionar o set: um lease invalidado pelo delete, ou uma versão que o cache compara.</p></details>
-  <details><summary>Como você garante que a invalidação não se perde?</summary><p>Tirando-a da aplicação: um consumidor de CDC lê o log de commits e apaga as chaves. Como o log é durável e o consumidor guarda o offset, o delete acontece mesmo se a aplicação cair. O custo é o atraso do conector, que vira janela de leitura velha. Muitos sistemas mantêm o delete na aplicação, para ser rápido, e o CDC como garantia.</p></details>
-  <details><summary>O cache é preenchido a partir de réplicas. O que muda?</summary><p>O miss depois do delete pode ler da réplica antes de ela receber a escrita, e grava o valor velho no cache sem nenhuma corrida com o escritor. O lease não pega esse caso. As saídas são apagar de novo depois do atraso da réplica, recusar sets de versão menor (lápide com versão) ou preencher o cache a partir do primário.</p></details>
-  <details><summary>Como evitar que o usuário não veja a própria alteração?</summary><p>Confirmar a escrita só depois do delete no cache, ou, se a invalidação for assíncrona, marcar o usuário (cookie ou sessão) para ler do primário por alguns segundos depois de escrever.</p></details>
-  <details><summary>Tem L1 em memória em cada servidor. Como invalidar?</summary><p>Pub/sub para todos os servidores a cada escrita, com TTL curto no L1 para limitar o estrago de uma mensagem perdida. Se o volume de escritas for alto demais para mandar para todos, deixe só dados quase imutáveis no L1.</p></details>
+  <p>Cada resposta traz o follow-up que o entrevistador costuma fazer em seguida e o erro mais comum de quem responde.</p>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que apagar a chave em vez de atualizar o cache com o valor novo?</summary><p>Apagar é idempotente e não depende da ordem: dois deletes fora de ordem dão o mesmo resultado. Dois sets fora de ordem deixam o valor mais velho (na tabela de estratégias, atualizar teve um episódio de 2,5 s por isso). Apagar também não gasta memória com valores que ninguém vai ler e não exige montar o objeto do cache na escrita. O custo é um miss extra depois de cada escrita.</p>
+    <p class="fu"><b>Follow-up:</b> "Então nunca se atualiza o cache na escrita?" Atualiza-se quando o próprio cache ordena as escritas (TAO, write-through com versão) ou quando o valor é quente demais para aguentar o miss.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que atualizar é melhor "porque evita o miss" sem tratar duas escritas concorrentes chegando fora de ordem.</p></details>
+  <details><summary>Apagar antes ou depois de gravar no banco?</summary><p>Depois. Entre o delete e o commit, qualquer leitor faz miss, lê o valor antigo e o devolve ao cache, e nada mais vai apagar: 14.771 leituras velhas contra 820, e um episódio de 31,2 s. Apagando depois, a janela que sobra é a do leitor que já estava no meio do miss.</p>
+    <p class="fu"><b>Follow-up:</b> "E o delete duplo, antes e depois?" O segundo delete conserta a janela do primeiro, mas a pergunta passa a ser quanto esperar; ele só é necessário com réplicas atrasadas.</p>
+    <p class="pit"><b>Erro comum:</b> apagar antes "para ninguém ler o velho durante a escrita", que é justamente o que faz o velho voltar ao cache.</p></details>
+  <details><summary>Que TTL usar?</summary><p>O TTL não evita a leitura velha; ele limita quanto ela dura. Baixar de 60 s para 1 s triplica a carga no banco (64 para 202 leituras/s) e ainda deixa 680 leituras velhas. Com set por versão, o TTL pode ficar longo, porque deixa de ser ele que conserta o erro. Escolha pela tolerância do dado a ficar velho no pior caso (falha da invalidação), com jitter.</p>
+    <p class="fu"><b>Follow-up:</b> "E chave sem TTL, com invalidação por evento?" Sempre com TTL: é a rede de segurança para o evento perdido.</p>
+    <p class="pit"><b>Erro comum:</b> usar TTL curto como estratégia de consistência e descobrir a carga no banco no primeiro pico.</p></details>
+  <details><summary>Como evitar que o usuário não veja a própria alteração?</summary><p>Confirmar a escrita só depois do delete no cache: o autor que viu o valor velho cai de 95,92% para 0,10%, ao custo de 0,6 ms na escrita. Se a invalidação for assíncrona, marque o usuário (cookie ou sessão) para ler do primário por alguns segundos depois de escrever.</p>
+    <p class="fu"><b>Follow-up:</b> "E outro usuário, vê o velho?" Pode ver pelo tempo da janela; read-your-writes é garantia para o autor, não para todos.</p>
+    <p class="pit"><b>Erro comum:</b> prometer consistência forte para todos quando o requisito era só o autor ver a própria mudança.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Apagar depois de gravar ainda tem corrida. Qual é?</summary><p>Um leitor faz miss, lê o valor antigo, pausa; o escritor grava e apaga; o leitor acorda e grava o valor antigo no cache, que fica velho até o TTL. A correção é condicionar o set: um lease invalidado pelo delete, ou uma versão que o cache compara (820 leituras velhas caem para 140 e 132).</p>
+    <p class="fu"><b>Follow-up:</b> "O que sobra depois disso?" A janela entre o commit e o delete quando o próprio escritor pausa. Nenhuma estratégia de cache elimina; só ler do banco elimina.</p>
+    <p class="pit"><b>Erro comum:</b> achar que a corrida é rara demais para importar; numa chave quente, com 18 leitores no banco por invalidação, deixa de ser rara.</p></details>
+  <details><summary>Lease ou set por versão: quando cada um?</summary><p>O lease é um token do cache: protege contra o delete que acontece durante o miss e, de quebra, segura a manada (1,0 consulta por invalidação contra 18,4). A versão vem do dado: o cache recusa o que for mais velho do que já viu, inclusive o valor lido de uma réplica atrasada (538 leituras velhas contra 128.785 do lease). Lease precisa de suporte no cache; versão precisa de uma coluna de versão e de uma lápide no delete.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para combinar?" Sim: lease para a manada e versão para a ordem. É o que muitos sistemas acabam fazendo em chaves quentes.</p>
+    <p class="pit"><b>Erro comum:</b> usar a hora do relógio como versão; relógios de servidores diferentes não ordenam escritas.</p></details>
+  <details><summary>Como você garante que a invalidação não se perde?</summary><p>Tirando-a da aplicação: um consumidor de CDC lê o log de commits e apaga as chaves. Como o log é durável e o consumidor guarda o offset, o delete acontece mesmo se a aplicação cair (0 perdidas contra 47, e o pior episódio de 50,2 s para 1,9 s). O custo é o atraso do conector, que vira janela de leitura velha. Muitos sistemas mantêm o delete na aplicação, para ser rápido, e o CDC como garantia.</p>
+    <p class="fu"><b>Follow-up:</b> "E o outbox?" Também resolve: o evento de invalidação vai na mesma transação e um relay publica. CDC dispensa mudar a aplicação; outbox dá controle sobre o formato.</p>
+    <p class="pit"><b>Erro comum:</b> publicar a invalidação numa fila depois do commit, sem outbox: a queda entre o commit e o publish é a mesma de antes.</p></details>
+  <details><summary>O cache é preenchido a partir de réplicas. O que muda?</summary><p>O miss depois do delete pode ler da réplica antes de ela receber a escrita, e grava o valor velho no cache sem nenhuma corrida com o escritor. O lease não pega esse caso. As saídas são apagar de novo depois do atraso da réplica (117.046 para 2.187), recusar sets de versão menor com lápide (538) ou preencher o cache a partir do primário.</p>
+    <p class="fu"><b>Follow-up:</b> "E entre regiões?" O artigo do memcache marca a chave como "remota" na região que escreveu, e o miss lê do primário até a replicação chegar.</p>
+    <p class="pit"><b>Erro comum:</b> confiar no lease para esse caso; ele só sabe de deletes, não de réplicas.</p></details>
+  <details><summary>Tem L1 em memória em cada servidor. Como invalidar?</summary><p>Pub/sub para todos os servidores a cada escrita, com TTL curto no L1 para limitar o estrago de uma mensagem perdida (1% perdidas deixam 2.949 leituras velhas e pior caso de 29,7 s com TTL de 30 s; com 5 s, o pior cai para 4,9 s). O Redis faz isso pronto com <code>CLIENT TRACKING</code>. Se o volume de escritas for alto demais para mandar para todos, deixe só dados quase imutáveis no L1.</p>
+    <p class="fu"><b>Follow-up:</b> "E quando o servidor reconecta ao pub/sub?" Esvazia o L1 inteiro: as mensagens do período desconectado se perderam.</p>
+    <p class="pit"><b>Erro comum:</b> pôr L1 sem aviso e TTL de 30 s em dado que muda: 414 mil de 480 mil leituras velhas.</p></details>
+  <details><summary>Uma chave quente é invalidada duas vezes por segundo. O que acontece?</summary><p>Cada delete esvazia a chave e todos os leitores que chegam antes do novo set vão ao banco: 18,4 consultas por invalidação, e a corrida do leitor passa a acontecer o tempo todo (10.270 leituras velhas). Com lease, só um recarrega e os outros esperam: 1,0 consulta por invalidação. Outra saída é atualizar no lugar com versão, ou servir o velho enquanto um só revalida.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o recarregamento for lento?" Os que esperam o lease precisam de um teto de espera; passado ele, servem o valor velho marcado (o <code>X</code> do protocolo meta do Memcached) em vez de ir ao banco.</p>
+    <p class="pit"><b>Erro comum:</b> resolver com TTL curto na chave quente, que transforma uma manada por escrita numa manada por segundo.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"Seu CDC atrasou 500 ms num pico. E agora?"</summary><p>A janela de leitura velha passa a ser o atraso: 34.407 leituras velhas e 365 episódios acima de 1 s, e o set por versão quase não ajuda, porque o delete ainda não chegou. Mantenha o delete na aplicação como caminho rápido e o CDC como garantia; escale o consumidor por partição de chave; e alerte o atraso.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o consumidor ficar parado uma hora?" O slot retém log no banco: precisa de teto (<code>max_slot_wal_keep_size</code>) e de um plano de reprocessar ou invalidar tudo.</p>
+    <p class="pit"><b>Erro comum:</b> tratar o CDC como instantâneo.</p></details>
+  <details><summary>"Um produto aparece em 300 páginas cacheadas. Como invalidar?"</summary><p>Não por URL. Ou etiquetas na resposta e purge por etiqueta (<code>Surrogate-Key</code>, <code>Cache-Tag</code>), ou chave com versão: a página inclui a versão dos dados que usa, e mudar o produto muda a chave (Rails com <code>touch</code>).</p>
+    <p class="fu"><b>Follow-up:</b> "E se o produto mudar 50 vezes por minuto?" Purge em rajada vira manada na origem: purge suave (servir o velho e revalidar uma vez) ou tirar o dado volátil (preço, estoque) da página e buscá-lo à parte.</p>
+    <p class="pit"><b>Erro comum:</b> manter um índice de "que URLs usam o produto X" na mão.</p></details>
+  <details><summary>"Usuários reclamam de dado velho. Como você investiga?"</summary><p>Mede antes de mexer: amostre leituras com hit e compare com o banco (versão e idade da diferença); separe por caminho (escrita pela aplicação, por job em lote, por outro serviço que não invalida); veja o atraso do invalidador e a taxa de mensagens perdidas no L1. Um escritor que não invalida (script, migração, outro serviço) é a causa mais comum.</p>
+    <p class="fu"><b>Follow-up:</b> "E se for um job em lote?" É o argumento a favor do CDC: ele vê toda escrita no banco, venha de onde vier.</p>
+    <p class="pit"><b>Erro comum:</b> baixar o TTL de todas as chaves antes de saber de onde vem o valor velho.</p></details>
+  <details><summary>"Dá para ter cache e consistência forte?"</summary><p>Não de graça. Com cache-aside, sempre há a janela entre o commit e o delete. Consistência forte exige que a leitura passe pela ordem das escritas: ler do primário, cache write-through dentro do mesmo sistema que ordena as escritas, ou usar o cache só como dica e validar a versão no banco (uma leitura barata por chave primária).</p>
+    <p class="fu"><b>Follow-up:</b> "Então para que serve o cache em dado crítico?" Para a leitura de exibição; a decisão (cobrar, reservar) relê do banco dentro da transação.</p>
+    <p class="pit"><b>Erro comum:</b> prometer "o cache está sempre certo porque invalidamos em toda escrita".</p></details>
 </section>
 
+
 <section aria-labelledby="run-h">
-  <h2 id="run-h">Para rodar</h2>
-  <p>A demo imprime a linha do tempo da corrida nas três estratégias e as sete tabelas desta página, com semente fixa (os números se repetem a cada execução, em cerca de 2 s).</p>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>A demo imprime a linha do tempo da corrida nas três estratégias e as sete tabelas desta página, com semente fixa: a saída é a mesma em toda execução (cerca de 2 s).</p>
+  <p>Premissas de todos os números: tempo simulado, carga Zipf com semente fixa, pausas de 150 ms em 1% das operações (GC, rede), "leitura velha" = versão já substituída no banco há mais de 100 ms, TTL de 60 s quando não dito outra coisa. São números do modelo, não de um Redis ou memcache reais; os casos de mercado e os padrões de configuração são descritos sem medição.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/caching/invalidation/InvalidationDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=77</code>.</p>
 </section>
 

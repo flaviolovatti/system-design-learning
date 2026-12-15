@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento slate do tema processamento de dados (exemplos 37–38, 43).
-   Cluster ao vivo no topo (Gantt dos 16 slots com map, shuffle e reduce); depois as fases → combiner → chave quente → falhas → stragglers → localidade → join → Spark → produção → entrevista.
+   Cluster ao vivo no topo (Gantt dos 16 slots com map, shuffle e reduce); depois as fases → combiner → chave quente → falhas → stragglers → localidade → join → Spark → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Barras de map e de reduce: par azul/laranja já validado (página 17) nas mesmas superfícies. */
 :root {
   --bg: #F1F4F8;
@@ -189,6 +189,20 @@ button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(
 .gantt .deadrow { fill: var(--bad-soft); }
 .gantt .phase-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .key { display: inline-block; width: 14px; height: 9px; border-radius: 2px; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 </style>
 
 
@@ -197,9 +211,11 @@ button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="37-stream-windows-watermarks.html">37 · Janelas e watermarks</a>
     <a href="38-change-data-capture.html">38 · Change data capture</a>
     <a href="43-mapreduce.html" aria-current="page">43 · MapReduce</a>
     <a href="44-columnar-storage.html">44 · Armazenamento colunar</a>
+    <a href="65-lakehouse-table-format.html">65 · Lakehouse e formato de tabela</a>
   </nav>
   <span class="eyebrow">System design · exemplo 43 · processamento de dados</span>
   <h1>MapReduce e processamento em lote</h1>
@@ -469,39 +485,153 @@ renomeando para part-00005 no fim:
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O modelo de map, shuffle e reduce continua por baixo de quase todo processamento em lote; o que mudou foi quem escreve o plano e onde ficam os dados intermediários. Formatos colunares estão no <a href="44-columnar-storage.html">exemplo 44</a> e tabelas de lakehouse no <a href="65-lakehouse-table-format.html">exemplo 65</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · MapReduce (OSDI 2004)</span><h3>Duas funções, o resto é do framework</h3>
+      <p><b>Problema:</b> centenas de jobs diferentes (índice, logs, grafos) reimplementavam distribuição, falhas e balanceamento cada um à sua maneira.</p>
+      <p><b>Escolha:</b> o artigo de Dean e Ghemawat fixou a interface (map e reduce, com combiner opcional) e pôs no framework a reexecução de tarefas, a localidade e as <em>backup tasks</em>. O próprio artigo relata que um sort leva 44% mais tempo com as backup tasks desligadas.</p>
+      <p><b>Trade-off:</b> é o cenário 5: com uma máquina 5× mais lenta, o job vai de 0,49 s para 1,56 s, e a especulação traz de volta para 0,80 s ao custo de 16 cópias, das quais 5 venceram.</p></div>
+    <div class="case"><span class="who">GFS · HDFS · YARN</span><h3>O sistema de arquivos conta onde está cada bloco</h3>
+      <p><b>Problema:</b> ler terabytes pela rede do datacenter era o gargalo; o disco local era muito mais barato que a banda entre racks.</p>
+      <p><b>Escolha:</b> o GFS (SOSP 2003) guarda cada bloco grande em 3 máquinas e informa ao agendador onde estão; o Hadoop copiou o desenho com o HDFS, e o YARN separou o gerenciador de recursos do MapReduce para outros motores usarem o mesmo cluster.</p>
+      <p><b>Trade-off:</b> cenário 6: agendar onde está uma das 3 cópias deixa as 32 tarefas locais; na primeira máquina livre, 19 são remotas e 24,7 MB atravessam a rede. Com armazenamento separado do processamento (object store, <a href="../storage/58-object-storage.html">exemplo 58</a>), a localidade some e a banda passa a ser planejada.</p></div>
+    <div class="case"><span class="who">Google · FlumeJava → Dataflow / Beam</span><h3>Escrever o pipeline, deixar o otimizador juntar etapas</h3>
+      <p><b>Problema:</b> pipelines reais encadeavam dezenas de jobs MapReduce escritos à mão, cada um gravando o resultado e o seguinte relendo.</p>
+      <p><b>Escolha:</b> o FlumeJava (PLDI 2010) representa o pipeline como coleções paralelas com avaliação adiada e funde operações vizinhas em poucos MapReduces antes de rodar. A linhagem segue no Dataflow e no Beam, que tratam lote e stream com o mesmo código (<a href="37-stream-windows-watermarks.html">exemplo 37</a>).</p>
+      <p><b>Trade-off:</b> menos etapas gravadas é o que o cenário 8 mede: 1,67 GB lidos e gravados em disco em 10 iterações encadeadas, contra 41,7 MB mantidos em memória.</p></div>
+    <div class="case"><span class="who">Spark · RDDs (NSDI 2012)</span><h3>Recuperar pela linhagem, não por cópia</h3>
+      <p><b>Problema:</b> manter dados intermediários em memória acelera jobs iterativos, mas memória some quando a máquina cai, e replicar tudo custaria o ganho.</p>
+      <p><b>Escolha:</b> o artigo de Zaharia et al. guarda, para cada partição, a sequência de transformações que a produziu. Perdeu a partição, recalcula só ela a partir da entrada; o shuffle continua gravado em disco como ponto de corte.</p>
+      <p><b>Trade-off:</b> é a mesma ideia do cenário 4 (tarefa determinística, refazer em outra máquina), estendida a um grafo inteiro. Uma linhagem muito longa fica cara de recalcular, e aí entra o <code>checkpoint()</code> explícito.</p></div>
+    <div class="case"><span class="who">Spark 3 · Adaptive Query Execution</span><h3>Decidir o plano com o tamanho real do shuffle</h3>
+      <p><b>Problema:</b> o número de partições e a estratégia de join são escolhidos antes de saber quanto cada etapa produz; um palpite ruim gera milhares de tarefas minúsculas, uma partição gigante ou um shuffle evitável.</p>
+      <p><b>Escolha:</b> o AQE (ligado por padrão desde a 3.2) olha as estatísticas do shuffle já feito e junta partições pequenas, troca um join por broadcast quando um lado ficou pequeno e divide partições com skew no join.</p>
+      <p><b>Trade-off:</b> faz sozinho o que o cenário 3 faz com sal (o maior reducer cai de 3,0× para 1,20× a média) e o cenário 7 com broadcast (2,8 MB em vez de 48,3 MB), mas só depois do primeiro shuffle e só para joins e partições; uma agregação por chave quente ainda pede sal ou combiner.</p></div>
+    <div class="case"><span class="who">Spark · shuffle service externo</span><h3>A saída do map sobrevive ao executor</h3>
+      <p><b>Problema:</b> se a saída do map mora no executor, perder o executor (ou desligá-lo para economizar) obriga a refazer maps já terminados.</p>
+      <p><b>Escolha:</b> um serviço por máquina guarda e serve os arquivos do shuffle, independente do executor; isso permite alocação dinâmica de executores. O LinkedIn levou a ideia adiante com o push-based shuffle (Magnet), que entrou no Spark 3.2.</p>
+      <p><b>Trade-off:</b> cenário 4: com a saída presa ao disco da máquina que caiu, 4 tarefas são refeitas e 0,53 s de trabalho se perde; guardada fora dela, 2 tarefas e 0,18 s. Em troca, há mais um serviço para operar em cada nó.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Hadoop MapReduce</td><td class="param"><code>mapreduce.job.reduces</code></td><td>número de reducers, e portanto de partições do shuffle e de arquivos de saída</td><td>1</td><td>esquecer de mudar e ter um único reducer recebendo todo o shuffle</td></tr>
+      <tr><td>Hadoop MapReduce</td><td class="param"><code>job.setCombinerClass</code></td><td>reduce local no fim de cada map (cenário 2: 1.000.000 → 172.494 pares)</td><td>nenhum</td><td>usar o reducer como combiner numa operação que não é associativa, como média</td></tr>
+      <tr><td>Hadoop MapReduce</td><td class="param"><code>mapreduce.map.speculative</code> · <code>mapreduce.reduce.speculative</code></td><td>liga as cópias especulativas (cenário 5)</td><td>true · true</td><td>especular uma tarefa que escreve num sistema externo e duplicar o efeito</td></tr>
+      <tr><td>Hadoop MapReduce</td><td class="param"><code>mapreduce.task.io.sort.mb</code> · <code>mapreduce.map.sort.spill.percent</code></td><td>buffer em memória onde o map ordena a saída antes de despejar no disco</td><td>100 MB · 0,80</td><td>buffer pequeno para a saída do map: muitos despejos e merges extras no disco</td></tr>
+      <tr><td>Hadoop MapReduce</td><td class="param"><code>mapreduce.map.output.compress</code></td><td>compacta a saída do map antes do shuffle</td><td>false</td><td>deixar desligado num shuffle limitado pela rede</td></tr>
+      <tr><td>Hadoop MapReduce</td><td class="param"><code>mapreduce.job.reduce.slowstart.completedmaps</code></td><td>fração de maps terminados para os reducers começarem a buscar dados</td><td>0,05</td><td>reducers ocupando slots cedo demais e esperando a barreira (o reduce só roda depois do último map)</td></tr>
+      <tr><td>Hadoop MapReduce</td><td class="param"><code>mapreduce.map.maxattempts</code> · <code>mapreduce.reduce.maxattempts</code></td><td>quantas tentativas uma tarefa tem antes de o job falhar</td><td>4 · 4</td><td>uma linha mal formada que derruba a tarefa em toda tentativa: o job falha depois de 4 rodadas inteiras</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.blocksize</code> · <code>dfs.replication</code></td><td>tamanho do bloco (um split por bloco) e número de cópias, que dá opções de localidade</td><td>128 MB · 3</td><td>milhões de arquivos pequenos: uma tarefa por arquivo e o NameNode cheio de metadados</td></tr>
+      <tr><td>Spark SQL</td><td class="param"><code>spark.sql.shuffle.partitions</code></td><td>partições depois de cada shuffle</td><td>200</td><td>200 para 2 GB ou para 20 TB: tarefas minúsculas num caso, partições enormes que despejam em disco no outro</td></tr>
+      <tr><td>Spark SQL</td><td class="param"><code>spark.sql.adaptive.enabled</code></td><td>AQE: junta partições pequenas e troca a estratégia de join com o tamanho real</td><td>true desde a 3.2</td><td>achar que ele resolve skew numa agregação: o tratamento automático de skew é para joins</td></tr>
+      <tr><td>Spark SQL</td><td class="param"><code>spark.sql.adaptive.skewJoin.enabled</code> · <code>skewedPartitionFactor</code> · <code>skewedPartitionThresholdInBytes</code></td><td>divide a partição de um join que é muito maior que a mediana</td><td>true · 5 · 256 MB</td><td>uma chave quente menor que o limite em bytes, mas cara por linha, continua sendo um straggler</td></tr>
+      <tr><td>Spark SQL</td><td class="param"><code>spark.sql.autoBroadcastJoinThreshold</code></td><td>até que tamanho uma tabela vai inteira para cada executor (cenário 7)</td><td>10 MB; −1 desliga</td><td>estatística errada faz uma tabela grande ser enviada a todos e estourar a memória do driver ou dos executores</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.speculation</code> · <code>spark.speculation.multiplier</code></td><td>cópias de tarefas muito mais lentas que a mediana da etapa</td><td>false · 1,5 (3 a partir da 3.4)</td><td>ligar com escritas não idempotentes num destino que não faz commit atômico</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.shuffle.service.enabled</code></td><td>arquivos do shuffle servidos por um serviço do nó, fora do executor</td><td>false</td><td>alocação dinâmica sem ele (ou sem o rastreamento de shuffle): executores removidos levam a saída do map junto</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.task.maxFailures</code></td><td>falhas da mesma tarefa antes de abortar o job</td><td>4</td><td>aumentar para esconder um bug determinístico, que vai falhar todas as vezes</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Google MapReduce e Hadoop</h3><p>O paper do Google (2004) descreveu o modelo, com reexecução de tarefas, backups especulativos e localidade. O Hadoop é a versão aberta, sobre o HDFS, e dominou o processamento em lote por uma década.</p></div>
-    <div class="note"><h3>Spark</h3><p>Hoje o motor padrão para lote: as mesmas ideias de map, shuffle e reduce, com DAG, dados em memória, broadcast joins e tratamento de skew automático (AQE).</p></div>
-    <div class="note"><h3>Flink e Beam</h3><p>Tratam lote como um stream que termina: o mesmo código serve para os dois. É a ponte com o <a href="37-stream-windows-watermarks.html">exemplo 37</a>.</p></div>
-    <div class="note"><h3>BigQuery, Presto, Trino</h3><p>Motores SQL distribuídos: o plano de execução tem as mesmas peças (ler em paralelo, particionar por chave, agregar), escondidas atrás de uma consulta SQL e lendo de armazenamento colunar.</p></div>
+    <div class="note"><h3>Olhe a maior tarefa, não a média</h3><p>O tempo de uma etapa é o da tarefa mais lenta. No cenário 3, 15 reducers terminam até 0,45 s e o último em 0,71 s. Acompanhe a distribuição de registros e de tempo por tarefa em cada etapa; a média esconde o skew.</p></div>
+    <div class="note"><h3>Partições pelo volume, não por um número fixo</h3><p>O número de partições que serve para 2 GB não serve para 20 TB. Dimensione por tamanho alvo de partição ou deixe o AQE juntar partições pequenas; reveja quando o volume de entrada muda de ordem de grandeza.</p></div>
+    <div class="note"><h3>Corte antes do shuffle</h3><p>Filtrar linhas e projetar só as colunas necessárias antes do shuffle é o ganho mais barato. Com formato colunar a leitura já traz só as colunas pedidas (<a href="44-columnar-storage.html">exemplo 44</a>); o combiner faz o resto (cenário 2: 8,2 MB → 1,7 MB).</p></div>
+    <div class="note"><h3>Saída idempotente por partição</h3><p>Reprocessar acontece: bug corrigido, dado atrasado. Grave por partição (por exemplo, por dia) e substitua a partição inteira com commit atômico, como o rename do cenário 4; o mesmo job rodado duas vezes não duplica nada. Tabelas de lakehouse dão isso pronto (<a href="65-lakehouse-table-format.html">exemplo 65</a>).</p></div>
+    <div class="note"><h3>Meça shuffle e despejo em disco</h3><p>Bytes lidos e escritos no shuffle e bytes despejados por falta de memória são as métricas que explicam um job que ficou lento. Um aumento súbito costuma ser um join que deixou de ser broadcast ou uma chave nova que ficou quente.</p></div>
+    <div class="note"><h3>Efeito colateral fora do framework</h3><p>Reexecução e especulação supõem que a tarefa só lê a entrada e escreve a sua saída. Uma tarefa que chama uma API ou grava num banco precisa ser idempotente (<a href="../messaging/14-exactly-once.html">exemplo 14</a>), ou rodar sem especulação.</p></div>
   </div>
-  <p class="hint">Relacionados: o shuffle particiona por hash como o <a href="../partitioning/29-sharding.html">sharding</a> (29); a entrada de um job costuma ser um <a href="../messaging/22-partitioned-log.html">log particionado</a> (22) despejado em arquivos; e a versão contínua deste trabalho é o <a href="37-stream-windows-watermarks.html">stream processing</a> (37).</p>
+  <p class="hint">Relacionados: o shuffle particiona por hash como o <a href="../partitioning/29-sharding.html">sharding</a> (29); a entrada de um job costuma ser um <a href="../messaging/22-partitioned-log.html">log particionado</a> (22) despejado em arquivos; a versão contínua deste trabalho é o <a href="37-stream-windows-watermarks.html">stream processing</a> (37); e stragglers no caminho online, com hedging, estão no <a href="../traffic/53-tail-latency.html">exemplo 53</a>.</p>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como funciona o MapReduce?</summary>
-      <p>A entrada é dividida em splits. Cada tarefa de map transforma o seu split em pares chave–valor. No shuffle, cada par vai para o reducer hash(chave) mod R, que ordena e agrupa por chave. Cada reduce recebe uma chave com todos os seus valores e produz o resultado. O framework distribui as tarefas, refaz as que falham e cuida da rede.</p></details>
-    <details><summary>Qual é a fase mais cara e como diminuí-la?</summary>
-      <p>O shuffle: é onde os dados atravessam a rede de todas as máquinas para todas. Diminui-se com combiner (agregar no map quando a operação é associativa), filtrando e projetando cedo, compactando, e com broadcast join quando uma das tabelas é pequena.</p></details>
-    <details><summary>O que fazer com uma chave quente?</summary>
-      <p>O reducer dela fica com muito mais trabalho e o job espera por ele. Soluções: combiner, se a operação permitir; sal na chave (dividir a chave em N e juntar numa segunda etapa); tratar as chaves quentes à parte; ou broadcast da tabela pequena num join. O sal compensa quando o atraso do reducer quente é maior que o custo da etapa extra.</p></details>
-    <details><summary>Como o MapReduce lida com falhas?</summary>
-      <p>Tarefas são determinísticas e sem estado compartilhado, então basta refazer. Se uma máquina cai, as tarefas que rodavam nela, e os maps já terminados cuja saída estava no disco dela, são reagendados em outras. A saída de cada tarefa é escrita num diretório temporário e publicada com um rename atômico, então nada sai duplicado.</p></details>
-    <details><summary>O que é execução especulativa?</summary>
-      <p>Perto do fim de uma fase, o agendador lança cópias das tarefas mais lentas em slots livres e usa a que terminar primeiro. Ataca stragglers (máquina com disco ruim, sobrecarregada) ao custo de processamento extra. Só é seguro com tarefas determinísticas e saída atômica.</p></details>
-    <details><summary>Reduce-side join ou broadcast join?</summary>
-      <p>Broadcast quando uma tabela cabe na memória de cada máquina: ela é enviada a todas e o join acontece no map, sem shuffle da tabela grande. Reduce-side quando as duas são grandes: as duas são particionadas pela chave de join e se encontram no reducer. Se as duas já estão particionadas pela mesma chave, dá para juntar partição com partição sem shuffle.</p></details>
-    <details><summary>Por que o Spark é mais rápido que o MapReduce?</summary>
-      <p>Porque não grava no sistema de arquivos entre as etapas: mantém os dados intermediários em memória e planeja o trabalho como um DAG, juntando etapas que não precisam de shuffle. Para jobs iterativos e consultas com várias etapas, a diferença é de ordens de grandeza. O modelo de computação é o mesmo.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como funciona o MapReduce?</summary>
+    <p>A entrada é dividida em splits. Cada tarefa de map transforma o seu split em pares chave–valor. No shuffle, cada par vai para o reducer hash(chave) mod R, que ordena e agrupa por chave. Cada reduce recebe uma chave com todos os seus valores e produz o resultado. O framework distribui as tarefas, refaz as que falham e cuida da rede. No cenário 1, 1.000.000 de linhas em 32 splits viram 19.726 páginas na saída em 1,19 s.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que o reduce não começa antes do último map?" Porque um reducer precisa de todos os valores da sua chave, e qualquer map pode ter algum. Os reducers podem buscar dados antes, mas só rodam a função depois da barreira.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que cada reducer recebe "uma chave". Recebe uma partição com muitas chaves, ordenadas, e chama a função uma vez por chave.</p></details>
+  <details><summary>Qual é a fase mais cara e como diminuí-la?</summary>
+    <p>O shuffle: é onde os dados atravessam a rede de todas as máquinas para todas, e ainda são ordenados e gravados em disco. Diminui-se com combiner quando a operação é associativa, filtrando e projetando cedo, compactando a saída do map, e com broadcast join quando uma das tabelas é pequena.</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto o combiner economiza?" Depende de quantas repetições de chave há em cada map. No cenário 2, os pares no shuffle caem de 1.000.000 para 172.494 e o job de 1,19 s para 0,52 s.</p>
+    <p class="pit"><b>Erro comum:</b> otimizar a função de map, que é barata, e ignorar o volume que ela emite.</p></details>
+  <details><summary>Quando posso usar um combiner?</summary>
+    <p>Quando aplicar a operação em pedaços e depois juntar dá o mesmo resultado: soma, contagem, máximo, mínimo. Média não pode ser combinada direto, porque a média das médias erra quando os pedaços têm tamanhos diferentes; combine o par (soma, contagem) e divida no reduce.</p>
+    <p class="fu"><b>Follow-up:</b> "E contar usuários distintos?" O combiner pode deduplicar dentro do map, mas o reduce ainda precisa do conjunto; para números grandes, um sketch como HyperLogLog combina bem (<a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>).</p>
+    <p class="pit"><b>Erro comum:</b> supor que o framework sempre roda o combiner. Ele pode rodar zero, uma ou várias vezes; o resultado tem que ser o mesmo em qualquer caso.</p></details>
+  <details><summary>Quantos maps e quantos reducers?</summary>
+    <p>Os maps saem da entrada: um por split, em geral um por bloco do sistema de arquivos. Os reducers são escolha sua: poucos deixam cada um com muito trabalho e sem paralelismo; muitos geram tarefas minúsculas e muitos arquivos pequenos na saída. No cenário 1, 32 splits e 8 reducers num cluster de 16 slots.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o número de reducers for maior que os slots?" Eles rodam em ondas; uma última onda com poucas tarefas deixa slots parados.</p>
+    <p class="pit"><b>Erro comum:</b> deixar o padrão de 1 reducer do Hadoop, ou os 200 de partições do Spark, para qualquer volume de dados.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que fazer com uma chave quente?</summary>
+    <p>O reducer dela fica com muito mais trabalho e o job espera por ele. Soluções: combiner, se a operação permitir; sal na chave (dividir a chave em N e juntar numa segunda etapa); tratar as chaves quentes à parte; ou broadcast da tabela pequena num join. No cenário 3, uma página tem 14,6% das visitas e o reducer dela 3,0× a média; com sal, o maior fica em 1,20×.</p>
+    <p class="fu"><b>Follow-up:</b> "O sal sempre compensa?" Não. A etapa extra custa um tempo quase fixo: com estes dados, 0,71 s contra 0,67 s; com 10× os dados, 6,21 s contra 2,92 s.</p>
+    <p class="pit"><b>Erro comum:</b> salgar com um número aleatório numa contagem de distintos. O mesmo usuário cai em pedaços diferentes e é contado duas vezes; o sal tem que vir de algo estável, como o hash do usuário.</p></details>
+  <details><summary>Como o MapReduce lida com falhas?</summary>
+    <p>Tarefas são determinísticas e sem estado compartilhado, então basta refazer. Se uma máquina cai, as tarefas que rodavam nela, e os maps já terminados cuja saída estava no disco dela, são reagendados em outras. A saída de cada tarefa vai para um diretório temporário e é publicada com um rename atômico. No cenário 4, 4 tarefas são refeitas e o map vai de 0,35 s para 0,54 s.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que refazer maps que já terminaram?" Porque a saída deles estava no disco da máquina que caiu e os reducers ainda não tinham buscado tudo. Com a saída guardada fora dela, só 2 tarefas voltam.</p>
+    <p class="pit"><b>Erro comum:</b> gravar direto no arquivo final. No cenário 4 isso deixa 5 linhas para 3 páginas, 2 duplicadas; com diretório temporário e rename, 0 duplicadas.</p></details>
+  <details><summary>O que é execução especulativa?</summary>
+    <p>Perto do fim de uma fase, o agendador lança cópias das tarefas mais lentas em slots livres e usa a que terminar primeiro. Ataca stragglers (disco ruim, máquina sobrecarregada) ao custo de processamento extra. No cenário 5, com uma máquina 5× mais lenta, o job cai de 1,56 s para 0,80 s com 16 cópias.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o straggler for skew, não máquina lenta?" A cópia faz o mesmo trabalho grande e também demora. Especulação resolve máquina lenta; skew pede sal ou divisão da partição.</p>
+    <p class="pit"><b>Erro comum:</b> ligar especulação em tarefas com efeito colateral fora do framework, como enviar e-mail ou gravar num banco sem idempotência.</p></details>
+  <details><summary>Reduce-side join ou broadcast join?</summary>
+    <p>Broadcast quando uma tabela cabe na memória de cada máquina: ela vai a todas e o join acontece no map, sem shuffle da grande. Reduce-side quando as duas são grandes: ambas são particionadas pela chave e se encontram no reducer. No cenário 7, broadcast manda 2,8 MB pela rede contra 48,3 MB do reduce-side (17× menos).</p>
+    <p class="fu"><b>Follow-up:</b> "Até que tamanho?" Até o broadcast custar menos que o shuffle e caber na memória. Com uma tabela de 47,9 MB, o broadcast mandaria 383,2 MB, 4,0× o reduce-side.</p>
+    <p class="pit"><b>Erro comum:</b> confiar num limite de broadcast com estatísticas desatualizadas: a tabela "pequena" cresceu e passa a estourar a memória.</p></details>
+  <details><summary>Por que o Spark é mais rápido que o MapReduce?</summary>
+    <p>Porque não grava no sistema de arquivos entre as etapas: mantém os intermediários em memória, planeja o trabalho como um DAG e junta etapas que não precisam de shuffle. Para jobs iterativos, a diferença é grande: no cenário 8, 10 iterações leem e gravam 1,67 GB no MapReduce encadeado e o modelo estima 8,1 s contra 0,3 s.</p>
+    <p class="fu"><b>Follow-up:</b> "E se um executor cair com dados em memória?" O Spark recalcula só as partições perdidas pela linhagem; um shuffle já gravado serve de ponto de corte.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o Spark "não tem shuffle". Tem, e ele continua sendo a parte mais cara; o que muda é o que acontece entre os shuffles.</p></details>
+  <details><summary>O Spark resolve skew sozinho?</summary>
+    <p>Em parte. O AQE olha o tamanho real das partições depois do shuffle e divide as de um join que ficaram muito maiores que a mediana; também junta partições pequenas e troca o join por broadcast quando um lado ficou pequeno. Numa agregação por chave quente, ainda é preciso sal ou combiner (cenário 3).</p>
+    <p class="fu"><b>Follow-up:</b> "Como saber se o skew foi tratado?" O plano executado mostra as partições divididas, e a distribuição de tempo por tarefa da etapa fica parecida com a mediana.</p>
+    <p class="pit"><b>Erro comum:</b> ligar o AQE e parar de olhar o plano; uma chave quente abaixo do limite em bytes, mas cara por linha, continua segurando a etapa.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>O job rodava em 1 h e agora leva 3 h. Como você investiga?</summary>
+    <p>Compare as etapas da execução boa e da ruim: qual cresceu. Dentro dela, olhe a distribuição de tempo e de registros por tarefa (skew ou straggler), bytes no shuffle (o join deixou de ser broadcast?), despejo em disco por falta de memória e tarefas refeitas por falha. Volume de entrada maior explica um crescimento proporcional, não um salto numa etapa só.</p>
+    <p class="fu"><b>Follow-up:</b> "Todas as tarefas ficaram mais lentas por igual." Aí aponta para o cluster (disco, rede, vizinhos) ou para um formato de entrada pior, não para o skew.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o número de máquinas antes de ver se o tempo está em uma tarefa só; mais máquinas não aceleram a maior tarefa.</p></details>
+  <details><summary>99% das tarefas terminam em 10 min e o último 1% leva 2 h.</summary>
+    <p>É a cauda da etapa. Se as tarefas lentas processam muito mais dados que as outras, é skew: sal, divisão da partição ou tratar a chave quente à parte. Se processam o mesmo tanto e só a máquina é lenta, especulação (cenário 5) ou tirar a máquina do agendamento.</p>
+    <p class="fu"><b>Follow-up:</b> "Como diferenciar os dois?" Registros e bytes de entrada por tarefa: skew aparece como entrada maior; máquina lenta, como mesma entrada e mais tempo, concentrado nos mesmos nós.</p>
+    <p class="pit"><b>Erro comum:</b> ligar especulação para resolver skew: a cópia lê a mesma partição gigante e só gasta mais recurso.</p></details>
+  <details><summary>Precisa reprocessar um ano de dados com um bug corrigido. Como fazer sem duplicar?</summary>
+    <p>Saída particionada por dia e substituída por partição com commit atômico: cada dia reprocessado troca o anterior inteiro, e rodar duas vezes dá o mesmo resultado. Reprocesse em lotes de dias, com prioridade menor que os jobs diários, e compare contagens antes de trocar. Sobre um log ou um object store, a entrada antiga continua lá (<a href="../storage/58-object-storage.html">exemplo 58</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "E quem já leu os números errados?" Publique a correção como uma nova versão da partição e avise os consumidores; tabelas de lakehouse guardam as versões (<a href="65-lakehouse-table-format.html">exemplo 65</a>).</p>
+    <p class="pit"><b>Erro comum:</b> reprocessar fazendo append: os dias corrigidos ficam somados aos errados.</p></details>
+  <details><summary>Como testar um job de lote?</summary>
+    <p>Teste as funções de map e reduce isoladas com entradas pequenas e casos de borda; rode o job inteiro localmente com poucos dados; e confira propriedades que não dependem do volume: com e sem combiner a saída é igual (cenário 2), com e sem sal também (cenário 3), e rodar duas vezes não duplica (cenário 4). Para desempenho, use uma amostra com a mesma distribuição de chaves da produção.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que a mesma distribuição?" Porque skew só aparece com a cauda real; uma amostra uniforme esconde a chave quente.</p>
+    <p class="pit"><b>Erro comum:</b> testar só com dados sintéticos uniformes e descobrir o reducer quente em produção.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo simulado com semente fixa. 1.000.000 de linhas de visitas (41,7 MB) com páginas em distribuição Zipf, 32 splits, cluster de 8 máquinas × 2 slots, 8 ou 16 reducers; disco local de 100 MB/s, rede de 50 MB/s por tarefa, 100 ms para iniciar cada tarefa, 2 µs por linha no map e 3 µs no reduce. No cenário 4, a máquina 3 cai em t = 0,26 s; no 5, a máquina 7 é 5× mais lenta; no 8, o tempo de 10 iterações é uma estimativa do mesmo modelo. São números do modelo, não de um cluster real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/mapreduce/MapReduceDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=43</code>.</p>
 </section>
+
 
 </main>
 

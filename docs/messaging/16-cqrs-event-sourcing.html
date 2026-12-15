@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–15).
-   Conta ao vivo (store + escrita + leitura) no topo; depois CRUD × eventos → agregado → tempo → concorrência → snapshots → CQRS → schema → quando usar → produção → entrevista. */
+   Conta ao vivo (store + escrita + leitura) no topo; depois CRUD × eventos → agregado → tempo → concorrência → snapshots → CQRS → schema → quando usar → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando. */
 :root {
   --bg: #F3F4EF;
   --surface: #FFFFFF;
@@ -162,6 +162,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -170,9 +184,14 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
     <a href="15-saga.html">15 · Saga</a>
     <a href="16-cqrs-event-sourcing.html" aria-current="page">16 · CQRS e event sourcing</a>
     <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
   </nav>
   <span class="eyebrow">System design · exemplo 16 · mensageria</span>
   <h1>CQRS e Event Sourcing</h1>
@@ -355,8 +374,10 @@ A grava "Sacado 80" esperando a 2 → OK (versão 3)
 B grava esperando a 2 → <span class="hl">CONFLITO: está na 3</span>
 B recarrega (saldo 20), decide de novo → RECUSADO
 
-8 threads, 100 saques de R$ 10 numa conta com R$ 500:
-50 aceitos · 50 recusados · 131 conflitos · saldo R$ 0,00</pre>
+8 clientes concorrentes, 100 saques de R$ 10
+numa conta com R$ 500 (rodadas intercaladas):
+50 aceitos · 50 recusados · 350 conflitos
+em 57 rodadas · saldo R$ 0,00</pre>
     </div>
     <div class="codecol">
       <span class="file-tag">o event store numa tabela SQL</span>
@@ -384,14 +405,14 @@ B recarrega (saldo 20), decide de novo → RECUSADO
   <h2 id="sn-h">Snapshots: não reler 100 mil eventos a cada comando</h2>
   <div class="table-wrap">
     <table class="num">
-      <thead><tr><th>Conta com 100.502 eventos</th><th>Eventos aplicados ao carregar</th><th>Tempo (memória)</th></tr></thead>
+      <thead><tr><th>Conta com 100.502 eventos</th><th>Eventos aplicados ao carregar</th><th>Custo estimado (10 µs/evento)</th></tr></thead>
       <tbody>
-        <tr><td>Sem snapshot</td><td>100.502</td><td>0,378 ms</td></tr>
-        <tr class="us"><td>Snapshot a cada 1.000 eventos</td><td>500</td><td>0,019 ms</td></tr>
+        <tr><td>Sem snapshot</td><td>100.502</td><td>1.005,0 ms</td></tr>
+        <tr class="us"><td>Snapshot a cada 1.000 eventos</td><td>500</td><td>5,0 ms</td></tr>
       </tbody>
     </table>
   </div>
-  <p>Um snapshot é o estado gravado numa versão (saldo e versão). Para carregar, pega-se o snapshot mais recente e aplicam-se só os eventos depois dele. Na memória, 100 mil eventos ainda são rápidos; num store real, cada evento vem do disco ou da rede e precisa ser desserializado, e esse é o custo que o snapshot evita. Ele é só um cache: pode ser apagado e refeito dos eventos a qualquer momento. Muitos agregados nunca precisam de snapshot; se um stream cresce sem parar, às vezes o certo é repensar o agregado.</p>
+  <p>Um snapshot é o estado gravado numa versão (saldo e versão). Para carregar, pega-se o snapshot mais recente e aplicam-se só os eventos depois dele. O custo da tabela é uma premissa declarada, não uma medição: 10 µs por evento lido de um store real, entre trazer do disco ou da rede e desserializar. Na memória do demo, 100 mil eventos ainda são rápidos; é esse custo de I/O que o snapshot evita. Ele é só um cache: pode ser apagado e refeito dos eventos a qualquer momento. Muitos agregados nunca precisam de snapshot; se um stream cresce sem parar, às vezes o certo é repensar o agregado.</p>
 </section>
 
 <section aria-labelledby="cqrs-h">
@@ -446,7 +467,7 @@ projeção alcançou a 3 → R$ 150,00</pre>
 <pre>100 contas, 20.019 eventos
 projeção de saldos v1 (ignora tarifas):
   <span class="hl">100 de 100 contas divergem</span>
-bug corrigido → apaga e reprocessa tudo em 2,3 ms
+bug corrigido → apaga e reprocessa os 20.019 eventos
   → 0 contas divergem
 
 projeção NOVA "depósitos por dia" (pedida hoje)
@@ -506,36 +527,162 @@ carregado com upcasting: saldo R$ 133,55</pre>
   <p>Event sourcing raramente é a escolha para o sistema inteiro. O comum é aplicá-lo nos agregados onde o histórico tem valor de negócio (conta, pedido, reserva) e deixar o resto em CRUD.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Event sourcing é mais antigo que o nome: a contabilidade sempre funcionou assim. O termo foi popularizado por Martin Fowler e Greg Young, que também cunhou CQRS. Abaixo, como as ferramentas mais conhecidas resolvem as peças deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Contabilidade · livro-razão</span><h3>O event sourcing original</h3>
+      <p><b>Problema:</b> saldo precisa ser explicável e auditável lançamento por lançamento.</p>
+      <p><b>Escolha:</b> o razão só recebe lançamentos novos; erro se corrige com estorno, nunca apagando a linha (o "estorno da loja" do cenário 1 é exatamente isso).</p>
+      <p><b>Trade-off:</b> o saldo é derivado, então sistemas de ledger guardam saldos consolidados por período, o mesmo papel do snapshot do cenário 4.</p></div>
+    <div class="case"><span class="who">EventStoreDB (hoje KurrentDB)</span><h3>Um banco feito para streams</h3>
+      <p><b>Problema:</b> guardar milhões de streams pequenos, um por agregado, e alimentar projeções em ordem.</p>
+      <p><b>Escolha:</b> append com revisão esperada (cenário 3), um stream global <code>$all</code> com posição, e assinaturas que retomam de um checkpoint (cenários 5 e 6).</p>
+      <p><b>Trade-off:</b> mais um banco para operar; consultas no estado atual continuam dependendo de projeções em outro lugar.</p></div>
+    <div class="case"><span class="who">Marten · .NET sobre PostgreSQL</span><h3>Event store dentro do banco que você já tem</h3>
+      <p><b>Problema:</b> times que querem event sourcing sem operar um banco novo.</p>
+      <p><b>Escolha:</b> eventos e projeções em tabelas do Postgres. Cada projeção escolhe ser atualizada na mesma transação do append (inline), por um processo em segundo plano (async) ou calculada na hora da leitura (live).</p>
+      <p><b>Trade-off:</b> inline elimina o atraso do cenário 5, mas deixa cada escrita mais lenta; async é o modelo do diagrama acima, com leitura eventualmente consistente.</p></div>
+    <div class="case"><span class="who">Axon Framework + Axon Server · Java</span><h3>Agregado, snapshot e replay como anotações</h3>
+      <p><b>Problema:</b> padronizar agregados event-sourced num ecossistema Spring.</p>
+      <p><b>Escolha:</b> o agregado decide em <code>@CommandHandler</code> e aplica em <code>@EventSourcingHandler</code> (cenário 1); snapshot por contagem de eventos (cenário 4); processadores de eventos com token de progresso, que pode ser reiniciado para reconstruir uma projeção (cenário 6).</p>
+      <p><b>Trade-off:</b> o framework esconde muito; quem não entende o modelo de tokens e upcasters se perde no primeiro replay em produção.</p></div>
+    <div class="case"><span class="who">LMAX · bolsa de câmbio</span><h3>Estado em memória, reconstruído do log</h3>
+      <p><b>Problema:</b> latência muito baixa num motor de negociação (descrito por Martin Fowler em "The LMAX Architecture", 2011).</p>
+      <p><b>Escolha:</b> a lógica de negócio roda numa única thread com todo o estado em memória; cada evento de entrada é gravado num log antes de ser processado, e depois de uma queda o estado volta reprocessando o log a partir de um snapshot.</p>
+      <p><b>Trade-off:</b> sem banco no caminho, mas o reprocessamento exige lógica determinística e snapshots frequentes para a recuperação não demorar (cenário 4).</p></div>
+    <div class="case"><span class="who">Kafka Streams · tabelas a partir de logs</span><h3>O estado é o log compactado</h3>
+      <p><b>Problema:</b> agregações com estado (contagens, saldos) num processador de stream que pode cair.</p>
+      <p><b>Escolha:</b> cada state store local tem um tópico de changelog; ao reiniciar numa máquina nova, o estado é reconstruído relendo o changelog, a mesma ideia do replay do cenário 6.</p>
+      <p><b>Trade-off:</b> o changelog é compactado (fica só o último valor por chave), então serve para recuperar estado, não para auditoria. E o Kafka não oferece append condicional por agregado (cenário 3); por isso ele costuma ser o transporte, não o event store.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página: concorrência no append, snapshots, projeções e retenção do log. Valores padrão só aparecem onde são estáveis e bem documentados; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>UNIQUE (stream, versao)</code></td><td>a concorrência otimista do cenário 3: o segundo append na mesma versão falha</td><td>—</td><td>tratar a violação como erro 500 em vez de recarregar, revalidar e tentar de novo</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>BIGSERIAL</code> como posição global</td><td>ordem que os projetores seguem com o checkpoint</td><td>—</td><td>sequências são atribuídas antes do commit: a posição 11 pode ficar visível antes da 10, e um projetor que avança o checkpoint para 11 pula a 10 para sempre. Leia só até a maior posição sem buracos (ou espere um pouco antes de aceitar um buraco)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>LISTEN</code> / <code>NOTIFY</code></td><td>acorda os projetores quando chega evento, em vez de consultar em loop</td><td>—</td><td>a notificação não é durável: o projetor ainda precisa reler a partir do checkpoint</td></tr>
+      <tr><td>EventStoreDB</td><td class="param">revisão esperada no append (<code>expectedRevision</code> / <code>StreamState</code>)</td><td>grava só se o stream estiver na revisão informada, ou se ainda não existir (<code>NoStream</code>)</td><td>sem informar, o cliente aceita qualquer revisão</td><td>deixar o padrão desliga a proteção do cenário 3 sem nenhum aviso</td></tr>
+      <tr><td>EventStoreDB</td><td class="param">assinatura catch-up × persistente</td><td>catch-up: o cliente guarda o checkpoint e lê em ordem; persistente: o servidor guarda o progresso e reparte eventos entre consumidores</td><td>—</td><td>usar assinatura persistente com vários consumidores numa projeção que depende de ordem</td></tr>
+      <tr><td>EventStoreDB</td><td class="param"><code>$maxAge</code>, <code>$maxCount</code>, <code>$tb</code> (metadados do stream)</td><td>retenção por idade, por quantidade, ou truncar antes de uma revisão</td><td>sem limite</td><td>aplicar num stream de agregado apaga a fonte da verdade; servem para streams derivados ou temporários</td></tr>
+      <tr><td>Marten</td><td class="param"><code>ProjectionLifecycle</code> (<code>Inline</code>, <code>Async</code>, <code>Live</code>)</td><td>onde a projeção é atualizada: na transação do append, no daemon assíncrono ou na leitura</td><td>—</td><td>projeção pesada como <code>Inline</code> deixa toda escrita lenta; como <code>Async</code>, traz o atraso do cenário 5</td></tr>
+      <tr><td>Marten</td><td class="param"><code>Events.Append(stream, expectedVersion, …)</code></td><td>append com versão esperada</td><td>—</td><td>usar a sobrecarga sem versão em comandos que validam regra de negócio</td></tr>
+      <tr><td>Axon</td><td class="param"><code>EventCountSnapshotTriggerDefinition</code></td><td>tira snapshot a cada N eventos do agregado (cenário 4)</td><td>sem snapshot até configurar</td><td>mudar a classe do agregado e carregar snapshots antigos incompatíveis; versione o snapshot e descarte os velhos</td></tr>
+      <tr><td>Axon</td><td class="param"><code>@Revision</code> + <code>SingleEventUpcaster</code></td><td>versiona o evento e converte o formato antigo na leitura (cenário 7)</td><td>—</td><td>mudar o evento sem subir a revisão: eventos antigos falham na desserialização só no próximo replay</td></tr>
+      <tr><td>Axon</td><td class="param"><code>resetTokens()</code>, <code>@ResetHandler</code>, <code>@DisallowReplay</code></td><td>reinicia o progresso de um processador para reconstruir a projeção (cenário 6) e marca handlers que não devem rodar no replay</td><td>—</td><td>replay que reenvia e-mails ou cobra de novo porque o handler com efeito colateral não foi marcado</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>cleanup.policy</code></td><td><code>delete</code> apaga por tempo ou tamanho; <code>compact</code> guarda só o último valor por chave</td><td><code>delete</code></td><td>compactar um tópico usado como histórico de eventos: some tudo menos o último evento de cada agregado</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>retention.ms = -1</code></td><td>retenção infinita, para poder reprocessar desde o início</td><td>7 dias</td><td>esquecer que o padrão expira eventos: uma projeção nova não consegue "nascer com o histórico" (cenário 6)</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>num.standby.replicas</code></td><td>cópias quentes do state store em outras instâncias</td><td>0</td><td>com 0, uma queda obriga a reler o changelog inteiro antes de voltar a processar</td></tr>
+      <tr><td>DynamoDB</td><td class="param"><code>ConditionExpression: attribute_not_exists(versao)</code></td><td>chave de partição = stream, de ordenação = versão; a escrita condicional faz o papel da versão esperada</td><td>—</td><td>condição na chave errada, que deixa duas versões iguais passarem</td></tr>
+      <tr><td>DynamoDB</td><td class="param">Streams (<code>StreamViewType</code>)</td><td>alimenta projeções com cada item novo, em ordem por chave de partição</td><td>registros ficam 24 h</td><td>projetor parado por mais de um dia perde eventos; tenha um caminho para reconstruir lendo a tabela</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>EventStoreDB (KurrentDB)</h3><p>Banco feito para isso: streams por agregado, append com versão esperada, assinaturas para projeções e projeções no próprio servidor.</p></div>
-    <div class="note"><h3>PostgreSQL</h3><p>Uma tabela como a acima resolve muitos casos. Bibliotecas como Marten (.NET) e Axon (Java, com o Axon Server) cuidam de streams, snapshots e projeções.</p></div>
-    <div class="note"><h3>Kafka não é event store</h3><p>É um ótimo transporte para os eventos, mas não tem concorrência otimista por stream (não dá para dizer "grave só se esta conta estiver na versão 7"), nem leitura eficiente de um agregado só. O padrão é gravar no store e publicar no Kafka via outbox ou CDC.</p></div>
-    <div class="note"><h3>DynamoDB</h3><p>Chave de partição = stream, chave de ordenação = versão, e escrita condicional (<code>attribute_not_exists</code>) para a versão esperada. O DynamoDB Streams alimenta as projeções.</p></div>
+    <div class="note"><h3>Meça o atraso de cada projeção</h3><p>Em posições (cabeça do log menos checkpoint) e em tempo. É o número que explica o "cadê meu pix?" do cenário 5, e o primeiro a subir quando um projetor trava num evento que não consegue processar.</p></div>
+    <div class="note"><h3>Reconstrua ao lado, troque depois</h3><p>Em vez de apagar a projeção em produção (cenário 6), monte a versão nova numa tabela paralela, espere alcançar a cabeça do log e troque a leitura. Os usuários nunca veem a tela vazia durante o replay.</p></div>
+    <div class="note"><h3>Replay sem efeitos colaterais</h3><p>Projeções podem ser refeitas; e-mails, cobranças e chamadas a parceiros não. Separe os handlers que só montam leitura dos que agem no mundo, e desligue os segundos durante o replay.</p></div>
+    <div class="note"><h3>Vigie streams longos</h3><p>Um stream que passa de milhares de eventos (como os 100.502 do cenário 4) quase sempre é um agregado grande demais. Snapshot alivia; dividir o agregado (por exemplo, por período) resolve.</p></div>
+    <div class="note"><h3>Eventos com nome de negócio</h3><p><code>Sacado</code> e <code>Estornado</code> dizem o que aconteceu; <code>SaldoAlterado</code> ou <code>CampoAtualizado</code> são CRUD com outro nome e perdem o motivo, que é o que justifica guardar eventos.</p></div>
+    <div class="note"><h3>Onde guardar</h3><p>Uma tabela no Postgres resolve muitos casos; EventStoreDB, Marten ou Axon Server quando o volume de streams e projeções cresce. O Kafka entra como transporte para outros sistemas, alimentado por outbox ou CDC a partir do store.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é event sourcing?</summary>
-      <p>Persistir as mudanças como uma sequência imutável de eventos, em vez de guardar só o estado atual. O estado é reconstruído aplicando os eventos em ordem. Ganha-se histórico completo, auditoria, consultas no passado e a possibilidade de criar visões novas sobre fatos antigos.</p></details>
-    <details><summary>O que é CQRS e como ele se relaciona com event sourcing?</summary>
-      <p>Command Query Responsibility Segregation: separar o modelo que processa escritas (validação, regras) do modelo usado para leituras (otimizado para consultas). Com event sourcing, as leituras vêm de projeções montadas a partir dos eventos. São independentes, mas combinam: o log de eventos é o elo natural entre os dois lados.</p></details>
-    <details><summary>Como lidar com concorrência no event store?</summary>
-      <p>Concorrência otimista: o append informa a versão em que o agregado foi lido, e o store recusa se a versão mudou. Quem perde recarrega, revalida e tenta de novo. Num banco relacional, isso é uma constraint <code>UNIQUE (stream, versão)</code>.</p></details>
-    <details><summary>Reconstruir o estado a cada comando não é lento?</summary>
-      <p>Para streams curtos (a maioria), não. Para longos, snapshots: o estado salvo numa versão, e só os eventos depois dele são reaplicados. O snapshot é cache e pode ser refeito. Um stream que cresce sem limite costuma indicar um agregado grande demais.</p></details>
-    <details><summary>E a consistência eventual das leituras?</summary>
-      <p>As projeções atualizam depois do evento, então uma leitura logo após o comando pode não refletir a escrita. Saídas: o comando devolve a posição e a consulta espera a projeção alcançar; a interface mostra o resultado otimista; ou aquela leitura específica vai ao modelo de escrita.</p></details>
-    <details><summary>Como mudar o formato de um evento já gravado?</summary>
-      <p>Não se muda: eventos são imutáveis. Usa-se upcasting (converter o formato antigo na leitura), adicionar campos opcionais, ou criar um tipo novo de evento. Em casos extremos, copia-se o stream para um formato novo, preservando o original.</p></details>
-    <details><summary>Quando não usar event sourcing?</summary>
-      <p>Quando o domínio é CRUD de verdade e o histórico não tem valor, quando as consultas são ad hoc e mudam o tempo todo, ou quando o time não está pronto para consistência eventual e modelagem de eventos. A complexidade extra só se paga onde o histórico importa.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é event sourcing?</summary>
+    <p>Persistir as mudanças como uma sequência imutável de eventos, em vez de guardar só o estado atual. O estado é reconstruído aplicando os eventos em ordem (cenário 1: seis eventos, saldo R$ 50,00). Ganha-se histórico completo, auditoria, consultas no passado (cenário 2) e visões novas sobre fatos antigos.</p>
+    <p class="fu"><b>Follow-up:</b> "e onde fica o saldo atual?" Em lugar nenhum como fonte: é derivado. Para ler rápido, uma projeção ou um snapshot guarda uma cópia que pode ser refeita.</p>
+    <p class="pit"><b>Erro comum:</b> confundir com "publicar eventos depois de gravar no banco". Isso é integração por eventos; no event sourcing, os eventos <em>são</em> o banco.</p>
+  </details>
+  <details><summary>O que é CQRS e como ele se relaciona com event sourcing?</summary>
+    <p>Command Query Responsibility Segregation: separar o modelo que processa escritas (validação, regras) do modelo usado para leituras (otimizado para cada consulta). Com event sourcing, as leituras vêm de projeções montadas a partir dos eventos. São ideias independentes, mas combinam: o log é o elo natural entre os dois lados.</p>
+    <p class="fu"><b>Follow-up:</b> "dá para ter CQRS sem event sourcing?" Sim: um banco relacional na escrita e réplicas, views materializadas ou um índice de busca na leitura.</p>
+    <p class="pit"><b>Erro comum:</b> achar que CQRS exige dois bancos e mensageria. O mínimo é separar os modelos; a infraestrutura vem só se a carga pedir.</p>
+  </details>
+  <details><summary>Evento de domínio e evento de integração são a mesma coisa?</summary>
+    <p>Não. O evento de domínio é o fato interno gravado no store, no formato que o agregado precisa (<code>Sacado</code> com centavos e descrição). O evento de integração é o contrato publicado para outros serviços: mais estável, às vezes mais resumido, sem detalhes internos.</p>
+    <p class="fu"><b>Follow-up:</b> "por que não publicar o evento interno direto?" Porque aí todo consumidor fica acoplado ao modelo interno, e qualquer refatoração do agregado vira mudança de API.</p>
+    <p class="pit"><b>Erro comum:</b> expor o stream interno no Kafka e depois descobrir que não dá mais para mudar nenhum evento.</p>
+  </details>
+  <details><summary>Quando não usar event sourcing?</summary>
+    <p>Quando o domínio é CRUD de verdade e o histórico não tem valor, quando as consultas são ad hoc e mudam o tempo todo, ou quando o time não está pronto para consistência eventual e modelagem de eventos. O comum é aplicar só nos agregados onde o histórico tem valor de negócio (conta, pedido, reserva).</p>
+    <p class="fu"><b>Follow-up:</b> "e se só precisarmos de auditoria?" Uma tabela de histórico ou CDC para um armazenamento de auditoria costuma bastar, sem mudar o modelo de escrita.</p>
+    <p class="pit"><b>Erro comum:</b> adotar no sistema inteiro, incluindo cadastros simples, e pagar a complexidade onde ela não rende nada.</p>
+  </details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como lidar com concorrência no event store?</summary>
+    <p>Concorrência otimista: o append informa a versão em que o agregado foi lido, e o store recusa se a versão mudou. Quem perde recarrega, revalida e decide de novo. No cenário 3, 8 clientes concorrentes fazendo 100 saques de R$ 10 numa conta com R$ 500 dão 50 aceitos, 50 recusados e saldo R$ 0,00, nunca negativo, ao custo de 350 conflitos resolvidos em 57 rodadas. As rodadas são intercaladas de forma determinística, no pior caso de disputa: todos leem a mesma versão e só o primeiro grava. Num banco relacional, isso é <code>UNIQUE (stream, versao)</code>.</p>
+    <p class="fu"><b>Follow-up:</b> "e se um agregado tiver muitos conflitos?" Ele é disputado demais: divida-o, enfileire os comandos dele num único processo, ou aceite comandos que não conflitam entre si.</p>
+    <p class="pit"><b>Erro comum:</b> usar lock pessimista ou "última escrita vence". O primeiro mata a vazão; o segundo é o bug do CRUD que deixou R$ 160 sair de uma conta com R$ 100.</p>
+  </details>
+  <details><summary>Reconstruir o estado a cada comando não é lento?</summary>
+    <p>Para streams curtos (a maioria), não. Para longos, snapshots: o estado salvo numa versão, e só os eventos depois dele são reaplicados. No cenário 4, uma conta com 100.502 eventos passa de 100.502 para 500 eventos aplicados. O snapshot é cache e pode ser refeito.</p>
+    <p class="fu"><b>Follow-up:</b> "e quando a classe do agregado muda?" O snapshot antigo pode não ser mais compatível: versione-o e descarte os velhos; os eventos continuam valendo.</p>
+    <p class="pit"><b>Erro comum:</b> tratar o snapshot como fonte da verdade e parar de guardar os eventos anteriores a ele.</p>
+  </details>
+  <details><summary>E a consistência eventual das leituras?</summary>
+    <p>As projeções atualizam depois do evento, então uma leitura logo após o comando pode não refletir a escrita (cenário 5: o pix de R$ 50 não aparece na hora). Saídas: o comando devolve a posição e a consulta espera a projeção alcançá-la; a interface mostra o resultado otimista; ou aquela leitura vai ao modelo de escrita.</p>
+    <p class="fu"><b>Follow-up:</b> "e se a projeção ficar minutos atrasada?" Esperar a posição deixa de servir; é preciso alertar pelo atraso e mostrar o estado como "processando".</p>
+    <p class="pit"><b>Erro comum:</b> resolver atualizando a projeção na mesma transação para tudo, e perder a separação que justificava o CQRS.</p>
+  </details>
+  <details><summary>Como mudar o formato de um evento já gravado?</summary>
+    <p>Não se muda: eventos são imutáveis. Usa-se upcasting, que converte o formato antigo na leitura (cenário 7: <code>DepositadoV1</code> em reais vira <code>Depositado</code> em centavos, saldo R$ 133,55), campos novos opcionais, ou um tipo novo de evento. Em último caso, copia-se o stream para um formato novo, preservando o original.</p>
+    <p class="fu"><b>Follow-up:</b> "e quando o upcaster fica complexo demais?" É sinal de migrar: copiar para um store novo já no formato atual, mantendo o antigo para auditoria.</p>
+    <p class="pit"><b>Erro comum:</b> rodar um <code>UPDATE</code> nos eventos antigos "só desta vez".</p>
+  </details>
+  <details><summary>Como reconstruir uma projeção sem derrubar a leitura?</summary>
+    <p>Reprocessar numa projeção paralela (versão nova, tabela nova) a partir do evento 1, deixar alcançar a cabeça do log e trocar a leitura. No cenário 6, 20.019 eventos se reprocessam em milissegundos na memória; com milhões de eventos num banco real, isso leva horas, e por isso não se apaga a projeção de produção antes.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o replay demorar demais?" Paralelize por stream (a ordem só importa dentro de cada agregado) ou parta de um snapshot da projeção.</p>
+    <p class="pit"><b>Erro comum:</b> apagar a tabela de leitura e deixar os usuários vendo saldo zero até o replay terminar.</p>
+  </details>
+  <details><summary>Dá para usar o Kafka como event store?</summary>
+    <p>Como transporte e log de integração, sim. Como store de agregados, ele falha em duas coisas: não tem append condicional por agregado (não dá para dizer "grave só se a conta estiver na versão 7", o cenário 3) e não lê um agregado sozinho de forma eficiente; seria preciso varrer a partição. O padrão é gravar no store e publicar no Kafka via outbox ou CDC.</p>
+    <p class="fu"><b>Follow-up:</b> "e se um único escritor por partição serializar os comandos?" Funciona para alguns casos, mas você passa a depender de estado em memória e do rebalanceamento para ter consistência.</p>
+    <p class="pit"><b>Erro comum:</b> usar tópico compactado como histórico: a compactação guarda só o último evento por chave.</p>
+  </details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>A ordem dos eventos é global ou por agregado?</summary>
+    <p>A garantia forte é por stream (a versão). A posição global serve para projeções que juntam vários streams. Num banco relacional, ela tem uma pegadinha: sequências são atribuídas antes do commit, então a posição 11 pode aparecer antes da 10, e um projetor ingênuo pula a 10.</p>
+    <p class="fu"><b>Follow-up:</b> "como evitar?" Ler só até a maior posição contínua já commitada, ou esperar um tempo curto antes de considerar um buraco definitivo.</p>
+    <p class="pit"><b>Erro comum:</b> supor que <code>ORDER BY posicao</code> com checkpoint é sempre seguro.</p>
+  </details>
+  <details><summary>Como corrigir um evento gravado errado?</summary>
+    <p>Com outro evento: um estorno ou ajuste que compensa o primeiro, como no razão contábil. O histórico passa a mostrar o erro e a correção, o que é justamente o que a auditoria quer.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o erro for um bug na projeção, não no evento?" Aí os eventos estão certos: corrija o código e reprocesse a projeção (cenário 6: 100 de 100 contas divergiam e voltaram a 0).</p>
+    <p class="pit"><b>Erro comum:</b> não distinguir dado errado (evento novo) de leitura errada (replay).</p>
+  </details>
+  <details><summary>Como atender a LGPD com eventos imutáveis?</summary>
+    <p>Crypto-shredding: dados pessoais vão criptografados com uma chave por pessoa, guardada fora do log; apagar a chave torna aqueles campos ilegíveis para sempre, sem reescrever eventos. Outra saída é manter dados pessoais fora do evento e só referenciá-los por id.</p>
+    <p class="fu"><b>Follow-up:</b> "e as projeções e backups?" Também precisam ser refeitas ou expirar; a chave apagada impede que um replay recrie o dado.</p>
+    <p class="pit"><b>Erro comum:</b> colocar CPF e endereço em texto aberto em todos os eventos "porque é mais fácil".</p>
+  </details>
+  <details><summary>Como testar um agregado event-sourced?</summary>
+    <p>No formato dado-quando-então: dados estes eventos passados, quando chega este comando, então estes eventos novos são gerados (ou este erro). O teste não depende de banco, e o próprio log vira a especificação do comportamento.</p>
+    <p class="fu"><b>Follow-up:</b> "e as projeções?" Teste-as alimentando uma sequência de eventos e conferindo o modelo de leitura; inclua eventos repetidos para provar a idempotência.</p>
+    <p class="pit"><b>Erro comum:</b> testar o estado interno do agregado em vez dos eventos que ele emite.</p>
+  </details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/eventsourcing/EventSourcingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=16</code>.</p>
 </section>
 

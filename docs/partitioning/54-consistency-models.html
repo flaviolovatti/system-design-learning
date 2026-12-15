@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
-   Histórico ao vivo no topo (linha do tempo + verificador); depois a definição → hierarquia → seis implementações → contraexemplos → atraso → custo do verificador → produção → entrevista. */
+   Histórico ao vivo no topo (linha do tempo + verificador); depois a definição → hierarquia → seis implementações → contraexemplos → atraso → custo do verificador → como o mercado usa → tecnologias e configurações → produção → entrevista (3 grupos) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -167,6 +167,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -175,9 +188,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
     <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
     <a href="54-consistency-models.html" aria-current="page">54 · Modelos de consistência</a>
     <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 54 · particionamento e replicação</span>
   <h1>Modelos de consistência na prática</h1>
@@ -376,56 +401,166 @@ C1 r→2003  [  44.5,   47.4] ms
   <h2 id="cost-h">O preço de verificar</h2>
   <div class="table-wrap">
     <table class="num">
-      <thead><tr><th>24 operações, 20 históricos de cada tipo</th><th>Concorrência</th><th>Nós com memo</th><th>Nós sem memo (mediana)</th><th>Sem memo (pior)</th><th>Tempo com memo*</th></tr></thead>
+      <thead><tr><th>24 operações, 20 históricos de cada tipo</th><th>Concorrência</th><th>Nós com memo</th><th>Nós sem memo (mediana)</th><th>Sem memo (pior)</th></tr></thead>
       <tbody>
-        <tr><td>2 clientes · linearizável</td><td>1,9</td><td>27</td><td>26</td><td>39</td><td>0,03 ms</td></tr>
-        <tr><td>2 clientes · quebrado</td><td>1,9</td><td>41</td><td>420</td><td>2.191</td><td>0,03 ms</td></tr>
-        <tr><td>4 clientes · linearizável</td><td>3,5</td><td>47</td><td>49</td><td>168</td><td>0,02 ms</td></tr>
-        <tr><td>4 clientes · quebrado</td><td>3,6</td><td>149</td><td>12.813</td><td>335.675</td><td>0,03 ms</td></tr>
-        <tr><td>8 clientes · linearizável</td><td>6,8</td><td>459</td><td>4.013</td><td>156.107</td><td>0,09 ms</td></tr>
-        <tr><td>8 clientes · quebrado</td><td>6,7</td><td>1.717</td><td><span class="pill bad">&gt; 5 milhões</span></td><td>&gt; 5 milhões (10 de 20)</td><td>0,41 ms</td></tr>
-        <tr><td>12 clientes · linearizável</td><td>9,5</td><td>4.193</td><td>221.740</td><td>&gt; 5 milhões (4 de 20)</td><td>0,86 ms</td></tr>
-        <tr class="us"><td>12 clientes · quebrado</td><td>9,7</td><td>14.030</td><td><span class="pill bad">&gt; 5 milhões</span></td><td>&gt; 5 milhões (16 de 20)</td><td>3,17 ms</td></tr>
+        <tr><td>2 clientes · linearizável</td><td>1,9</td><td>27</td><td>26</td><td>39</td></tr>
+        <tr><td>2 clientes · quebrado</td><td>1,9</td><td>41</td><td>420</td><td>2.191</td></tr>
+        <tr><td>4 clientes · linearizável</td><td>3,5</td><td>47</td><td>49</td><td>168</td></tr>
+        <tr><td>4 clientes · quebrado</td><td>3,6</td><td>149</td><td>12.813</td><td>335.675</td></tr>
+        <tr><td>8 clientes · linearizável</td><td>6,8</td><td>459</td><td>4.013</td><td>156.107</td></tr>
+        <tr><td>8 clientes · quebrado</td><td>6,7</td><td>1.717</td><td><span class="pill bad">&gt; 5 milhões</span></td><td>&gt; 5 milhões (10 de 20)</td></tr>
+        <tr><td>12 clientes · linearizável</td><td>9,5</td><td>4.193</td><td>221.740</td><td>&gt; 5 milhões (4 de 20)</td></tr>
+        <tr class="us"><td>12 clientes · quebrado</td><td>9,7</td><td>14.030</td><td><span class="pill bad">&gt; 5 milhões</span></td><td>&gt; 5 milhões (16 de 20)</td></tr>
       </tbody>
     </table>
   </div>
-  <p class="hint">* Medido nesta máquina; varia. Os históricos são sintéticos: linearizáveis por construção, ou "quebrados" trocando uma leitura pelo valor inicial depois de uma escrita já terminada. Sem memo, a busca é interrompida em 5 milhões de nós.</p>
+  <p class="hint">O custo é contado em nós visitados pela busca, que não variam entre execuções. Os históricos são sintéticos: linearizáveis por construção, ou "quebrados" trocando uma leitura pelo valor inicial depois de uma escrita já terminada. Sem memo, a busca é interrompida em 5 milhões de nós.</p>
   <div class="notes">
     <div class="note"><h3>Provar que não existe é o caro</h3><p>Num histórico linearizável, a busca acha uma ordem logo. Num quebrado, precisa esgotar as alternativas. Sem memoização, com 8 ou mais clientes concorrentes, ela não termina em 5 milhões de passos; com memoização, termina em milhares.</p></div>
     <div class="note"><h3>NP-completo no geral</h3><p>Verificar linearizabilidade é NP-completo (Gibbons e Korach). Na prática, o Jepsen verifica uma chave por vez (linearizabilidade é local), limita a concorrência dos testes e, no Elle, prefere objetos como listas de append, em que a ordem dos valores revela as dependências sem busca.</p></div>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os nomes dos modelos vêm de artigos, mas o vocabulário que os times usam hoje vem de produtos que expõem a escolha ao cliente. Os casos mostram de onde vem cada modelo, quem o oferece como opção e onde a promessa já foi maior que a entrega. Os mecanismos (quórum, ReadIndex, sessões causais, TrueTime) ficam nas páginas de cada um.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Herlihy e Wing · 1990</span><h3>Linearizabilidade: uma cópia só, no tempo real</h3>
+      <p><b>Problema:</b> definir o que é um objeto concorrente "correto" sem falar de como ele é implementado.</p>
+      <p><b>Escolha:</b> o artigo define a condição pelo histórico: cada operação parece acontecer num instante entre o pedido e a resposta, e a ordem respeita o tempo real. E prova que ela é <em>local</em>: se cada objeto é linearizável, o sistema todo é.</p>
+      <p><b>Trade-off:</b> é a garantia mais fácil de raciocinar e a mais cara de oferecer. No cenário 1, o histórico B é sequencial e causal, mas não linearizável: basta C2 ler 0 depois que C1 já leu 1. A localidade é o que permite ao verificador do cenário 5 olhar uma chave por vez.</p></div>
+    <div class="case"><span class="who">Bayou · Terry et al., 1994</span><h3>Garantias de sessão</h3>
+      <p><b>Problema:</b> réplicas que aceitam escrita desconectadas (laptops, celulares) e só convergem depois, sem o usuário ver o próprio dado sumir.</p>
+      <p><b>Escolha:</b> em vez de uma garantia global, quatro garantias por sessão: ler o que escrevi, leituras monotônicas, escritas monotônicas e writes-follow-reads. O cliente carrega o que já viu e o servidor só responde se estiver pelo menos lá.</p>
+      <p><b>Trade-off:</b> é barato e resolve o que o usuário percebe, mas não diz nada entre usuários. No cenário 2, "eventual, réplica fixa por cliente" viola linearizabilidade em 86,3% dos históricos e não viola sequencial, causal, ler o que escrevi nem monotônica em nenhum.</p></div>
+    <div class="case"><span class="who">CAP · Brewer 2000, Gilbert e Lynch 2002 · PACELC · Abadi 2012</span><h3>Partição é rara; latência é sempre</h3>
+      <p><b>Problema:</b> explicar por que todo banco distribuído "escolhe" algo.</p>
+      <p><b>Escolha:</b> Gilbert e Lynch provaram a conjectura de Brewer com C = linearizabilidade: numa partição, ou um lado recusa, ou a garantia cai. Abadi completou com o PACELC: se há partição (P), escolhe-se entre disponibilidade e consistência (A ou C); senão (E), entre latência e consistência (L ou C).</p>
+      <p><b>Trade-off:</b> o "senão" é o que pesa no dia a dia. No cenário 2, o líder único e o quórum com write-back não violam nada, mas toda leitura paga ida ao líder ou a duas réplicas; a réplica assíncrona responde na hora e viola linearizabilidade em 98,7% dos históricos.</p></div>
+    <div class="case"><span class="who">Azure Cosmos DB</span><h3>Cinco níveis num menu</h3>
+      <p><b>Problema:</b> um banco global com clientes que querem coisas diferentes por aplicação.</p>
+      <p><b>Escolha:</b> o nível é uma configuração da conta, com cinco opções do mais forte ao mais fraco: strong, bounded staleness (atraso limitado em versões ou em tempo), session (o padrão), consistent prefix e eventual. Cada requisição pode pedir um nível mais fraco que o da conta, nunca mais forte.</p>
+      <p><b>Trade-off:</b> o padrão é session porque resolve "ler o que escrevi" com custo próximo do eventual, como a réplica fixa do cenário 2. Mas a sessão vive num token: se outro processo do mesmo usuário não recebe o token, a garantia some.</p></div>
+    <div class="case"><span class="who">Spanner · CockroachDB</span><h3>Strict serializable × serializable</h3>
+      <p><b>Problema:</b> transações em várias chaves que também respeitem o tempo real, que é o que linearizabilidade faz para uma chave só.</p>
+      <p><b>Escolha:</b> o Spanner chama de "external consistency": serializável e com a ordem do tempo real, ou seja, strict serializable, usando TrueTime e commit wait (<a href="28-logical-clocks.html">exemplo 28</a>). O CockroachDB, sem relógio atômico, garante serializável e leituras atuais por chave, mas não a ordem de tempo real entre transações em chaves sem relação.</p>
+      <p><b>Trade-off:</b> a diferença é rara e sutil: duas transações sem relação podem aparecer na ordem inversa da que o relógio de parede mostra. Para a maioria das aplicações não importa; para quem compara carimbos entre sistemas, importa.</p></div>
+    <div class="case"><span class="who">Jepsen · mapa de modelos · Knossos e Elle</span><h3>A promessa no README não é a garantia</h3>
+      <p><b>Problema:</b> saber o que um banco realmente entrega sob partições, pausas e relógios tortos.</p>
+      <p><b>Escolha:</b> o Jepsen publica um mapa de modelos (quem implica quem) e testa bancos gerando históricos concorrentes com falhas injetadas, verificados pelo Knossos (linearizabilidade, a mesma busca do cenário 5) e pelo Elle (isolamento de transações).</p>
+      <p><b>Trade-off:</b> a verificação é cara (NP-completa no geral; no cenário 5, sem memo, a busca passa de 5 milhões de nós com 8 clientes), por isso os testes limitam a concorrência e olham uma chave por vez. Muitas análises acharam modelos mais fracos que os anunciados, como as do <a href="10-quorum-replication.html">exemplo 10</a> e do <a href="../storage/21-mvcc-isolation.html">exemplo 21</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo escolhem o <em>modelo</em> que o cliente recebe. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. Os mecanismos de outros sistemas estão nas suas páginas: níveis do Cassandra e <code>ConsistentRead</code> do DynamoDB no <a href="10-quorum-replication.html">exemplo 10</a>, ReadIndex e lease no <a href="11-raft-consensus.html">11</a>, réplicas Postgres e MySQL no <a href="27-leader-follower-replication.html">27</a>, sessões causais e <code>AS OF SYSTEM TIME</code> no <a href="28-logical-clocks.html">28</a>, <code>sync()</code> do ZooKeeper no <a href="48-coordination-service.html">48</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cosmos DB</td><td class="param"><code>defaultConsistencyLevel</code></td><td>o modelo da conta: Strong, BoundedStaleness, Session, ConsistentPrefix ou Eventual</td><td>Session</td><td>escolher Strong e depois ligar escrita em várias regiões: as duas coisas não andam juntas</td></tr>
+      <tr><td>Cosmos DB</td><td class="param"><code>maxStalenessPrefix</code> · <code>maxIntervalInSeconds</code></td><td>bounded staleness: quanto a leitura pode estar atrás, em versões ou em segundos</td><td>—</td><td>achar que o limite vale para qualquer réplica: ele vale para as regiões de leitura em relação à de escrita, e tem mínimos maiores em contas multirregião</td></tr>
+      <tr><td>Cosmos DB</td><td class="param">nível por requisição</td><td>a requisição pode pedir um nível mais fraco que o da conta</td><td>o da conta</td><td>tentar pedir um nível mais forte numa requisição: não é aceito; o teto é o da conta</td></tr>
+      <tr><td>Cosmos DB</td><td class="param">token de sessão (<code>x-ms-session-token</code>)</td><td>o que carrega a garantia session entre requisições</td><td>mantido pelo SDK por cliente</td><td>o usuário grava num processo e lê noutro sem repassar o token: "ler o que escrevi" deixa de valer</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>readConcern: "linearizable"</code></td><td>leitura linearizável de um documento, confirmando com a maioria</td><td>o padrão é <code>"local"</code></td><td>usar em secundário ou sem <code>maxTimeMS</code>: só vale no primário, e numa partição a leitura pode esperar para sempre</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>readConcern: "majority"</code></td><td>lê só o que já está na maioria: pode ser velho, mas não sofre rollback</td><td>—</td><td>confundir "não volta atrás" com "atual": majority não é linearizável</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>readPreference</code></td><td>de onde vem a leitura: primary, secondary, nearest…</td><td><code>primary</code></td><td>mandar leituras para secundários e perder "ler o que escrevi"; a correção é sessão causal (<a href="28-logical-clocks.html">exemplo 28</a>)</td></tr>
+      <tr><td>etcd</td><td class="param">leitura linearizável × <code>WithSerializable()</code> / <code>--consistency=s</code></td><td>a padrão passa pelo quórum; a serializable responde do membro local</td><td>linearizável</td><td>trocar para serializable "para ficar rápido" num lock ou eleição: a leitura pode vir de um membro atrasado ou isolado</td></tr>
+      <tr><td>Consul</td><td class="param"><code>?consistent</code> · <code>?stale</code> (modo padrão sem flag)</td><td>consistent confirma a liderança com o quórum; stale responde de qualquer servidor; o padrão confia no lease do líder</td><td>modo padrão</td><td>tratar o padrão como linearizável em todo caso: numa troca de líder ele pode, raramente, devolver dado velho</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>resourceVersion</code> no LIST</td><td>vazio lê do etcd, de forma consistente; <code>"0"</code> aceita o cache do apiserver</td><td>depende do cliente</td><td>controlador que lista com <code>"0"</code> e decide como se tivesse o estado atual</td></tr>
+      <tr><td>Spanner</td><td class="param">leitura strong × <code>exact_staleness</code> · <code>max_staleness</code></td><td>strong vê tudo confirmado até agora; as stale leem num carimbo passado, sem esperar o líder</td><td>strong</td><td>usar stale sem pensar no "ler o que escrevi" da própria escrita recente</td></tr>
+      <tr><td>Verificadores</td><td class="param">Knossos · Porcupine · Elle</td><td>checam um histórico gravado: os dois primeiros linearizabilidade, o Elle isolamento de transações</td><td>—</td><td>gravar histórico sem valores únicos por escrita: sem eles, o verificador não sabe qual escrita uma leitura viu</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Jepsen, Knossos e Elle</h3><p>O Jepsen gera históricos contra bancos reais sob partições, pausas e relógios tortos, e os verifica: Knossos para linearizabilidade (a mesma busca daqui), Elle para isolamento de transações. Muitos bancos tiveram anomalias encontradas assim.</p></div>
-    <div class="note"><h3>etcd e ZooKeeper</h3><p>Escritas linearizáveis via consenso (Raft no etcd, Zab no ZooKeeper). No ZooKeeper, uma leitura num seguidor pode ser velha; <code>sync()</code> antes da leitura resolve (<a href="48-coordination-service.html">exemplo 48</a>). No etcd, a leitura padrão é linearizável e a "serializable" é mais barata e pode ser velha.</p></div>
-    <div class="note"><h3>DynamoDB e Cassandra</h3><p>DynamoDB lê com consistência eventual por padrão e oferece leitura fortemente consistente como opção. No Cassandra, QUORUM não é linearizável sozinho; as lightweight transactions (Paxos) são.</p></div>
-    <div class="note"><h3>Spanner</h3><p>"External consistency": transações serializáveis e linearizáveis no tempo real, usando relógios com incerteza limitada (TrueTime) e commit wait, como no <a href="28-logical-clocks.html">exemplo 28</a>.</p></div>
+    <div class="note"><h3>O modelo é parte do contrato</h3><p>Cada endpoint diz o que o cliente pode ver: "depois de 200, a próxima leitura sua já mostra a mudança" é uma promessa; "a busca pode levar alguns segundos para refletir" é outra. Sem isso escrito, cada time supõe uma coisa, e o bug aparece na integração.</p></div>
+    <div class="note"><h3>Forte só onde há invariante</h3><p>Lock, saldo, unicidade de e-mail e estoque precisam de linearizabilidade ou de transação serializável. Perfil, feed e contadores quase sempre aguentam sessão ou causal, que custam como eventual (cenário 2). Misturar é normal: um banco forte para o que tem regra, réplicas e caches para o resto.</p></div>
+    <div class="note"><h3>Meça a idade da leitura</h3><p>Atraso das réplicas e idade do dado servido são as métricas que dizem quanto o modelo fraco está custando. No cenário 4, de 0 para 80 ms de atraso, as leituras que voltam no tempo vão de 1,3% para 51,0% dos históricos.</p></div>
+    <div class="note"><h3>A versão viaja com o cliente</h3><p>Garantia de sessão entre serviços só existe se a última versão vista (token de sessão, LSN, GTID, cluster time) for repassada junto com a requisição. Sem isso, um gateway que troca de réplica quebra "ler o que escrevi" sem ninguém perceber (<a href="27-leader-follower-replication.html">exemplo 27</a>, <a href="28-logical-clocks.html">exemplo 28</a>).</p></div>
+    <div class="note"><h3>Cache rebaixa o modelo</h3><p>Um banco linearizável atrás de um cache é eventual para quem lê o cache. O modelo que vale é o do caminho todo da leitura, incluindo réplicas de leitura, CDN e caches locais (<a href="../caching/77-cache-invalidation.html">exemplo 77</a>).</p></div>
+    <div class="note"><h3>Teste com histórico, não com exemplo</h3><p>Uma violação rara não aparece em teste de unidade: no cenário 2, o quórum sem read repair falha em 0,3% dos históricos. Grave operações concorrentes com valores únicos, injete falhas e rode um verificador, como o Jepsen faz.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é linearizabilidade?</summary>
-      <p>Cada operação parece acontecer instantaneamente em algum ponto entre o pedido e a resposta, e a ordem desses pontos respeita o tempo real: se A terminou antes de B começar, B vê o efeito de A. Para quem usa, o sistema se comporta como uma única cópia dos dados.</p></details>
-    <details><summary>Qual a diferença entre linearizável e sequencial?</summary>
-      <p>As duas exigem uma ordem total que explique os resultados e respeite a ordem de cada cliente. Só a linearizável exige respeitar o tempo real entre clientes diferentes. Um cliente pode ler um valor velho depois que outro já viu o novo e o sistema ainda ser sequencial.</p></details>
-    <details><summary>R + W &gt; N garante consistência forte?</summary>
-      <p>Garante que uma leitura de quórum cruza com a última escrita completa, mas não é linearizável: com uma escrita em andamento, um leitor pode ver o valor novo e o leitor seguinte o velho. Fechar a brecha exige write-back na leitura (ABD) ou consenso. E com sloppy quorum e last-write-wins por relógio, nem isso.</p></details>
-    <details><summary>O que é consistência causal e por que importa?</summary>
-      <p>Ninguém vê um efeito antes da causa: se você leu uma mensagem e respondeu, quem vê a resposta também vê a mensagem. É o modelo mais forte que dá para ter sem coordenação e continuar disponível numa partição, e resolve a maioria das esquisitices que o usuário percebe.</p></details>
-    <details><summary>Quais garantias de sessão existem?</summary>
-      <p>Ler o que escrevi, leituras monotônicas (não voltar no tempo), escritas monotônicas e writes-follow-reads. Costumam ser obtidas fixando o cliente numa réplica, ou carregando no cliente a última versão vista e exigindo pelo menos ela na leitura.</p></details>
-    <details><summary>Como você testaria se um banco é linearizável?</summary>
-      <p>Como o Jepsen: vários clientes concorrentes fazendo operações com valores únicos, registrando início, fim e resultado; falhas injetadas (partições, pausas, relógios); e um verificador que procura uma ordem linearizável para cada chave. Se não existir, o histórico mínimo que falha é o relatório do bug.</p></details>
-    <details><summary>Linearizabilidade e o teorema CAP?</summary>
-      <p>O C do CAP é linearizabilidade. Numa partição, um sistema linearizável precisa recusar operações em pelo menos um lado. Modelos mais fracos (causal, sessões, eventual) continuam disponíveis dos dois lados, pagando com anomalias que a aplicação precisa tolerar.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é linearizabilidade?</summary>
+    <p>Cada operação parece acontecer instantaneamente em algum ponto entre o pedido e a resposta, e a ordem desses pontos respeita o tempo real: se A terminou antes de B começar, B vê o efeito de A. Para quem usa, o sistema se comporta como uma única cópia dos dados. No cenário 1, o histórico B falha justamente nisso: C2 começa depois de C1 terminar e lê o valor antigo.</p>
+    <p class="fu"><b>Follow-up:</b> é a mesma coisa que "consistência forte"? Quase sempre é o que se quer dizer, mas o termo é vago; vale perguntar se é linearizável por chave, serializável ou strict serializable.</p>
+    <p class="pit"><b>Erro comum:</b> definir como "todas as réplicas têm o mesmo valor". O modelo fala do que o cliente observa, não do estado interno das réplicas.</p></details>
+  <details><summary>Qual a diferença entre linearizável e sequencial?</summary>
+    <p>As duas exigem uma ordem total que explique os resultados e respeite a ordem de cada cliente. Só a linearizável exige respeitar o tempo real entre clientes diferentes. No cenário 1, o histórico B é sequencial (basta pôr a leitura de C2 antes da escrita) e não é linearizável.</p>
+    <p class="fu"><b>Follow-up:</b> quando a diferença aparece na prática? Quando os clientes se comunicam por fora do banco: um avisa o outro por mensagem, e o segundo lê um valor que o primeiro já tinha visto mudar.</p>
+    <p class="pit"><b>Erro comum:</b> achar que sequencial é "quase" linearizável e serve para lock. Sem tempo real, um cliente pode ver o lock livre depois que outro já o pegou e avisou.</p></details>
+  <details><summary>Quais garantias de sessão existem?</summary>
+    <p>Ler o que escrevi, leituras monotônicas (não voltar no tempo), escritas monotônicas e writes-follow-reads (uma escrita feita depois de uma leitura é ordenada depois do que foi lido). Vêm do Bayou e costumam ser obtidas fixando o cliente numa réplica, ou carregando no cliente a última versão vista e exigindo pelo menos ela na leitura.</p>
+    <p class="fu"><b>Follow-up:</b> elas valem entre dois usuários? Não: são por sessão. No cenário 2, a réplica fixa por cliente passa em todas e viola linearizabilidade em 86,3% dos históricos.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que a sessão vive em algum lugar (token, versão, afinidade) e que perder esse estado, num failover ou noutro processo, perde a garantia.</p></details>
+  <details><summary>O que "consistência eventual" garante de fato?</summary>
+    <p>Só que, se as escritas pararem, as réplicas acabam convergindo. Não diz quanto tempo leva, nem o que uma leitura devolve enquanto isso: pode voltar no tempo e pode não mostrar a sua própria escrita. No cenário 2, a réplica assíncrona qualquer viola leituras monotônicas em 25,0% dos históricos.</p>
+    <p class="fu"><b>Follow-up:</b> como deixá-la utilizável? Somando garantias de sessão, causal ou um limite de atraso (bounded staleness), e medindo a idade da leitura.</p>
+    <p class="pit"><b>Erro comum:</b> traduzir "eventual" por "consistente em poucos milissegundos". É uma propriedade de convergência, sem prazo.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>R + W &gt; N garante consistência forte?</summary>
+    <p>Garante que uma leitura de quórum cruza com a última escrita completa, mas não é linearizável: com uma escrita em andamento, um leitor pode ver o valor novo e o leitor seguinte o velho. No cenário 3, o contraexemplo mínimo tem 4 operações. Fechar a brecha exige write-back na leitura (ABD), que no cenário 2 zera as violações, ou consenso.</p>
+    <p class="fu"><b>Follow-up:</b> por que a violação passa em teste? Porque é rara: 0,3% dos históricos no cenário 2. Só aparece com muitos históricos concorrentes e um verificador.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que quórum dá "consistência forte" sem falar de escrita em andamento, sloppy quorum e last-write-wins por relógio (<a href="10-quorum-replication.html">exemplo 10</a>).</p></details>
+  <details><summary>O que é consistência causal e por que importa?</summary>
+    <p>Ninguém vê um efeito antes da causa: se você leu uma mensagem e respondeu, quem vê a resposta também vê a mensagem. É o modelo mais forte que dá para ter sem coordenação e continuar disponível numa partição, e resolve a maioria das esquisitices que o usuário percebe.</p>
+    <p class="fu"><b>Follow-up:</b> como se implementa? Rastreando dependências: relógios vetoriais ou uma versão que o cliente carrega e que a réplica precisa ter aplicado antes de responder (<a href="28-logical-clocks.html">exemplo 28</a>).</p>
+    <p class="pit"><b>Erro comum:</b> achar que causal resolve unicidade ou saldo. Duas escritas concorrentes continuam concorrentes; causal não escolhe uma vencedora.</p></details>
+  <details><summary>Linearizabilidade e o teorema CAP?</summary>
+    <p>O C do CAP é linearizabilidade. Numa partição, um sistema linearizável precisa recusar operações em pelo menos um lado. Modelos mais fracos (causal, sessões, eventual) continuam disponíveis dos dois lados, pagando com anomalias que a aplicação precisa tolerar.</p>
+    <p class="fu"><b>Follow-up:</b> então dá para ser "CA"? Num sistema distribuído, partição não é escolha; a pergunta real é o que ele faz quando ela acontece.</p>
+    <p class="pit"><b>Erro comum:</b> classificar bancos como "CP" ou "AP" de uma vez. A maioria oferece os dois comportamentos conforme a configuração ou o nível pedido em cada operação.</p></details>
+  <details><summary>O que o PACELC acrescenta ao CAP?</summary>
+    <p>Que, mesmo sem partição, há escolha entre latência e consistência. Ler da réplica local é rápido e pode ser velho; ler do líder ou de um quórum é atual e paga a ida. No cenário 4, sem nenhuma partição, a réplica assíncrona viola linearizabilidade em 28,0% dos históricos com atraso extra 0 e em 100,0% com 80 ms.</p>
+    <p class="fu"><b>Follow-up:</b> como escolher por operação? Como o Cosmos DB ou o MongoDB fazem: o nível vai na requisição, forte para o que tem regra e fraco para o resto.</p>
+    <p class="pit"><b>Erro comum:</b> discutir só partições, que são raras, e ignorar o custo de latência de toda leitura forte, que é diário.</p></details>
+  <details><summary>Serializável, linearizável e strict serializable: qual a diferença?</summary>
+    <p>Serializável é sobre transações em várias chaves: o resultado equivale a alguma ordem serial, sem exigir tempo real. Linearizável é sobre operações numa chave, com tempo real. Strict serializable junta as duas: transações em ordem serial que respeita o tempo real. É o que o Spanner chama de external consistency.</p>
+    <p class="fu"><b>Follow-up:</b> onde a falta do "strict" aparece? Duas transações sem relação podem ser ordenadas ao contrário do relógio de parede, como pode acontecer no CockroachDB sem relógios atômicos.</p>
+    <p class="pit"><b>Erro comum:</b> misturar consistência com isolamento: os níveis ANSI (<a href="../storage/21-mvcc-isolation.html">exemplo 21</a>) falam de transações num banco, não de réplicas.</p></details>
+  <details><summary>Como você testaria se um banco é linearizável?</summary>
+    <p>Como o Jepsen: vários clientes concorrentes fazendo operações com valores únicos, registrando início, fim e resultado; falhas injetadas (partições, pausas, relógios); e um verificador que procura uma ordem linearizável para cada chave. Se não existir, o histórico mínimo que falha é o relatório do bug, como os do cenário 3.</p>
+    <p class="fu"><b>Follow-up:</b> por que limitar a concorrência do teste? Porque verificar é NP-completo no geral. No cenário 5, sem memoização, a busca passa de 5 milhões de nós com 8 clientes num histórico quebrado; com memo, fica em 1.717.</p>
+    <p class="pit"><b>Erro comum:</b> testar com o mesmo valor em várias escritas. Sem valores únicos, não dá para saber qual escrita uma leitura viu.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>O usuário salva o perfil e, ao recarregar, vê o antigo. O que está acontecendo?</summary>
+    <p>A leitura foi para uma réplica que ainda não aplicou a escrita: falta "ler o que escrevi". Correções, da mais simples à mais geral: ler do líder por alguns segundos depois de escrever, fixar o usuário numa réplica, ou devolver a versão escrita e exigir pelo menos ela na leitura.</p>
+    <p class="fu"><b>Follow-up:</b> e se o usuário usa celular e navegador? A afinidade não atravessa dispositivos; aí a versão precisa vir do servidor (guardada por usuário), não do cliente.</p>
+    <p class="pit"><b>Erro comum:</b> "resolver" com um sleep antes da leitura. Diminui a frequência e esconde o problema até o primeiro pico de atraso.</p></details>
+  <details><summary>No feed, uma resposta aparece antes da pergunta. Como corrigir?</summary>
+    <p>É violação de causalidade: a resposta depende da pergunta, mas chegou antes nesta réplica. A correção é consistência causal: a resposta carrega a dependência (a versão da pergunta) e a réplica só a mostra depois de ter a pergunta, ou a mostra junto com ela.</p>
+    <p class="fu"><b>Follow-up:</b> linearizabilidade resolveria? Resolveria, mas custando coordenação em toda escrita do feed, que não precisa disso.</p>
+    <p class="pit"><b>Erro comum:</b> ordenar por carimbo de relógio de parede: relógios tortos invertem a ordem, como o multi-líder com ±40 ms do cenário 2.</p></details>
+  <details><summary>Que modelo você escolheria para saldo, carrinho e contador de curtidas?</summary>
+    <p>Saldo: linearizável ou transação serializável, porque há invariante (não ficar negativo). Carrinho: sessão e causal, com merge das versões concorrentes (<a href="26-crdts.html">exemplo 26</a>). Curtidas: eventual com contador convergente; um número alguns segundos atrás não prejudica ninguém.</p>
+    <p class="fu"><b>Follow-up:</b> e o estoque numa promoção? Linearizável na hora de reservar, ou cotas por região para não pagar coordenação global em cada compra.</p>
+    <p class="pit"><b>Erro comum:</b> escolher um modelo para o sistema inteiro. A escolha é por dado e por operação.</p></details>
+  <details><summary>Um fornecedor diz que o banco tem "consistência forte". O que você pergunta?</summary>
+    <p>Forte em que sentido: linearizável por chave, serializável ou strict serializable? Vale para leituras também, ou só para escritas? De qual réplica a leitura padrão vem? O que acontece numa partição e numa troca de líder? Há análise independente, como as do Jepsen?</p>
+    <p class="fu"><b>Follow-up:</b> por que perguntar da leitura? Porque é comum a escrita passar por consenso e a leitura vir de um membro local, como o ZooKeeper sem <code>sync()</code> (<a href="48-coordination-service.html">exemplo 48</a>) ou o etcd em modo serializable.</p>
+    <p class="pit"><b>Erro comum:</b> aceitar o termo do material de marketing. O nome do modelo só vale com o histórico que o comprova.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo em memória, com tempo simulado e sementes fixas, e a saída é a mesma em toda execução. Cenários 2 e 4: 300 históricos de 4 clientes com 6 operações cada; mensagens levam 1 ms + 2 ms em média, 5% delas mais cerca de 40 ms; a replicação assíncrona soma em média 20 ms (no cenário 4, o atraso extra varia de 0 a 80 ms); o multi-líder usa relógios com até ±40 ms de erro. Cenário 5: 24 operações, 20 históricos sintéticos de cada tipo, e o custo é contado em nós visitados pela busca, que para em 5 milhões sem memoização. O simulador da página usa outro gerador aleatório; os números do texto vêm da demo em Java.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/consistency/ConsistencyDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=54</code>.</p>
 </section>
 

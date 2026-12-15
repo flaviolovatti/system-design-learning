@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–16, 20).
-   Protocolo ao vivo no topo (coordenador + 3 participantes, falhas injetáveis); depois sequência → voto NÃO e timeout → em dúvida → bloqueio → recuperação → custo → 2PC × Saga → alternativas → produção → entrevista. */
+   Protocolo ao vivo no topo (coordenador + 3 participantes, falhas injetáveis); depois sequência → voto NÃO e timeout → em dúvida → bloqueio → recuperação → custo → 2PC × Saga → alternativas → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups). */
 :root {
   --bg: #F3F4EF;
   --surface: #FFFFFF;
@@ -169,6 +169,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -177,9 +191,14 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
+    <a href="15-saga.html">15 · Saga</a>
     <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
     <a href="20-two-phase-commit.html" aria-current="page">20 · Two-phase commit</a>
     <a href="22-partitioned-log.html">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
   </nav>
   <span class="eyebrow">System design · exemplo 20 · mensageria e transações</span>
   <h1>Two-Phase Commit</h1>
@@ -444,36 +463,158 @@ t=30002,1  todos confirmam → END</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>O 2PC clássico, com um coordenador num nó só, quase não aparece mais entre serviços. Ele continua vivo em dois lugares: gerenciadores de transação que falam XA com bancos e filas, e bancos distribuídos que replicam o coordenador para que o cenário 5 não aconteça.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Java · JTA com Narayana ou Atomikos</span><h3>XA entre um banco e uma fila</h3>
+      <p><b>Problema:</b> gravar o pedido no banco e enviar a mensagem JMS de forma atômica, no mesmo servidor de aplicação.</p>
+      <p><b>Escolha:</b> o gerenciador de transações (Narayana no WildFly, Atomikos em aplicações standalone) é o coordenador deste exemplo e grava o seu próprio log. Um processo de recuperação relê esse log de tempos em tempos e reenvia a decisão aos recursos em dúvida (cenários 4 e 6).</p>
+      <p><b>Trade-off:</b> se o log do gerenciador se perde, os recursos preparados ficam órfãos; e um recurso cansado de esperar pode tomar uma <em>decisão heurística</em> (commitar ou abortar sozinho), o que quebra a atomicidade e precisa de conserto manual.</p></div>
+    <div class="case"><span class="who">PostgreSQL · Citus</span><h3>PREPARE TRANSACTION como fase 1</h3>
+      <p><b>Problema:</b> escritas que tocam shards em vários nós Postgres precisam ser tudo ou nada.</p>
+      <p><b>Escolha:</b> o nó coordenador do Citus usa <code>PREPARE TRANSACTION</code> nos workers e <code>COMMIT PREPARED</code> depois de gravar a decisão localmente; um processo de recuperação periódico resolve as transações preparadas que ficaram para trás (cenário 6).</p>
+      <p><b>Trade-off:</b> o coordenador continua sendo um nó; enquanto ele está fora, as transações preparadas seguram locks, como no cenário 5.</p></div>
+    <div class="case"><span class="who">Google Spanner</span><h3>2PC sobre grupos Paxos</h3>
+      <p><b>Problema:</b> transações globais entre partições espalhadas por regiões, sem o bloqueio do coordenador único.</p>
+      <p><b>Escolha:</b> cada partição é um grupo replicado por Paxos, e o coordenador do 2PC é o líder de um desses grupos (artigo do OSDI 2012). Se o líder cai, outro membro do grupo tem o mesmo log e continua o protocolo.</p>
+      <p><b>Trade-off:</b> cada passo do 2PC vira uma escrita replicada por consenso; a latência entre regiões do cenário 7 aparece multiplicada, e o Spanner ainda espera a incerteza do TrueTime antes de liberar o commit.</p></div>
+    <div class="case"><span class="who">CockroachDB · parallel commits</span><h3>Uma ida e volta de consenso em vez de duas</h3>
+      <p><b>Problema:</b> o 2PC sobre Raft custa duas rodadas de consenso: gravar as intenções e depois gravar a decisão.</p>
+      <p><b>Escolha:</b> o registro da transação vai para o estado <code>STAGING</code> ao mesmo tempo que as intenções de escrita. A transação está commitada quando todas as intenções estão gravadas, e o cliente recebe a resposta sem esperar a segunda rodada.</p>
+      <p><b>Trade-off:</b> quem encontra uma transação em <code>STAGING</code> abandonada precisa verificar todas as intenções para descobrir se ela commitou: a recuperação fica mais cara para que o caminho feliz (cenário 1) fique mais curto.</p></div>
+    <div class="case"><span class="who">Google Percolator · TiDB</span><h3>O cliente é o coordenador</h3>
+      <p><b>Problema:</b> transações sobre um armazenamento chave-valor (Bigtable, no artigo de 2010) sem um serviço coordenador separado.</p>
+      <p><b>Escolha:</b> uma das chaves escritas é eleita <em>primária</em>; o commit dela é o ponto de commit. Quem encontra um lock pendurado numa chave secundária consulta a primária e completa ou desfaz a transação. O TiDB (via TiKV) segue esse modelo.</p>
+      <p><b>Trade-off:</b> é a terminação cooperativa do cenário 6 levada ao extremo: qualquer um resolve a dúvida, mas as leituras que esbarram num lock precisam esperar ou fazer essa resolução.</p></div>
+    <div class="case"><span class="who">Kafka · transações</span><h3>O coordenador mora num tópico replicado</h3>
+      <p><b>Problema:</b> commitar escritas em várias partições e o offset consumido juntos (base do <a href="14-exactly-once.html">exemplo 14</a>).</p>
+      <p><b>Escolha:</b> o transaction coordinator grava o estado no tópico interno <code>__transaction_state</code>, replicado como qualquer tópico; se o broker cai, outro assume a partição desse tópico e termina o protocolo.</p>
+      <p><b>Trade-off:</b> não há bloqueio infinito: uma transação sem decisão é abortada pelo timeout, o equivalente ao presumed abort do cenário 5. Consumidores em <code>read_committed</code> param no primeiro registro de uma transação ainda aberta.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>max_prepared_transactions</code></td><td>quantas transações podem ficar preparadas ao mesmo tempo; com 0, <code>PREPARE TRANSACTION</code> falha</td><td>0 (desligado)</td><td>exige reinício; com um gerenciador XA, use pelo menos <code>max_connections</code>; numa réplica, o valor não pode ser menor que no primário</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pg_prepared_xacts</code></td><td>visão das transações preparadas, com o identificador e a hora do PREPARE: os participantes em dúvida do cenário 4</td><td>—</td><td>uma linha velha aqui segura locks e impede o vacuum de limpar versões antigas; sem alerta, ninguém percebe até a tabela inchar</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>idle_in_transaction_session_timeout</code></td><td>derruba sessões paradas no meio de uma transação</td><td>0 (desligado)</td><td>não vale para transações preparadas: depois do PREPARE elas não pertencem mais a nenhuma sessão e só saem com <code>COMMIT PREPARED</code> ou <code>ROLLBACK PREPARED</code></td></tr>
+      <tr><td>MySQL</td><td class="param"><code>XA START</code> / <code>XA PREPARE</code> / <code>XA RECOVER</code></td><td>as duas fases e a lista de transações XA preparadas</td><td>—</td><td>versões antigas tinham falhas na interação de XA com o binlog e a replicação; confira a versão antes de depender disso</td></tr>
+      <tr><td>JTA</td><td class="param"><code>UserTransaction.setTransactionTimeout</code></td><td>limite de tempo da transação global; passado o limite, o gerenciador marca para rollback</td><td>depende do gerenciador</td><td>só vale antes do PREPARE: depois do voto SIM, o recurso espera a decisão, não o timeout (cenário 4)</td></tr>
+      <tr><td>Narayana</td><td class="param">recovery manager (<code>RecoveryEnvironmentBean</code>)</td><td>varredura periódica que relê o log do coordenador e pede <code>XAResource.recover()</code> aos recursos para terminar transações pendentes</td><td>periódico; confira o intervalo</td><td>registrar o recurso para recuperação é passo separado; sem isso, as preparadas daquele banco nunca são resolvidas</td></tr>
+      <tr><td>Atomikos</td><td class="param"><code>com.atomikos.icatch.log_base_dir</code></td><td>onde fica o log de transações do coordenador</td><td>diretório local</td><td>em container efêmero, o log some no redeploy: é o coordenador voltando sem memória do cenário 5, mas com COMMITs já decididos perdidos</td></tr>
+      <tr><td>XA</td><td class="param">decisões heurísticas (<code>XA_HEURCOM</code>, <code>XA_HEURRB</code>)</td><td>o recurso decide sozinho depois de esperar demais e avisa o gerenciador</td><td>—</td><td>tratar como "deu certo": se a decisão heurística diverge da do coordenador, a atomicidade já foi quebrada e precisa de reconciliação</td></tr>
+      <tr><td>Kafka (broker)</td><td class="param"><code>transaction.max.timeout.ms</code></td><td>teto para o <code>transaction.timeout.ms</code> que os produtores podem pedir</td><td>900000 (15 min)</td><td>um produtor pedindo mais que o teto falha ao iniciar as transações</td></tr>
+      <tr><td>Kafka (broker)</td><td class="param"><code>transaction.state.log.replication.factor</code> / <code>transaction.state.log.min.isr</code></td><td>replicação do tópico onde o coordenador guarda as decisões</td><td>3 / 2</td><td>num cluster de teste com 1 broker o tópico não é criado e as transações ficam esperando; baixar esses valores em produção devolve o coordenador frágil</td></tr>
+      <tr><td>CockroachDB</td><td class="param"><code>kv.transaction.parallel_commits_enabled</code></td><td>liga o commit em uma rodada de consenso com o estado <code>STAGING</code></td><td>ligado</td><td>desligar só para investigar; e o cliente precisa repetir transações que recebem o erro de serialização <code>40001</code></td></tr>
+      <tr><td>Citus</td><td class="param"><code>citus.recover_2pc_interval</code></td><td>intervalo do processo que resolve transações preparadas pendentes nos workers</td><td>confira a versão</td><td>desligar a recuperação deixa preparadas órfãs segurando locks nos workers</td></tr>
+      <tr><td>TiDB</td><td class="param"><code>tidb_txn_mode</code></td><td>otimista (conflito descoberto no commit) ou pessimista (locks já na escrita) sobre o 2PC estilo Percolator</td><td>pessimista em versões recentes</td><td>no modo otimista, um item disputado como o sku-42 do cenário 7 gera muitos aborts no commit</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>XA e JTA</h3><p>O padrão XA define a interface entre um gerenciador de transações e os recursos (bancos, filas). Em Java, a JTA usa XA para fazer um commit atômico entre, por exemplo, um banco e um broker JMS. Os recursos ficam em dúvida se o gerenciador cair, exatamente como aqui.</p></div>
-    <div class="note"><h3>PostgreSQL e MySQL</h3><p><code>PREPARE TRANSACTION 'tx-1'</code> é a fase 1 e <code>COMMIT PREPARED 'tx-1'</code> a fase 2 no Postgres (desligado por padrão: <code>max_prepared_transactions = 0</code>). Uma transação preparada esquecida segura locks e impede o vacuum. O MySQL tem <code>XA START/PREPARE/COMMIT</code>.</p></div>
-    <div class="note"><h3>Kafka</h3><p>As transações do Kafka (base do exactly-once do <a href="14-exactly-once.html">exemplo 14</a>) seguem a mesma ideia: o transaction coordinator grava PREPARE_COMMIT no seu log replicado e depois escreve os marcadores de commit em cada partição.</p></div>
-    <div class="note"><h3>Bancos distribuídos</h3><p>Spanner, CockroachDB, TiDB e YugabyteDB usam 2PC para transações que tocam várias partições, com o estado da transação replicado por consenso, para que a queda de um nó não deixe ninguém em dúvida por muito tempo.</p></div>
+    <div class="note"><h3>Alerte pela idade da preparada</h3><p>Uma transação preparada há mais de alguns segundos é um participante em dúvida segurando locks. Monitore a mais velha (no Postgres, a coluna <code>prepared</code> de <code>pg_prepared_xacts</code>), não só a quantidade.</p></div>
+    <div class="note"><h3>O log do coordenador é dado de produção</h3><p>Disco durável e com backup, nunca o sistema de arquivos de um container descartável. Sem ele, o coordenador volta como no cenário 5, mas pode ter decidido COMMIT antes de cair.</p></div>
+    <div class="note"><h3>Teste a recuperação de propósito</h3><p>Mate o coordenador entre as fases, como nos cenários 5 e 6, num ambiente de teste. É o único caminho que quase nunca roda e o que mais dá errado.</p></div>
+    <div class="note"><h3>Otimizações que valem</h3><p>Com um participante só, pule a fase 1 (one-phase commit). Um participante que só leu vota "somente leitura" e sai do protocolo. As duas cortam mensagens e fsyncs do cenário 7.</p></div>
+    <div class="note"><h3>Procedimento manual escrito</h3><p>Quando o coordenador não volta, alguém vai decidir na mão entre <code>COMMIT PREPARED</code> e <code>ROLLBACK PREPARED</code>. Deixe escrito como descobrir a decisão (log do coordenador, estado dos outros participantes) antes de precisar.</p></div>
+    <div class="note"><h3>Mantenha a transação curta</h3><p>Nada de chamada externa, e-mail ou espera de usuário entre o PREPARE e o COMMIT: tudo o que acontece ali aumenta o tempo de lock da tabela do cenário 7.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como funciona o two-phase commit?</summary>
-      <p>Fase 1: o coordenador manda PREPARE; cada participante verifica se consegue, trava os dados, grava PREPARED no log e vota SIM ou NÃO. Se todos votarem SIM, o coordenador grava COMMIT no log (ponto de commit); senão, ABORT. Fase 2: manda a decisão; cada participante aplica ou descarta, grava, solta os locks e confirma.</p></details>
-    <details><summary>Qual é o ponto de commit e por que ele importa?</summary>
-      <p>É a gravação da decisão no log durável do coordenador. Antes dele, a transação ainda pode abortar; depois, vai acontecer, mesmo que o coordenador caia: ao voltar, ele relê o log e reenvia a decisão até todos confirmarem.</p></details>
-    <details><summary>Por que o 2PC é chamado de bloqueante?</summary>
-      <p>Um participante que votou SIM não pode mais decidir sozinho. Se o coordenador cair antes de comunicar a decisão, o participante fica em dúvida, segurando os locks, até o coordenador voltar. Se todos estão em dúvida, nem perguntando uns aos outros eles conseguem resolver.</p></details>
-    <details><summary>O que acontece se um participante cai?</summary>
-      <p>Antes de votar SIM: o coordenador espera o timeout e aborta. Depois de votar SIM: ao voltar, ele acha PREPARED no log sem a decisão, retoma os locks e pergunta ao coordenador (ou aos outros participantes) qual foi a decisão.</p></details>
-    <details><summary>2PC ou Saga entre microsserviços?</summary>
-      <p>Quase sempre Saga. O 2PC exige que todos os serviços participem do mesmo protocolo, prende locks durante chamadas de rede e acopla a disponibilidade de todos ao coordenador. A Saga troca isolamento e atomicidade imediata por compensações, mas cada passo é local e não bloqueia ninguém.</p></details>
-    <details><summary>Como os bancos distribuídos modernos usam 2PC sem o bloqueio?</summary>
-      <p>Replicando o coordenador e os participantes com consenso (Paxos ou Raft). A decisão é gravada num grupo replicado; se o líder cai, outro membro do grupo assume com o mesmo log e continua o protocolo. Spanner e CockroachDB funcionam assim.</p></details>
-    <details><summary>O que é presumed abort?</summary>
-      <p>Uma otimização: se o coordenador não tem registro de uma transação, responde ABORT. Assim ele não precisa gravar nada antes de decidir, e uma decisão de ABORT não precisa ser forçada para o disco nem confirmada por todos.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como funciona o two-phase commit?</summary>
+    <p>Fase 1: o coordenador manda PREPARE; cada participante verifica se consegue, trava os dados, grava PREPARED no log e vota SIM ou NÃO. Se todos votarem SIM, o coordenador grava COMMIT no log (ponto de commit); senão, ABORT. Fase 2: manda a decisão; cada participante aplica ou descarta, grava, solta os locks e confirma. No cenário 1 são 12 mensagens e 7 fsyncs, 10,2 ms até o END.</p>
+    <p class="fu"><b>Follow-up:</b> "por que tantos fsyncs?" Cada estado que precisa sobreviver a um crash (PREPARED, a decisão, o COMMIT local) tem de estar no disco antes de a mensagem seguinte sair.</p>
+    <p class="pit"><b>Erro comum:</b> descrever a fase 1 como "perguntar se está tudo bem". O voto SIM é uma promessa durável: depois dele, o participante não pode mais desistir.</p>
+  </details>
+  <details><summary>Qual é o ponto de commit e por que ele importa?</summary>
+    <p>É a gravação da decisão no log durável do coordenador. Antes dele, a transação ainda pode abortar; depois, vai acontecer, mesmo que o coordenador caia: ao voltar, ele relê o log e reenvia a decisão até todos confirmarem (cenário 6).</p>
+    <p class="fu"><b>Follow-up:</b> "e se o coordenador caiu logo depois de mandar COMMIT para um só?" Os outros ficam em dúvida, mas a transação já aconteceu; quem sabe a decisão pode contá-la aos outros (terminação cooperativa: 1,0 s em dúvida em vez de 30,0 s).</p>
+    <p class="pit"><b>Erro comum:</b> achar que o ponto de commit é quando o último participante aplica. A partir da gravação no log do coordenador, abortar já não é opção.</p>
+  </details>
+  <details><summary>O que acontece se um participante cai?</summary>
+    <p>Antes de votar SIM: o coordenador espera o timeout e aborta (cenário 3, 2 s). Depois de votar SIM: ao voltar, ele acha PREPARED no log sem a decisão, retoma os locks e pergunta ao coordenador ou aos outros participantes qual foi a decisão (cenário 4: volta em 5 s e recebe COMMIT).</p>
+    <p class="fu"><b>Follow-up:</b> "ele pode abortar sozinho para soltar os locks?" Não: votou SIM, e o coordenador pode ter decidido COMMIT (e no cenário 4 decidiu).</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o participante precisa retomar os locks ao voltar; sem isso, outra transação lê ou muda dados que ainda podem ser commitados.</p>
+  </details>
+  <details><summary>Qual a diferença entre commit atômico e consenso?</summary>
+    <p>No consenso (Raft, Paxos), basta a maioria concordar com um valor, e o grupo continua com uma minoria fora. No commit atômico, todos os participantes precisam aceitar: um NÃO aborta tudo, e ninguém pode ser deixado de fora. Por isso o 2PC não tolera a falha de ninguém no momento errado.</p>
+    <p class="fu"><b>Follow-up:</b> "então dá para juntar os dois?" Sim, e é o que os bancos distribuídos fazem: o 2PC decide entre partições e o consenso deixa cada partição (inclusive a do coordenador) sobreviver à queda de um nó.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o 2PC é um algoritmo de consenso. Ele resolve um problema mais estrito e, sozinho, não é tolerante a falhas.</p>
+  </details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que o 2PC é chamado de bloqueante?</summary>
+    <p>Um participante que votou SIM não pode mais decidir sozinho. Se o coordenador cair antes de comunicar a decisão, todos ficam em dúvida segurando os locks até ele voltar. No cenário 5, o sku-42 ficou travado por 30,0 s e 29 de 29 compras de outros clientes foram recusadas.</p>
+    <p class="fu"><b>Follow-up:</b> "perguntar aos outros participantes resolve?" Só se algum já souber a decisão (cenário 6). No cenário 5, todos estão em dúvida e ninguém sabe.</p>
+    <p class="pit"><b>Erro comum:</b> sugerir um timeout no participante que aborta sozinho. Isso troca o bloqueio por inconsistência: o coordenador pode ter decidido COMMIT.</p>
+  </details>
+  <details><summary>O que é presumed abort (e presumed commit)?</summary>
+    <p>Presumed abort: se o coordenador não tem registro de uma transação, responde ABORT. Assim ele não grava nada antes de decidir, e uma decisão de ABORT não precisa ser forçada para o disco nem confirmada por todos. É o que o coordenador do cenário 5 faz ao voltar. Presumed commit inverte: grava o início, e a ausência de registro de uma transação iniciada significa COMMIT, o que barateia o caso comum de commit.</p>
+    <p class="fu"><b>Follow-up:</b> "qual escolher?" Presumed abort é o padrão do XA e o mais comum, porque falhas tendem a terminar em abort.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o coordenador pode esquecer a transação antes de todos confirmarem um COMMIT. Só depois dos acks ele grava END e descarta o registro.</p>
+  </details>
+  <details><summary>Como os bancos distribuídos modernos usam 2PC sem o bloqueio?</summary>
+    <p>Replicando o coordenador e os participantes com consenso. A decisão é gravada num grupo replicado; se o líder cai, outro membro do grupo assume com o mesmo log e continua o protocolo. Spanner (2PC sobre Paxos) e CockroachDB (sobre Raft) funcionam assim.</p>
+    <p class="fu"><b>Follow-up:</b> "e o custo?" Cada passo vira uma escrita replicada; por isso surgem otimizações como os parallel commits do CockroachDB, que respondem ao cliente depois de uma rodada de consenso em vez de duas.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que esses bancos "não usam 2PC". Eles usam; o que mudou é que o coordenador deixou de ser um único ponto de falha.</p>
+  </details>
+  <details><summary>Por que o three-phase commit quase não é usado?</summary>
+    <p>O 3PC acrescenta uma fase de PRE-COMMIT para que, sem o coordenador, os participantes possam decidir juntos. Mas ele assume que um nó lento é um nó morto: numa partição de rede, os dois lados podem decidir coisas diferentes. E custa mais uma ida e volta em toda transação.</p>
+    <p class="fu"><b>Follow-up:</b> "então qual é a solução para o bloqueio?" Replicar o coordenador por consenso (acima), ou o Paxos Commit de Gray e Lamport, que trata cada voto como um valor decidido por consenso.</p>
+    <p class="pit"><b>Erro comum:</b> apresentar o 3PC como "a versão não bloqueante do 2PC" sem citar a premissa de rede síncrona.</p>
+  </details>
+  <details><summary>Uma transação preparada ficou esquecida no banco. O que acontece e como resolver?</summary>
+    <p>Ela segura os locks das linhas que tocou e, no Postgres, impede o vacuum de limpar versões antigas, então as tabelas incham. Para resolver, descubra a decisão no log do coordenador (ou num participante que já aplicou) e rode <code>COMMIT PREPARED</code> ou <code>ROLLBACK PREPARED</code> com o mesmo identificador.</p>
+    <p class="fu"><b>Follow-up:</b> "e se ninguém sabe a decisão?" Se nenhum participante commitou e o coordenador não tem registro, presumed abort autoriza o rollback. Se algum commitou, todos precisam commitar.</p>
+    <p class="pit"><b>Erro comum:</b> dar ROLLBACK em tudo o que está preparado para "limpar". Se o coordenador decidiu COMMIT, isso cria exatamente a inconsistência que o 2PC existe para evitar.</p>
+  </details>
+  <details><summary>Por que o 2PC limita a vazão num item disputado?</summary>
+    <p>Porque o lock fica preso do PREPARE ao COMMIT, e só uma transação por vez segura o lock do item. No cenário 7, o lock dura 7,0 ms na mesma zona (142 pedidos/s no sku-42) e 88,2 ms entre regiões (11 pedidos/s), contra 2,0 ms num banco só (500 pedidos/s).</p>
+    <p class="fu"><b>Follow-up:</b> "como melhorar sem abandonar o 2PC?" Deixar os dados que mudam juntos na mesma partição (aí basta um commit local), usar um participante só quando der (one-phase commit) e evitar coordenador em outra região.</p>
+    <p class="pit"><b>Erro comum:</b> olhar só a latência média do 2PC. O que derruba a vazão é o tempo de lock no item mais disputado.</p>
+  </details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>2PC ou Saga entre microsserviços?</summary>
+    <p>Quase sempre <a href="15-saga.html">Saga</a>. O 2PC exige que todos os serviços participem do mesmo protocolo, prende locks durante chamadas de rede e acopla a disponibilidade de todos ao coordenador. A Saga troca isolamento e atomicidade imediata por compensações, mas cada passo é local e não bloqueia ninguém.</p>
+    <p class="fu"><b>Follow-up:</b> "algum caso em que o 2PC entre serviços faz sentido?" Quando poucos componentes, sob o mesmo time, precisam de isolamento de verdade e todos falam XA, como um banco e um broker no mesmo servidor de aplicação.</p>
+    <p class="pit"><b>Erro comum:</b> responder "Saga porque 2PC é lento". O argumento principal é disponibilidade e acoplamento, não só latência.</p>
+  </details>
+  <details><summary>Preciso gravar no banco e publicar uma mensagem juntos. Uso XA?</summary>
+    <p>Dá, se o broker e o banco suportarem XA e o time aceitar operar um gerenciador de transações com log e recuperação. Na maioria dos sistemas, a <a href="14-exactly-once.html">transactional outbox</a> resolve com uma transação local: grava o evento na mesma tabela do banco e um relay publica depois.</p>
+    <p class="fu"><b>Follow-up:</b> "o que se perde com a outbox?" A publicação fica assíncrona, então o consumidor pode receber o evento com atraso e em duplicata; precisa ser idempotente.</p>
+    <p class="pit"><b>Erro comum:</b> gravar no banco e publicar em sequência, sem nenhum dos dois, esperando que "quase nunca falhe".</p>
+  </details>
+  <details><summary>O coordenador precisa ser um serviço separado?</summary>
+    <p>Não. Pode ser o gerenciador de transações dentro da aplicação (JTA), um nó do banco (Citus) ou o próprio cliente, como no Percolator: uma das chaves escritas é a primária, e o commit dela é o ponto de commit que qualquer leitor pode consultar para resolver os locks das outras.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o cliente cai no meio?" Os locks ficam pendurados até alguém esbarrar neles, consultar a primária e completar ou desfazer a transação.</p>
+    <p class="pit"><b>Erro comum:</b> assumir que coordenador sem estado durável funciona. Onde quer que ele esteja, a decisão precisa estar num lugar que sobreviva à queda.</p>
+  </details>
+  <details><summary>Como você reduziria a latência do 2PC?</summary>
+    <p>Cortando passos: one-phase commit quando há um participante só; participantes somente leitura saindo na fase 1; presumed abort para não forçar o log em aborts; fsync em grupo para várias transações; e, em bancos sobre consenso, responder ao cliente assim que a decisão estiver garantida (parallel commits). Acima de tudo, manter coordenador e participantes na mesma região: o cenário 7 vai de 8,1 ms a 172,1 ms só pela distância.</p>
+    <p class="fu"><b>Follow-up:</b> "a fase 2 precisa ser síncrona?" Não para o cliente: depois do ponto de commit, a resposta pode sair e a fase 2 continuar em segundo plano, desde que os locks sejam soltos logo.</p>
+    <p class="pit"><b>Erro comum:</b> propor pular o fsync do PREPARE. Sem ele, um participante que votou SIM pode voltar de um crash sem lembrar do voto.</p>
+  </details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/twophasecommit/TwoPhaseCommitDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=20</code>.</p>
 </section>
 

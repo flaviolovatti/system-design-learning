@@ -136,13 +136,36 @@ public class LoadBalancerDemo {
 
     /** Round robin com 8 threads: distribuição exata; leases sempre voltam a zero. */
     static void scenario5_concurrency() throws InterruptedException {
-        title("Cenário 5 — Concorrência: 8 threads × 10 mil requisições");
+        title("Cenário 5 — Concorrência: 8 clientes × 10 mil requisições");
+        // (a) números: 8 clientes intercalados de forma determinística. Em cada rodada, os 8 pegam um
+        //     backend (todos seguram a vaga ao mesmo tempo) e depois os 8 devolvem. Sempre a mesma saída.
+        System.out.println("  (a) intercalado determinístico: em cada rodada os 8 clientes pegam um backend e só depois devolvem");
+        for (boolean useP2c : new boolean[]{false, true}) {
+            List<Backend> pool = List.of(new Backend("A"), new Backend("B"), new Backend("C"), new Backend("D"));
+            LoadBalancer lb = new LoadBalancer(pool,
+                    useP2c ? new PowerOfTwoChoices(Backend::active, new Random(3)) : new RoundRobin(), null);
+            Map<String, Integer> counts = new java.util.TreeMap<>();
+            int maxActive = 0;
+            LoadBalancer.Lease[] held = new LoadBalancer.Lease[8];
+            for (int round = 0; round < 10_000; round++) {
+                for (int c = 0; c < 8; c++) {
+                    held[c] = lb.acquire();
+                    counts.merge(held[c].backend().id(), 1, Integer::sum);
+                    maxActive = Math.max(maxActive, held[c].backend().active());
+                }
+                for (int c = 0; c < 8; c++) held[c].release(true);
+            }
+            int leftover = pool.stream().mapToInt(Backend::active).sum();
+            System.out.printf("      %-20s %s | active no fim: %d (pico num backend: %d)%n", lb.strategyName(), counts, leftover, maxActive);
+        }
+        // (b) as mesmas regras com 8 threads de verdade: a distribuição do P2C muda a cada execução,
+        //     mas os totais e o "todo acquire tem seu release" não podem mudar.
         List<Backend> pool = List.of(new Backend("A"), new Backend("B"), new Backend("C"), new Backend("D"));
         LoadBalancer rr = new LoadBalancer(pool, new RoundRobin(), null);
         LoadBalancer p2c = new LoadBalancer(pool, new PowerOfTwoChoices(Backend::active, new Random(3)), null);
+        System.out.println("  (b) 8 threads de verdade, conferindo só o que não pode variar:");
         for (LoadBalancer lb : List.of(rr, p2c)) {
             Map<String, AtomicInteger> counts = new ConcurrentHashMap<>();
-            AtomicInteger maxActive = new AtomicInteger();
             CountDownLatch start = new CountDownLatch(1);
             try (ExecutorService threads = Executors.newFixedThreadPool(8)) {
                 for (int t = 0; t < 8; t++) {
@@ -151,7 +174,6 @@ public class LoadBalancerDemo {
                         for (int i = 0; i < 10_000; i++) {
                             LoadBalancer.Lease lease = lb.acquire();
                             counts.computeIfAbsent(lease.backend().id(), k -> new AtomicInteger()).incrementAndGet();
-                            maxActive.accumulateAndGet(lease.backend().active(), Math::max);
                             lease.release(true);
                         }
                         return null;
@@ -159,11 +181,16 @@ public class LoadBalancerDemo {
                 }
                 start.countDown();
             }
+            int total = counts.values().stream().mapToInt(AtomicInteger::get).sum();
             int leftover = pool.stream().mapToInt(Backend::active).sum();
-            System.out.printf("  %-20s %s | active no fim: %d (pico %d)%n", lb.strategyName(),
-                    new java.util.TreeMap<>(counts), leftover, maxActive.get());
+            boolean rrExact = counts.values().stream().allMatch(c -> c.get() == 20_000);
+            System.out.printf("      %-20s total %,d | active no fim: %d%s%n", lb.strategyName(), total, leftover,
+                    lb == rr ? (rrExact ? " | 20.000 exatos para cada: sim" : " | 20.000 exatos para cada: NÃO") : "");
         }
         System.out.println("  » Round robin: exatamente 20.000 para cada (AtomicLong). Todo acquire teve seu release.");
+        System.out.println("  » Com backends iguais, round robin é o equilíbrio perfeito (pico 2 = 8 vagas / 4). P2C fica a");
+        System.out.println("    menos de 0,3% de 20.000 em cada um, mas o sorteio às vezes empilha mais vagas num só (pico 4):");
+        System.out.println("    sua vantagem aparece quando os backends são diferentes (cenários 2 e 3), não aqui.");
     }
 
     // ---------- helpers ----------

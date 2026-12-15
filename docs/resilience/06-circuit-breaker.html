@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento violeta para o tema de resiliência.
-   Simulador (dependência + pool de threads + disjuntor) no topo; depois cascata → máquina de estados → detalhes → combinações → produção → entrevista. */
+   Simulador (dependência + pool de threads + disjuntor) no topo; depois cascata → máquina de estados → detalhes → combinações → como o mercado usa → tecnologias e configurações → onde aparece (Resilience4j) → em produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F3F2F8;
   --surface: #FFFFFF;
@@ -196,6 +196,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -203,8 +217,13 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
-    <a href="../traffic/05-load-balancer.html">05 · Load balancer</a>
     <a href="06-circuit-breaker.html" aria-current="page">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html">07 · Bulkhead</a>
+    <a href="08-retry-backoff.html">08 · Retry com backoff</a>
+    <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
+    <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
+    <a href="63-multi-tenancy.html">63 · Multi-tenancy e isolamento</a>
+    <a href="70-autoscaling.html">70 · Autoscaling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 06 · resiliência</span>
   <h1>Circuit Breaker</h1>
@@ -569,9 +588,74 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O padrão é o mesmo em todo lugar; o que muda é onde o disjuntor mora (biblioteca no cliente ou proxy ao lado), o que conta como falha e como o estado meio-aberto testa a dependência.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Michael Nygard · Release It! (2007)</span><h3>De onde vem o nome</h3>
+      <p><b>Problema:</b> sistemas em produção caindo por causa de integrações lentas, não de bugs no próprio código.</p>
+      <p><b>Escolha:</b> o livro descreve o disjuntor como um componente que envolve a chamada e "desarma" depois de falhas repetidas, ao lado de timeouts e bulkheads.</p>
+      <p><b>Por quê:</b> sem timeout e sem disjuntor, uma chamada pendurada prende recursos até tudo parar, como no cenário 2 (13,6% do <code>/catalog</code> atendido).</p>
+      <p><b>Trade-off:</b> o livro já trata o disjuntor como parte de um conjunto. Sozinho, sem timeout, ele não abre nunca.</p></div>
+    <div class="case"><span class="who">Netflix · Hystrix</span><h3>O disjuntor que popularizou o padrão</h3>
+      <p><b>Problema:</b> uma página que depende de dezenas de serviços; um deles lento derrubava a API inteira.</p>
+      <p><b>Escolha:</b> cada dependência num comando com pool de threads próprio, timeout, disjuntor por janela de tempo e fallback, mais um painel em tempo real das taxas de erro.</p>
+      <p><b>Por quê:</b> isolar e cortar cedo é mais barato do que esperar o timeout de todas as chamadas.</p>
+      <p><b>Trade-off:</b> um pool de threads por dependência custa troca de contexto e é pesado de configurar. Em 2018 o projeto entrou em modo de manutenção, e o próprio README passou a indicar o Resilience4j para projetos novos.</p></div>
+    <div class="case"><span class="who">Resilience4j · Java</span><h3>Funcional, leve e com duas taxas</h3>
+      <p><b>Problema:</b> substituir o Hystrix sem impor pool de threads nem um modelo de programação.</p>
+      <p><b>Escolha:</b> decoradores que se combinam (disjuntor, retry, bulkhead, rate limiter, time limiter), janela por contagem ou por tempo, e taxas separadas para erro e lentidão. Integra com Spring Boot e Micrometer.</p>
+      <p><b>Por quê:</b> as mesmas ideias deste exemplo (janela, mínimo de chamadas, vagas de teste) ficam configuráveis por instância, como no bloco abaixo.</p>
+      <p><b>Trade-off:</b> os padrões são conservadores (janela e mínimo de 100 chamadas, 60 s aberto). Quem não ajusta tem um disjuntor que quase nunca abre em serviços de pouco tráfego.</p></div>
+    <div class="case"><span class="who">Envoy e Istio · no proxy</span><h3>Dois mecanismos com nomes trocados</h3>
+      <p><b>Problema:</b> proteger todos os serviços da malha sem mudar o código de cada um.</p>
+      <p><b>Escolha:</b> <code>circuit_breakers</code> limita conexões, requisições pendentes e retries por cluster (é um bulkhead, veja o <a href="07-bulkhead.html">exemplo 07</a>); <code>outlier_detection</code> tira da rotação a instância que acumula 5xx (veja o <a href="../traffic/05-load-balancer.html">exemplo 05</a>).</p>
+      <p><b>Por quê:</b> o proxy enxerga cada instância e cada conexão, então age por host, sem depender da linguagem.</p>
+      <p><b>Trade-off:</b> nenhum dos dois é o disjuntor deste exemplo: quando a dependência inteira está doente, o outlier detection tem um teto de ejeção e continua mandando tráfego. O fallback ainda é do código.</p></div>
+    <div class="case"><span class="who">Polly · .NET</span><h3>Disjuntor como estratégia de um pipeline</h3>
+      <p><b>Problema:</b> o mesmo do Resilience4j, no mundo .NET, inclusive para chamadas de <code>HttpClient</code>.</p>
+      <p><b>Escolha:</b> o disjuntor é uma etapa de um pipeline de resiliência, combinado com retry, timeout e fallback; abre por taxa de falha numa janela de amostragem com vazão mínima.</p>
+      <p><b>Por quê:</b> a ordem das etapas fica explícita no código, o que resolve a pergunta "retry dentro ou fora do disjuntor".</p>
+      <p><b>Trade-off:</b> a API mudou bastante entre as versões 7 e 8; exemplos antigos usam o disjuntor por falhas consecutivas, que reage a sequência, não a taxa.</p></div>
+    <div class="case"><span class="who">AWS SDKs · cota de retries</span><h3>Um primo do disjuntor no cliente</h3>
+      <p><b>Problema:</b> clientes que, numa falha geral, multiplicam a carga com retries.</p>
+      <p><b>Escolha:</b> no modo de retry padrão, cada retentativa gasta de uma cota que só se recompõe com sucessos; esgotada, o SDK para de tentar de novo. O modo adaptativo ainda reduz a taxa de envio quando recebe throttling.</p>
+      <p><b>Por quê:</b> é o efeito do disjuntor (parar de insistir quando a dependência está mal) aplicado só às retentativas.</p>
+      <p><b>Trade-off:</b> a primeira tentativa continua saindo; não há fallback nem estado aberto. Os detalhes de retry ficam para o <a href="08-retry-backoff.html">exemplo 08</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Resilience4j</td><td class="param"><code>slidingWindowType</code> · <code>slidingWindowSize</code></td><td>janela por contagem (últimas N chamadas) ou por tempo (últimos N segundos)</td><td><code>COUNT_BASED</code> · 100</td><td>janela de 100 chamadas num serviço de 1 req/s representa quase 2 minutos: o disjuntor reage tarde</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>minimumNumberOfCalls</code></td><td>amostras antes de calcular a taxa (o <code>minimumCalls</code> do exemplo)</td><td>100</td><td>em tráfego baixo, nunca chega ao mínimo e nunca abre; baixo demais, abre por ruído</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>failureRateThreshold</code></td><td>taxa de falha que abre o disjuntor</td><td>50%</td><td>contar erros de negócio (4xx, "cartão recusado") como falha: use <code>ignoreExceptions</code> ou <code>recordExceptions</code></td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>slowCallDurationThreshold</code> · <code>slowCallRateThreshold</code></td><td>quando uma chamada conta como lenta e que taxa de lentas abre o disjuntor</td><td>60 s · 100%</td><td>com os padrões, lentidão na prática nunca abre; o cenário 2 é exatamente o caso em que deveria</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>waitDurationInOpenState</code></td><td>tempo em OPEN antes de testar (o <code>openMillis</code>)</td><td>60 s</td><td>longo demais atrasa a volta (no cenário 2, 5 s já custaram 6 s depois da recuperação)</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>permittedNumberOfCallsInHalfOpenState</code></td><td>vagas de teste em HALF_OPEN (cenário 4)</td><td>10</td><td>vagas demais mandam uma rajada para quem talvez ainda esteja doente</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>automaticTransitionFromOpenToHalfOpenEnabled</code></td><td>passa para HALF_OPEN por timer, sem esperar uma chamada</td><td>false</td><td>com false, sem tráfego o estado fica OPEN no painel por muito tempo e confunde o alerta</td></tr>
+      <tr><td>Hystrix</td><td class="param"><code>circuitBreaker.requestVolumeThreshold</code> · <code>errorThresholdPercentage</code></td><td>volume mínimo e taxa de erro na janela para abrir</td><td>20 · 50%</td><td>em sistemas legados, ainda é o que está rodando; o projeto não recebe mais evolução</td></tr>
+      <tr><td>Hystrix</td><td class="param"><code>circuitBreaker.sleepWindowInMilliseconds</code> · <code>metrics.rollingStats.timeInMilliseconds</code></td><td>tempo aberto e tamanho da janela de tempo</td><td>5.000 ms · 10.000 ms</td><td>o meio-aberto deixa passar uma só chamada de teste; se ela pendurar, o disjuntor fica preso até o timeout</td></tr>
+      <tr><td>Hystrix</td><td class="param"><code>execution.isolation.thread.timeoutInMilliseconds</code></td><td>timeout de cada comando</td><td>1.000 ms</td><td>timeout maior que o do cliente HTTP por baixo, ou o contrário, faz a falha aparecer com o tipo errado</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>circuit_breakers.thresholds</code>: <code>max_connections</code>, <code>max_pending_requests</code>, <code>max_requests</code>, <code>max_retries</code></td><td>limites de concorrência por cluster; o que passa do limite falha na hora</td><td>1024 · 1024 · 1024 · 3</td><td>achar que isso abre por taxa de erro; é bulkhead, e o padrão de 3 retries simultâneos corta retries em picos</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>outlier_detection</code>: <code>consecutive_5xx</code>, <code>base_ejection_time</code>, <code>max_ejection_percent</code></td><td>tira da rotação a instância com 5xx seguidos</td><td>5 · 30 s · 10%</td><td>com o teto de 10%, uma dependência inteira doente continua recebendo tráfego; o disjuntor no cliente ainda é necessário</td></tr>
+      <tr><td>Istio</td><td class="param"><code>DestinationRule</code>: <code>outlierDetection</code> e <code>connectionPool</code></td><td>os mesmos dois mecanismos do Envoy, configurados pela malha</td><td>—</td><td>configurar só <code>connectionPool</code> e achar que tem "circuit breaker" no sentido deste exemplo</td></tr>
+      <tr><td>Polly v8</td><td class="param"><code>FailureRatio</code> · <code>MinimumThroughput</code> · <code>SamplingDuration</code> · <code>BreakDuration</code></td><td>taxa, volume mínimo, janela de tempo e tempo aberto</td><td>0,1 · 100 · 30 s · 5 s</td><td>migrar da v7 copiando o disjuntor por falhas consecutivas, que se comporta diferente</td></tr>
+      <tr><td>Spring Boot</td><td class="param">health indicator do Resilience4j (<code>registerHealthIndicator</code>)</td><td>expõe o estado dos disjuntores no <code>/actuator/health</code></td><td>—</td><td>disjuntor OPEN derruba o health da instância, o load balancer a tira de rotação e o problema de uma dependência vira queda do serviço</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Circuit breaker em produção</h2>
+  <h2 id="prod-h">Resilience4j na prática</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">Resilience4j · application.yml (Spring Boot)</span>
@@ -604,25 +688,91 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   </div>
 </section>
 
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Alerte nas transições</h3><p>Cada CLOSED → OPEN é um evento com causa: registre a taxa e a dependência, como as linhas "↳" do demo. Um disjuntor que abre e fecha a cada minuto (flapping) diz que o limiar ou a janela estão errados.</p></div>
+    <div class="note"><h3>Não ligue o disjuntor ao health check</h3><p>Disjuntor aberto é a instância se defendendo, não a instância doente. Se o estado entra no health, o balanceador tira instâncias saudáveis de rotação e a falha de uma dependência derruba o serviço inteiro.</p></div>
+    <div class="note"><h3>Fallback também precisa de teste</h3><p>O caminho do fallback roda pouco e quebra calado. Exercite-o de propósito, forçando o estado OPEN num ambiente de teste ou com injeção de falha, e meça quanto tráfego ele aguenta.</p></div>
+    <div class="note"><h3>Timeout primeiro</h3><p>A velocidade de detecção é o timeout: no cenário 2, o disjuntor só abre em t=12,4 s porque cada falha leva 2 s para aparecer. Ajuste o timeout pela latência real da dependência antes de mexer no limiar.</p></div>
+    <div class="note"><h3>Um disjuntor por dependência e por operação cara</h3><p>Se uma rota da dependência é lenta e as outras não, um disjuntor só para a dependência inteira desliga o que funciona. Separe quando os perfis de latência forem diferentes.</p></div>
+    <div class="note"><h3>Estado é local, e tudo bem</h3><p>Cada instância tem o próprio disjuntor e decide com o que vê. Compartilhar estado entre instâncias cria uma nova dependência no caminho da falha; com dezenas de instâncias, a decisão local já converge em segundos.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Que problema o circuit breaker resolve?</summary>
-      <p>Falha em cascata: uma dependência lenta prende as threads de quem a chama, e esse serviço para de responder até em funcionalidades que não usam a dependência. O disjuntor detecta a falha, passa a responder na hora com um fallback, libera os recursos e dá folga para a dependência se recuperar.</p></details>
+      <p>Falha em cascata: uma dependência lenta prende as threads de quem a chama, e esse serviço para de responder até em funcionalidades que não usam a dependência. No cenário 2, sem disjuntor, só 13,6% do <code>/catalog</code> é atendido em até 1 s durante a falha; com disjuntor, 99,7%, e o Payments recebe 39 chamadas em vez de 300.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a dependência responde rápido com erro?" Aí não há cascata por threads, mas o disjuntor ainda poupa a dependência e responde com fallback em vez de erro.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que o disjuntor "conserta" a dependência. Ele só para de insistir e libera recursos; a recuperação continua sendo da dependência.</p></details>
     <details><summary>Explique os três estados.</summary>
-      <p>CLOSED: tudo passa, e as falhas são medidas numa janela deslizante. OPEN: nada passa e o chamador recebe fallback imediatamente, durante um tempo de espera. HALF_OPEN: depois da espera, algumas chamadas de teste passam. Se todas dão certo, volta para CLOSED; se uma falha, volta para OPEN.</p></details>
-    <details><summary>Como escolher os parâmetros?</summary>
-      <p>Timeout pela latência normal da dependência (por exemplo, um pouco acima do p99). Janela e mínimo de chamadas grandes o bastante para não abrir por ruído. Taxa de falha entre 30% e 60%. Tempo em OPEN curto o bastante para recuperar rápido e longo o bastante para não martelar a dependência (de segundos a dezenas de segundos). Depois, ajuste com métricas de transição.</p></details>
-    <details><summary>Janela por contagem ou por tempo?</summary>
-      <p>Por contagem (últimas N chamadas) é simples e se adapta ao volume, mas com pouco tráfego a janela representa muito tempo. Por tempo (últimos N segundos) reflete o "agora", mas com pouco tráfego pode ter amostras de menos, e é por isso que existe o mínimo de chamadas. Resilience4j oferece as duas.</p></details>
+      <p>CLOSED: tudo passa e as falhas são medidas numa janela. OPEN: nada passa, o chamador recebe fallback na hora durante um tempo de espera. HALF_OPEN: depois da espera, algumas chamadas de teste passam; se todas dão certo, volta para CLOSED, se uma falha, volta para OPEN (cenário 1: 4 chamadas barradas, um teste falho e depois 2 testes OK).</p>
+      <p class="fu"><b>Follow-up:</b> "Quem decide passar de OPEN para HALF_OPEN?" Um timer ou a primeira chamada depois do prazo, conforme a implementação.</p>
+      <p class="pit"><b>Erro comum:</b> deixar o HALF_OPEN sem limite de vagas, o que manda todo o tráfego de volta de uma vez.</p></details>
     <details><summary>O que fazer como fallback?</summary>
-      <p>Depende do caso: devolver dado em cache (catálogo), resposta degradada (recomendações genéricas em vez de personalizadas), aceitar e processar depois (enfileirar o pagamento), ou um erro claro e rápido. O fallback não deve chamar outra dependência frágil, senão o problema só muda de lugar.</p></details>
+      <p>Depende do caso: dado em cache (catálogo), resposta degradada (recomendações genéricas), aceitar e processar depois (enfileirar o pagamento, como o <code>Receipt.pending</code>), ou um erro claro e rápido.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o fallback for chamar outro serviço?" Ele também precisa de timeout e disjuntor, senão o problema só muda de lugar.</p>
+      <p class="pit"><b>Erro comum:</b> devolver um valor inventado como se fosse real, por exemplo saldo zero, que o cliente interpreta como dado verdadeiro.</p></details>
+    <details><summary>Quando não vale usar circuit breaker?</summary>
+      <p>Em chamadas locais e baratas, em jobs em lote que podem simplesmente falhar e rodar de novo, e quando não há fallback útil nem recurso a proteger: o disjuntor só troca um erro por outro.</p>
+      <p class="fu"><b>Follow-up:</b> "E num consumidor de fila?" Lá o equivalente é pausar o consumo quando a dependência falha, em vez de mandar tudo para a DLQ (<a href="../messaging/13-dead-letter-queue.html">exemplo 13</a>).</p>
+      <p class="pit"><b>Erro comum:</b> colocar disjuntor em toda chamada por padrão, com valores padrão, e nunca olhar as métricas.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como escolher os parâmetros?</summary>
+      <p>Timeout pela latência normal da dependência (um pouco acima do p99). Janela e mínimo de chamadas grandes o bastante para não abrir por ruído. Taxa de falha entre 30% e 60%. Tempo em OPEN de segundos a dezenas de segundos. Depois, ajuste pelas transições observadas.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual o custo de um tempo em OPEN longo?" No cenário 2, o Payments voltou em t=40 s e o disjuntor só fechou em t=46 s, por causa de um teste que pendurou até o timeout.</p>
+      <p class="pit"><b>Erro comum:</b> usar os padrões do Resilience4j (100 chamadas, 60 s aberto) num serviço de pouco tráfego e achar que está protegido.</p></details>
+    <details><summary>Janela por contagem ou por tempo?</summary>
+      <p>Por contagem é simples e se adapta ao volume, mas com pouco tráfego representa muito tempo. Por tempo reflete o "agora", mas pode ter amostras de menos, e é por isso que existe o mínimo de chamadas.</p>
+      <p class="fu"><b>Follow-up:</b> "E com tráfego que varia 10× entre dia e noite?" Janela por tempo com mínimo de chamadas, para não abrir de madrugada com 3 amostras.</p>
+      <p class="pit"><b>Erro comum:</b> esquecer o mínimo: a primeira chamada do dia falha e o disjuntor abre com "100% de falha".</p></details>
+    <details><summary>Por que chamada lenta conta como falha?</summary>
+      <p>Porque é ela que prende threads. Uma dependência que responde 200 em 30 s causa a mesma cascata que uma que não responde; o exemplo conta chamadas acima de <code>slowCallMillis</code> como falha (cenário 1: o sucesso em 1.500 ms vira "falha (lenta)").</p>
+      <p class="fu"><b>Follow-up:</b> "Separar erro e lentidão em duas taxas ajuda?" Sim: o Resilience4j faz isso e permite limiares diferentes.</p>
+      <p class="pit"><b>Erro comum:</b> deixar o limiar de lentidão maior que o timeout, o que faz a regra nunca disparar.</p></details>
+    <details><summary>Que erros devem contar como falha?</summary>
+      <p>Timeouts, erros de conexão e 5xx, que indicam dependência doente. Erros do pedido (400, validação, "cartão recusado") não: são do usuário, não da dependência.</p>
+      <p class="fu"><b>Follow-up:</b> "E o 429?" É a dependência pedindo para desacelerar; contar como falha faz sentido, porque abrir o disjuntor reduz a carga.</p>
+      <p class="pit"><b>Erro comum:</b> contar qualquer exceção, e o disjuntor abrir porque usuários digitaram o CEP errado.</p></details>
+    <details><summary>Por que limitar as chamadas de teste no HALF_OPEN?</summary>
+      <p>Porque no instante em que o prazo vence, todo o tráfego acumulado tenta passar. No cenário 4, 50 threads chegam juntas: só 3 passam e 47 recebem fallback. Sem o limite, as 50 iriam para uma dependência que talvez ainda esteja doente.</p>
+      <p class="fu"><b>Follow-up:</b> "E se uma chamada de teste nunca responde?" O timeout dela decide; enquanto isso o estado fica HALF_OPEN e as outras recebem fallback.</p>
+      <p class="pit"><b>Erro comum:</b> aceitar um resultado atrasado de outro estado; o cenário 3 mostra por que o sucesso de uma chamada que começou em CLOSED é ignorado.</p></details>
     <details><summary>Circuit breaker e retry: em que ordem?</summary>
-      <p>O retry fica dentro do disjuntor: cada tentativa conta como uma chamada para ele. Assim, uma dependência que falha muito abre o disjuntor e os retries param. O contrário (retry fora, insistindo enquanto o disjuntor está aberto) só gera carga e latência à toa.</p></details>
+      <p>O retry fica dentro do disjuntor: cada tentativa conta como uma chamada. Uma dependência que falha muito abre o disjuntor e os retries param. Com o disjuntor aberto, a exceção de chamada não permitida não deve ser repetida.</p>
+      <p class="fu"><b>Follow-up:</b> "E o timeout, fica onde?" Por chamada, dentro do retry, e um orçamento total por fora.</p>
+      <p class="pit"><b>Erro comum:</b> retry fora do disjuntor, insistindo enquanto ele está aberto: só gera carga e latência à toa.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
     <details><summary>O "circuit breaker" do Envoy é a mesma coisa?</summary>
-      <p>Não exatamente. No Envoy, <code>circuit_breakers</code> são limites de concorrência (máximo de conexões, requisições pendentes e retries): é mais um bulkhead. O comportamento de "parar de mandar para quem está falhando" lá é o <code>outlier_detection</code>, que aparece no exemplo 05.</p></details>
+      <p>Não. No Envoy, <code>circuit_breakers</code> são limites de concorrência (conexões, requisições pendentes, retries): é um bulkhead. "Parar de mandar para quem está falhando" lá é o <code>outlier_detection</code>, que age por instância.</p>
+      <p class="fu"><b>Follow-up:</b> "Então com malha de serviços eu não preciso de disjuntor no código?" Ainda precisa do fallback, e o outlier detection tem teto de ejeção: com a dependência toda doente, o tráfego continua indo.</p>
+      <p class="pit"><b>Erro comum:</b> configurar só <code>max_requests</code> e achar que o serviço está protegido contra uma dependência lenta.</p></details>
+    <details><summary>Temos 50 instâncias. O estado do disjuntor deve ser compartilhado?</summary>
+      <p>Normalmente não. Cada instância decide com o que vê, e com tráfego razoável todas abrem em segundos. Compartilhar exige um armazenamento central, que vira dependência justamente durante a falha.</p>
+      <p class="fu"><b>Follow-up:</b> "E se uma instância só vê a falha por causa da rede dela?" Melhor ainda que só ela abra: a decisão local reflete o caminho real daquela instância.</p>
+      <p class="pit"><b>Erro comum:</b> guardar o estado no Redis "para todos verem igual" e criar um ponto único de falha.</p></details>
+    <details><summary>A dependência voltou, mas o serviço continuou com fallback por mais 6 segundos. Por quê, e como melhorar?</summary>
+      <p>No cenário 2, o teste de t=38,5 s ficou pendurado até o timeout em 40,5 s e reabriu o disjuntor; o fechamento só veio em t=46 s. Opções: tempo em OPEN menor, timeout menor para as chamadas de teste, ou backoff no tempo aberto (curto no começo, maior se continuar falhando).</p>
+      <p class="fu"><b>Follow-up:</b> "Qual o risco de reduzir o tempo em OPEN?" Mais chamadas de teste contra uma dependência que ainda está se recuperando.</p>
+      <p class="pit"><b>Erro comum:</b> reduzir o tempo em OPEN e aumentar as vagas de teste ao mesmo tempo, o que pode derrubar a dependência de novo.</p></details>
+    <details><summary>Como você monitoraria e testaria isso em produção?</summary>
+      <p>Métricas por disjuntor: estado, transições, taxa de falha e de lentidão, chamadas barradas e uso do fallback. Teste com injeção de falha e de latência na dependência, conferindo que o disjuntor abre no tempo esperado e que o fallback aguenta a carga.</p>
+      <p class="fu"><b>Follow-up:</b> "Que alerta você criaria?" Disjuntor aberto por mais de alguns minutos, e taxa de transições alta (flapping).</p>
+      <p class="pit"><b>Erro comum:</b> ligar o estado do disjuntor ao health check, fazendo o balanceador tirar instâncias saudáveis.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: relógio simulado e sementes fixas, então a saída é a mesma em toda execução. No cenário 2, o Checkout tem 20 threads e fila de 50, o <code>/catalog</code> recebe 40 req/s de ~10 ms, o <code>/pay</code> recebe 20 req/s com timeout de 2 s, e o Payments trava entre t=10 s e t=40 s. São números do modelo, não de um serviço real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/circuitbreaker/CircuitBreakerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=06</code>.</p>
 </section>
 

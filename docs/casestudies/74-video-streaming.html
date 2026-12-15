@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom dos estudos de caso (exemplo 25 e seguintes).
-   Simulador no topo (o player ABR numa rede que oscila); depois estimativas → caminho de ponta a ponta → upload → transcodificação → HLS/DASH → ABR → tamanho do segmento → CDN → armazenamento → visualizações → produção → entrevista.
+   Simulador no topo (o player ABR numa rede que oscila); depois estimativas → caminho de ponta a ponta → upload → transcodificação → HLS/DASH → ABR → tamanho do segmento → CDN → armazenamento → visualizações → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Gráfico: par azul/laranja validado pelo validador do dataviz nos dois temas (o acento não é cor de série). */
 :root {
   --bg: #F5F2EE;
@@ -168,6 +168,21 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td { white-space: normal; text-align: left; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 </style>
 
 <main>
@@ -175,9 +190,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
     <a href="73-ride-matching.html">73 · Matching de corridas</a>
     <a href="74-video-streaming.html" aria-current="page">74 · Streaming de vídeo</a>
-    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 74 · estudo de caso</span>
   <h1>Streaming de vídeo</h1>
@@ -572,34 +602,162 @@ p.buffer = Math.max(0, p.buffer) + segmentSec;</pre>
   <p>Cada player manda eventos (“começou”, “30 s assistidos”, “terminou”) para uma fila, não para o banco do vídeo. Um contador por vídeo atualizado a cada evento seria a chave quente de um vídeo que viraliza. O comum é agregar em janelas de alguns segundos e somar ao total em lote, aceitando que o número na tela atrase um pouco. Para “quantas pessoas diferentes viram”, guardar todos os IDs custa memória proporcional à audiência; o HyperLogLog do <a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a> estima com alguns KB por vídeo. Os mesmos eventos alimentam o que o pré-posicionamento da CDN e a política de armazenamento precisam saber: o que está sendo visto, e onde.</p>
 </section>
 
+<section aria-labelledby="case-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="case-h">Como o mercado usa</h2>
+  <p>A entrega pela borda (Open Connect, Google Global Cache, shield) está no <a href="../traffic/45-cdn-edge-cache.html">exemplo 45</a>. Aqui ficam as escolhas que são do vídeo: como codificar, como escolher a qualidade e como cortar o atraso.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix · per-title (2015) · VMAF (2016)</span><h3>Uma escada por título, medida por qualidade percebida</h3>
+      <p><b>Problema:</b> uma escada fixa de bitrates gasta bits demais num desenho animado e de menos num filme de ação com muito grão.</p>
+      <p><b>Escolha:</b> o texto de engenharia de 2015 descreve a escada calculada por título; depois veio a otimização por cena (shot-based). Para comparar codificações, a Netflix abriu em 2016 o VMAF, uma métrica treinada para se aproximar da nota que pessoas dariam.</p>
+      <p><b>Por quê:</b> no cenário 1, a escada fixa de 5 versões soma 10,4 Mbps por segundo de vídeo e gera 125 TB por dia; cada degrau que um título não precisa é armazenamento e banda a menos para sempre.</p>
+      <p><b>Trade-off:</b> codificar várias vezes para achar a escada custa CPU no upload; compensa no que é muito assistido, não no vídeo que quase ninguém vê (cenário 8).</p></div>
+    <div class="case"><span class="who">YouTube · H.264, VP9, AV1</span><h3>Codec caro só onde a audiência paga</h3>
+      <p><b>Problema:</b> codecs mais novos comprimem mais, mas custam muito mais CPU para codificar e nem todo aparelho decodifica.</p>
+      <p><b>Escolha:</b> cada upload ganha uma escada em H.264 para compatibilidade; os vídeos mais vistos recebem também versões em VP9 e AV1, entregues por DASH a quem suporta. A codificação é dividida em pedaços processados em paralelo.</p>
+      <p><b>Por quê:</b> é o cenário 3 com uma terceira dimensão: com segmentos de 4 s e 512 workers, 10 min ficam prontos em 51 s, e a CPU total (4.950 s) é a mesma; gastar mais CPU num codec melhor só se paga quando o vídeo é muito assistido.</p>
+      <p><b>Trade-off:</b> várias famílias de codec multiplicam o armazenamento do que é popular e a matriz de testes de player.</p></div>
+    <div class="case"><span class="who">BBA (SIGCOMM 2014) · BOLA (2016)</span><h3>Escolher a qualidade olhando o buffer</h3>
+      <p><b>Problema:</b> estimar a banda pelos últimos downloads erra justo quando a rede muda, e o erro vira travada.</p>
+      <p><b>Escolha:</b> o artigo BBA (Huang et al.), com experimentos na Netflix, mostra que dá para escolher o bitrate principalmente pelo nível do buffer. O BOLA (Spiteri, Urgaonkar e Sitaraman) formaliza a ideia e é uma das regras do player de referência <code>dash.js</code>.</p>
+      <p><b>Por quê:</b> no cenário 4, só buffer dá a maior qualidade (3,39 Mbps), mas trava em 49% das sessões porque ignora a rede que caiu; o híbrido segue a vazão e usa o buffer como freio: 6% com travada.</p>
+      <p><b>Trade-off:</b> buffer puro troca mais de qualidade (39,0 trocas por sessão contra 20,9) e precisa de buffer longo para funcionar, o que não existe no ao vivo de baixa latência.</p></div>
+    <div class="case"><span class="who">Apple · HLS e LL-HLS (2019)</span><h3>Partes menores que o segmento para cortar o atraso</h3>
+      <p><b>Problema:</b> no ao vivo, o atraso é aproximadamente o tamanho do segmento vezes os que o player guarda.</p>
+      <p><b>Escolha:</b> o Low-Latency HLS, anunciado em 2019, publica partes de um segmento ainda em construção (<code>#EXT-X-PART</code>), deixa o player pedir a próxima versão da playlist e esperar que ela exista (blocking playlist reload) e sugere o próximo pedaço antes dele ficar pronto.</p>
+      <p><b>Por quê:</b> no cenário 6, segmentos de 4 s dão 16 s de atraso ao vivo e de 2 s, 8 s; diminuir o segmento inteiro dobra as requisições (150 → 300 em 10 min) e piora a compressão, enquanto as partes encurtam o atraso sem mudar o segmento que fica no cache.</p>
+      <p><b>Trade-off:</b> muito mais requisições pequenas e uma CDN que precisa segurar pedidos de algo que ainda não existe.</p></div>
+    <div class="case"><span class="who">MPEG-DASH · CMAF</span><h3>Um contêiner para dois protocolos</h3>
+      <p><b>Problema:</b> HLS e DASH com segmentos diferentes significam guardar e cachear tudo duas vezes.</p>
+      <p><b>Escolha:</b> o CMAF define segmentos em MP4 fragmentado que servem aos dois manifestos, e permite dividir cada segmento em chunks que saem enquanto o segmento ainda está sendo codificado.</p>
+      <p><b>Por quê:</b> no cenário 7, o acerto de cache de um PoP é o que decide quantos pedidos chegam à origem (1.315.923 com 1.000 vídeos por PoP); com um formato só, o mesmo segmento atende os dois públicos e acerta mais.</p>
+      <p><b>Trade-off:</b> a cifragem precisa ser compatível entre os DRMs dos dois mundos; nem todo aparelho antigo aceita o mesmo modo.</p></div>
+    <div class="case"><span class="who">tus · upload resumível</span><h3>O upload como protocolo, não como um POST</h3>
+      <p><b>Problema:</b> arquivos de vídeo são grandes e vêm de celulares com rede instável.</p>
+      <p><b>Escolha:</b> o protocolo aberto tus cria o upload, deixa o cliente perguntar ao servidor quantos bytes já chegaram (<code>HEAD</code> com <code>Upload-Offset</code>) e continuar dali com <code>PATCH</code>. O equivalente nos object stores é o multipart do <a href="../storage/58-object-storage.html">exemplo 58</a>.</p>
+      <p><b>Por quê:</b> no cenário 2, 2 GB com uma queda a cada 300 MB levam 13,8 min retomando, contra mais de 29 horas recomeçando do zero.</p>
+      <p><b>Trade-off:</b> o servidor guarda estado de uploads pela metade; precisa expirar os abandonados, como o <code>AbortIncompleteMultipartUpload</code> do 58.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros de CDN e cache estão nos exemplos <a href="../traffic/45-cdn-edge-cache.html">45</a> e <a href="../caching/76-tinylfu.html">76</a>, e os de upload em partes no <a href="../storage/58-object-storage.html">58</a>. Aqui ficam os que mudam o vídeo: segmento, escada, manifesto e player. Os valores padrão aparecem só onde são estáveis; versões mudam, então confira a documentação da que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>HLS</td><td class="param"><code>#EXT-X-TARGETDURATION</code></td><td>teto, em segundos inteiros, da duração de cada segmento da playlist (cenário 6)</td><td>— (a Apple recomenda segmentos de 6 s)</td><td>um segmento mais longo que o declarado faz o player recarregar a playlist no ritmo errado e travar no ao vivo</td></tr>
+      <tr><td>HLS</td><td class="param"><code>#EXT-X-STREAM-INF</code> · <code>BANDWIDTH</code> · <code>RESOLUTION</code> · <code>CODECS</code></td><td>cada degrau da escada no manifesto principal; é o que o player usa para escolher (cenário 4)</td><td>—</td><td><code>BANDWIDTH</code> abaixo do pico real do degrau: o player escolhe uma qualidade que a rede não sustenta</td></tr>
+      <tr><td>LL-HLS</td><td class="param"><code>#EXT-X-PART-INF:PART-TARGET</code> · <code>#EXT-X-PART</code> · <code>#EXT-X-PRELOAD-HINT</code></td><td>partes de um segmento ainda em construção e o aviso do próximo pedaço, para atraso ao vivo de poucos segundos</td><td>—</td><td>ligar no codificador e esquecer a CDN: sem segurar o pedido do pedaço que ainda não existe, todos viram miss na origem</td></tr>
+      <tr><td>LL-HLS</td><td class="param"><code>_HLS_msn</code> · <code>_HLS_part</code> (blocking playlist reload)</td><td>o player pede a playlist que contenha um segmento futuro e o servidor só responde quando ela existir</td><td>—</td><td>cache que guarda a resposta sem os parâmetros da query na chave e devolve uma playlist velha</td></tr>
+      <tr><td>DASH</td><td class="param"><code>MPD</code> · <code>SegmentTemplate</code> · <code>minBufferTime</code></td><td>o manifesto descreve os segmentos por modelo de nome, sem listar um por um</td><td>—</td><td>numeração diferente entre os degraus: o player troca de qualidade e pede um segmento que não existe</td></tr>
+      <tr><td>ffmpeg</td><td class="param"><code>-hls_time</code> · <code>-hls_playlist_type vod</code></td><td>duração alvo dos segmentos e playlist fechada (VOD) × deslizante (ao vivo)</td><td><code>-hls_time</code> 2 s</td><td>o corte só acontece num keyframe; sem keyframes alinhados, os segmentos saem com durações irregulares</td></tr>
+      <tr><td>ffmpeg (x264/x265)</td><td class="param"><code>-g</code> · <code>-keyint_min</code> · <code>-sc_threshold 0</code></td><td>distância entre keyframes; fixar a mesma em todos os degraus alinha os segmentos para o ABR trocar sem salto</td><td>—</td><td>deixar o codificador inserir keyframes por troca de cena: cada degrau corta em lugares diferentes</td></tr>
+      <tr><td>ffmpeg (x264)</td><td class="param"><code>-crf</code> × <code>-b:v</code>/<code>-maxrate</code>/<code>-bufsize</code></td><td>qualidade constante (bitrate variável) × bitrate limitado, que é o que o degrau promete na rede</td><td><code>-crf</code> 23 no x264</td><td>usar só CRF numa escada de streaming: uma cena difícil estoura o <code>BANDWIDTH</code> declarado</td></tr>
+      <tr><td>ffmpeg (x264)</td><td class="param"><code>-preset</code></td><td>quanto esforço de compressão por quadro: mais lento comprime melhor com a mesma qualidade (cenário 3)</td><td><code>medium</code></td><td>usar o preset mais lento em tudo: a CPU do cenário 3 multiplica e a fila de transcodificação cresce</td></tr>
+      <tr><td>hls.js</td><td class="param"><code>maxBufferLength</code> · <code>maxMaxBufferLength</code></td><td>quanto vídeo à frente o player tenta manter (o "buffer" do cenário 4)</td><td>30 s · 600 s</td><td>subir muito no celular: baixa vídeo que a pessoa não vai ver e gasta o plano de dados</td></tr>
+      <tr><td>hls.js</td><td class="param"><code>abrEwmaDefaultEstimate</code> · <code>abrEwmaFastLive</code>/<code>SlowLive</code></td><td>estimativa inicial de banda e as médias móveis que o ABR por vazão usa (cenário 4)</td><td>—</td><td>estimativa inicial alta demais: o primeiro segmento sai em 1080p e o início fica lento, como o "fixo 1080p" (6,52 s)</td></tr>
+      <tr><td>dash.js</td><td class="param"><code>streaming.abr.rules</code> (throughput, BOLA, insufficient buffer)</td><td>quais regras de ABR rodam juntas; o modo dinâmico alterna entre vazão e buffer</td><td>regras padrão ligadas</td><td>desligar as regras de emergência por buffer: é o freio que leva o híbrido de 21% para 6% de sessões travadas</td></tr>
+      <tr><td>tus</td><td class="param"><code>Upload-Offset</code> · <code>Upload-Length</code> · extensão <code>expiration</code></td><td>quanto já chegou, tamanho total e prazo para o upload incompleto (cenário 2)</td><td>—</td><td>não expirar uploads abandonados: o disco enche de pedaços de vídeos que nunca terminam</td></tr>
+      <tr><td>DRM</td><td class="param">Widevine · FairPlay · PlayReady com CENC (<code>cenc</code>/<code>cbcs</code>)</td><td>cifra o segmento uma vez; a licença por usuário é que muda, então a CDN cacheia o mesmo arquivo para todos</td><td>—</td><td>cifrar por usuário: cada espectador vira um arquivo diferente e o acerto de cache do cenário 7 vai a zero</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
   <h2 id="pr-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>YouTube</h3><p>Transcodifica cada upload numa escada de resoluções e entrega por DASH (e HLS em dispositivos Apple), com codecs como H.264, VP9 e AV1. Os vídeos mais vistos recebem as codificações mais caras e eficientes.</p></div>
-    <div class="note"><h3>Netflix Open Connect</h3><p>Servidores próprios instalados dentro dos provedores de internet e em pontos de troca de tráfego, preenchidos fora do horário de pico com o que deve ser assistido. Também popularizou a escada por título (per-title encoding): um desenho animado precisa de menos bits que um filme de ação.</p></div>
-    <div class="note"><h3>Twitch</h3><p>Ao vivo: o streamer envia por RTMP a um ponto de ingestão, o vídeo é transcodificado em tempo real e entregue em HLS. O atraso entre streamer e espectador é uma escolha de produto, ajustada pelo tamanho dos segmentos e do buffer.</p></div>
-    <div class="note"><h3>HLS, DASH e CMAF</h3><p>HLS (Apple) e MPEG-DASH são os dois protocolos de entrega por HTTP. O CMAF define um contêiner comum para que os dois usem os mesmos segmentos, e é a base das variantes de baixa latência.</p></div>
-    <div class="note"><h3>FFmpeg</h3><p>A ferramenta de código aberto que está por trás de muitos pipelines: decodifica, redimensiona, codifica e corta em segmentos. Os pipelines grandes a orquestram, como no DAG acima.</p></div>
-    <div class="note"><h3>DRM e URLs assinadas</h3><p>Conteúdo pago é cifrado por segmento (Widevine, FairPlay, PlayReady), e a CDN só entrega com um token que expira. O cache continua funcionando porque o segmento cifrado é o mesmo para todos.</p></div>
+    <div class="note"><h3>Medir a experiência, não o servidor</h3><p>Tempo até o primeiro quadro, % de sessões com travada, tempo travado e bitrate médio, como as colunas do cenário 4, enviados pelo player. O servidor pode estar ótimo enquanto 21% das sessões travam.</p></div>
+    <div class="note"><h3>Escada alinhada e testada</h3><p>Todos os degraus com os mesmos pontos de corte e um <code>BANDWIDTH</code> que é o pico real, não a média. Um teste que baixa o manifesto e confere cada segmento pega quase todo erro de empacotamento antes do usuário.</p></div>
+    <div class="note"><h3>O que é assistido primeiro sai primeiro</h3><p>Publique as qualidades baixas antes: no cenário 3, com 64 workers, o vídeo fica assistível em 38 s em vez de 1,7 min. As versões caras e os codecs eficientes vêm depois, e só para o que tem audiência.</p></div>
+    <div class="note"><h3>A cauda longa decide o custo</h3><p>No cenário 8, 16,9% dos vídeos têm menos de 10 reproduções em 30 dias; guardar a escada inteira para eles custa 15% a mais. Política de armazenamento por popularidade, revista periodicamente.</p></div>
+    <div class="note"><h3>Ao vivo é outro orçamento</h3><p>Atraso, número de requisições e resiliência a falhas do codificador são escolhas de produto. Codificador redundante, ingestão em dois pontos e um alvo de atraso declarado, não descoberto.</p></div>
+    <div class="note"><h3>Contagem por eventos, não por linha</h3><p>Visualizações vão para uma fila e são agregadas em janelas (<a href="../dataprocessing/37-stream-windows-watermarks.html">exemplo 37</a>), e os únicos por sketch (<a href="../storage/23-hyperloglog-count-min.html">23</a>). Um contador por vídeo é a chave quente do vídeo que viraliza.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
   <div>
-    <details><summary>Por que dividir o vídeo em segmentos de poucos segundos?</summary><p>Por três motivos. Na transcodificação, viram centenas de tarefas paralelas: 10 minutos ficam prontos em 51 s com 512 workers, contra 45 minutos para a 1080p como arquivo único. Na entrega, cada segmento é um arquivo HTTP comum, cacheável por qualquer CDN. No player, a qualidade pode mudar a cada segmento, sem reiniciar nada.</p></details>
-    <details><summary>Como o player escolhe a qualidade?</summary><p>Estimando a banda pelos últimos downloads, olhando quanto vídeo tem no buffer, ou combinando os dois. Nas 200 sessões da demo, só vazão trava em 21% delas, só buffer dá mais qualidade mas trava em 49%, e o híbrido trava em 6% com quase a mesma qualidade da vazão. Qualidade fixa é pior que todas.</p></details>
-    <details><summary>Por que não servir direto do object storage?</summary><p>Pela banda e pela latência. Com as premissas da página, a saída é de 104 Tbps em média, e cada byte que vem de longe chega mais devagar. Um PoP perto do usuário serve os vídeos populares, e o shield junta os misses: com 5.000 vídeos por PoP, a origem recebe 526.714 pedidos em vez de 2 milhões.</p></details>
-    <details><summary>Como reduzir o custo de armazenamento?</summary><p>Guardando as versões caras só para o que é visto e transcodificando sob demanda o resto, movendo o original para uma classe fria do object storage e usando codecs mais eficientes nos mais vistos. Na demo, a primeira medida economiza 15%, e cobra transcodificação sob demanda para 16.880 vídeos.</p></details>
-    <details><summary>O upload caiu no meio. E agora?</summary><p>O cliente pergunta ao servidor qual foi a última parte confirmada e continua dali. Com quedas a cada 300 MB em média, 2 GB levam 13,8 min retomando, contra mais de 29 horas recomeçando do zero.</p></details>
-    <details><summary>E o ao vivo?</summary><p>O manifesto é uma janela que desliza, o codificador roda em tempo real e o atraso é aproximadamente o tamanho do segmento vezes os que o player guarda: 16 s com segmentos de 4 s na premissa da página. Baixa latência pede partes menores que um segmento. Na CDN, milhares de pedidos do mesmo segmento chegam juntos, e juntá-los no shield protege a origem.</p></details>
-    <details><summary>Um vídeo viralizou. O que quebra?</summary><p>O primeiro pedido de cada segmento em cada PoP vira miss ao mesmo tempo. O shield com coalescência de requisições faz com que só um pedido por segmento chegue à origem. O contador de visualizações não pode ser uma linha atualizada a cada play; agrega-se em janelas, como na seção acima.</p></details>
+    <details><summary>Desenhe um serviço de vídeo sob demanda.</summary>
+      <p>Comece pelas estimativas do cenário 1: 200.000 uploads de 8 min por dia viram 125 TB novos por dia nas 5 versões, e 1 bilhão de horas assistidas dão 104 Tbps de saída média, 37.500× a entrada. O desenho segue a saída: upload resumível para o object storage, um DAG de transcodificação em segmentos, manifestos HLS/DASH, CDN com shield e um player com ABR. Metadados e visualizações ficam fora do caminho do vídeo.</p>
+      <p class="fu"><b>Follow-up:</b> o que dimensionar primeiro? A banda de saída e o acerto da CDN; a transcodificação é grande, mas cresce com o upload, não com a audiência.</p>
+      <p class="pit"><b>Erro comum:</b> começar pelo banco de metadados; ele é pequeno perto dos petabytes e dos terabits.</p></details>
+    <details><summary>Por que dividir o vídeo em segmentos de poucos segundos?</summary>
+      <p>Por três motivos. Na transcodificação, viram centenas de tarefas paralelas: 10 minutos ficam prontos em 51 s com 512 workers, contra 45 minutos para a 1080p como arquivo único (cenário 3). Na entrega, cada segmento é um arquivo HTTP comum, cacheável por qualquer CDN. No player, a qualidade pode mudar a cada segmento, sem recomeçar o vídeo.</p>
+      <p class="fu"><b>Follow-up:</b> e se um worker cai? Refaz-se só o segmento dele, como no <a href="../dataprocessing/43-mapreduce.html">exemplo 43</a>; a maior tarefa é um segmento de 4 s em 1080p, 18 s.</p>
+      <p class="pit"><b>Erro comum:</b> cortar sem alinhar keyframes entre os degraus; o player troca de qualidade e o vídeo pula ou congela na emenda.</p></details>
+    <details><summary>Como o player escolhe a qualidade?</summary>
+      <p>Estimando a banda pelos últimos downloads, olhando quanto vídeo tem no buffer, ou combinando os dois. Nas 200 sessões do cenário 4, só vazão trava em 21% delas, só buffer dá mais qualidade (3,39 Mbps) mas trava em 49%, e o híbrido trava em 6% com quase a mesma qualidade da vazão (2,49 contra 2,52 Mbps). Qualidade fixa é pior que todas: 1080p trava em 97% das sessões.</p>
+      <p class="fu"><b>Follow-up:</b> e no começo, sem histórico? Começa baixo para o primeiro quadro sair rápido (0,49 s contra 6,52 s do fixo 1080p) e sobe quando o buffer tem folga.</p>
+      <p class="pit"><b>Erro comum:</b> otimizar só o bitrate médio; a métrica que o usuário sente é travar, e 1 s travado pesa mais que 1 Mbps a mais.</p></details>
+    <details><summary>O upload caiu no meio. E agora?</summary>
+      <p>O cliente pergunta ao servidor qual foi a última parte confirmada e continua dali, como o tus ou o multipart do <a href="../storage/58-object-storage.html">58</a>. Com quedas a cada 300 MB em média, 2 GB levam 13,8 min retomando, contra mais de 29 horas recomeçando do zero (cenário 2).</p>
+      <p class="fu"><b>Follow-up:</b> e quem nunca termina? Expira: o servidor guarda uploads incompletos com prazo e apaga os abandonados.</p>
+      <p class="pit"><b>Erro comum:</b> confiar no tamanho que o cliente diz ter enviado; o servidor é quem sabe o que de fato chegou e foi gravado.</p></details>
+  </div>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>Vazão × buffer: por que o híbrido ganha?</summary>
+      <p>A vazão reage à rede, mas erra quando ela muda bruscamente; o buffer é uma folga que absorve o erro, mas não diz nada sobre a rede. No cenário 5, a política por buffer continua pedindo 1080p em t = 420 s com a rede a 0,3 Mbps, porque o buffer ainda está cheio, e depois desce. O híbrido segue a vazão e usa o buffer só como freio quando ele está baixo.</p>
+      <p class="fu"><b>Follow-up:</b> e no ao vivo de baixa latência? Quase não há buffer; a regra por buffer perde o freio e a estimativa de vazão precisa ser mais conservadora.</p>
+      <p class="pit"><b>Erro comum:</b> trocar de qualidade a cada segmento; 39 trocas por sessão incomodam mais que uma qualidade um pouco menor e estável.</p></details>
+    <details><summary>Como escolher o tamanho do segmento?</summary>
+      <p>Segmento curto começa e reage mais rápido e corta o atraso ao vivo; segmento longo comprime melhor e faz menos requisições. No cenário 6: 2 s dão início de 0,27 s, 300 requisições em 10 min e 8 s de atraso; 10 s dão 1,22 s, 60 requisições e 40 s. Para VOD, segmentos de alguns segundos (a Apple recomenda 6 s); para baixa latência, partes menores dentro do segmento.</p>
+      <p class="fu"><b>Follow-up:</b> e se encurtar demais? Mais requisições por segundo na CDN e mais keyframes, que custam bits: a mesma qualidade sai mais cara.</p>
+      <p class="pit"><b>Erro comum:</b> escolher o segmento pelo atraso ao vivo e usá-lo também no VOD, pagando requisições e compressão sem precisar.</p></details>
+    <details><summary>Como reduzir o custo de armazenamento?</summary>
+      <p>Guardando as versões caras só para o que é visto e transcodificando sob demanda o resto, movendo o original para uma classe fria do object storage e usando codecs mais eficientes nos mais vistos. No cenário 8, a primeira medida economiza 15% (78,0 → 66,6 TB) e cobra transcodificação sob demanda para 16.880 vídeos que começam em 480p.</p>
+      <p class="fu"><b>Follow-up:</b> e escada por título? Reduz bits do que é muito visto; para a cauda, o ganho não paga as codificações extras.</p>
+      <p class="pit"><b>Erro comum:</b> apagar o original para economizar; sem ele, não há como gerar um codec ou uma escada nova no futuro.</p></details>
+    <details><summary>Por que não servir direto do object storage?</summary>
+      <p>Pela banda e pela latência. Com as premissas do cenário 1, a saída é de 104 Tbps em média, e cada byte que vem de longe chega mais devagar. Um PoP perto do usuário serve os vídeos populares, e o shield junta os misses: com 5.000 vídeos por PoP, a origem recebe 526.714 pedidos em vez de 2 milhões (cenário 7). Os detalhes da borda estão no <a href="../traffic/45-cdn-edge-cache.html">exemplo 45</a>.</p>
+      <p class="fu"><b>Follow-up:</b> e a cauda longa? Os 50% menos vistos são 9,5% das reproduções; no LRU, cada um deles expulsa um popular, e um cache estático com os populares acerta mais (63,0% contra 51,2%).</p>
+      <p class="pit"><b>Erro comum:</b> medir só o acerto médio; o que custa é o pedido que chega à origem, e ele vem quase todo da cauda.</p></details>
+    <details><summary>E o ao vivo?</summary>
+      <p>O manifesto é uma janela que desliza, o codificador roda em tempo real e o atraso é aproximadamente o tamanho do segmento vezes os que o player guarda: 16 s com segmentos de 4 s na premissa do cenário 6. Baixa latência pede partes menores que um segmento (LL-HLS, chunks CMAF). Na CDN, milhares de pedidos do mesmo segmento chegam juntos, e juntá-los no shield protege a origem.</p>
+      <p class="fu"><b>Follow-up:</b> e se o codificador cai? Redundância na ingestão e um segundo codificador; o player vê uma pausa curta se os dois publicam com a mesma numeração.</p>
+      <p class="pit"><b>Erro comum:</b> prometer atraso de 2 s sem mudar a CDN; partes pequenas sem segurar o pedido do que ainda não existe só multiplicam os misses.</p></details>
+    <details><summary>Como proteger conteúdo pago sem perder o cache?</summary>
+      <p>Cifrando o segmento uma vez (CENC) e entregando a chave por licença, com Widevine, FairPlay ou PlayReady; a CDN cacheia o mesmo arquivo cifrado para todos. O acesso ao segmento fica atrás de URL assinada ou token que expira.</p>
+      <p class="fu"><b>Follow-up:</b> e a licença? É um serviço à parte, com autenticação e regras por usuário; a carga dele cresce com quem dá play, não com os bytes.</p>
+      <p class="pit"><b>Erro comum:</b> cifrar ou marcar o vídeo por usuário na origem; cada espectador vira um objeto diferente e o acerto do cenário 7 vai a zero.</p></details>
+  </div>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>Um vídeo viralizou. O que quebra?</summary>
+      <p>O primeiro pedido de cada segmento em cada PoP vira miss ao mesmo tempo. O shield com coalescência de requisições faz com que só um pedido por segmento chegue à origem. O contador de visualizações não pode ser uma linha atualizada a cada play; agrega-se em janelas, como na seção de visualizações.</p>
+      <p class="fu"><b>Follow-up:</b> e a transcodificação? Se o vídeo acabou de subir, priorize as versões que a audiência vai pedir; as caras podem chegar depois.</p>
+      <p class="pit"><b>Erro comum:</b> escalar a origem para o pico; o problema é a rajada de misses iguais, que se resolve juntando, não com mais servidores.</p></details>
+    <details><summary>Muitos usuários reclamam de travadas num país. Por onde começar?</summary>
+      <p>Pelas métricas do player daquele país: tempo até o primeiro quadro, % de sessões com travada e bitrate escolhido, separados por provedor de internet e por PoP. Se o bitrate está alto e a travada também, o ABR está otimista; se o PoP tem acerto baixo, o problema é de cache; se um provedor só, é a rota.</p>
+      <p class="fu"><b>Follow-up:</b> e se for o ABR? Ajuste a estimativa inicial e a margem de segurança e teste com as redes reais daquele lugar, como as 200 do cenário 4.</p>
+      <p class="pit"><b>Erro comum:</b> olhar a latência do servidor; ele pode responder em milissegundos enquanto o segmento demora segundos a atravessar a rede.</p></details>
+    <details><summary>Lançar um codec novo sem quebrar ninguém.</summary>
+      <p>Gere o codec novo ao lado do antigo e anuncie as duas versões no manifesto com o atributo <code>CODECS</code>; o player escolhe o que o aparelho decodifica. Comece pelos títulos mais vistos, compare qualidade (VMAF) e travadas por aparelho, e amplie aos poucos.</p>
+      <p class="fu"><b>Follow-up:</b> e o custo? É armazenamento dobrado para o que recebeu os dois; só se paga onde a audiência é grande.</p>
+      <p class="pit"><b>Erro comum:</b> confiar na lista de codecs que o aparelho diz suportar; há aparelhos que anunciam e decodificam mal, e só a telemetria mostra.</p></details>
+    <details><summary>Como testar o ABR e o pipeline?</summary>
+      <p>Com redes gravadas e reproduzíveis, como as 200 do cenário 4, geradas com semente fixa: a mesma política dá sempre o mesmo resultado, e uma mudança pode ser comparada sessão a sessão. No pipeline, um teste que baixa o manifesto e confere a duração, o alinhamento dos keyframes e o bitrate de cada segmento.</p>
+      <p class="fu"><b>Follow-up:</b> e em produção? Experimento A/B com as métricas de experiência; uma política que melhora a média e piora a cauda é pior.</p>
+      <p class="pit"><b>Erro comum:</b> testar só na rede do escritório; o ABR só aparece numa rede que oscila, e a de casa nunca oscila na hora do teste.</p></details>
   </div>
 </section>
 
-<footer>
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: 200.000 uploads de 8 min por dia, 1 bilhão de horas assistidas por dia e 2,5 Mbps em média, com a escada 240p 0,4 · 360p 0,8 · 480p 1,4 · 720p 2,8 · 1080p 5,0 Mbps (cenário 1); quedas de conexão a cada 300 MB em média e 20 Mbps no upload (cenário 2); os custos de transcodificação declarados no cenário 3; 200 sessões de 10 min com segmentos de 4 s numa rede variável (cenários 4 a 6); 100 mil vídeos com popularidade Zipf 0,9, 2 milhões de reproduções e 10 PoPs (cenário 7); 30 dias de reproduções no cenário 8. Todas as sementes são fixas e não há medição de tempo real: a saída é a mesma em toda execução. São números do modelo, não de um serviço real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/videostreaming/VideoStreamingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=74</code>.</p>
-</footer>
+</section>
 
 </main>
 

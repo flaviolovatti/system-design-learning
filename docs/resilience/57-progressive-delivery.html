@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06–08, 32).
-   Deploy ao vivo no topo (estratégia, bug, análise; gráfico de erro da versão antiga × nova); depois raio de impacto → analisador → segmentos → flags → migração → sombra → produção → entrevista.
+   Deploy ao vivo no topo (estratégia, bug, análise; gráfico de erro da versão antiga × nova); depois raio de impacto → analisador → segmentos → flags → migração → sombra → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Gráfico: versão antiga (violeta) × nova (laranja), o par validado da página 08. */
 :root {
   --bg: #F3F2F8;
@@ -171,6 +171,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -178,9 +191,13 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html">07 · Bulkhead</a>
+    <a href="08-retry-backoff.html">08 · Retry com backoff</a>
     <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
     <a href="57-progressive-delivery.html" aria-current="page">57 · Canary, feature flags e deploy progressivo</a>
     <a href="63-multi-tenancy.html">63 · Multi-tenancy e isolamento</a>
+    <a href="70-autoscaling.html">70 · Autoscaling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 57 · resiliência</span>
   <h1>Canary, feature flags e deploy progressivo</h1>
@@ -447,14 +464,81 @@ efeitos colaterais que seriam DUPLICADOS
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis jeitos conhecidos de pôr deploy progressivo em prática. Cada caso aponta para o cenário do demo que mostra o mesmo efeito.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix e Google · Spinnaker e Kayenta</span><h3>Canary contra uma linha de base subida junto</h3>
+      <p><b>Problema:</b> comparar o canary com a frota de produção mistura diferenças que não vêm do código: instâncias novas × velhas, caches frios × quentes, horários diferentes.</p>
+      <p><b>Escolha:</b> o Kayenta sobe três grupos: produção, uma <em>linha de base</em> nova com a versão antiga e o canary com a versão nova, os dois do mesmo tamanho e recebendo o mesmo tráfego. Cada métrica é comparada entre canary e linha de base com um teste estatístico, e as notas viram uma pontuação única que decide promover, segurar ou reverter.</p>
+      <p><b>Por quê:</b> é o cenário 2b. Comparar com a taxa de ontem dá 62 alarmes falsos em 300 deploys sem bug; comparar com a versão antiga rodando agora dá 2.</p>
+      <p><b>Trade-off:</b> custa instâncias a mais durante a análise e exige escolher bem as métricas e o peso de cada uma. Métrica demais gera alarme por acaso; de menos deixa o bug passar.</p></div>
+    <div class="case"><span class="who">Kubernetes · Argo Rollouts e Flagger</span><h3>Etapas e análise declaradas no cluster</h3>
+      <p><b>Problema:</b> o <code>Deployment</code> padrão só sabe fazer rolling update e não olha métricas de negócio.</p>
+      <p><b>Escolha:</b> controladores que descrevem o rollout como etapas (<code>setWeight</code>, <code>pause</code> no Argo; <code>stepWeight</code> e <code>maxWeight</code> no Flagger), dividem o tráfego pelo service mesh ou pelo ingress e rodam consultas de métricas a cada intervalo, revertendo sozinhos quando falham.</p>
+      <p><b>Por quê:</b> é o canary 1% → 5% → 25% → 100% do cenário 1: 19 erros do bug e 551 usuários expostos, contra 8.960 e 167.311 no big-bang.</p>
+      <p><b>Trade-off:</b> sem mesh ou ingress que divida peso, o percentual vira número de réplicas: com 20 instâncias, a menor fatia é 5%, não 1%.</p></div>
+    <div class="case"><span class="who">Kubernetes · Deployment</span><h3>Rolling update e o que ele não faz</h3>
+      <p><b>Problema:</b> trocar instâncias sem derrubar o serviço, com o mínimo de configuração.</p>
+      <p><b>Escolha:</b> o rolling update troca pods aos poucos, limitado por <code>maxSurge</code> e <code>maxUnavailable</code>, e só avança quando o pod novo passa na readiness probe.</p>
+      <p><b>Por quê:</b> é o rolling do cenário 1: 1 instância de 20 a cada 30 s, 233 erros do bug e volta em 1 min 46 s, bem melhor que o big-bang.</p>
+      <p><b>Trade-off:</b> readiness diz "está de pé", não "está certo". Quando o <code>progressDeadlineSeconds</code> estoura, o Deployment só marca o rollout como travado; não reverte sozinho. Erro de negócio com pod pronto passa direto.</p></div>
+    <div class="case"><span class="who">AWS · deploys em ondas e CodeDeploy</span><h3>Uma caixa, depois ondas cada vez maiores</h3>
+      <p><b>Problema:</b> um serviço em dezenas de regiões não pode receber uma versão ruim em todas ao mesmo tempo.</p>
+      <p><b>Escolha:</b> os textos da Amazon Builders' Library sobre deploys automatizados descrevem começar por uma única instância (one-box), seguir em ondas por zona e região que crescem, esperar um tempo de bake em cada uma e reverter sozinho quando um alarme dispara. O CodeDeploy oferece o mesmo em configurações prontas, como canary de 10% por 5 minutos, linear de 10% a cada minuto e tudo de uma vez.</p>
+      <p><b>Por quê:</b> cada onda limita o raio de impacto, como as etapas do cenário 1, e a região inteira fica como fronteira de falha.</p>
+      <p><b>Trade-off:</b> um deploy global pode levar dias. Correções urgentes precisam de um caminho mais rápido, que também é um risco.</p></div>
+    <div class="case"><span class="who">LaunchDarkly, Unleash e OpenFeature</span><h3>Release por flag, separada do deploy</h3>
+      <p><b>Problema:</b> desligar uma funcionalidade ruim sem esperar build e deploy.</p>
+      <p><b>Escolha:</b> o código vai para produção desligado; a flag liga por usuário, segmento ou percentual, com hash estável do usuário. Os SDKs guardam o último valor e recebem mudanças por streaming. O OpenFeature, da CNCF, é uma API neutra para trocar de fornecedor sem mudar o código.</p>
+      <p><b>Por quê:</b> no cenário 4, desligar por streaming leva 63 s e gera 1.551 erros; por rollback de código, 360 s e 9.000. E o hash estável é o do cenário 3: 10.069 usuários veem a versão nova e ninguém vê as duas.</p>
+      <p><b>Trade-off:</b> dívida de flags. 10 flags ativas são 1.024 combinações possíveis, e quase nenhuma foi testada.</p></div>
+    <div class="case"><span class="who">CrowdStrike · julho de 2024</span><h3>Conteúdo também é deploy</h3>
+      <p><b>Problema:</b> um arquivo de conteúdo de detecção do sensor Falcon para Windows foi distribuído a todos os clientes de uma vez e travou um grande número de máquinas Windows no mundo todo, com efeito em aeroportos, hospitais e bancos.</p>
+      <p><b>Escolha (depois):</b> a empresa anunciou entrega escalonada também para esse tipo de conteúdo, com canary e controle do cliente sobre quando receber.</p>
+      <p><b>Por quê:</b> é o big-bang do cenário 1 levado ao extremo: a detecção foi rápida, mas a versão ruim já estava em todo lugar, e voltar exigia ação manual em cada máquina.</p>
+      <p><b>Lição:</b> configuração, regras e dados que mudam o comportamento precisam do mesmo caminho gradual que o código.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem o tamanho de cada etapa, quanto tempo ela dura e o que dispara a volta. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Kubernetes</td><td class="param"><code>maxSurge</code> · <code>maxUnavailable</code></td><td>quantos pods a mais e a menos o rolling update aceita ao mesmo tempo</td><td>25% · 25%</td><td>com poucas réplicas o arredondamento muda tudo (o surge arredonda para cima, o unavailable para baixo); com <code>maxUnavailable: 0</code> e sem cota para o pod extra, o rollout trava</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>progressDeadlineSeconds</code></td><td>prazo para o rollout avançar antes de ser marcado como travado</td><td>600 s</td><td>achar que ele reverte: só marca a condição <code>Progressing=False</code>; a volta é <code>kubectl rollout undo</code> ou um controlador</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>minReadySeconds</code></td><td>tempo que o pod precisa ficar pronto antes de contar como disponível</td><td>0</td><td>com 0, um pod que cai 20 s depois de pronto já liberou a troca do próximo; é o bake mínimo por pod</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>readinessProbe</code></td><td>tira o pod do balanceamento enquanto não responde</td><td>sem probe, pronto ao iniciar</td><td>usar a probe como análise de canary: ela vê processo de pé, não taxa de erro de negócio</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>revisionHistoryLimit</code></td><td>quantas versões antigas do ReplicaSet ficam guardadas para voltar</td><td>10</td><td>zerar para "economizar" e perder o <code>rollout undo</code> justo quando precisa</td></tr>
+      <tr><td>Argo Rollouts</td><td class="param"><code>steps</code>: <code>setWeight</code> · <code>pause</code></td><td>etapas do canary e espera entre elas</td><td>—</td><td><code>pause: {}</code> sem duração espera promoção manual para sempre; e sem <code>trafficRouting</code> o peso é aproximado pelo número de réplicas</td></tr>
+      <tr><td>Argo Rollouts</td><td class="param"><code>AnalysisTemplate</code>: <code>successCondition</code> · <code>failureLimit</code> · <code>interval</code></td><td>consulta de métrica repetida e quando ela reprova a etapa</td><td>—</td><td>consulta que volta vazia porque o canary quase não recebeu tráfego: trate como inconclusivo, não como sucesso (cenário 2a)</td></tr>
+      <tr><td>Flagger</td><td class="param"><code>analysis.interval</code> · <code>threshold</code> · <code>stepWeight</code> · <code>maxWeight</code></td><td>a cada intervalo checa as métricas e sobe o peso; <code>threshold</code> é quantas checagens podem falhar antes de reverter</td><td>—</td><td>intervalo curto com pouco tráfego: cada checagem tem amostra pequena e o resultado oscila (cenário 2a)</td></tr>
+      <tr><td>Istio</td><td class="param"><code>VirtualService</code> · <code>route.weight</code></td><td>divide o tráfego entre versões por peso</td><td>—</td><td>peso é por requisição: o mesmo usuário pula entre versões (72.043 viram as duas no cenário 3); para fixar, use cabeçalho ou cookie com <code>match</code> ou hash consistente</td></tr>
+      <tr><td>AWS CodeDeploy</td><td class="param"><code>Canary10Percent5Minutes</code> · <code>Linear10PercentEvery1Minute</code> · <code>AllAtOnce</code></td><td>configurações prontas de deploy (com prefixo por plataforma, como <code>CodeDeployDefault.LambdaLinear10PercentEvery1Minute</code>; no ECS o nome termina em <code>Minutes</code>)</td><td>EC2: <code>OneAtATime</code></td><td>escolher a configuração e esquecer os alarmes: sem eles, a etapa só espera o tempo passar</td></tr>
+      <tr><td>AWS CodeDeploy</td><td class="param"><code>autoRollbackConfiguration</code> (<code>DEPLOYMENT_FAILURE</code> · <code>DEPLOYMENT_STOP_ON_ALARM</code>)</td><td>volta sozinho quando o deploy falha ou um alarme do CloudWatch dispara</td><td>desligado até configurar</td><td>alarme sobre a frota inteira: o canary de 10% dilui o erro e o alarme não toca (cenário 3)</td></tr>
+      <tr><td>OpenFeature</td><td class="param"><code>getBooleanValue(chave, padrão)</code></td><td>avalia a flag e devolve o padrão se o provedor falhar</td><td>o padrão passado no código</td><td>padrão "ligado" numa flag de kill switch: se o serviço de flags cair, a funcionalidade ruim volta</td></tr>
+      <tr><td>SDKs de flags</td><td class="param">streaming × polling</td><td>como o valor novo chega ao servidor</td><td>depende do SDK</td><td>polling de 30 s soma até 30 s a cada desligamento (88 s × 63 s no cenário 4)</td></tr>
+      <tr><td>Flyway · Liquibase</td><td class="param"><code>ALTER TABLE … RENAME COLUMN</code></td><td>migração de esquema versionada</td><td>—</td><td>renomear ou apagar no mesmo deploy que o código novo quebra a versão antiga que ainda atende (38.006 erros de SQL no cenário 5)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Argo Rollouts e Flagger</h3><p>Controladores de Kubernetes que fazem canary e blue-green por etapas, mudando os pesos no service mesh ou no ingress, e consultam métricas (Prometheus, Datadog) para promover ou reverter sozinhos.</p></div>
-    <div class="note"><h3>Spinnaker e Kayenta</h3><p>O Kayenta, criado por Netflix e Google, faz a análise do canary comparando o canary com uma linha de base subida junto, com a mesma versão antiga, em vez de comparar com a frota de produção inteira, e usa testes estatísticos por métrica.</p></div>
-    <div class="note"><h3>LaunchDarkly e Unleash</h3><p>Serviços de feature flags: regras por usuário, percentual com hash estável, atualização por streaming e SDKs que guardam o último valor conhecido se o serviço cair.</p></div>
-    <div class="note"><h3>As métricas</h3><p>Tudo depende de medir taxa de erro e latência por versão, com rótulo de versão em cada métrica: ver o <a href="../observability/55-metrics-timeseries.html">exemplo 55</a>. Um <a href="06-circuit-breaker.html">circuit breaker</a> protege os outros serviços enquanto o rollback acontece.</p></div>
+    <div class="note"><h3>Rótulo de versão em toda métrica</h3><p>Sem a versão como dimensão, não há como comparar canary e linha de base. Erro, latência e saturação por versão, como no <a href="../observability/55-metrics-timeseries.html">exemplo 55</a>. Um <a href="06-circuit-breaker.html">circuit breaker</a> protege os outros serviços enquanto a volta acontece.</p></div>
+    <div class="note"><h3>Bake time em cada etapa</h3><p>Alguns bugs só aparecem com o tempo: vazamento de memória, cache que esquenta, job que roda de hora em hora. Cada etapa tem um tempo mínimo, além da amostra mínima; 0,5% → 0,8% precisa de ~9.500 requisições (16 min a 1%).</p></div>
+    <div class="note"><h3>Configuração também é deploy</h3><p>Flags, regras de firewall, arquivos de conteúdo e limites mudam o comportamento como código. Passam pelo mesmo caminho: canary, ondas e volta rápida.</p></div>
+    <div class="note"><h3>A volta precisa ser ensaiada</h3><p>A versão anterior fica pronta para receber tráfego, a migração segue expandir → migrar → contrair (cenário 5) e o caminho de volta é testado de propósito, não descoberto no incidente.</p></div>
+    <div class="note"><h3>Um deploy por vez</h3><p>Duas mudanças ao mesmo tempo no mesmo serviço tornam impossível saber qual piorou. Fila de deploys, e congelamento em datas em que o custo de uma falha é maior.</p></div>
+    <div class="note"><h3>Segmentos que importam</h3><p>Plataforma, região, versão do app e clientes grandes: um bug num segmento de 5% some na média. Analise por segmento, com correção para vários testes (cenário 3: 1 min contra 8 min).</p></div>
+    <div class="note"><h3>Prazo de validade nas flags</h3><p>Cada flag de release nasce com data para ser removida e um dono. Flag velha é código morto com um <code>if</code> no meio, e cada uma dobra as combinações.</p></div>
   </div>
 </section>
 
@@ -462,21 +546,74 @@ efeitos colaterais que seriam DUPLICADOS
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Qual a diferença entre rolling, blue-green e canary?</summary>
-      <p>Rolling troca as instâncias aos poucos; o tráfego na versão nova cresce com o número de instâncias trocadas, e voltar é trocar de novo. Blue-green sobe a frota nova inteira ao lado da antiga e vira o tráfego de uma vez; voltar é virar de volta. Canary manda uma fatia pequena e controlada do tráfego para a versão nova, compara com a antiga e só aumenta se os números aguentarem.</p></details>
-    <details><summary>Como decidir automaticamente se o canary está bom?</summary>
-      <p>Comparar métricas do canary (erro, latência, saturação) com uma linha de base rodando ao mesmo tempo e com a mesma carga, usando um teste estatístico, em cada etapa, por um tempo mínimo. Promover se nada piorou além do acaso; reverter sozinho se piorou. Comparar com dados históricos gera alarmes falsos e esconde regressões.</p></details>
-    <details><summary>Por que um canary de 1% não pega todo bug?</summary>
-      <p>Pouco tráfego é pouca amostra. Uma piora pequena precisa de milhares de requisições para se distinguir do acaso (0,5% → 0,8% precisa de ~9.500 para 80% de chance). Por isso as etapas crescem e cada uma tem tempo mínimo, e por isso a análise por segmento importa: um bug grande num segmento pequeno some na média.</p></details>
+      <p>Rolling troca as instâncias aos poucos; o tráfego na versão nova cresce com o número de instâncias trocadas, e voltar é trocar de novo. Blue-green sobe a frota nova inteira ao lado da antiga e vira o tráfego de uma vez; voltar é virar de volta. Canary manda uma fatia pequena e controlada do tráfego para a versão nova, compara com a antiga e só aumenta se os números aguentarem. No cenário 1, com o mesmo bug: 233, 1.782 e 19 erros.</p>
+      <p class="fu"><b>Follow-up:</b> "Então blue-green não serve?" Serve quando a volta precisa ser instantânea e a mudança não pode conviver com a versão antiga (por exemplo, protocolo incompatível). Dá para combinar: subir o verde e mandar só uma fatia para ele primeiro.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que blue-green é mais seguro porque volta rápido. Volta rápido, mas todo mundo viu o bug antes da volta.</p></details>
+    <details><summary>Qual a diferença entre deploy e release?</summary>
+      <p>Deploy é pôr o código em produção; release é expor a funcionalidade a usuários. Com flags, as duas coisas viram decisões separadas: o código chega desligado, e ligar é uma mudança de configuração, por percentual, segmento ou funcionário.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que isso ajuda?" Deploys ficam pequenos e frequentes, o time de produto decide o momento da release, e desligar não depende de build (63 s contra 360 s no cenário 4).</p>
+      <p class="pit"><b>Erro comum:</b> achar que a flag dispensa o canary do código. O código novo roda mesmo com a flag desligada (inicialização, dependências, caminhos comuns) e pode quebrar.</p></details>
     <details><summary>O que é uma feature flag e quais os riscos?</summary>
-      <p>Um interruptor no código que liga uma funcionalidade por configuração, por usuário ou por percentual, separando o deploy da release e dando um kill switch. Os riscos: combinações que ninguém testou, flags velhas que viram código morto, dependência do serviço de flags (precisa de valor padrão seguro) e atraso de propagação.</p></details>
-    <details><summary>Como fazer uma migração de banco que permita rollback?</summary>
-      <p>Expandir e contrair: primeiro mudanças só aditivas (coluna nova, copiar dados), depois código que grava nos dois formatos e lê o antigo, depois código que lê o novo, e só no fim remover o antigo. Em cada passo, a versão anterior do código continua funcionando, então voltar é sempre seguro.</p></details>
-    <details><summary>Por que atribuir o canary por usuário e não por requisição?</summary>
-      <p>Para cada pessoa ter uma experiência consistente (a mesma versão em todas as requisições) e para o raio de impacto ser o percentual escolhido de pessoas. Sorteando por requisição, num canary de 5% por 30 min, 36% dos usuários viram a versão nova e quase todos viram as duas.</p></details>
+      <p>Um interruptor no código que liga uma funcionalidade por configuração, por usuário ou por percentual, separando o deploy da release e dando um kill switch. Os riscos: combinações que ninguém testou (10 flags são 1.024), flags velhas que viram código morto, dependência do serviço de flags e atraso de propagação.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o serviço de flags cair?" O SDK usa o último valor conhecido e, sem ele, o padrão do código. O padrão precisa ser o estado seguro.</p>
+      <p class="pit"><b>Erro comum:</b> sortear a flag a cada requisição. O usuário vê a funcionalidade aparecer e sumir; use hash estável do usuário.</p></details>
     <details><summary>O que é shadow traffic e quando usar?</summary>
-      <p>Espelhar o tráfego real para a versão nova e comparar as respostas sem devolvê-las ao usuário. Bom para reescritas e mudanças de cálculo, com impacto zero no usuário. Custa o dobro de carga e exige isolar efeitos colaterais (e-mails, cobranças, escritas).</p></details>
+      <p>Espelhar o tráfego real para a versão nova e comparar as respostas sem devolvê-las ao usuário. No cenário 6, 1.500 respostas diferentes (1,5%) aparecem com 0 usuários afetados. Bom para reescritas e mudanças de cálculo.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual o custo?" O dobro de carga (100 mil viram 200 mil) e o isolamento dos efeitos colaterais: sem isolar, seriam 20.142 e-mails, cobranças ou escritas em dobro.</p>
+      <p class="pit"><b>Erro comum:</b> espelhar escritas para o banco de verdade. A cópia grava dados duplicados ou divergentes.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como decidir automaticamente se o canary está bom?</summary>
+      <p>Comparar métricas do canary (erro, latência, saturação) com uma linha de base rodando ao mesmo tempo e com a mesma carga, usando um teste estatístico, em cada etapa, por um tempo mínimo. Promover se nada piorou além do acaso; reverter sozinho se piorou.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não comparar com a média de ontem?" Porque a taxa muda de dia para dia e com problemas em dependências: 62 alarmes falsos em 300 deploys sem bug, contra 2 comparando com a versão antiga agora (cenário 2b).</p>
+      <p class="pit"><b>Erro comum:</b> comparar o canary com a frota inteira de produção, que tem instâncias antigas, caches quentes e outra mistura de tráfego.</p></details>
+    <details><summary>Por que um canary de 1% não pega todo bug?</summary>
+      <p>Pouco tráfego é pouca amostra. Uma piora pequena precisa de milhares de requisições para se distinguir do acaso: 0,5% → 0,8% precisa de ~9.524 para 80% de chance, e com 1% por 10 min a chance é 59%. Por isso as etapas crescem e cada uma tem tempo mínimo.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o serviço tiver pouco tráfego?" Etapas mais longas, uma fatia maior logo de início ou tráfego sintético que exercite os caminhos principais.</p>
+      <p class="pit"><b>Erro comum:</b> concluir que "passou no canary" significa "não tem bug". Significa que nenhuma piora maior que a detectável apareceu.</p></details>
+    <details><summary>Olhar o resultado a cada minuto atrapalha?</summary>
+      <p>Atrapalha. Cada olhada é um teste a mais, e parar no primeiro resultado alto multiplica os alarmes falsos: no cenário 2c, 5,4% com um teste só no fim, 17,7% testando a cada minuto, nos mesmos deploys sem bug.</p>
+      <p class="fu"><b>Follow-up:</b> "Mas eu quero parar cedo se estiver muito ruim." Use um limiar mais rígido para as checagens intermediárias (o demo usa z &gt; 3,09) ou métodos sequenciais feitos para isso.</p>
+      <p class="pit"><b>Erro comum:</b> usar o limiar de 95% em toda checagem e se surpreender com rollbacks sem causa.</p></details>
+    <details><summary>Por que atribuir o canary por usuário e não por requisição?</summary>
+      <p>Para cada pessoa ter uma experiência consistente e para o raio de impacto ser o percentual escolhido de pessoas. Sorteando por requisição, num canary de 5% por 30 min, 72.052 usuários viram a versão nova e 72.043 viram as duas; com hash estável, 10.069 e 0.</p>
+      <p class="fu"><b>Follow-up:</b> "E requisições sem usuário logado?" Hash de um identificador estável da sessão ou do dispositivo, gravado em cookie.</p>
+      <p class="pit"><b>Erro comum:</b> usar o hash do usuário com a mesma semente em todas as flags: são sempre os mesmos 5% que pegam todas as novidades. Misture a chave da flag no hash.</p></details>
+    <details><summary>Um bug só no iOS. Como o canary pega?</summary>
+      <p>Quebrando a análise por segmento. Na taxa total, um bug em 5% dos usuários some na média: no cenário 3, a detecção levou 8 min e 14 erros; por plataforma, 1 min e 2 erros.</p>
+      <p class="fu"><b>Follow-up:</b> "E testar muitos segmentos não aumenta os alarmes falsos?" Aumenta. Corrija o limiar pelo número de testes (o demo usa Bonferroni com 3) e escolha poucos segmentos que importam.</p>
+      <p class="pit"><b>Erro comum:</b> quebrar por dezenas de dimensões sem correção e reverter por acaso todo dia.</p></details>
+    <details><summary>Como fazer uma migração de banco que permita rollback?</summary>
+      <p>Expandir e contrair: primeiro mudanças só aditivas (coluna nova, copiar dados), depois código que grava nos dois formatos e lê o antigo, depois código que lê o novo, e só no fim remover o antigo. Em cada passo, a versão anterior continua funcionando. No cenário 5: renomear direto dá 38.006 erros de SQL; usar só a coluna nova dá 330 leituras velhas e 389 depois da volta; expandir → migrar → contrair dá 0.</p>
+      <p class="fu"><b>Follow-up:</b> "E tabela grande?" Copie em lotes, em segundo plano, com o código já gravando nas duas; a troca de leitura vem só quando a cópia terminou e foi conferida.</p>
+      <p class="pit"><b>Erro comum:</b> fazer a migração e a troca de código no mesmo deploy, achando que o canary protege. A versão antiga, que ainda atende 90%, quebra na hora.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Como você faria o deploy num serviço em 20 regiões?</summary>
+      <p>Uma instância primeiro, depois uma zona, uma região pequena, e ondas que crescem, com bake e análise automática em cada uma e volta sozinha por alarme. Regiões grandes e críticas entram depois de a versão ter passado por várias outras.</p>
+      <p class="fu"><b>Follow-up:</b> "E se levar dias?" É o preço. Para emergências, um caminho rápido documentado, usado raramente e com mais gente olhando.</p>
+      <p class="pit"><b>Erro comum:</b> fazer o canary numa região e depois liberar as 19 restantes de uma vez.</p></details>
+    <details><summary>Uma mudança de configuração derrubou tudo. Como evitar a próxima?</summary>
+      <p>Tratar configuração como código: versionada, revisada, validada antes de sair e distribuída em ondas com canary, como no caso de julho de 2024. O cliente que roda a configuração também precisa recusar um arquivo inválido em vez de travar.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a configuração precisa sair rápido, como uma regra de segurança?" Ondas mais curtas, mas ainda ondas: alguns minutos numa fatia pequena custam pouco perto de uma queda global.</p>
+      <p class="pit"><b>Erro comum:</b> achar que "é só um arquivo de dados" e pular o caminho gradual.</p></details>
+    <details><summary>O canary passou, e o problema apareceu 2 horas depois em 100%. O que faltou?</summary>
+      <p>Provavelmente bake time e as métricas certas. Bugs que dependem de tempo (vazamento, cache, job periódico) ou de carga (limite de conexões só aparece com 100%) não surgem em 10 minutos a 1%.</p>
+      <p class="fu"><b>Follow-up:</b> "Como pegar o de carga?" Uma etapa intermediária grande (25% ou 50%) com tempo maior, e métricas de saturação, não só de erro.</p>
+      <p class="pit"><b>Erro comum:</b> encurtar as etapas porque "o canary nunca pega nada". Ele não pega o que não teve tempo nem tráfego para aparecer.</p></details>
+    <details><summary>Como você testaria o processo de deploy?</summary>
+      <p>Com deploys de propósito ruins num ambiente de teste e, com cuidado, em produção: uma versão que injeta erro num percentual conhecido deve ser revertida sozinha no tempo esperado. É o equivalente do cenário 1 para o seu pipeline.</p>
+      <p class="fu"><b>Follow-up:</b> "E deploys sem bug?" Medir a taxa de reversões sem causa (os alarmes falsos do cenário 2) e ajustar limiar e linha de base até ela ficar baixa.</p>
+      <p class="pit"><b>Erro comum:</b> só descobrir que o rollback automático não funciona no primeiro incidente.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado, sementes fixas e a mesma saída em toda execução. 1.000 req/s, 200 mil usuários e uma frota de 20 instâncias; o monitor confere a cada 60 s e o alarme usa z &gt; 3,09; rollback por novo deploy leva 5 min, e virar o tráfego, 10 s; taxa de erro normal de 0,5%. O simulador no topo segue as mesmas regras, mas sorteia a plataforma por requisição e não reproduz os números do demo bit a bit.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/progressivedelivery/ProgressiveDeliveryDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=57</code>.</p>
 </section>
 

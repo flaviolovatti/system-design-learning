@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30).
-   Árvore ao vivo no topo (inserir, buscar, apagar, scan); depois páginas → splits → altura → ordem de inserção → escrita → scan → deletes → B+tree × LSM → produção → entrevista. */
+   Árvore ao vivo no topo (inserir, buscar, apagar, scan); depois páginas → splits → altura → ordem de inserção → escrita → scan → deletes → B+tree × LSM → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -170,6 +170,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -177,9 +190,16 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
     <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
     <a href="30-btree.html" aria-current="page">30 · B+tree</a>
     <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 30 · armazenamento</span>
   <h1>B+tree</h1>
@@ -410,34 +430,148 @@ rebuild:   5.000 folhas (90% cheias)
   <p>Na prática: B+tree para cargas com muita leitura, scans e transações que atualizam linhas existentes (bancos relacionais, com <a href="21-mvcc-isolation.html">MVCC</a> por cima). LSM para muita escrita de dados novos, séries temporais e chave-valor em escala. A tabela de comparação completa está no <a href="18-lsm-tree.html">exemplo 18</a>.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Bayer e McCreight (1970–72) · Comer (1979)</span><h3>Um nó do tamanho de um bloco de disco</h3>
+      <p><b>Problema:</b> indexar arquivos grandes num disco em que o custo é o número de blocos lidos, não o de comparações.</p>
+      <p><b>Escolha:</b> a B-tree de Bayer e McCreight faz cada nó ocupar um bloco e guardar muitas chaves, e mantém a árvore balanceada com splits que sobem até a raiz. O artigo "The Ubiquitous B-Tree", de Comer, mostrou em 1979 que a variante com valores só nas folhas (a B+tree) já era o padrão dos sistemas da época.</p>
+      <p><b>Trade-off:</b> é o cenário 2: com páginas de 8 KB, o fanout é 450, e 1 milhão de linhas cabe em altura 3; 1,5 bilhão, em altura 4. O preço é gravar uma página inteira para mudar poucos bytes (cenário 4).</p></div>
+    <div class="case"><span class="who">MySQL InnoDB · SQL Server</span><h3>A tabela é o índice da chave primária</h3>
+      <p><b>Problema:</b> buscar a linha inteira pela chave primária sem um segundo salto.</p>
+      <p><b>Escolha:</b> no InnoDB a tabela é uma B+tree pela chave primária (índice clusterizado), em páginas de 16 KB, com as linhas nas folhas. Cada índice secundário guarda a chave primária como ponteiro, então buscar por ele desce duas árvores. O SQL Server faz o mesmo quando a tabela tem um índice clusterizado.</p>
+      <p><b>Trade-off:</b> a escolha da chave primária vira decisão de armazenamento. Chaves aleatórias (UUID v4) deixam as folhas ~69% cheias e espalham as inserções (cenário 3); chaves crescentes (auto-incremento, UUID v7 da RFC 9562, Snowflake) inserem sempre no fim. E uma chave primária longa engorda todos os índices secundários.</p></div>
+    <div class="case"><span class="who">PostgreSQL · nbtree</span><h3>Heap sem ordem, índices que apontam para ele</h3>
+      <p><b>Problema:</b> com MVCC, cada UPDATE cria uma versão nova da linha; atualizar todos os índices a cada versão sairia caro.</p>
+      <p><b>Escolha:</b> as linhas ficam num heap sem ordem e cada índice é uma B+tree de páginas de 8 KB (o desenho de Lehman e Yao, com ponteiro para a página da direita para busca concorrente). Atualizações HOT não tocam nos índices quando nenhuma coluna indexada muda; a versão 11 trouxe <code>INCLUDE</code> para índices de cobertura, e a 13, deduplicação de chaves repetidas nas folhas.</p>
+      <p><b>Trade-off:</b> toda busca por índice ainda precisa visitar o heap para saber se a versão é visível, a menos que o visibility map diga que a página inteira está visível (index-only scan). Isso depende do vacuum em dia (<a href="21-mvcc-isolation.html">exemplo 21</a>).</p></div>
+    <div class="case"><span class="who">SQLite</span><h3>Um arquivo, uma B-tree por tabela e por índice</h3>
+      <p><b>Problema:</b> um banco embutido, num arquivo só, sem servidor.</p>
+      <p><b>Escolha:</b> cada tabela é uma B+tree pela <code>rowid</code> e cada índice é outra B-tree no mesmo arquivo, com páginas de 4 KB por padrão. Tabelas <code>WITHOUT ROWID</code> passam a ser ordenadas pela chave primária, como o índice clusterizado do InnoDB.</p>
+      <p><b>Trade-off:</b> apagar linhas libera páginas dentro do arquivo, mas o arquivo só diminui com <code>VACUUM</code> (cenário 6). Com a <code>rowid</code> crescente, as inserções vão para a última página, o caso "split pela direita" do cenário 3.</p></div>
+    <div class="case"><span class="who">LMDB · BoltDB/bbolt (etcd)</span><h3>Copy-on-write: nunca mudar uma página no lugar</h3>
+      <p><b>Problema:</b> leitores sem lock e recuperação sem WAL depois de uma queda.</p>
+      <p><b>Escolha:</b> cada transação de escrita copia as páginas do caminho até a raiz e troca a raiz no commit. Quem já estava lendo continua vendo a raiz antiga, e uma queda no meio deixa a raiz anterior intacta. O etcd guarda seus dados no bbolt, um fork do BoltDB.</p>
+      <p><b>Trade-off:</b> só um escritor por vez, e cada commit grava a altura da árvore em páginas. Páginas liberadas voltam para uma lista livre, mas o arquivo não encolhe: o etcd tem um <code>defrag</code> explícito e uma cota de tamanho, o mesmo problema do cenário 6.</p></div>
+    <div class="case"><span class="who">MongoDB · WiredTiger</span><h3>B-tree com páginas comprimidas</h3>
+      <p><b>Problema:</b> documentos e índices grandes, com o disco e a memória como gargalo.</p>
+      <p><b>Escolha:</b> o WiredTiger, motor padrão do MongoDB desde a 3.2, usa B-trees cujas páginas em memória têm um formato diferente do de disco: no disco, as páginas das coleções são comprimidas (snappy por padrão) e os índices usam compressão de prefixo.</p>
+      <p><b>Trade-off:</b> menos bytes por página gravada e mais dados no cache, em troca de CPU para comprimir e descomprimir. A amplificação do cenário 4 cai em bytes, mas continua sendo "uma página por mudança espalhada".</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. O <code>fillfactor</code> de tabela e o vacuum estão no <a href="21-mvcc-isolation.html">exemplo 21</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_page_size</code></td><td>tamanho de página de toda a instância; define o fanout (cenário 2)</td><td>16 KB</td><td>só pode ser escolhido ao inicializar a instância; não dá para mudar depois</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_fill_factor</code></td><td>quanto de cada página fica ocupado quando o índice é construído em ordem (CREATE INDEX, rebuild)</td><td>100 (deixa 1/16 livre nas páginas do índice clusterizado)</td><td>achar que vale para as inserções normais: só afeta a construção ordenada do índice</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>UUID_TO_BIN(uuid, 1)</code></td><td>guarda o UUID em 16 bytes; o segundo argumento reordena as partes de tempo de um UUID v1 para ficar crescente</td><td>sem reordenar</td><td>guardar UUID como texto de 36 caracteres: engorda o índice clusterizado e todos os secundários</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>OPTIMIZE TABLE</code> · <code>ALTER TABLE … FORCE</code></td><td>reconstrói a tabela e os índices com as páginas cheias (cenário 6)</td><td>—</td><td>precisa de espaço para uma cópia da tabela; rodar sem conferir disco livre</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>fillfactor</code> (índice B-tree)</td><td>quanto de cada folha é ocupado na construção do índice, deixando folga para inserções no meio</td><td>90</td><td>baixar sem motivo em índice de chave crescente, que só insere no fim e não precisa de folga</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE INDEX CONCURRENTLY</code></td><td>cria o índice sem bloquear escritas na tabela</td><td>sem <code>CONCURRENTLY</code>, bloqueia escritas</td><td>não roda dentro de transação, e se falhar deixa um índice <code>INVALID</code> que precisa ser apagado</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>REINDEX CONCURRENTLY</code></td><td>reconstrói um índice inchado sem bloquear escritas (12+)</td><td>—</td><td>precisa de espaço para as duas cópias durante a troca</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>INCLUDE (…)</code></td><td>colunas extras nas folhas para index-only scan, sem fazer parte da chave (11+)</td><td>—</td><td>esperar index-only scan numa tabela muito atualizada sem vacuum: o visibility map manda ler o heap</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>deduplicate_items</code></td><td>guarda chaves repetidas uma vez com a lista de linhas, nas folhas (13+)</td><td>on</td><td>índice migrado com <code>pg_upgrade</code> de versão antiga só ganha deduplicação depois de um <code>REINDEX</code></td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pgstatindex()</code> (pgstattuple)</td><td>mostra densidade das folhas e fragmentação de um índice</td><td>extensão opcional</td><td>rodar em horário de pico: lê o índice inteiro</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>random_page_cost</code></td><td>custo que o planejador atribui a ler uma página fora de ordem, contra 1 da leitura sequencial</td><td>4</td><td>deixar 4 em SSD: o planejador subestima o índice e prefere varrer a tabela</td></tr>
+      <tr><td>SQLite</td><td class="param"><code>PRAGMA page_size</code> · <code>WITHOUT ROWID</code></td><td>tamanho de página do arquivo; tabela ordenada pela chave primária em vez da <code>rowid</code></td><td>4096 bytes · com <code>rowid</code></td><td>mudar o <code>page_size</code> de um banco existente só vale depois de um <code>VACUUM</code></td></tr>
+      <tr><td>MongoDB WiredTiger</td><td class="param"><code>blockCompressor</code> · <code>prefixCompression</code></td><td>compressão das páginas de coleção e de prefixo nas páginas de índice</td><td>snappy · ligada</td><td>medir só o tamanho em disco: a compressão custa CPU em cada página lida do disco</td></tr>
+      <tr><td>etcd (bbolt)</td><td class="param"><code>--quota-backend-bytes</code> · <code>etcdctl defrag</code></td><td>teto do arquivo da B+tree copy-on-write e compactação explícita do arquivo</td><td>2 GB</td><td>compactar o histórico e esperar o arquivo diminuir: sem <code>defrag</code>, o espaço só volta para a lista livre</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>InnoDB (MySQL)</h3><p>A tabela É uma B+tree pela chave primária (índice clusterizado): as linhas ficam nas folhas, em páginas de 16 KB. Índices secundários guardam a chave primária, então uma busca por eles desce duas árvores. Uma PK aleatória (UUID v4) espalha as inserções e fragmenta a tabela.</p></div>
-    <div class="note"><h3>PostgreSQL</h3><p>As linhas ficam num heap sem ordem, e cada índice é uma B+tree de páginas de 8 KB que aponta para a posição da linha. Como o MVCC cria uma versão nova a cada UPDATE, atualizações HOT evitam mexer nos índices quando nenhuma coluna indexada mudou.</p></div>
-    <div class="note"><h3>SQLite</h3><p>Cada tabela e cada índice é uma B-tree no mesmo arquivo, com páginas de 4 KB por padrão. É por isso que um banco SQLite inteiro é um arquivo só.</p></div>
-    <div class="note"><h3>LMDB e BoltDB</h3><p>B+tree copy-on-write: em vez de mudar a página no lugar, escrevem uma cópia nova e trocam a raiz no fim da transação. Não precisam de WAL nem de recuperação após crash, e leitores nunca esperam; em troca, só um escritor por vez.</p></div>
+    <div class="note"><h3>Escolha a chave primária pelo índice</h3><p>Curta e crescente sempre que possível. No InnoDB ela vai em todo índice secundário; aleatória, ela deixa as folhas a 69% e precisa de quase todas as páginas na memória (cenário 3). Se o identificador público tem que ser aleatório, ele pode ser uma coluna única à parte.</p></div>
+    <div class="note"><h3>Cada índice cobra na escrita</h3><p>Uma mudança espalhada custa uma página por índice tocado (cenário 4: 57,3× com checkpoint a cada 10 mil). Revise os índices sem uso, por exemplo com <code>idx_scan = 0</code> em <code>pg_stat_user_indexes</code> no Postgres ou <code>sys.schema_unused_indexes</code> no MySQL, antes de criar outro.</p></div>
+    <div class="note"><h3>Índice composto: igualdade antes de intervalo</h3><p>Um índice em (a, b, c) serve consultas que fixam a, a e b, ou a, b e c, mas não as que só filtram por b. Coloque primeiro as colunas comparadas por igualdade e por último a de intervalo ou ordenação.</p></div>
+    <div class="note"><h3>Meça o inchaço e reconstrua online</h3><p>Depois de apagar 70% das linhas, o índice continua com 167,7 MB e 20,9% de ocupação (cenário 6). Acompanhe a densidade das folhas e reconstrua com <code>REINDEX CONCURRENTLY</code> ou um rebuild online, conferindo o disco livre.</p></div>
+    <div class="note"><h3>Crie índices sem parar a escrita</h3><p>Em tabela grande, <code>CREATE INDEX</code> comum trava as escritas pelo tempo da construção. Use a forma concorrente ou online, acompanhe o progresso e trate a falha (índice inválido) no procedimento.</p></div>
+    <div class="note"><h3>Memória para as páginas internas e as folhas quentes</h3><p>As páginas internas são 0,3% do índice e todas as buscas passam por elas (cenário 2). Com elas em cache, uma busca custa uma leitura de disco. Dimensione a memória pelo conjunto de folhas quentes, não pelo tamanho da tabela.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que bancos usam B+tree e não árvore binária?</summary>
-      <p>Porque o custo é ler páginas do disco, não comparar chaves. Uma página de 8 KB comporta centenas de chaves, então a árvore tem fanout de centenas e altura 3 ou 4 para bilhões de linhas. Uma árvore binária teria altura ~30 e uma leitura de disco por nível.</p></details>
-    <details><summary>Qual a diferença entre B-tree e B+tree?</summary>
-      <p>Na B+tree, só as folhas guardam valores, e elas são encadeadas em ordem. Os nós internos guardam só separadoras, então cabem mais por página (árvore mais baixa), e um scan de intervalo anda pelas folhas sem voltar a subir na árvore.</p></details>
-    <details><summary>O que é um split de página e quando a árvore cresce?</summary>
-      <p>Quando uma página enche, metade das entradas vai para uma página nova e uma separadora sobe para o pai. Se o pai enche, ele também divide. A altura só aumenta quando a raiz divide, por isso a árvore é sempre balanceada.</p></details>
-    <details><summary>Por que UUID aleatório como chave primária é ruim no MySQL?</summary>
-      <p>No InnoDB, a tabela é ordenada pela PK. Chaves aleatórias inserem em páginas espalhadas: mais splits, páginas a ~69% e um buffer pool que precisa de quase todas as páginas. Chaves crescentes (auto-incremento, UUID v7, Snowflake) inserem sempre no fim, enchem as páginas e mantêm só as últimas quentes.</p></details>
-    <details><summary>Como uma B+tree garante durabilidade sem gravar cada página a cada mudança?</summary>
-      <p>Com um WAL: cada mudança vira um registro pequeno, gravado em sequência e com fsync no commit. As páginas sujas ficam na memória e são gravadas depois, no checkpoint ou quando despejadas. Depois de um crash, o banco reaplica o WAL desde o último checkpoint.</p></details>
-    <details><summary>B+tree ou LSM tree?</summary>
-      <p>B+tree: leituras pontuais e scans diretos, atualização no lugar, bom para transações e muita leitura. LSM: escritas sequenciais e alta vazão de inserção, ao custo de compaction e de leituras que podem tocar várias tabelas. Qual escreve menos depende do tamanho dos dados e do padrão: a B+tree sofre com atualizações espalhadas numa tabela grande.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que bancos usam B+tree e não árvore binária?</summary>
+    <p>Porque o custo é ler páginas do disco, não comparar chaves. Uma página de 8 KB comporta centenas de chaves: no cenário 2, fanout 450 nos nós internos e 67 linhas por folha, e 1 milhão de linhas cabe em altura 3. Uma árvore binária balanceada teria altura ~20 para o mesmo milhão, com uma leitura por nível.</p>
+    <p class="fu"><b>Follow-up:</b> "E se tudo couber em memória?" Mesmo assim a página larga ajuda: menos ponteiros seguidos, melhor uso do cache da CPU. Árvores em memória costumam usar nós largos pelo mesmo motivo.</p>
+    <p class="pit"><b>Erro comum:</b> falar de complexidade O(log n) sem dizer a base: o que importa é log na base do fanout, em páginas lidas.</p></details>
+  <details><summary>Qual a diferença entre B-tree e B+tree?</summary>
+    <p>Na B+tree, só as folhas guardam valores, e elas são encadeadas em ordem. Os nós internos guardam só separadoras, então cabem mais por página (árvore mais baixa), e um scan de intervalo anda pelas folhas sem voltar a subir: no cenário 5, 10 mil linhas em sequência leem 220 páginas.</p>
+    <p class="fu"><b>Follow-up:</b> "A B-tree clássica tem alguma vantagem?" Uma busca pode parar num nó interno se a chave estiver lá. Na prática, o fanout maior e o scan pelas folhas fazem a B+tree ganhar, e é ela que os bancos chamam de "B-tree".</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a B+tree guarda cada chave uma vez só: as separadoras dos nós internos repetem chaves que também estão nas folhas.</p></details>
+  <details><summary>O que é um split de página e quando a árvore cresce?</summary>
+    <p>Quando uma página enche, metade das entradas vai para uma página nova e uma separadora sobe para o pai. Se o pai enche, ele também divide. A altura só aumenta quando a raiz divide (cenário 1, no <code>put 10</code> e no <code>put 45</code>), por isso todas as folhas ficam sempre na mesma profundidade.</p>
+    <p class="fu"><b>Follow-up:</b> "E o inverso, quando apaga?" Na teoria, páginas com pouca ocupação se juntam com a vizinha. Muitos bancos não juntam de forma agressiva: a página meio vazia fica, e o espaço é reaproveitado por inserções na mesma faixa (cenário 6).</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a árvore precisa ser "rebalanceada" de tempos em tempos, como uma árvore binária: o balanceamento vem do split, a cada inserção.</p></details>
+  <details><summary>O que é índice clusterizado e índice secundário?</summary>
+    <p>No clusterizado, as folhas guardam as linhas inteiras, na ordem da chave (InnoDB pela chave primária). O secundário guarda a chave do índice e um ponteiro: no InnoDB, a chave primária; no Postgres, a posição da linha no heap. Buscar pelo secundário é descer duas estruturas.</p>
+    <p class="fu"><b>Follow-up:</b> "Quantos índices clusterizados uma tabela pode ter?" Um, porque as linhas só podem estar fisicamente numa ordem. O Postgres não tem clusterizado mantido; o comando <code>CLUSTER</code> reordena o heap uma vez e a ordem se perde com as escritas seguintes.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que no InnoDB uma chave primária de 36 bytes vai junto em cada entrada de cada índice secundário.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que UUID aleatório como chave primária é ruim no MySQL?</summary>
+    <p>No InnoDB a tabela é ordenada pela chave primária. Chaves aleatórias inserem em páginas espalhadas: no cenário 3, 21.618 splits e folhas a 69,2%, contra 14.990 splits e 100% com chave crescente e split pela direita. Pior: toda página pode receber a próxima inserção, então o buffer pool precisa de quase todas.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o identificador precisa ser imprevisível?" Use UUID v7 ou outro identificador ordenado por tempo como chave, ou mantenha uma chave primária crescente e o UUID público como coluna única à parte.</p>
+    <p class="pit"><b>Erro comum:</b> trocar para chave sequencial com split ao meio e achar que resolveu: no cenário 3, isso deixa as folhas a 50,7%. O ganho vem de o banco dividir a última página de outro jeito.</p></details>
+  <details><summary>Como uma B+tree garante durabilidade sem gravar cada página a cada mudança?</summary>
+    <p>Com um WAL: cada mudança vira um registro pequeno, gravado em sequência com fsync no commit; as páginas sujas ficam na memória e vão para o disco no checkpoint. No cenário 4, gravar a página a cada atualização custa 75,7×; com checkpoint a cada 100 mil, 13,6×. Depois de uma queda, o banco reaplica o WAL desde o último checkpoint.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a página for gravada pela metade?" O Postgres põe a página inteira no WAL na primeira mudança depois de cada checkpoint (full page writes): no cenário 4, o WAL vai de 25,6 MB para 285,4 MB. O InnoDB resolve o mesmo problema com o doublewrite buffer.</p>
+    <p class="pit"><b>Erro comum:</b> espaçar os checkpoints sem limite: a escrita cai, mas a recuperação depois de uma queda fica mais longa.</p></details>
+  <details><summary>Como escolher a ordem das colunas de um índice composto?</summary>
+    <p>O índice está ordenado pela primeira coluna, depois pela segunda dentro dela, e assim por diante. Ele serve qualquer prefixo: (cliente, data) responde "pedidos do cliente X entre duas datas" lendo uma faixa contínua de folhas, como o scan do cenário 5. Com (data, cliente), a mesma consulta lê todos os clientes no intervalo.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a consulta filtra só por data?" O índice (cliente, data) não ajuda, ou ajuda pouco; aí vale um índice próprio por data, pesando o custo de escrita de mais um índice.</p>
+    <p class="pit"><b>Erro comum:</b> pôr primeiro a coluna "mais seletiva" sem olhar as consultas: o que manda é igualdade antes de intervalo e quais prefixos as consultas usam.</p></details>
+  <details><summary>O que é um índice de cobertura (covering index)?</summary>
+    <p>Um índice que tem todas as colunas que a consulta precisa, de modo que ela nem visita a tabela. No InnoDB, qualquer secundário cobre as colunas dele mais a chave primária; no Postgres, <code>INCLUDE</code> acrescenta colunas nas folhas sem fazer parte da chave, e o plano aparece como index-only scan.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que o index-only scan do Postgres às vezes lê o heap mesmo assim?" Porque a visibilidade fica no heap: só as páginas marcadas como totalmente visíveis no visibility map dispensam a visita, e isso depende do vacuum (<a href="21-mvcc-isolation.html">exemplo 21</a>).</p>
+    <p class="pit"><b>Erro comum:</b> cobrir tudo com índices largos: cada coluna a mais engorda as folhas, baixa o fanout e encarece a escrita.</p></details>
+  <details><summary>Apaguei 70% das linhas. Por que o arquivo continua do mesmo tamanho?</summary>
+    <p>Porque as páginas meio vazias continuam no arquivo: no cenário 6, depois de apagar 700 mil linhas, o índice tem as mesmas 21.465 folhas, 167,7 MB e 20,9% de ocupação. O espaço é reaproveitado por inserções na mesma faixa de chaves, mas o arquivo não encolhe sozinho.</p>
+    <p class="fu"><b>Follow-up:</b> "Como recuperar o espaço?" Reconstruindo de baixo para cima a partir das linhas em ordem: no cenário 6, 5.000 folhas e 39,1 MB, com folhas a 90%. <code>REINDEX CONCURRENTLY</code>, <code>VACUUM FULL</code> ou <code>OPTIMIZE TABLE</code>, conforme o banco, e de preferência a forma que não trava a tabela.</p>
+    <p class="pit"><b>Erro comum:</b> rodar a reconstrução com o disco quase cheio: ela precisa de espaço para a cópia nova antes de soltar a velha.</p></details>
+  <details><summary>B+tree ou LSM tree?</summary>
+    <p>B+tree: leitura pontual e scan diretos, atualização no lugar, bom para transações e muita leitura. LSM: escrita sequencial e alta vazão de inserção, com compaction e leituras que podem tocar várias tabelas. Qual escreve menos depende do tamanho e do padrão: no cenário 7, numa tabela pequena com escritas concentradas, a B+tree escreve 2,0× contra 5,9× da LSM; numa tabela grande com mudanças espalhadas, a B+tree vai a 57,3× (cenário 4).</p>
+    <p class="fu"><b>Follow-up:</b> "E o tipo de escrita?" A B+tree grava páginas espalhadas; a LSM grava arquivos inteiros em sequência, o que importa em disco rotativo e no desgaste de SSD. A comparação completa está no <a href="18-lsm-tree.html">exemplo 18</a>.</p>
+    <p class="pit"><b>Erro comum:</b> responder "LSM é para escrita, B-tree para leitura" sem números nem padrão de acesso.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>A tabela vai de 1 milhão para 1 bilhão de linhas. Quantas leituras de disco custa uma busca?</summary>
+    <p>Quase as mesmas. Com fanout 450, a árvore passa de altura 3 para 4 (cenário 2: até 1,5 bilhão em altura 4, com folhas 70% cheias). As páginas internas são cerca de 0,3% do total e ficam em memória, então a busca continua custando uma leitura: a folha.</p>
+    <p class="fu"><b>Follow-up:</b> "E se as páginas internas não couberem em memória?" Aí cada nível fora do cache é uma leitura a mais. Para 1 bilhão de linhas, 0,3% ainda é pouca memória comparada com a tabela; o que costuma faltar é espaço para as folhas quentes.</p>
+    <p class="pit"><b>Erro comum:</b> calcular a altura com árvore binária (log₂ de 1 bilhão ≈ 30) e concluir que índices param de funcionar em tabelas grandes.</p></details>
+  <details><summary>Trocamos a chave primária para UUID e as inserções ficaram lentas. Por quê?</summary>
+    <p>Com chave crescente, todas as inserções vão para a última folha, que fica em memória. Com UUID v4, cada inserção cai numa folha qualquer: mais splits (cenário 3), folhas a 69% e, quando a tabela passa do tamanho do buffer pool, quase toda inserção lê uma página do disco antes de escrever.</p>
+    <p class="fu"><b>Follow-up:</b> "E os índices secundários?" Também crescem: no InnoDB, cada entrada carrega a chave primária, então um UUID de 16 bytes (ou 36, em texto) no lugar de um inteiro de 8 aumenta todos eles.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar a memória e achar que resolveu: adia o problema até a tabela crescer de novo.</p></details>
+  <details><summary>Existe um índice na coluna, mas a consulta não usa. O que você verifica?</summary>
+    <p>Primeiro, se a consulta pode usar: função ou conversão na coluna (<code>lower(email)</code>, comparação entre tipos diferentes) impede o uso do índice comum, e um índice composto só serve prefixos. Depois, se o planejador acha que não vale: se a consulta traz uma fração grande da tabela, ler o heap em sequência sai mais barato que milhares de saltos (cenário 5: 220 páginas em ordem contra 7.152 em saltos).</p>
+    <p class="fu"><b>Follow-up:</b> "E se o planejador estiver errado?" Confira estatísticas desatualizadas (<code>ANALYZE</code>) e, em SSD, o <code>random_page_cost</code> de 4, que faz o Postgres superestimar o custo do índice.</p>
+    <p class="pit"><b>Erro comum:</b> forçar o índice com hint sem olhar o plano com <code>EXPLAIN ANALYZE</code>: às vezes a varredura é mesmo a melhor escolha.</p></details>
+  <details><summary>Como criar um índice numa tabela de 500 GB em produção?</summary>
+    <p>Com a forma que não trava escritas: <code>CREATE INDEX CONCURRENTLY</code> no Postgres, DDL online no InnoDB. Antes, confira disco livre para o índice novo e a carga de I/O que a construção vai gerar; durante, acompanhe o progresso; depois, confira se o índice ficou válido e se o plano passou a usá-lo.</p>
+    <p class="fu"><b>Follow-up:</b> "E se falhar no meio?" No Postgres sobra um índice <code>INVALID</code> que ocupa espaço e cobra nas escritas: apague e tente de novo. Por isso o procedimento precisa de um passo de verificação, não só do comando.</p>
+    <p class="pit"><b>Erro comum:</b> rodar <code>CREATE INDEX</code> comum numa migração automática no deploy e travar as escritas da tabela até ele terminar.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: páginas de 8 KB nos cenários 2 a 7, chaves sintéticas com semente fixa, 1 milhão de linhas nos cenários 2 a 6, 200 mil atualizações de 100 bytes no cenário 4, buffer pool e checkpoints simulados (sem disco real), e no cenário 7 a mesma carga do <a href="18-lsm-tree.html">exemplo 18</a> (200 mil escritas em 20 mil chaves). Nada é medido em tempo; a saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/btree/BTreeDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=30</code>.</p>
 </section>
 

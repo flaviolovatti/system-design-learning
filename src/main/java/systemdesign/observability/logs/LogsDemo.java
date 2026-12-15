@@ -103,6 +103,10 @@ public class LogsDemo {
         System.out.println("  » Mascarar antes de indexar. Depois de indexado, o dado sensível está no índice, nas réplicas e nos backups.");
     }
 
+    /** Premissa (não é medição): vazão de descomprimir + procurar texto, por núcleo. */
+    static final int SCAN_MB_PER_S = 500;
+    static double scanMs(long bytes) { return bytes / (SCAN_MB_PER_S * 1e6) * 1000; }
+
     static double[] scenario5_storage(List<LogGen.Event> ev) {
         title("Cenário 5 — Indexar tudo × só rótulos com blocos comprimidos (200 mil eventos)");
         Storage.FullIndex fi = new Storage.FullIndex();
@@ -116,26 +120,20 @@ public class LogsDemo {
         System.out.printf("  só rótulos: %d streams, %d blocos, %s comprimidos + índice %s = %s (%.2f× o cru)%n",
                 ls.streams(), ls.chunkCount, mb(ls.compressedBytes), kb(ls.indexBytes()), mb(lsTotal), (double) lsTotal / ls.rawBytes);
 
-        long t0 = System.nanoTime();
         long[] a = fi.and("service:pagamentos", "level:ERROR", "msg:timeout");
-        long t1 = System.nanoTime();
         long[] b = ls.grep(k -> k.equals("pagamentos|ERROR"), "timeout");
-        long t2 = System.nanoTime();
         System.out.println("  consulta A: pagamentos, ERROR, contendo \"timeout\"");
-        System.out.printf("    índice completo: %s achadas lendo %s postings (%.2f ms)%n", fmt(a[0]), fmt(a[1]), (t1 - t0) / 1e6);
-        System.out.printf("    só rótulos: %s achadas varrendo %s linhas de 1 stream (%s descomprimidos, %.2f ms)%n", fmt(b[0]), fmt(b[1]), kb(b[2]), (t2 - t1) / 1e6);
+        System.out.printf("    índice completo: %s achadas lendo %s postings%n", fmt(a[0]), fmt(a[1]));
+        System.out.printf("    só rótulos: %s achadas varrendo %s linhas de 1 stream (%s descomprimidos, ~%.2f ms no modelo)%n", fmt(b[0]), fmt(b[1]), kb(b[2]), scanMs(b[2]));
 
         String trace = ev.get(123_456).traceId();
-        long t3 = System.nanoTime();
         long[] c = fi.and("trace_id:" + trace);
-        long t4 = System.nanoTime();
         long[] d = ls.grep(k -> true, trace);
-        long t5 = System.nanoTime();
         System.out.println("  consulta B: todas as linhas de um trace_id (não é rótulo)");
-        System.out.printf("    índice completo: %s achada lendo %s posting (%.3f ms)%n", fmt(c[0]), fmt(c[1]), (t4 - t3) / 1e6);
-        System.out.printf("    só rótulos: %s achada varrendo %s linhas de todos os %d streams (%s descomprimidos, %.0f ms)%n",
-                fmt(d[0]), fmt(d[1]), ls.streams(), mb(d[2]), (t5 - t4) / 1e6);
-        System.out.println("    (tempos medidos nesta máquina; variam de uma execução para outra)");
+        System.out.printf("    índice completo: %s achada lendo %s posting%n", fmt(c[0]), fmt(c[1]));
+        System.out.printf("    só rótulos: %s achada varrendo %s linhas de todos os %d streams (%s descomprimidos, ~%.0f ms no modelo)%n",
+                fmt(d[0]), fmt(d[1]), ls.streams(), mb(d[2]), scanMs(d[2]));
+        System.out.printf("    (premissa do modelo: varredura a %d MB/s por núcleo, entre descomprimir e procurar o texto; no índice, o custo é ler as postings)%n", SCAN_MB_PER_S);
         System.out.println("  » Indexar tudo paga em disco para toda busca ser rápida; indexar só rótulos paga em CPU nas buscas que fogem dos rótulos.");
         return new double[]{(double) fiTotal / fi.rawBytes, (double) lsTotal / ls.rawBytes};
     }

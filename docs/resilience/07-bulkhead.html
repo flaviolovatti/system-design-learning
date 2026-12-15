@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento violeta do tema resiliência (mesmo do exemplo 06).
-   Simulador de pool de threads no topo; depois compartimentos → resultados → semáforo × pool → dimensionamento → outros bulkheads → produção → entrevista. */
+   Simulador de pool de threads no topo; depois compartimentos → resultados → semáforo × pool → dimensionamento → outros bulkheads → como o mercado usa → tecnologias e configurações → Resilience4j na prática → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F3F2F8;
   --surface: #FFFFFF;
@@ -186,6 +186,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -195,6 +209,11 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
     <a href="07-bulkhead.html" aria-current="page">07 · Bulkhead</a>
+    <a href="08-retry-backoff.html">08 · Retry com backoff</a>
+    <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
+    <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
+    <a href="63-multi-tenancy.html">63 · Multi-tenancy e isolamento</a>
+    <a href="70-autoscaling.html">70 · Autoscaling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 07 · resiliência</span>
   <h1>Bulkhead Isolation</h1>
@@ -434,7 +453,7 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 } <span class="k">finally</span> {
     permits.release();         <span class="c">// sempre devolve, até com exceção</span>
 }</pre>
-      <p class="hint"><strong>Cenário 3</strong> (30 chamadas simultâneas, 5 vagas, dependência de 200 ms): sem espera, 5 OK e 25 recusadas na hora. Com até 500 ms de espera, 15 OK e 15 recusadas, mas o chamador mais lento levou 607 ms. Esperar por vaga troca recusa por latência, como a fila do leaky bucket (<a href="../ratelimiting/03-rate-limiter-leaky-bucket.html">exemplo 03</a>).</p>
+      <p class="hint"><strong>Cenário 3</strong> (30 chamadas simultâneas, 5 vagas, dependência de 200 ms): sem espera, 5 OK e 25 recusadas na hora. Com até 500 ms de espera, entram ondas de 5 em t = 0, 200 e 400 ms: 15 OK e 15 recusadas, e quem entrou na última onda respondeu em 600 ms. Esperar por vaga troca recusa por latência, como a fila do leaky bucket (<a href="../ratelimiting/03-rate-limiter-leaky-bucket.html">exemplo 03</a>).</p>
     </div>
     <div class="codecol">
       <span class="file-tag">ThreadPoolBulkhead.java</span>
@@ -450,7 +469,7 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <span class="hl">future.cancel(interruptOnTimeout);  <span class="c">// só para se a tarefa colaborar</span></span>
     <span class="k">throw</span> e;
 }</pre>
-      <p class="hint"><strong>Cenário 4</strong> (4 threads + fila de 2, dependência trava 2 s, timeout de 300 ms, 12 chamadas): nos dois casos o chamador nunca esperou mais que ~309 ms. Mas, se a tarefa <em>ignora</em> interrupção, as 4 threads do pool ficam presas 2 s: <strong>6 timeouts e 6 recusas</strong>. Se a tarefa responde à interrupção, o <code>cancel(true)</code> libera a thread: <strong>12 timeouts e 0 recusas</strong>.</p>
+      <p class="hint"><strong>Cenário 4</strong> (4 threads + fila de 2, dependência trava 2 s, timeout de 300 ms, 12 chamadas): nos dois casos o chamador nunca esperou mais que 300 ms. Mas, se a tarefa <em>ignora</em> interrupção, as 4 threads do pool ficam presas 2 s e as 2 tarefas canceladas continuam ocupando a fila até uma thread retirá-las: <strong>6 timeouts e 6 recusas</strong>, da chamada 7 em diante. Se a tarefa responde à interrupção, o <code>cancel(true)</code> libera a thread: <strong>12 timeouts e 0 recusas</strong>.</p>
     </div>
   </div>
 
@@ -500,9 +519,73 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Casos reais</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Seis lugares onde o compartimento aparece de fato, cada um com o problema, a escolha e o preço que se paga. As ligações com os cenários do demo estão indicadas.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix · Hystrix</span><h3>Pool por dependência como padrão</h3>
+      <p><b>Problema:</b> uma chamada de API que depende de dezenas de serviços; um deles lento prendia as threads do servidor inteiro.</p>
+      <p><b>Escolha:</b> cada comando roda, por padrão, num pool de threads do seu grupo (isolamento <code>THREAD</code>), com fila limitada e timeout imposto pelo chamador. O isolamento por semáforo existe como opção para chamadas baratas e de alto volume.</p>
+      <p><b>Por quê:</b> só o pool deixa o chamador desistir no timeout mesmo com bibliotecas bloqueantes, como no cenário 4.</p>
+      <p><b>Trade-off:</b> uma thread extra e uma troca de contexto por chamada, e contexto (ThreadLocal, MDC) que precisa ser copiado. A história do projeto está no <a href="06-circuit-breaker.html">exemplo 06</a>.</p></div>
+    <div class="case"><span class="who">Resilience4j · Java</span><h3>Semáforo primeiro, pool quando precisa</h3>
+      <p><b>Problema:</b> oferecer isolamento sem obrigar um pool de threads por dependência.</p>
+      <p><b>Escolha:</b> dois tipos: <code>Bulkhead</code> (semáforo, na thread do chamador) e <code>ThreadPoolBulkhead</code> (pool e fila próprios, resultado assíncrono). Ambos expõem métricas de vagas disponíveis e de recusas.</p>
+      <p><b>Por quê:</b> com clientes que já têm timeout e com I/O assíncrono, o semáforo basta e é quase gratuito (cenário 3).</p>
+      <p><b>Trade-off:</b> o semáforo não corta chamada pendurada; se o cliente HTTP não tem timeout, a vaga fica presa junto com a thread.</p></div>
+    <div class="case"><span class="who">HikariCP · pools de conexão</span><h3>O bulkhead que todo serviço já tem</h3>
+      <p><b>Problema:</b> conexões com o banco são caras e o banco aguenta um número finito delas.</p>
+      <p><b>Escolha:</b> um pool por banco, com tamanho máximo e tempo máximo de espera por conexão. Times maduros separam pools por tipo de carga (transacional × relatórios) mesmo quando o banco é o mesmo.</p>
+      <p><b>Por quê:</b> um relatório lento esgota o pool dele, não o do checkout; é o cenário 2 trocando threads por conexões.</p>
+      <p><b>Trade-off:</b> o tempo de espera padrão é longo para uma requisição web; esperar a conexão já é a cascata começando. Dimensionamento no <a href="../traffic/69-connection-pooling.html">exemplo 69</a>.</p></div>
+    <div class="case"><span class="who">Envoy · limites por prioridade</span><h3>Compartimentos dentro do mesmo cluster</h3>
+      <p><b>Problema:</b> tráfego crítico e tráfego de baixa prioridade disputando as mesmas conexões com um serviço.</p>
+      <p><b>Escolha:</b> os limites de <code>circuit_breakers</code> (conexões, pendentes, requisições, retries) são definidos por prioridade de rota, <code>DEFAULT</code> e <code>HIGH</code>, cada uma com o seu teto.</p>
+      <p><b>Por quê:</b> quando a prioridade baixa enche o seu compartimento, a alta continua com vagas, a mesma ideia do "por prioridade" acima.</p>
+      <p><b>Trade-off:</b> são só duas prioridades e o limite é por instância do proxy; o total real é o limite vezes o número de proxies.</p></div>
+    <div class="case"><span class="who">Kubernetes · requests e limits</span><h3>Bulkhead de infraestrutura</h3>
+      <p><b>Problema:</b> um pod com vazamento de memória ou laço de CPU degradando os vizinhos no mesmo nó.</p>
+      <p><b>Escolha:</b> <code>requests</code> e <code>limits</code> por container, <code>ResourceQuota</code> e <code>LimitRange</code> por namespace, e classes de prioridade para decidir quem sai primeiro sob pressão.</p>
+      <p><b>Por quê:</b> o vizinho barulhento esgota a cota dele: é despejado ou estrangulado, e os outros pods continuam.</p>
+      <p><b>Trade-off:</b> limite de CPU vira estrangulamento (throttling) e aumenta a latência de cauda; limite de memória vira OOMKill. Limites apertados demais criam falhas novas.</p></div>
+    <div class="case"><span class="who">AWS · células e shuffle sharding</span><h3>Compartimentos por cliente, em escala</h3>
+      <p><b>Problema:</b> um cliente com tráfego venenoso (ou atacado) derrubando os servidores que atende e, com eles, todos os outros clientes desses servidores.</p>
+      <p><b>Escolha:</b> arquitetura por células, cada uma com uma cópia completa da pilha para um subconjunto de clientes; e shuffle sharding, descrito pela AWS na Builders' Library, em que cada cliente recebe uma combinação própria de poucos servidores.</p>
+      <p><b>Por quê:</b> com 8 servidores e 2 por cliente há 28 combinações; um cliente problemático derruba só o par dele, e qualquer outro cliente divide no máximo um servidor com ele.</p>
+      <p><b>Trade-off:</b> mais infraestrutura e um roteador que precisa saber a célula ou o shard de cada cliente. Isolamento por tenant em detalhe no <a href="63-multi-tenancy.html">exemplo 63</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o tamanho e o comportamento dos compartimentos desta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Os limites do Envoy já estão no <a href="06-circuit-breaker.html">exemplo 06</a>; aqui só o que é específico de compartimento.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Resilience4j</td><td class="param"><code>maxConcurrentCalls</code></td><td>vagas do semáforo (o limite 5 do cenário 3)</td><td>25</td><td>deixar o padrão: 25 vagas para uma dependência que precisa de 6 (cenário 1) não protege nada</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>maxWaitDuration</code></td><td>quanto a chamada espera por vaga antes de ser recusada</td><td>0</td><td>pôr espera na thread de requisição: a recusa vira latência, como os 600 ms do cenário 3</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>coreThreadPoolSize</code> · <code>maxThreadPoolSize</code> · <code>queueCapacity</code></td><td>threads e fila do <code>ThreadPoolBulkhead</code></td><td>fila de 100; threads conforme o número de processadores</td><td>uma fila de 100 numa dependência travada é 100 requisições esperando o timeout antes de alguém ser recusado</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>contextPropagators</code></td><td>copia MDC, contexto de segurança ou de trace para a thread do pool</td><td>nenhum</td><td>logs e traces sem o id da requisição, só nas chamadas que passam pelo pool</td></tr>
+      <tr><td>Hystrix</td><td class="param"><code>execution.isolation.strategy</code></td><td><code>THREAD</code> (pool do grupo) ou <code>SEMAPHORE</code></td><td><code>THREAD</code></td><td>usar semáforo numa chamada de rede sem timeout no cliente: o timeout do comando deixa de cortar a chamada</td></tr>
+      <tr><td>Hystrix</td><td class="param"><code>coreSize</code> · <code>maxQueueSize</code> · <code>queueSizeRejectionThreshold</code></td><td>threads do pool e fila; com <code>maxQueueSize</code> = -1 não há fila</td><td>10 · -1 · 5</td><td>mudar <code>queueSizeRejectionThreshold</code> sem lembrar que a fila só existe se <code>maxQueueSize</code> for positivo</td></tr>
+      <tr><td>Hystrix</td><td class="param"><code>execution.isolation.semaphore.maxConcurrentRequests</code></td><td>vagas no isolamento por semáforo</td><td>10</td><td>herdar 10 num caminho de alto volume e ver recusas em tráfego normal</td></tr>
+      <tr><td>Java</td><td class="param"><code>ThreadPoolExecutor</code> + <code>ArrayBlockingQueue</code> + <code>AbortPolicy</code></td><td>pool fixo, fila limitada e recusa quando cheio (o <code>ThreadPoolBulkhead</code> deste exemplo)</td><td><code>AbortPolicy</code></td><td><code>Executors.newFixedThreadPool</code> usa fila sem limite; <code>CallerRunsPolicy</code> roda a tarefa na thread do chamador e desfaz o isolamento</td></tr>
+      <tr><td>Java</td><td class="param"><code>Future.cancel(true)</code> · <code>ThreadPoolExecutor.purge()</code></td><td>interrompe a tarefa; <code>purge</code> tira da fila as tarefas já canceladas</td><td>—</td><td>contar com o cancel para liberar a thread: só funciona se a tarefa responde a interrupção, e a tarefa cancelada continua na fila (cenário 4)</td></tr>
+      <tr><td>HikariCP</td><td class="param"><code>maximumPoolSize</code> · <code>connectionTimeout</code></td><td>conexões do pool e quanto se espera por uma</td><td>10 · 30 s</td><td>30 s de espera por conexão numa requisição web; o chamador desiste muito antes e a fila continua</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>thresholds[].priority</code> · <code>track_remaining</code></td><td>um teto por prioridade de rota; publica quanto ainda resta de cada limite</td><td><code>DEFAULT</code> · desligado</td><td>configurar só <code>DEFAULT</code> e descobrir que o tráfego <code>HIGH</code> usa outro teto, também padrão</td></tr>
+      <tr><td>Spring Boot (Tomcat)</td><td class="param"><code>server.tomcat.threads.max</code> · <code>server.tomcat.accept-count</code></td><td>threads de requisição e fila de conexões do servidor</td><td>200 · 100</td><td>tratar as 200 threads como um compartimento só: é o "pool compartilhado" do cenário 2</td></tr>
+      <tr><td>Spring Boot</td><td class="param"><code>spring.threads.virtual.enabled</code></td><td>requisições em virtual threads (Java 21+)</td><td>false</td><td>ligar e achar que acabou o problema: sem limite de threads, o compartimento tem que ser um semáforo antes da dependência</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>resources.requests</code> · <code>resources.limits</code> · <code>ResourceQuota</code></td><td>reserva e teto por container; teto por namespace</td><td>sem limite</td><td>limite de CPU apertado: o container é estrangulado e a latência de cauda sobe sem nenhum erro aparecer</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Bulkhead em produção</h2>
+  <h2 id="prod-h">Resilience4j na prática</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">Resilience4j · application.yml</span>
@@ -543,23 +626,91 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   </div>
 </section>
 
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça vagas e recusas por compartimento</h3><p>Vagas disponíveis e recusas por segundo, separadas por dependência. Recusas em tráfego normal dizem que o limite é pequeno; vagas sempre sobrando com recusas zero num incidente dizem que ele é grande demais.</p></div>
+    <div class="note"><h3>Redimensione quando a latência muda</h3><p>O limite vem da Lei de Little (cenário 1). Se o p99 da dependência dobra depois de uma mudança, a concorrência normal dobra junto e o compartimento começa a recusar tráfego saudável.</p></div>
+    <div class="note"><h3>Fila curta ou nenhuma</h3><p>Cada vaga de fila é uma requisição esperando sem garantia. No cenário 4, uma fila de 2 já basta para as tarefas canceladas ocuparem espaço; filas longas transformam recusa em latência.</p></div>
+    <div class="note"><h3>Some os compartimentos</h3><p>5 + 8 + 120 vagas num servidor de 200 threads ainda deixa folga; 5 compartimentos de 50 não. A soma dos limites de quem pode travar junto tem que caber no pool total, com espaço para o resto.</p></div>
+    <div class="note"><h3>Timeouts que soltam a thread</h3><p>Prefira clientes com timeout de conexão e de leitura e tarefas que respondem a interrupção. Sem isso, o pool dedicado protege o chamador, mas o compartimento fica preso pelo tempo inteiro da dependência.</p></div>
+    <div class="note"><h3>Teste com a dependência travada</h3><p>Num ambiente de teste, faça a dependência responder em 2 s ou nunca, e confira que os outros endpoints continuam no p99 normal. É o cenário 2 rodando de verdade, e o único jeito de saber se o limite escolhido segura.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>O que é o padrão bulkhead?</summary>
-      <p>Isolar recursos em compartimentos, para que a falha ou a sobrecarga de uma parte não consuma os recursos das outras. Na prática: um limite de concorrência (ou um pool de threads ou de conexões) por dependência, por cliente ou por tipo de tráfego.</p></details>
+      <p>Isolar recursos em compartimentos, para que a falha ou a sobrecarga de uma parte não consuma os recursos das outras. Na prática: um limite de concorrência (ou um pool de threads ou de conexões) por dependência, por cliente ou por tipo de tráfego. No cenário 2, com 5 vagas para o Payments, o <code>/catalog</code> continua 100% atendido durante a falha, contra 13,6% com o pool compartilhado.</p>
+      <p class="fu"><b>Follow-up:</b> "De onde vem o nome?" Das anteparas de um navio: um compartimento alagado não afunda o casco inteiro.</p>
+      <p class="pit"><b>Erro comum:</b> descrever só "um pool por serviço" e esquecer que conexões, filas e cotas de infraestrutura também são compartimentos.</p></details>
     <details><summary>Qual a diferença entre bulkhead e circuit breaker?</summary>
-      <p>O circuit breaker observa falhas e, a partir de um ponto, para de chamar a dependência. O bulkhead não observa nada: ele só limita quanto recurso a dependência pode ocupar. O bulkhead protege desde o primeiro segundo, inclusive antes de o disjuntor ter dados para abrir; o disjuntor reduz a carga sobre a dependência e transforma erros lentos em fallbacks rápidos. Os dois juntos são o padrão.</p></details>
+      <p>O circuit breaker observa falhas e, a partir de um ponto, para de chamar a dependência. O bulkhead não observa nada: ele só limita quanto recurso a dependência pode ocupar. O bulkhead protege desde o primeiro segundo; o disjuntor reduz a carga sobre a dependência e transforma erros lentos em fallbacks rápidos. No cenário 2, juntos, as chamadas ao Payments caem de 74 para 21 e os 74 erros viram 563 fallbacks.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual fica por fora?" O disjuntor: aberto, ele nem pede vaga ao bulkhead.</p>
+      <p class="pit"><b>Erro comum:</b> achar que um substitui o outro. Sem bulkhead, os 4 s antes de o disjuntor abrir já bastam para a cascata.</p></details>
     <details><summary>Semáforo ou pool de threads?</summary>
-      <p>Semáforo por padrão: é barato e preserva o contexto da thread. Pool dedicado quando a dependência é bloqueante e não tem timeout confiável, porque só assim o chamador consegue desistir. Mas o pool não faz mágica: se a tarefa ignora interrupção, as threads do pool continuam presas.</p></details>
-    <details><summary>Como dimensionar o bulkhead?</summary>
-      <p>Pela Lei de Little: concorrência = vazão × latência. Use a latência do p99, aplique uma folga (por exemplo, 2×) e acompanhe a métrica de recusas. Recusas no tráfego normal indicam um limite pequeno demais; um limite perto do tamanho total do pool não protege nada.</p></details>
+      <p>Semáforo por padrão: é barato e preserva o contexto da thread. Pool dedicado quando a dependência é bloqueante e não tem timeout confiável, porque só assim o chamador consegue desistir (cenário 4: livre em 300 ms nos dois casos).</p>
+      <p class="fu"><b>Follow-up:</b> "E o custo do pool?" Threads extras por dependência, troca de contexto e propagação manual de MDC e transação.</p>
+      <p class="pit"><b>Erro comum:</b> achar que o pool libera a thread presa. Se a tarefa ignora interrupção, as threads do pool continuam presas e o compartimento esgota: 6 recusas no cenário 4.</p></details>
     <details><summary>O que fazer quando o bulkhead recusa?</summary>
-      <p>O mesmo que no disjuntor aberto: fallback (cache, resposta degradada, enfileirar para depois) ou um erro rápido e claro, como 503 com <code>Retry-After</code>. Não faça retry imediato: se o compartimento está cheio, ele vai continuar cheio daqui a 1 ms.</p></details>
+      <p>O mesmo que no disjuntor aberto: fallback (cache, resposta degradada, enfileirar para depois) ou um erro rápido e claro, como 503 com <code>Retry-After</code>.</p>
+      <p class="fu"><b>Follow-up:</b> "E o cliente?" Deve tratar o 503 com backoff (<a href="08-retry-backoff.html">exemplo 08</a>), não com retry imediato.</p>
+      <p class="pit"><b>Erro comum:</b> retry imediato dentro do próprio serviço. Se o compartimento está cheio, ele vai continuar cheio daqui a 1 ms.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como dimensionar o bulkhead?</summary>
+      <p>Pela Lei de Little: concorrência = vazão × latência. Use a latência do p99 e aplique uma folga. No cenário 1, o Payments (20 req/s × 150 ms) precisa de 3 vagas e ganha 6; sem compartimento, se travar até o timeout de 2 s, prende 40 threads.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o tráfego tem picos?" Use a vazão do pico que você quer atender, não a média, e acompanhe a métrica de recusas.</p>
+      <p class="pit"><b>Erro comum:</b> usar a latência média. A concorrência que enche o compartimento vem da cauda.</p></details>
+    <details><summary>Esperar por vaga ou recusar na hora?</summary>
+      <p>Recusar na hora na thread de requisição. No cenário 3, com 500 ms de espera passam 15 chamadas em vez de 5, mas a última onda responde em 600 ms. Espera curta só faz sentido em trabalho em segundo plano, onde latência importa menos que vazão.</p>
+      <p class="fu"><b>Follow-up:</b> "E a fila do pool dedicado?" A mesma conta: cada vaga de fila é uma espera escondida, e com dependência travada ela só atrasa a recusa.</p>
+      <p class="pit"><b>Erro comum:</b> pôr fila longa "para não perder requisição". O usuário desistiu antes, e o trabalho continua sendo feito para ninguém.</p></details>
+    <details><summary>A tarefa deu timeout. A thread do pool foi liberada?</summary>
+      <p>Só se a tarefa responder à interrupção. <code>cancel(true)</code> interrompe a thread; uma biblioteca que engole a interrupção continua bloqueada até a dependência responder. No cenário 4, assim, as 4 threads ficam presas 2 s, as 2 tarefas canceladas ainda ocupam a fila, e da chamada 7 em diante tudo é recusado. Com tarefa interrompível, 12 timeouts e nenhuma recusa.</p>
+      <p class="fu"><b>Follow-up:</b> "Como garantir?" Timeout no próprio cliente (conexão e leitura), I/O que responde a interrupção, e <code>purge()</code> para tirar da fila tarefas canceladas.</p>
+      <p class="pit"><b>Erro comum:</b> confiar no timeout do chamador como se ele cancelasse a chamada de rede.</p></details>
+    <details><summary>Bulkhead e rate limiting não são a mesma coisa?</summary>
+      <p>Não. O rate limiter limita quantas requisições por segundo; o bulkhead, quantas ao mesmo tempo. Com a dependência travada, 20 req/s dentro do limite de taxa ainda acumulam 40 chamadas presas em 2 s; o bulkhead para em 5.</p>
+      <p class="fu"><b>Follow-up:</b> "Quando usar os dois?" Rate limit na borda, por cliente (<a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a>), e bulkhead por dependência, dentro do serviço.</p>
+      <p class="pit"><b>Erro comum:</b> achar que limitar a taxa limita a concorrência. A concorrência depende também da latência, que é exatamente o que muda na falha.</p></details>
+    <details><summary>Com virtual threads, bulkhead ainda faz sentido?</summary>
+      <p>Faz, mas protege outro recurso. Threads deixam de ser escassas, então nada impede 10 mil chamadas simultâneas a uma dependência que aguenta 50. O compartimento vira um semáforo antes da chamada, protegendo conexões, memória e a própria dependência.</p>
+      <p class="fu"><b>Follow-up:</b> "E o pool dedicado?" Perde a maior parte do sentido: o semáforo com timeout no cliente cobre o caso.</p>
+      <p class="pit"><b>Erro comum:</b> ligar virtual threads e remover os limites. A cascata volta, só que no pool de conexões ou na dependência.</p></details>
+    <details><summary>A recusa do bulkhead deve contar como falha no disjuntor?</summary>
+      <p>É uma decisão. No Resilience4j, por padrão, a <code>BulkheadFullException</code> chega ao disjuntor de fora como exceção e conta como falha; a simulação deste exemplo não conta, porque a recusa fala do tamanho do compartimento, não da saúde do Payments. Contar abre o disjuntor mais cedo; não contar evita abrir por um pico de tráfego.</p>
+      <p class="fu"><b>Follow-up:</b> "Como não contar no Resilience4j?" Configurando as exceções ignoradas do disjuntor.</p>
+      <p class="pit"><b>Erro comum:</b> não saber qual das duas o seu sistema faz.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
     <details><summary>Como evitar que um cliente grande prejudique os outros?</summary>
-      <p>Com bulkheads por tenant: um limite de concorrência e uma fila por cliente (ou por faixa de clientes), somados a rate limiting por cliente. Em escala maior, células ou shuffle sharding, para que a infraestrutura de um cliente problemático seja compartilhada com o menor número possível de outros clientes.</p></details>
+      <p>Com bulkheads por tenant: limite de concorrência e fila por cliente (ou por faixa), somados a rate limiting por cliente. Em escala maior, células ou shuffle sharding: com 8 servidores e 2 por cliente há 28 combinações, e um cliente problemático divide no máximo um servidor com qualquer outro.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o cliente grande é legítimo?" Ele ganha um compartimento maior ou uma célula própria, com limite explícito; o que não pode é ele ocupar o compartimento de todos.</p>
+      <p class="pit"><b>Erro comum:</b> resolver só com rate limit por requisições. Uma importação com poucas requisições muito lentas ocupa todos os workers dentro da taxa permitida.</p></details>
+    <details><summary>As Recomendações precisam de 120 vagas. E agora?</summary>
+      <p>No cenário 1, 200 req/s × 300 ms dá 60 chamadas em andamento; com folga, 120, mais da metade de um servidor de 200 threads. Isso indica que o timeout de 1 s é generoso, que a chamada deveria ser assíncrona ou paralela à renderização, ou que a página deveria funcionar sem ela.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual seria a sua escolha?" Timeout curto, fallback com recomendações em cache e limite bem menor, aceitando recusas no pico.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o pool total para caber o compartimento. A dependência opcional continua podendo prender metade do servidor.</p></details>
+    <details><summary>Você tem 10 dependências. Como reparte 200 threads?</summary>
+      <p>Pela Lei de Little para cada uma, e somando só as que podem travar ao mesmo tempo. O total dos compartimentos tem que deixar folga para o trabalho local, como o <code>/catalog</code> do cenário 2. Se não cabe, a resposta é timeout menor, chamadas assíncronas ou dependências opcionais com fallback, não pool maior.</p>
+      <p class="fu"><b>Follow-up:</b> "E se uma dependência é chamada por vários endpoints?" Um compartimento por dependência, compartilhado entre eles; ou por prioridade, se o checkout precisa de vagas garantidas.</p>
+      <p class="pit"><b>Erro comum:</b> dar a todas o mesmo limite padrão, como as 25 vagas do Resilience4j.</p></details>
+    <details><summary>Como provar que o bulkhead funciona?</summary>
+      <p>Com a dependência travada de propósito num teste de carga: a métrica de vagas ocupadas do compartimento chega ao limite, as recusas sobem só nele, e o p99 dos outros endpoints não muda. No demo, é a comparação do cenário 2 (100% do <code>/catalog</code> com bulkhead, 13,6% sem).</p>
+      <p class="fu"><b>Follow-up:</b> "E num teste unitário?" Um relógio e uma fila simulados, como os modelos dos cenários 3 e 4, e um teste com threads reais que só confere limites e totais.</p>
+      <p class="pit"><b>Erro comum:</b> testar só com a dependência lenta, mas respondendo. O caso que importa é a que não responde.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: a saída do demo é a mesma em toda execução. O cenário 1 é aritmética da Lei de Little. O cenário 2 roda com relógio simulado (Checkout com 20 threads e fila de 50, <code>/catalog</code> a 40 req/s, <code>/pay</code> a 20 req/s com timeout de 2 s, Payments travado entre t=10 s e t=40 s). Nos cenários 3 e 4, os números vêm de modelos em tempo virtual com as mesmas regras de <code>SemaphoreBulkhead</code> e <code>ThreadPoolBulkhead</code>; as mesmas chamadas rodam também com threads reais, que só conferem o limite de concorrência e os totais. São números do modelo, não de um serviço real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/bulkhead/BulkheadDemo.java</code> e clique em Run. No terminal (o exemplo reusa o <code>CircuitBreaker</code> do exemplo 06): <code>./mvnw -q compile exec:java -Dexec.args=07</code>.</p>
 </section>
 

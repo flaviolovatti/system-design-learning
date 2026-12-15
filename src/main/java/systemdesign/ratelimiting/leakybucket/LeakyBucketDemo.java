@@ -4,7 +4,6 @@ import static systemdesign.common.Console.title;
 
 import systemdesign.ratelimiting.common.ApiGateway.Request;
 import systemdesign.ratelimiting.common.ApiGateway.Response;
-import systemdesign.ratelimiting.common.Clock;
 import systemdesign.ratelimiting.common.Decision;
 import systemdesign.ratelimiting.common.FakeClock;
 import systemdesign.ratelimiting.tokenbucket.TokenBucketRateLimiter;
@@ -126,18 +125,22 @@ public class LeakyBucketDemo {
     /** ShapingGateway de verdade: threads, relógio real e agendamento. O backend mede os intervalos. */
     static void scenario4_realThreads() throws Exception {
         title("Cenário 4 — Threads reais: 12 requisições simultâneas, fila de 10, vazão 5 req/s");
-        List<Long> backendArrivals = Collections.synchronizedList(new ArrayList<>());
-        long start = System.nanoTime();
+        // As 12 threads chamam o gateway de verdade, ao mesmo tempo (testa a sincronização do offer).
+        // O relógio da fila fica parado em t=0 (todas "chegam no mesmo instante") e o agendador espera
+        // o atraso calculado. Imprimimos o horário PLANEJADO de cada saída (cabeçalho X-Queued-Ms),
+        // que não depende do escalonador nem do relógio de parede: a saída é a mesma em toda execução.
+        FakeClock frozen = new FakeClock();
+        List<String> backendCalls = Collections.synchronizedList(new ArrayList<>());
 
+        List<CompletableFuture<Response>> responses = Collections.synchronizedList(new ArrayList<>());
         try (ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
              ExecutorService clients = Executors.newFixedThreadPool(12)) {
 
             ShapingGateway gateway = new ShapingGateway(
-                    new LeakyBucketQueue(10, 5.0, Clock.system()), scheduler,
-                    req -> { backendArrivals.add(System.nanoTime() - start); return "OK"; });
+                    new LeakyBucketQueue(10, 5.0, frozen), scheduler,
+                    req -> { backendCalls.add(req.clientId()); return "OK"; });
 
             CountDownLatch go = new CountDownLatch(1);
-            List<CompletableFuture<Response>> responses = Collections.synchronizedList(new ArrayList<>());
             for (int i = 0; i < 12; i++) {
                 clients.submit(() -> {
                     go.await();
@@ -149,19 +152,23 @@ public class LeakyBucketDemo {
             clients.shutdown();
             clients.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
             CompletableFuture.allOf(responses.toArray(CompletableFuture[]::new)).join();
-
-            long ok = responses.stream().filter(f -> f.join().status() == 200).count();
-            System.out.printf("  Respostas: %d × 200, %d × 429%n", ok, responses.size() - ok);
         }
 
-        List<Long> sorted = new ArrayList<>(backendArrivals);
-        Collections.sort(sorted);
-        System.out.println("  Chegadas no backend (ms desde o início) e intervalo para a anterior:");
-        for (int i = 0; i < sorted.size(); i++) {
-            long ms = sorted.get(i) / 1_000_000;
-            String gap = i == 0 ? "" : String.format("  (+%d ms)", (sorted.get(i) - sorted.get(i - 1)) / 1_000_000);
-            System.out.printf("    %5d ms%s%n", ms, gap);
+        long ok = responses.stream().filter(f -> f.join().status() == 200).count();
+        System.out.printf("  Respostas: %d × 200, %d × 429 | chamadas que chegaram ao backend: %d%n",
+                ok, responses.size() - ok, backendCalls.size());
+        List<Long> planned = new ArrayList<>();
+        for (CompletableFuture<Response> f : responses) {
+            Response r = f.join();
+            if (r.status() == 200) planned.add(Long.parseLong(r.headers().get("X-Queued-Ms")));
         }
-        System.out.println("  » Intervalos de ~200 ms (1 / 5 req/s), mesmo com as 12 chegando no mesmo instante.");
+        Collections.sort(planned);
+        System.out.println("  Saída planejada para o backend (ms depois da rajada) e intervalo para a anterior:");
+        for (int i = 0; i < planned.size(); i++) {
+            String gap = i == 0 ? "" : String.format("  (+%d ms)", planned.get(i) - planned.get(i - 1));
+            System.out.printf("    %5d ms%s%n", planned.get(i), gap);
+        }
+        System.out.println("  » Intervalos de exatamente 200 ms (1 / 5 req/s), mesmo com as 12 chegando no mesmo instante.");
+        System.out.println("    Numa execução real, o agendador do sistema acrescenta alguns ms de variação em cada saída.");
     }
 }

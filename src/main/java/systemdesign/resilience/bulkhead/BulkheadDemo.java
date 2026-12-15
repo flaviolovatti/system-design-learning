@@ -8,7 +8,6 @@ import systemdesign.resilience.bulkhead.BulkheadSimulation.Result;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
@@ -19,7 +18,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Demo do bulkhead em 4 cenários.
+ * Demo do bulkhead em 4 cenários. Saída determinística: os cenários 3 e 4 tiram os números de modelos
+ * em tempo virtual ({@link BulkheadModels}); as threads reais só conferem limites e totais.
  * Acompanhe a saída junto com docs/resilience/07-bulkhead.html.
  */
 public class BulkheadDemo {
@@ -96,37 +96,40 @@ public class BulkheadDemo {
                 """.indent(2));
     }
 
-    /** Semáforo com threads reais: limite de 5, com e sem espera por vaga. */
+    /** Semáforo: limite de 5, com e sem espera por vaga. Números do modelo; threads reais conferem. */
     static void scenario3_semaphoreBulkhead() throws InterruptedException {
         title("Cenário 3 — Bulkhead por semáforo: 30 chamadas simultâneas, limite 5, dependência de 200 ms");
         for (long maxWait : new long[]{0, 500}) {
+            BulkheadModels.SemaphoreResult m = BulkheadModels.semaphore(30, 5, 200, maxWait);
+            // as mesmas 30 chamadas com threads de verdade: confere o limite e os totais (o tempo exato varia)
             SemaphoreBulkhead bh = new SemaphoreBulkhead("payments", 5, maxWait);
             AtomicInteger ok = new AtomicInteger(), rejected = new AtomicInteger();
-            AtomicLong maxCallerWait = new AtomicLong();
             CountDownLatch go = new CountDownLatch(1);
             try (ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
                 for (int i = 0; i < 30; i++) {
                     callers.submit(() -> {
                         go.await();
-                        long start = System.nanoTime();
                         try {
                             bh.execute(() -> { Thread.sleep(200); return "ok"; });
                             ok.incrementAndGet();
                         } catch (BulkheadFullException e) {
                             rejected.incrementAndGet();
                         }
-                        maxCallerWait.accumulateAndGet((System.nanoTime() - start) / 1_000_000, Math::max);
                         return null;
                     });
                 }
                 go.countDown();
             }
-            System.out.printf("  espera máx. %3d ms: %2d OK, %2d recusadas | concorrência máx. observada: %d | chamador mais lento: %d ms%n",
-                    maxWait, ok.get(), rejected.get(), bh.maxObservedConcurrency(), maxCallerWait.get());
+            boolean same = ok.get() == m.ok() && rejected.get() == m.rejected();
+            System.out.printf("  espera máx. %3d ms: %2d OK, %2d recusadas | concorrência máx.: %d | chamador mais lento: %d ms"
+                            + " | threads reais: limite respeitado %s, mesmos totais %s%n",
+                    maxWait, m.ok(), m.rejected(), m.maxConcurrency(), m.slowestCallerMs(),
+                    bh.maxObservedConcurrency() <= 5 ? "sim" : "NÃO", same ? "sim" : "NÃO");
         }
         System.out.print("""
-                » Sem espera: 5 entram, 25 são recusadas na hora. Com até 500 ms de espera, mais chamadas passam
-                  (ondas de 5 a cada 200 ms), mas cada uma paga essa espera em latência.
+                » Sem espera: 5 entram, 25 são recusadas na hora. Com até 500 ms de espera, entram ondas de 5
+                  em t = 0, 200 e 400 ms; a onda de 600 ms passaria do limite de espera e é recusada. Quem
+                  entrou na última onda esperou 400 ms na fila e respondeu em 600 ms.
                 » A concorrência nunca passa de 5, com 30 threads disputando.
                 """.indent(2));
     }
@@ -135,45 +138,43 @@ public class BulkheadDemo {
     static void scenario4_threadPoolBulkheadTimeouts() throws InterruptedException {
         title("Cenário 4 — Bulkhead por pool: 4 threads + fila de 2, dependência trava 2 s, timeout de 300 ms");
         for (boolean interruptible : new boolean[]{false, true}) {
+            BulkheadModels.PoolResult m = BulkheadModels.pool(4, 2, 12, 100, 2000, 300, interruptible);
+            // as mesmas 12 chamadas com threads de verdade: confere os totais e o tempo máximo do chamador
             AtomicInteger timeouts = new AtomicInteger(), rejected = new AtomicInteger();
             AtomicLong maxCallerWait = new AtomicLong();
-            List<String> timeline = Collections.synchronizedList(new ArrayList<>());
-            long t0 = System.nanoTime();
             try (ThreadPoolBulkhead bh = new ThreadPoolBulkhead("payments", 4, 2);
                  ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
                 for (int i = 0; i < 12; i++) {
-                    int n = i + 1;
                     Thread.sleep(100);                                    // uma chamada a cada 100 ms
                     callers.submit(() -> {
                         long start = System.nanoTime();
-                        String result;
                         try {
                             bh.call(() -> hang(2000, interruptible), Duration.ofMillis(300), true);
-                            result = "ok";
                         } catch (TimeoutException e) {
                             timeouts.incrementAndGet();
-                            result = "timeout";
                         } catch (BulkheadFullException e) {
                             rejected.incrementAndGet();
-                            result = "RECUSADA";
                         }
-                        long waited = (System.nanoTime() - start) / 1_000_000;
-                        maxCallerWait.accumulateAndGet(waited, Math::max);
-                        timeline.add(String.format("#%02d t=%,5d ms → %-8s (pool ocupado: %d, fila: %d)",
-                                n, (start - t0) / 1_000_000, result, bh.activeThreads(), bh.queued()));
+                        maxCallerWait.accumulateAndGet((System.nanoTime() - start) / 1_000_000, Math::max);
                         return null;
                     });
                 }
             }
+            boolean same = timeouts.get() == m.timeouts() && rejected.get() == m.rejected();
             System.out.printf("%n  Tarefa %s interrupção: %d timeouts, %d recusadas | chamador nunca esperou mais que %d ms%n",
-                    interruptible ? "QUE RESPONDE a" : "QUE IGNORA a", timeouts.get(), rejected.get(), maxCallerWait.get());
-            timeline.stream().sorted().limit(12).forEach(l -> System.out.println("    " + l));
+                    interruptible ? "QUE RESPONDE a" : "QUE IGNORA a", m.timeouts(), m.rejected(), m.slowestCallerMs());
+            for (BulkheadModels.PoolEvent e : m.timeline())
+                System.out.printf("    #%02d chega em t=%,5d ms → %-8s em t=%,5d ms (pool ocupado: %d, fila: %d)%n",
+                        e.call(), e.arrivalMs(), e.outcome(), e.outcomeAtMs(), e.busy(), e.queued());
+            System.out.printf("    threads reais: mesmos totais %s, chamador livre em até 300 ms + 100 ms de folga %s%n",
+                    same ? "sim" : "NÃO", maxCallerWait.get() <= 400 ? "sim" : "NÃO");
         }
         System.out.print("""
 
-                » Nos dois casos o chamador fica livre em ~300 ms: essa é a vantagem do pool dedicado.
+                » Nos dois casos o chamador fica livre em 300 ms: essa é a vantagem do pool dedicado.
                 » Se a tarefa ignora interrupção, cancel(true) não adianta: as 4 threads do compartimento
-                  ficam presas 2 s, a fila enche e as chamadas seguintes são recusadas.
+                  ficam presas 2 s, as 2 tarefas canceladas continuam ocupando a fila até uma thread
+                  retirá-las, e as chamadas seguintes são recusadas.
                 » Se a tarefa responde a interrupção, o cancel libera a thread e o compartimento se recupera.
                 """.indent(2));
     }

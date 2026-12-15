@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento índigo para o tema de tráfego.
-   Simulador de filas ao vivo no topo; depois onde o LB fica → estáticas → backend lento → LC e P2C → informação atrasada → health checks → produção → entrevista. */
+   Simulador de filas ao vivo no topo; depois onde o LB fica → estáticas → backend lento → LC e P2C → informação atrasada → health checks → resumo → NGINX e Envoy na prática → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F2F3F8;
   --surface: #FFFFFF;
@@ -176,6 +176,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -184,9 +198,12 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
-    <a href="../partitioning/04-consistent-hashing.html">04 · Consistent hashing</a>
     <a href="05-load-balancer.html" aria-current="page">05 · Load balancer</a>
     <a href="45-cdn-edge-cache.html">45 · CDN e cache na borda</a>
+    <a href="46-service-discovery.html">46 · Service discovery e balanceamento global</a>
+    <a href="53-tail-latency.html">53 · Latência de cauda</a>
+    <a href="67-session-vs-jwt.html">67 · Sessão × JWT</a>
+    <a href="69-connection-pooling.html">69 · Connection pooling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 05 · tráfego</span>
   <h1>Load Balancer Strategies</h1>
@@ -364,7 +381,7 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
         <span class="hl">next.getAndIncrement(), (<span class="k">long</span>) candidates.size()));</span>
 }
 
-<span class="c">// Cenário 5: 8 threads × 10 mil →</span>
+<span class="c">// Cenário 5 (8 threads de verdade, 10 mil cada) →</span>
 <span class="c">// {A=20000, B=20000, C=20000, D=20000}</span></pre>
     </div>
   </div>
@@ -630,7 +647,7 @@ s.ejectedUntil = now + duration;     <span class="c">// 1×, 2×, 4× … 32×</
 
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Configurações reais</h2>
+  <h2 id="prod-h">NGINX e Envoy na prática</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">NGINX (open source) · least_conn + health check passivo</span>
@@ -664,25 +681,157 @@ s.ejectedUntil = now + duration;     <span class="c">// 1×, 2×, 4× … 32×</
   <p class="hint">O Envoy multiplica o <code>base_ejection_time</code> pelo número de ejeções (crescimento linear). O exemplo em Java dobra a cada vez (exponencial). As duas abordagens existem; o importante é que uma reincidência fique fora por mais tempo.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis jeitos conhecidos de balancear em produção. Cada caso aponta para o cenário do demo que mostra o mesmo efeito.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · Maglev (NSDI 2016)</span><h3>L4 em software, sem estado compartilhado</h3>
+      <p><b>Problema:</b> balancear o tráfego de entrada de serviços enormes sem depender de appliances caros, e sem que a queda de uma máquina do LB quebre as conexões abertas.</p>
+      <p><b>Escolha:</b> os roteadores espalham pacotes entre várias máquinas Maglev por ECMP. Cada Maglev escolhe o backend com um hash consistente próprio (a tabela de lookup do Maglev), de modo que qualquer máquina do LB manda a mesma conexão para o mesmo backend.</p>
+      <p><b>Por quê:</b> sem estado compartilhado entre as máquinas do LB, ninguém precisa sincronizar contadores, o problema que no cenário 3 transforma least connections em manada. O hash é o mesmo em todas.</p>
+      <p><b>Trade-off:</b> é L4: balanceia conexões, não requisições, e não sabe que um backend ficou lento. Atrás dele vem uma camada L7. Hashing em detalhe: <a href="../partitioning/04-consistent-hashing.html">04</a> e <a href="../partitioning/71-rendezvous-jump-hash.html">71</a>.</p></div>
+    <div class="case"><span class="who">Facebook · Katran (XDP/eBPF)</span><h3>O LB dentro do kernel</h3>
+      <p><b>Problema:</b> o L4 de borda precisa processar muitos pacotes por segundo por máquina, sem uma frota dedicada.</p>
+      <p><b>Escolha:</b> o encaminhamento roda em XDP, no caminho do driver de rede, antes da pilha TCP do kernel. Usa um hash consistente no estilo do Maglev e recebe o tráfego por ECMP e anycast.</p>
+      <p><b>Por quê:</b> pacote encaminhado cedo custa pouca CPU, e a máquina pode dividir espaço com outras cargas.</p>
+      <p><b>Trade-off:</b> como o Maglev, só enxerga conexões. As decisões por requisição ficam para o proxy L7 atrás dele.</p></div>
+    <div class="case"><span class="who">Envoy · least request com P2C</span><h3>Muitos balanceadores pequenos</h3>
+      <p><b>Problema:</b> num service mesh, cada sidecar é um balanceador que só vê as próprias requisições. Ninguém tem a visão global.</p>
+      <p><b>Escolha:</b> <code>LEAST_REQUEST</code> com <code>choice_count: 2</code>: sorteia dois backends e manda para o que tem menos requisições ativas <em>neste</em> proxy. Para afinidade, <code>RING_HASH</code> ou <code>MAGLEV</code>.</p>
+      <p><b>Por quê:</b> é o cenário 3. Com visão parcial ou atrasada, P2C quase não piora (p99 de 93 para 178 ms), enquanto least connections global vai a 1.032 ms. E ainda percebe o backend lento do cenário 2 (fatia de D de 12,1%).</p>
+      <p><b>Trade-off:</b> o padrão do Envoy continua sendo <code>ROUND_ROBIN</code>: quem não configura, fica com o comportamento do cenário 2 (p99 de 68,4 s com um backend lento).</p></div>
+    <div class="case"><span class="who">HAProxy · NGINX</span><h3>Um LB central com visão exata</h3>
+      <p><b>Problema:</b> um proxy único na frente de um pool, que sabe exatamente quantas conexões cada backend tem.</p>
+      <p><b>Escolha:</b> <code>balance leastconn</code> no HAProxy e <code>least_conn</code> no NGINX. Os dois vêm com round robin ponderado por padrão, e oferecem <code>hash … consistent</code> para afinidade.</p>
+      <p><b>Por quê:</b> com contadores ao vivo, least connections é o melhor do cenário 3 (p99 de 93 ms). O HAProxy recomenda <code>leastconn</code> para sessões longas, como banco e WebSocket.</p>
+      <p><b>Trade-off:</b> quando há vários processos ou várias instâncias do proxy, cada um tem os próprios contadores, e a visão deixa de ser exata.</p></div>
+    <div class="case"><span class="who">AWS · ALB × NLB</span><h3>Requisição × conexão</h3>
+      <p><b>Problema:</b> escolher entre um L7 que entende HTTP e um L4 que passa qualquer TCP ou UDP.</p>
+      <p><b>Escolha:</b> o ALB balanceia por requisição, em round robin por padrão, com a opção "least outstanding requests" no target group. O NLB escolhe o alvo por hash do fluxo, uma vez por conexão.</p>
+      <p><b>Por quê:</b> least outstanding requests é a resposta ao cenário 2: o alvo lento acumula requisições pendentes e passa a receber menos. No NLB, a conexão longa fica no mesmo alvo do começo ao fim.</p>
+      <p><b>Trade-off:</b> com o NLB, gRPC e HTTP/2 ficam presos ao alvo escolhido na abertura da conexão. E o balanceamento entre zonas vem desligado por padrão no NLB e ligado no ALB.</p></div>
+    <div class="case"><span class="who">Mitzenmacher · "The Power of Two Choices"</span><h3>A matemática por trás do P2C</h3>
+      <p><b>Problema:</b> sorteio puro deixa alguns servidores muito mais cheios que outros; olhar todos é caro e sensível a informação velha.</p>
+      <p><b>Escolha:</b> sortear dois e ficar com o menos carregado. O resultado clássico: a carga máxima cai de crescer como log n / log log n (uma escolha) para log log n (duas escolhas), uma melhora exponencial.</p>
+      <p><b>Por quê:</b> um trabalho seguinte do mesmo autor, sobre informação velha, mostra que escolher entre poucos sorteados resiste bem a dados atrasados, enquanto ir sempre no "menos carregado" piora muito. É exatamente o cenário 3.</p>
+      <p><b>Trade-off:</b> com backends iguais e informação perfeita, round robin é mais uniforme. No cenário 5, round robin dá 20.000 exatos para cada backend; P2C fica entre 19.955 e 20.037.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>NGINX</td><td class="param"><code>least_conn</code> · <code>hash $chave consistent</code></td><td>troca o algoritmo do <code>upstream</code>; <code>consistent</code> usa um anel (ketama)</td><td>round robin ponderado</td><td><code>hash</code> sem <code>consistent</code> é mod N: tirar um servidor remapeia quase todas as chaves</td></tr>
+      <tr><td>NGINX</td><td class="param"><code>max_fails</code> · <code>fail_timeout</code></td><td>health check passivo: N falhas dentro do intervalo tiram o servidor por esse mesmo intervalo</td><td>1 · 10 s</td><td>com <code>max_fails=1</code>, uma falha isolada já tira o servidor; check ativo e <code>slow_start</code> só na versão comercial</td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>balance</code></td><td><code>roundrobin</code>, <code>leastconn</code>, <code>source</code>, <code>uri</code>, <code>hdr(...)</code>…</td><td><code>roundrobin</code></td><td>usar <code>roundrobin</code> com conexões longas (WebSocket, banco): conexões ficam desiguais; use <code>leastconn</code></td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>hash-type consistent</code></td><td>mantém a maior parte das chaves no lugar quando o pool muda</td><td><code>map-based</code></td><td>esquecer: com <code>map-based</code>, subir um servidor embaralha todas as afinidades</td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>check inter</code> · <code>rise</code> · <code>fall</code></td><td>intervalo do probe ativo, sucessos para voltar e falhas para sair</td><td>2 s · 2 · 3</td><td>sem a palavra <code>check</code> na linha do <code>server</code>, não há probe nenhum</td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>slowstart</code></td><td>aumenta o peso do servidor aos poucos depois que ele volta</td><td>sem slow start</td><td>servidor recém-iniciado (cache frio, JIT) recebe a fatia inteira e fica lento, como o D do cenário 2</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>lb_policy</code></td><td><code>ROUND_ROBIN</code>, <code>LEAST_REQUEST</code>, <code>RING_HASH</code>, <code>MAGLEV</code>, <code>RANDOM</code></td><td><code>ROUND_ROBIN</code></td><td>achar que o sidecar "já balanceia bem": o padrão não reage a backend lento (cenário 2)</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>least_request_lb_config.choice_count</code></td><td>quantos backends sortear antes de comparar (P2C com 2)</td><td>2</td><td>subir muito o número aproxima do least connections e traz de volta a manada do cenário 3</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>ring_hash_lb_config</code> · <code>maglev_lb_config.table_size</code></td><td>tamanho do anel ou da tabela de hash; mais entradas, distribuição mais uniforme</td><td>anel mínimo 1024 · tabela 65537</td><td>afinidade por hash ignora carga: a chave quente sobrecarrega um backend</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>common_lb_config.healthy_panic_threshold</code></td><td>abaixo dessa fração de hosts saudáveis, o Envoy ignora a saúde e balanceia entre todos</td><td>50%</td><td>estranhar tráfego indo para hosts "doentes": é o modo pânico, de propósito, para não derrubar os poucos saudáveis</td></tr>
+      <tr><td>AWS ALB</td><td class="param"><code>load_balancing.algorithm.type</code></td><td><code>round_robin</code>, <code>least_outstanding_requests</code> ou <code>weighted_random</code>, por target group</td><td><code>round_robin</code></td><td>manter round robin com alvos de tamanhos diferentes ou requisições de custo muito variado</td></tr>
+      <tr><td>AWS ALB</td><td class="param"><code>slow_start.duration_seconds</code> · <code>deregistration_delay.timeout_seconds</code></td><td>rampa de entrada de um alvo novo · espera pelas requisições em andamento antes de tirar um alvo</td><td>0 (desligado) · 300 s</td><td>deixar 300 s de draining num deploy de requisições curtas: o deploy fica lento sem ganho</td></tr>
+      <tr><td>AWS NLB</td><td class="param">cross-zone load balancing</td><td>permite que cada nó do LB mande para alvos de outras zonas</td><td>desligado no NLB · ligado no ALB</td><td>zonas com números diferentes de alvos ficam desequilibradas com ele desligado; com ele ligado, tráfego entre zonas pode custar dinheiro</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>Service</code> · <code>sessionAffinity: ClientIP</code></td><td>kube-proxy escolhe um pod por conexão; a afinidade fixa o cliente num pod</td><td>sem afinidade · 10.800 s quando ligada</td><td>gRPC num <code>ClusterIP</code>: a conexão HTTP/2 longa fica num pod só; use balanceamento no cliente ou um proxy L7</td></tr>
+      <tr><td>gRPC (cliente)</td><td class="param"><code>loadBalancingConfig</code> (<code>pick_first</code> · <code>round_robin</code>)</td><td>política de balanceamento do canal, por service config</td><td><code>pick_first</code></td><td>com <code>pick_first</code>, todos os RPCs do cliente vão para o primeiro endereço que conectar</td></tr>
+      <tr><td>Linux IPVS</td><td class="param"><code>ipvsadm -s</code> (<code>rr</code>, <code>wrr</code>, <code>lc</code>, <code>wlc</code>…)</td><td>escalonador do balanceador L4 do kernel, também usado pelo kube-proxy em modo IPVS</td><td><code>wlc</code></td><td>esquecer que <code>lc</code> conta conexões, não requisições: com HTTP/2 a conta engana</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>p99 por backend, não só o agregado</h3><p>No cenário 2, o p50 geral com round robin é 24 ms e parece tudo bem; o p99 é 68,4 s, e todo ele vem de D. Painel com latência e fatia de tráfego por backend mostra o culpado em segundos.</p></div>
+    <div class="note"><h3>Nunca ejetar todo mundo</h3><p>Teto de ejeção (<code>max_ejection_percent</code>) e modo pânico existem para o dia em que a falha é do banco ou da rede e todos os backends erram juntos. Ejetar todos troca degradação por indisponibilidade.</p></div>
+    <div class="note"><h3>Aquecimento ao entrar, draining ao sair</h3><p>Slow start na entrada (cache frio, JIT, pools vazios) e draining na saída, com prazo igual à requisição mais longa que você aceita. Os dois juntos fazem o deploy passar despercebido.</p></div>
+    <div class="note"><h3>Conexões longas precisam envelhecer</h3><p>Com HTTP/2, gRPC e WebSocket, quem abriu a conexão antes de um scale-out continua no backend antigo. Limite a idade da conexão no servidor (no gRPC, <code>MAX_CONNECTION_AGE</code>) para os clientes reconectarem e se redistribuírem.</p></div>
+    <div class="note"><h3>Health check que testa o que importa</h3><p>Um <code>/healthz</code> que só responde "ok" não pega o backend lento do cenário 2. Combine o probe com o passivo (cenário 4: de 125 para 9 erros) e meça latência, não só status.</p></div>
+    <div class="note"><h3>Zona também é custo</h3><p>Balancear entre zonas equilibra a carga, mas soma latência e, em muitas nuvens, cobra pelo tráfego entre zonas. Roteamento ciente de zona prefere a local e só transborda quando ela fica cheia.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Qual a diferença entre load balancer L4 e L7?</summary>
-      <p>L4 vê conexões (IP e porta) e encaminha pacotes sem entender o protocolo: é rápido e barato, mas balanceia conexões. L7 entende HTTP: pode rotear por caminho ou header, terminar TLS, fazer retry e balancear cada requisição. Normalmente há os dois: um L4 na borda distribuindo entre vários L7.</p></details>
-    <details><summary>Por que balancear conexões não basta com HTTP/2 e gRPC?</summary>
-      <p>HTTP/2 multiplexa milhares de requisições numa única conexão longa. Um LB L4 escolhe o backend uma vez, na abertura da conexão, e todas as requisições dessa conexão vão para o mesmo servidor. Com poucos clientes, alguns backends ficam sobrecarregados e outros ociosos. A solução é um LB L7 (ou client-side) que balanceia por requisição.</p></details>
-    <details><summary>Por que P2C em vez de least connections?</summary>
-      <p>Custa O(1) em vez de O(n), e é robusto a informação atrasada. Com vários LBs vendo o mesmo retrato, least connections manda todos para o mesmo servidor (efeito manada); no Cenário 3, o p99 foi de 93 ms para 1.032 ms. P2C foi de 93 para 178 ms.</p></details>
+      <p>L4 vê conexões (IP e porta) e encaminha pacotes sem entender o protocolo: é rápido e barato, mas balanceia conexões. L7 entende HTTP: pode rotear por caminho ou header, terminar TLS, fazer retry e balancear cada requisição. Normalmente há os dois: um L4 na borda (como Maglev ou Katran) distribuindo entre vários L7.</p>
+      <p class="fu"><b>Follow-up:</b> "Onde você termina o TLS?" Normalmente no L7, que precisa ler o HTTP. O L4 só repassa os bytes, e o backend ou o L7 decifra.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que L4 é "mais burro, então pior". Ele é a camada que aguenta volume e não guarda estado; as duas se complementam.</p></details>
+    <details><summary>Round robin ou least connections?</summary>
+      <p>Round robin quando backends e requisições são parecidos: é simples e, no cenário 5, dá 20.000 exatos para cada um. Quando um backend pode ficar lento, quem olha a carga ganha: no cenário 2, round robin vai a 68,4 s de p99 e least connections fica em 157 ms, porque o D lento devolve devagar e recebe menos (11,4% em vez de 25%).</p>
+      <p class="fu"><b>Follow-up:</b> "E se eu der peso menor para D?" Funciona (172 ms com pesos 3:3:3:1) se alguém souber da lentidão e configurar. Lentidão de GC ou disco aparece sem aviso, e peso estático não acompanha.</p>
+      <p class="pit"><b>Erro comum:</b> julgar pela média ou pelo p50. Com round robin, o p50 do cenário 2 é 24 ms; o problema inteiro está no p99.</p></details>
     <details><summary>Como o próprio load balancer não vira ponto único de falha?</summary>
-      <p>Com redundância: um par ativo-passivo dividindo um IP flutuante (VRRP, keepalived), vários LBs atrás de DNS com vários registros, ou anycast (o mesmo IP anunciado de vários lugares via BGP). Em nuvem, o LB gerenciado já é distribuído por baixo.</p></details>
+      <p>Com redundância: um par ativo-passivo dividindo um IP flutuante (VRRP, keepalived), vários LBs atrás de DNS com vários registros, ou anycast e ECMP (o mesmo IP anunciado por vários lugares, com o roteador espalhando os fluxos). Em nuvem, o LB gerenciado já é distribuído por baixo.</p>
+      <p class="fu"><b>Follow-up:</b> "Se uma máquina do LB cai, as conexões dela se perdem?" Com hash consistente igual em todas, como no Maglev, a outra máquina manda a mesma conexão para o mesmo backend, e a maior parte sobrevive.</p>
+      <p class="pit"><b>Erro comum:</b> pôr dois LBs ativos com least connections, cada um com seus contadores, e achar que eles somam uma visão global. Cada um vê metade.</p></details>
     <details><summary>O que é sticky session, e qual o problema dela?</summary>
-      <p>Mandar sempre o mesmo usuário para o mesmo backend (cookie ou hash do IP), normalmente porque a sessão está na memória do servidor. O problema: a carga fica desigual, e quando o backend cai as sessões dele se perdem. É melhor guardar a sessão fora (Redis) e deixar o LB livre. Quando a afinidade é necessária (cache local), use consistent hashing.</p></details>
-    <details><summary>O que acontece quando um backend novo entra ou sai num deploy?</summary>
-      <p>Ao sair: <em>connection draining</em>. O LB para de mandar requisições novas e espera as em andamento terminarem. Ao entrar: <em>slow start</em>. O backend recebe tráfego aos poucos, porque com cache frio e JIT sem aquecer ele é lento, e least connections pode inundá-lo enquanto o contador dele está em zero.</p></details>
+      <p>Mandar sempre o mesmo usuário para o mesmo backend (cookie ou hash do IP), normalmente porque a sessão está na memória do servidor. O problema: a carga fica desigual, e quando o backend cai as sessões dele se perdem. É melhor guardar a sessão fora (veja <a href="67-session-vs-jwt.html">67</a>) e deixar o LB livre. Quando a afinidade é necessária (cache local), use hash consistente.</p>
+      <p class="fu"><b>Follow-up:</b> "E afinidade por IP?" Muitos usuários atrás do mesmo NAT ou proxy viram um IP só, e um backend recebe todos.</p>
+      <p class="pit"><b>Erro comum:</b> usar sticky session como solução de estado e descobrir no primeiro deploy que todo mundo foi deslogado.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Por que balancear conexões não basta com HTTP/2 e gRPC?</summary>
+      <p>HTTP/2 multiplexa muitas requisições numa conexão longa. Um LB L4 (ou um <code>Service</code> do Kubernetes) escolhe o backend uma vez, na abertura da conexão, e todas as requisições vão para o mesmo servidor. Com poucos clientes, alguns backends ficam sobrecarregados e outros ociosos. A solução é balancear por requisição: um LB L7, um sidecar, ou o próprio cliente gRPC com <code>round_robin</code>.</p>
+      <p class="fu"><b>Follow-up:</b> "E depois de um scale-out?" As conexões antigas continuam nos backends antigos. Limite a idade da conexão no servidor para os clientes reconectarem.</p>
+      <p class="pit"><b>Erro comum:</b> confiar no padrão do cliente gRPC, que é <code>pick_first</code>: todos os RPCs vão para um endereço só.</p></details>
+    <details><summary>Por que P2C em vez de least connections?</summary>
+      <p>Custa O(1) em vez de O(n) e é robusto a informação atrasada. Com vários LBs vendo o mesmo retrato velho, least connections manda todos para o mesmo servidor por 200 ms (cerca de 240 requisições, o efeito manada): no cenário 3, o p99 foi de 93 ms para 1.032 ms. P2C foi de 93 para 178 ms, porque o "menos carregado" só ganha quando aparece no par sorteado.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não três escolhas?" Ajuda pouco: o grande salto é de uma para duas. Mais escolhas aproximam do least connections e da manada.</p>
+      <p class="pit"><b>Erro comum:</b> achar que least connections é sempre o melhor. Com um LB único e contadores ao vivo, é; com muitos LBs ou informação atrasada, é o pior do cenário 3.</p></details>
+    <details><summary>Health check ativo ou passivo?</summary>
+      <p>Os dois. O passivo (outlier detection) observa respostas reais e reage em milissegundos: no cenário 4, o D que responde 503 por 5 s causa 125 erros sem nada e 9 com ejeção após 3 falhas, ficando fora 1 s, 2 s e 4 s. O ativo detecta backend sem tráfego e controla a volta (N sucessos seguidos).</p>
+      <p class="fu"><b>Follow-up:</b> "E se o backend está lento, mas responde 200?" Nenhum dos dois pega por status. Aí entram algoritmos que olham carga (cenário 2) e outlier detection por latência, onde houver.</p>
+      <p class="pit"><b>Erro comum:</b> um <code>/healthz</code> que consulta o banco: quando o banco engasga, todos os backends falham o check juntos e o LB tira todos.</p></details>
+    <details><summary>Quando usar hash consistente no load balancer?</summary>
+      <p>Quando a mesma chave no mesmo backend vale mais que o equilíbrio: cache local por usuário, shards em memória, conexões com estado. O hash consistente (anel, Maglev, rendezvous) move só uma parte das chaves quando o pool muda (<a href="../partitioning/04-consistent-hashing.html">04</a>, <a href="../partitioning/71-rendezvous-jump-hash.html">71</a>).</p>
+      <p class="fu"><b>Follow-up:</b> "E a chave quente?" O hash ignora carga: a chave viral derruba o backend dela. Há variantes com limite de carga, que mandam o excesso para o próximo do anel.</p>
+      <p class="pit"><b>Erro comum:</b> usar <code>hash</code> sem <code>consistent</code> (mod N) e ver todo o cache esfriar a cada servidor que entra ou sai.</p></details>
+    <details><summary>O que acontece quando um backend entra ou sai num deploy?</summary>
+      <p>Ao sair: <em>connection draining</em>. O LB para de mandar requisições novas e espera as em andamento terminarem. Ao entrar: <em>slow start</em>. O backend recebe tráfego aos poucos, porque com cache frio e JIT sem aquecer ele é lento, e least connections pode inundá-lo enquanto o contador dele está em zero.</p>
+      <p class="fu"><b>Follow-up:</b> "Quanto tempo de draining?" O da requisição mais longa que você aceita. O padrão de 300 s do ALB é longo para APIs rápidas e curto para uploads grandes.</p>
+      <p class="pit"><b>Erro comum:</b> matar o processo antes de o LB tirar o backend da rotação. As requisições que chegam no meio viram 502.</p></details>
     <details><summary>Retry no load balancer é sempre bom?</summary>
-      <p>Retry esconde falhas pontuais, mas multiplica a carga justamente quando o sistema está sofrendo (tempestade de retries). Use retry só em requisições idempotentes, com backoff e jitter, sempre em outro backend, e com um orçamento de retries (por exemplo, no máximo 10% do tráfego).</p></details>
+      <p>Retry esconde falhas pontuais, mas multiplica a carga justamente quando o sistema está sofrendo. Use retry só em requisições idempotentes, com backoff e jitter, sempre em outro backend, e com um orçamento de retries. Os detalhes estão em <a href="../resilience/08-retry-backoff.html">08</a>.</p>
+      <p class="fu"><b>Follow-up:</b> "Retry em outro backend resolve o cenário 4?" Esconderia quase todos os 9 erros que sobram com outlier detection, ao custo de mais tráfego durante a falha.</p>
+      <p class="pit"><b>Erro comum:</b> retry no LB, no sidecar e no cliente ao mesmo tempo: as tentativas se multiplicam a cada camada.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um backend tem p99 alto, mas passa no health check. O que você faz?</summary>
+      <p>É a falha cinza: o backend responde 200, só que devagar. Primeiro, um algoritmo que olhe carga (least request, P2C ou least outstanding requests), que no cenário 2 reduz a fatia de D de 25% para cerca de 12% sozinho. Depois, observar latência por backend e investigar a causa (GC, disco, vizinho barulhento).</p>
+      <p class="fu"><b>Follow-up:</b> "E se o algoritmo já é P2C?" Considere ejeção por latência ou peso dinâmico a partir de métricas do próprio backend.</p>
+      <p class="pit"><b>Erro comum:</b> deixar o check mais agressivo para pegar lentidão: ele passa a tirar backends saudáveis em qualquer pico.</p></details>
+    <details><summary>Você tem 20 sidecars, cada um balanceando sozinho. Qual algoritmo?</summary>
+      <p>P2C. Cada sidecar só conhece as requisições que ele mesmo mandou, o que equivale à informação parcial do cenário 3. Least connections faria cada sidecar mandar rajadas para o mesmo "menos carregado"; round robin não reagiria a um backend lento. P2C reage e quase não piora com informação parcial.</p>
+      <p class="fu"><b>Follow-up:</b> "E com poucos sidecars e muito tráfego?" Cada um vê bastante da carga e o P2C fica perto do ideal. Com muitos sidecars e pouco tráfego cada, a visão local é ruidosa, mas o sorteio ainda limita o estrago.</p>
+      <p class="pit"><b>Erro comum:</b> tentar dar a todos uma visão global com um servidor central de contadores: volta a informação atrasada, e a manada junto.</p></details>
+    <details><summary>Depois de um scale-out, os pods novos estão ociosos. Por quê?</summary>
+      <p>Conexões longas. Os clientes gRPC ou HTTP/2 abriram conexões antes de os pods novos existirem, e um balanceamento por conexão não muda nada até reconectarem. Corrija com balanceamento por requisição no cliente ou num proxy L7, e com idade máxima de conexão no servidor.</p>
+      <p class="fu"><b>Follow-up:</b> "E o autoscaler?" Ele vê CPU alta nos pods antigos e sobe mais pods, que também ficam ociosos. Veja <a href="../resilience/70-autoscaling.html">70</a>.</p>
+      <p class="pit"><b>Erro comum:</b> reiniciar os clientes para "rebalancear". Resolve uma vez e o problema volta no próximo scale-out.</p></details>
+    <details><summary>Como testar uma política de balanceamento antes de pôr em produção?</summary>
+      <p>Com uma simulação de eventos discretos, como a deste demo: chegadas e tempos de serviço sorteados com semente fixa, vários backends com filas, e a mesma carga para cada estratégia. Mede-se p50, p99 e fatia por backend, com e sem um backend lento e com informação atrasada. Depois, um canário com parte do tráfego real.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que semente fixa?" Para que a diferença entre duas execuções venha da estratégia, não do sorteio. Toda a saída deste demo é a mesma em qualquer execução.</p>
+      <p class="pit"><b>Erro comum:</b> testar só com backends iguais e carga baixa: nesse caso, todas as estratégias empatam e o teste não mostra nada.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado, sementes fixas e a mesma saída em toda execução. No cenário 2, 4 servidores com 4 workers, 20 ms de serviço (60 ms em D), carga de 75% e 40 mil requisições. No cenário 3, 8 servidores iguais a 75% de carga, com contadores ao vivo ou um retrato a cada 200 ms. No cenário 4, uma requisição a cada 10 ms e D respondendo 503 entre 2 s e 7 s. No cenário 5, os números vêm de 8 clientes intercalados sempre na mesma ordem; uma segunda rodada com 8 threads de verdade só confere os totais e que todo acquire teve seu release. São números do modelo, não de um balanceador real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/traffic/loadbalancer/LoadBalancerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=05</code>.</p>
 </section>
 

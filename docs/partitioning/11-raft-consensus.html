@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10 (acento verde-azulado, tema particionamento e replicação).
-   Cluster ao vivo no topo; depois papéis e termos → eleição → replicação → falhas → segurança → produção → entrevista. */
+   Cluster ao vivo no topo; depois papéis e termos → eleição → replicação → falhas → segurança → Raft × quórum
+   → etcd na prática → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -62,7 +63,7 @@ p { margin: 0; max-width: 68ch; }
 .eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
 .lede { font-size: 1.1rem; color: var(--muted); }
 .hint { color: var(--muted); font-size: 0.92rem; }
-code { font-family: var(--font-mono); font-size: 0.88em; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
 p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 .series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
@@ -146,6 +147,7 @@ svg .mk { fill: currentColor; } svg .mk-ok { fill: var(--ok); } svg .mk-bad { fi
 pre {
   margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
   font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
 }
 pre .c { color: var(--muted); font-style: italic; }
 pre .k { color: var(--accent); font-weight: 600; }
@@ -174,6 +176,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+/* ---------- Mercado, configurações e entrevista ---------- */
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -182,9 +198,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
     <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
     <a href="11-raft-consensus.html" aria-current="page">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
     <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 11 · particionamento e replicação</span>
   <h1>Raft Consensus</h1>
@@ -395,7 +423,7 @@ commitIndex = Math.min(m.leaderCommit(), lastNew);   <span class="c">// o líder
 <pre>Cenário 2 · líder B recebe x=1, y=2, x=3
 logo após o envio   B: [1:noop, 1:x=1, 1:y=2, 1:x=3]  commit 1    os outros: [1:noop]
 40 ms depois        todos com o log completo · B commit 4 · followers ainda commit 1
-mais 60 ms          o heartbeat leva commitIndex=4 → os 5 aplicam: {y=2, x=3}</pre>
+mais 60 ms          o heartbeat leva commitIndex=4 → os 5 aplicam: {x=3, y=2}</pre>
   <div class="notes">
     <div class="note"><h3>Por que o "noop"</h3><p>O líder só commita contando réplicas para entradas do <em>próprio</em> termo. Uma entrada de um termo antigo pode estar na maioria e mesmo assim ser sobrescrita por um líder futuro (a "Figura 8" do artigo). Por isso, ao ser eleito, o líder grava um noop: quando ele é commitado, tudo antes dele também é.</p></div>
     <div class="note"><h3>Commitado ≠ aplicado</h3><p>Commitar é decidir; aplicar é executar o comando na máquina de estados (aqui, um mapa chave-valor). Cada nó aplica em ordem até o seu <code>commitIndex</code>. O líder responde ao cliente depois de aplicar.</p></div>
@@ -418,7 +446,7 @@ C commita estoque=9. B volta e recebe o que perdeu:
     </div>
     <div class="codecol">
       <span class="file-tag">Cenário 4 · partição com o líder do lado menor</span>
-<pre>saldo=100 commitado. Rede: [C, A] (líder C) | [B, D, E]
+<pre>saldo=100 commitado. Rede: [A, C] (líder C) | [B, D, E]
 C aceita saldo=0 (índice 3), mas só 2 de 5 o têm
 D é eleito no lado maior (termo 2) e commita saldo=50
 
@@ -490,7 +518,7 @@ C  conflito no índice 3: apaga [1:saldo=0]
 
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Raft em produção</h2>
+  <h2 id="prod-h">etcd na prática</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">etcd (o banco do Kubernetes) · flags de linha de comando</span>
@@ -503,31 +531,154 @@ C  conflito no índice 3: apaga [1:saldo=0]
 <span class="c"># e bem acima do RTT entre os nós</span></pre>
     </div>
     <div class="notes" style="grid-template-columns:minmax(0,1fr)">
-      <div class="note"><h3>Onde está</h3><p>etcd (e portanto o Kubernetes), Consul, CockroachDB e TiKV (um grupo Raft por faixa de chaves, o "multi-Raft"), e Kafka a partir do KRaft, que substituiu o ZooKeeper.</p></div>
+      <div class="note"><h3>A regra dos dois tempos</h3><p>O heartbeat precisa ser maior que o tempo de ida e volta entre os nós, e o timeout de eleição bem maior que o heartbeat. Timeout curto demais gera eleições falsas quando o disco ou a rede ficam lentos por um instante; longo demais aumenta o tempo sem líder depois de uma queda real (cenário 3).</p></div>
       <div class="note"><h3>O que este exemplo não implementa</h3><p><strong>Snapshots</strong> (o log não pode crescer para sempre), <strong>mudança de membros</strong> (adicionar e remover nós com segurança, um de cada vez), <strong>leituras linearizáveis</strong> (o líder precisa confirmar que ainda é líder antes de responder: <em>ReadIndex</em> ou leases) e <strong>PreVote</strong>.</p></div>
     </div>
+  </div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O algoritmo é o mesmo em todo lugar; o que muda é o que fica em volta dele: quantos grupos Raft por processo, como se lê sem passar pelo log, como se trocam membros e como se evita que um nó isolado atrapalhe. Para o algoritmo irmão, veja o <a href="47-paxos.html">Paxos</a>; para a API de coordenação construída em cima (locks, watches, eleição), o <a href="48-coordination-service.html">serviço de coordenação</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Ongaro e Ousterhout · USENIX ATC 2014</span><h3>Consenso desenhado para ser entendido</h3>
+      <p><b>Problema:</b> o Paxos era a referência, mas era difícil de explicar e mais difícil ainda de implementar inteiro (o artigo original nem descreve um log replicado).</p>
+      <p><b>Escolha:</b> separar o problema em eleição, replicação e segurança, com um líder forte e termos numerados. A tese de doutorado do Ongaro completa o que um sistema real precisa: mudança de membros um servidor por vez, compactação do log com snapshots, leituras linearizáveis (ReadIndex e leases) e o PreVote (§9.6).</p>
+      <p><b>Por quê / trade-off:</b> o líder forte simplifica tudo, mas concentra a escrita num nó e deixa o grupo sem escrita durante a eleição. O cenário 5 é a parte do artigo que mais aparece em entrevista: com timeout fixo, nenhum dos 300 clusters elegeu líder; com 150–300 ms, todos elegeram na primeira rodada.</p></div>
+    <div class="case"><span class="who">etcd · Kubernetes</span><h3>A biblioteca que só faz o algoritmo</h3>
+      <p><b>Problema:</b> o Kubernetes guarda todo o estado do cluster no etcd; ele precisa ser consistente e sobreviver à perda de um membro.</p>
+      <p><b>Escolha:</b> o pacote <code>raft</code> do etcd implementa só a máquina de estados do protocolo: rede, disco e relógio ficam com quem usa a biblioteca. Isso permitiu que outros projetos a adotassem (o CockroachDB começou com ela; o TiKV usa o <code>raft-rs</code>, uma tradução para Rust). O etcd acrescenta <em>learners</em> (membros que recebem o log mas não votam) para trocar nós sem mexer no quórum.</p>
+      <p><b>Por quê / trade-off:</b> testar o protocolo sem rede de verdade fica fácil, como neste exemplo, com rede simulada e semente fixa. O preço é que cada usuário precisa acertar a ordem "grava no disco, depois responde", que é onde costumam estar os bugs.</p></div>
+    <div class="case"><span class="who">HashiCorp · Consul, Nomad, Vault</span><h3>Raft para o catálogo, gossip para o resto</h3>
+      <p><b>Problema:</b> milhares de agentes precisam saber quem está vivo, mas só alguns servidores precisam guardar o estado com consenso.</p>
+      <p><b>Escolha:</b> a biblioteca <code>hashicorp/raft</code> roda em 3 ou 5 servidores, que guardam o catálogo e as chaves; os agentes falam com eles e usam gossip (<a href="19-gossip.html">exemplo 19</a>) para saber quem está vivo. O Vault usa a mesma biblioteca no armazenamento integrado.</p>
+      <p><b>Por quê / trade-off:</b> o consenso fica pequeno e rápido; o volume vai para o gossip. O Consul vem com tempos de Raft lentos por padrão (multiplicador 5), pensados para máquinas pequenas; a documentação recomenda 1 em produção, o que encurta o tempo sem líder do cenário 3.</p></div>
+    <div class="case"><span class="who">CockroachDB · TiKV</span><h3>Multi-Raft: um grupo por faixa de chaves</h3>
+      <p><b>Problema:</b> um só grupo Raft tem um só líder, que vira o gargalo de escrita do banco inteiro.</p>
+      <p><b>Escolha:</b> dividir as chaves em faixas (ranges no CockroachDB, regions no TiKV), cada uma com seu próprio grupo Raft de 3 réplicas, e espalhar os líderes pelos nós. Os heartbeats de milhares de grupos entre o mesmo par de nós são agrupados, e um lease de leitura deixa o líder responder sem passar pelo log.</p>
+      <p><b>Por quê / trade-off:</b> a escrita escala com o número de faixas, mas uma transação que toca várias faixas precisa de commit entre grupos (<a href="../messaging/20-two-phase-commit.html">2PC</a>), e dividir e mover faixas vira parte da operação (<a href="29-sharding.html">sharding</a>).</p></div>
+    <div class="case"><span class="who">MongoDB · replica set (protocolo 1)</span><h3>Eleição com termos e rollback</h3>
+      <p><b>Problema:</b> o replica set precisava eleger um novo primário rápido e sem dois primários aceitando a mesma escrita como confirmada.</p>
+      <p><b>Escolha:</b> o protocolo de eleição da versão 1 usa termos e votos por maioria, na linha do Raft. Uma escrita só sobrevive a qualquer troca de primário se tiver chegado na maioria (<code>writeConcern: "majority"</code>); o que o primário antigo aceitou sozinho é desfeito (rollback) quando ele volta.</p>
+      <p><b>Por quê / trade-off:</b> é exatamente o <code>saldo=0</code> do cenário 4: aceito por um líder sem maioria e apagado quando a rede volta. Quem confirma ao cliente antes da maioria perde dados numa falha.</p></div>
+    <div class="case"><span class="who">Jepsen · análises de etcd e Consul</span><h3>O protocolo certo não basta</h3>
+      <p><b>Problema:</b> uma implementação pode ter o Raft correto e ainda assim violar a garantia que promete, por causa de leituras, leases ou de como a API é usada.</p>
+      <p><b>Escolha:</b> testar com partições, pausas e relógios alterados, conferindo a história completa de operações. As análises públicas do Jepsen encontraram leituras velhas servidas sem passar pelo quórum em versões antigas e mostraram que locks construídos sobre leases não protegem sozinhos um recurso externo (<a href="12-distributed-lock.html">exemplo 12</a>).</p>
+      <p><b>Por quê / trade-off:</b> é o que o cenário 6 faz em escala pequena: 60 s de caos com um verificador de segurança, 0 violações. Sem um teste assim, "usamos Raft" não diz nada sobre o que o cliente vê.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam o tempo sem líder, o tamanho do log, quem vota e como se lê. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>qualquer Raft</td><td class="param">número de membros votantes</td><td>tamanho do quórum e quantas falhas o grupo tolera</td><td>3 ou 5</td><td>4 membros toleram 1 falha, como 3, e cada commit espera mais um; 7 ou mais deixam a escrita lenta sem ganho real</td></tr>
+      <tr><td>etcd</td><td class="param"><code>--heartbeat-interval</code></td><td>intervalo entre heartbeats do líder</td><td>100 ms</td><td>menor que o RTT entre os membros (outra região, por exemplo): os followers acham que o líder sumiu</td></tr>
+      <tr><td>etcd</td><td class="param"><code>--election-timeout</code></td><td>quanto um follower espera sem heartbeat antes de virar candidato</td><td>1000 ms</td><td>baixar para "recuperar mais rápido" e ganhar eleições falsas a cada pausa de disco ou GC</td></tr>
+      <tr><td>etcd</td><td class="param"><code>--pre-vote</code></td><td>o nó pergunta se ganharia antes de aumentar o termo</td><td>ligado nas versões recentes</td><td>desligado, um membro isolado volta com termo alto e derruba o líder saudável (o termo 218 do cenário 6)</td></tr>
+      <tr><td>etcd</td><td class="param"><code>--snapshot-count</code></td><td>quantas entradas aplicadas até gravar um snapshot e liberar o log</td><td>100.000 por muito tempo; menor na 3.6</td><td>valor alto demais deixa o log e a memória crescerem; um membro novo recebe snapshot grande</td></tr>
+      <tr><td>etcd</td><td class="param"><code>etcdctl member add --learner</code> · <code>member promote</code></td><td>entra um membro que recebe o log sem votar; vira votante quando alcança o líder</td><td>—</td><td>adicionar direto como votante um nó vazio: até ele alcançar, o quórum depende dele e uma falha a mais para o grupo</td></tr>
+      <tr><td>etcd</td><td class="param"><code>--max-request-bytes</code></td><td>tamanho máximo de uma requisição, e portanto de uma entrada do log</td><td>1,5 MiB</td><td>usar o etcd para guardar blobs: entradas grandes atrasam a replicação e os heartbeats de todo o grupo</td></tr>
+      <tr><td>Consul</td><td class="param"><code>performance.raft_multiplier</code></td><td>multiplica todos os tempos do Raft (heartbeat, eleição, lease)</td><td>5</td><td>deixar o padrão em produção: a documentação recomenda 1; com 5, a detecção de líder morto leva vários segundos</td></tr>
+      <tr><td>hashicorp/raft</td><td class="param"><code>HeartbeatTimeout</code> · <code>ElectionTimeout</code> · <code>CommitTimeout</code></td><td>tempos de detecção e de envio em lote</td><td>1 s · 1 s · 50 ms</td><td>mudar só um deles e quebrar a relação entre heartbeat e eleição</td></tr>
+      <tr><td>hashicorp/raft</td><td class="param"><code>SnapshotThreshold</code> · <code>TrailingLogs</code></td><td>entradas até o snapshot; quantas ficam no log depois dele</td><td>8192 · 10240</td><td><code>TrailingLogs</code> baixo demais: um follower que ficou um pouco para trás recebe o snapshot inteiro em vez das entradas</td></tr>
+      <tr><td>TiKV</td><td class="param"><code>raftstore.raft-base-tick-interval</code> · <code>raft-election-timeout-ticks</code> · <code>raft-heartbeat-ticks</code></td><td>tempo em ticks: eleição e heartbeat são múltiplos do tick</td><td>1 s · 10 · 2</td><td>mudar o tick sem perceber que todos os outros tempos mudam junto</td></tr>
+      <tr><td>CockroachDB</td><td class="param"><code>range_max_bytes</code> (zone config)</td><td>tamanho em que um range (e seu grupo Raft) se divide em dois</td><td>512 MiB</td><td>ranges grandes demais: o líder vira gargalo e mover a réplica (snapshot) demora</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>settings.electionTimeoutMillis</code> · <code>heartbeatIntervalMillis</code></td><td>quando os secundários convocam eleição; intervalo de heartbeat</td><td>10.000 ms · 2.000 ms</td><td>baixar demais em rede instável: trocas de primário frequentes, cada uma com escritas desfeitas</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>writeConcern: "majority"</code> · <code>readConcern: "linearizable"</code></td><td>escrita confirmada só na maioria; leitura que confirma que o primário ainda é primário</td><td>majority na escrita nas versões recentes</td><td>confirmar com <code>w: 1</code> e depois perder a escrita no rollback (cenário 4)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Disco rápido e só para o log</h3><p>Cada entrada é gravada com fsync antes do voto e do commit. Um disco compartilhado com outra carga deixa o fsync lento, os heartbeats atrasam e vêm as eleições falsas. No etcd, vigie <code>etcd_disk_wal_fsync_duration_seconds</code>.</p></div>
+    <div class="note"><h3>Alarme na troca de líder</h3><p>Trocar de líder de vez em quando é normal; várias vezes por hora indica disco, rede ou CPU no limite. No etcd, <code>etcd_server_leader_changes_seen_total</code> é a métrica a acompanhar.</p></div>
+    <div class="note"><h3>Membros em zonas diferentes</h3><p>Com 3 membros, um por zona: perder uma zona deixa maioria. Com 5 em 3 zonas, 2-2-1. Membros em regiões distantes deixam cada commit pagar a latência entre elas (<a href="62-multi-region.html">exemplo 62</a>).</p></div>
+    <div class="note"><h3>Trocar membros um por vez</h3><p>Remova o nó morto antes de adicionar o novo, e adicione como learner. Mudar dois membros de uma vez abre a chance de duas maiorias diferentes no mesmo termo.</p></div>
+    <div class="note"><h3>Backup do estado, não do disco</h3><p>Copiar o diretório de dados de um membro em uso não dá um backup consistente. Use o snapshot do próprio sistema (<code>etcdctl snapshot save</code>) e teste a restauração (<a href="../storage/66-backup-disaster-recovery.html">exemplo 66</a>).</p></div>
+    <div class="note"><h3>Saiba qual leitura você faz</h3><p>Ler de qualquer membro é rápido e pode devolver dado velho; ler linearizável passa pelo líder e confirma a liderança. No etcd, a leitura é linearizável por padrão e a serializável é opcional; misturar as duas sem saber é a origem de muitos "o valor voltou".</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Explique o Raft em poucas frases.</summary>
-      <p>Um líder eleito por maioria recebe todos os comandos, os anexa ao seu log e os replica para os followers. Uma entrada é commitada quando está na maioria; aí todos os nós a aplicam, na mesma ordem. Se o líder some, os followers notam a falta de heartbeats e um deles, após um timeout aleatório, pede votos num termo novo. Só ganha quem tem o log em dia.</p></details>
-    <details><summary>Por que o cluster precisa ter um número ímpar de nós?</summary>
-      <p>Não precisa, mas número par não ajuda: 4 nós exigem maioria de 3 e toleram 1 falha, a mesma tolerância de 3 nós, com mais custo. 3 toleram 1 falha, 5 toleram 2, 7 toleram 3. Mais nós também deixam cada commit mais lento, porque é preciso esperar mais confirmações.</p></details>
-    <details><summary>O que impede dois líderes ao mesmo tempo?</summary>
-      <p>No mesmo termo, é impossível: cada nó vota uma vez por termo e é preciso maioria. Em termos diferentes, pode haver um líder antigo isolado que ainda se acha líder, mas ele não consegue commitar nada sem maioria, e ao ver um termo maior volta a ser follower. Para leituras, isso é perigoso: um líder antigo pode servir dado velho, por isso existem ReadIndex e leases.</p></details>
-    <details><summary>Por que o timeout de eleição é aleatório?</summary>
-      <p>Para evitar empates. Se todos acordarem juntos, todos votam em si mesmos e ninguém alcança a maioria, indefinidamente. No Cenário 5, com timeout fixo, nenhum dos 300 clusters elegeu líder; com 150–300 ms, todos elegeram na primeira rodada.</p></details>
-    <details><summary>Uma entrada replicada na maioria está sempre commitada?</summary>
-      <p>Só se for do termo do líder atual. Uma entrada de um termo anterior pode estar na maioria e ainda ser sobrescrita por outro líder. Por isso o líder só commita contando réplicas entradas do próprio termo, e grava um noop ao ser eleito para commitar as anteriores indiretamente.</p></details>
-    <details><summary>Raft ou Paxos?</summary>
-      <p>Resolvem o mesmo problema com garantias equivalentes. O Raft foi desenhado para ser entendível: decompõe o problema em eleição, replicação e segurança, com um líder forte. O Multi-Paxos é mais flexível, mas notoriamente difícil de implementar corretamente. Na prática, a maioria dos sistemas novos usa Raft.</p></details>
-    <details><summary>Quanto tempo o sistema fica indisponível quando o líder cai?</summary>
-      <p>Mais ou menos o timeout de eleição mais uma rodada de votos: no Cenário 3, 150 ms com timeout de 150–300 ms. No etcd, com o padrão de 1 s, cerca de 1 a 2 s. Timeout menor recupera mais rápido, mas arrisca eleições falsas quando a rede ou o disco ficam lentos.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Explique o Raft em poucas frases.</summary>
+    <p>Um líder eleito por maioria recebe todos os comandos, os anexa ao seu log e os replica para os followers. Uma entrada é commitada quando está na maioria; aí todos os nós a aplicam, na mesma ordem. Se o líder some, os followers notam a falta de heartbeats e um deles, após um timeout aleatório, pede votos num termo novo. Só ganha quem tem o log em dia. No cenário 1, B foi eleito no termo 1 com 3 votos em 175 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "O que é o termo?" Um relógio lógico: cada eleição abre um termo novo, cada nó vota uma vez por termo, e qualquer mensagem com termo maior faz o nó voltar a ser follower.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o líder é "o nó mais rápido" ou "o de menor id". Ganha quem pede votos primeiro e tem o log pelo menos tão atualizado quanto o da maioria.</p></details>
+  <details><summary>Por que o cluster costuma ter um número ímpar de nós?</summary>
+    <p>Número par não ajuda: 4 nós exigem maioria de 3 e toleram 1 falha, a mesma tolerância de 3 nós, com mais custo. 3 toleram 1 falha, 5 toleram 2, 7 toleram 3. Mais nós também deixam cada commit mais lento, porque é preciso esperar mais confirmações.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu quiser mais leitura, não mais tolerância?" Acrescente learners ou réplicas que não votam; elas recebem o log sem aumentar o quórum.</p>
+    <p class="pit"><b>Erro comum:</b> pôr 7 ou 9 membros "para ficar mais seguro" e descobrir que cada escrita agora espera 4 ou 5 fsyncs.</p></details>
+  <details><summary>O que impede dois líderes ao mesmo tempo?</summary>
+    <p>No mesmo termo, é impossível: cada nó vota uma vez por termo e é preciso maioria. Em termos diferentes, pode haver um líder antigo isolado que ainda se acha líder, como C no cenário 4, mas ele não consegue commitar nada sem maioria e, ao ver um termo maior, volta a ser follower.</p>
+    <p class="fu"><b>Follow-up:</b> "Então ler do líder é sempre seguro?" Não: o líder antigo pode responder uma leitura com dado velho. Por isso existem ReadIndex e leases.</p>
+    <p class="pit"><b>Erro comum:</b> confundir "nunca dois líderes no mesmo termo" com "nunca dois nós que se acham líder". O segundo acontece durante uma partição.</p></details>
+  <details><summary>Por que o timeout de eleição é aleatório?</summary>
+    <p>Para evitar empates. Se todos acordarem juntos, todos votam em si mesmos e ninguém alcança a maioria, indefinidamente. No cenário 5, com timeout fixo de 150 ms, nenhum dos 300 clusters elegeu líder em 3 s; com 150–155 ms, 87,7% elegeram, numa média de 1.272 ms e 8,27 termos; com 150–300 ms, todos elegeram, em 198 ms e 1,00 termo.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual o tamanho certo da janela?" Bem maior que o atraso da rede, para que o primeiro candidato tenha tempo de pedir e receber os votos antes do segundo acordar.</p>
+    <p class="pit"><b>Erro comum:</b> achar que qualquer aleatoriedade resolve. A janela de 5 ms do cenário 5 ainda deixa 12,3% dos clusters sem líder.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Uma entrada replicada na maioria está sempre commitada?</summary>
+    <p>Só se for do termo do líder atual. Uma entrada de um termo anterior pode estar na maioria e ainda ser sobrescrita por outro líder. Por isso o líder só commita contando réplicas de entradas do próprio termo, e grava um noop ao ser eleito para commitar as anteriores indiretamente (a entrada 1 do cenário 2).</p>
+    <p class="fu"><b>Follow-up:</b> "Onde isso está no artigo?" É a figura 8 do artigo do Raft, o caso mais citado de por que a regra existe.</p>
+    <p class="pit"><b>Erro comum:</b> implementar "commita quando a maioria tem" sem olhar o termo da entrada.</p></details>
+  <details><summary>Quanto tempo o sistema fica sem escrita quando o líder cai?</summary>
+    <p>Mais ou menos o timeout de eleição mais uma rodada de votos: no cenário 3, 150 ms com timeout de 150–300 ms, e 15 tentativas de escrita recusadas nesse intervalo. No etcd, com o padrão de 1 s, cerca de 1 a 2 s.</p>
+    <p class="fu"><b>Follow-up:</b> "E o cliente, o que faz nesse tempo?" Repete com backoff, de preferência com a mesma chave de idempotência, porque não sabe se a escrita anterior entrou (<a href="../resilience/08-retry-backoff.html">exemplo 08</a>).</p>
+    <p class="pit"><b>Erro comum:</b> baixar o timeout para reduzir esse tempo e passar a ter eleições falsas a cada pausa de GC.</p></details>
+  <details><summary>Como o log não cresce para sempre?</summary>
+    <p>Snapshots: cada nó grava o estado aplicado até um índice e apaga as entradas anteriores. Um follower muito atrasado, cujas entradas o líder já apagou, recebe o snapshot inteiro (InstallSnapshot) e depois as entradas que faltam. Este exemplo não implementa snapshots.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o snapshot for grande?" Transferir leva tempo e banda; por isso os sistemas guardam algumas entradas depois do snapshot (<code>TrailingLogs</code>) para que um atraso pequeno se resolva só com entradas.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o snapshot precisa ser consistente com o índice: estado de um índice com o log de outro corrompe a réplica.</p></details>
+  <details><summary>Como fazer uma leitura linearizável sem gravar no log?</summary>
+    <p>Com ReadIndex: o líder anota o commitIndex atual, confirma com uma rodada de heartbeats que ainda é líder e responde depois de aplicar até aquele índice. Com lease: o líder responde sem a rodada, confiando que nenhum outro foi eleito enquanto o lease vale, o que depende de relógios com deriva limitada.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual escolher?" ReadIndex é seguro sem hipótese sobre relógio e custa uma rodada; lease é mais rápido e depende do relógio. Muitos sistemas usam lease com margem.</p>
+    <p class="pit"><b>Erro comum:</b> ler do líder sem nenhuma das duas e chamar de linearizável. O líder isolado do cenário 4 responderia <code>saldo=0</code>.</p></details>
+  <details><summary>Como trocar os membros do cluster com segurança?</summary>
+    <p>Um servidor por vez: com uma única mudança, as maiorias da configuração antiga e da nova sempre se cruzam, então não surgem dois líderes. O artigo original descreve o consenso conjunto (joint consensus) para mudanças maiores. Na prática, o novo membro entra como learner, alcança o líder e só então vira votante.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o nó morto ainda está na configuração?" Ele conta no quórum até ser removido; remova antes de adicionar o substituto.</p>
+    <p class="pit"><b>Erro comum:</b> trocar 2 de 3 membros de uma vez ("subir os novos e desligar os velhos") e perder o quórum no meio.</p></details>
+  <details><summary>Por que o termo foi até 218 no cenário 6, com só 4 líderes eleitos?</summary>
+    <p>Um nó isolado não ouve heartbeats, vira candidato, perde por falta de votos e tenta de novo, aumentando o próprio termo a cada vez. Quando a rede volta, esse termo alto derruba o líder saudável. O PreVote resolve: antes de aumentar o termo, o nó pergunta se ganharia, e só concorre se a maioria disser que sim.</p>
+    <p class="fu"><b>Follow-up:</b> "O PreVote muda a segurança?" Não; ele só evita eleições inúteis. A segurança continua vindo do voto único por termo e da checagem do log.</p>
+    <p class="pit"><b>Erro comum:</b> tratar termo alto como sinal de muitos líderes. É sinal de nós isolados tentando eleição.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Raft ou Paxos?</summary>
+    <p>Resolvem o mesmo problema com garantias equivalentes. O Raft foi desenhado para ser entendível: decompõe o problema em eleição, replicação e segurança, com um líder forte. O Multi-Paxos é mais flexível (por exemplo, aceita lacunas no log), mas é mais difícil de implementar por inteiro. A maioria dos sistemas novos usa Raft; veja o <a href="47-paxos.html">exemplo 47</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "O Raft é um tipo de Paxos?" Pode ser visto assim: a eleição é a fase de preparação, e a replicação, a fase de aceitação com um líder estável.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o Raft é "mais fraco" ou "menos seguro". A diferença é de estrutura, não de garantia.</p></details>
+  <details><summary>O etcd do seu Kubernetes troca de líder várias vezes por hora. O que você olha?</summary>
+    <p>Primeiro o disco: a latência de fsync do WAL, porque cada entrada espera fsync. Depois a rede entre os membros (RTT comparado ao heartbeat) e a CPU do nó (pausas). Só por último os tempos: subir heartbeat e eleição esconde o sintoma sem tratar a causa.</p>
+    <p class="fu"><b>Follow-up:</b> "O que acontece com o cluster durante cada troca?" Escritas param até a nova eleição; os controladores do Kubernetes atrasam e os watches podem reconectar.</p>
+    <p class="pit"><b>Erro comum:</b> rodar o etcd no mesmo disco de outra carga pesada, ou em máquinas com CPU limitada por cgroup.</p></details>
+  <details><summary>Você tem 3 zonas e quer sobreviver à perda de uma. Como distribui os membros?</summary>
+    <p>3 membros, um por zona: a perda de uma zona deixa 2 de 3. Com 5, 2-2-1: perder qualquer zona deixa pelo menos 3. Com 2 zonas só, não há distribuição que sobreviva à perda da zona maior; é preciso uma terceira, mesmo que só com um membro.</p>
+    <p class="fu"><b>Follow-up:</b> "E se as zonas forem regiões distantes?" Cada commit paga a latência até a maioria; muitos sistemas mantêm o grupo numa região e replicam de forma assíncrona para as outras (<a href="62-multi-region.html">exemplo 62</a>).</p>
+    <p class="pit"><b>Erro comum:</b> 2 membros numa zona e 1 na outra, achando que tolera a perda de uma zona. Perdendo a zona com 2, sobra 1 de 3.</p></details>
+  <details><summary>Como você testaria uma implementação de Raft?</summary>
+    <p>Com uma rede simulada determinística, como a deste exemplo: semente fixa, mensagens perdidas, atrasadas e reordenadas, crashes e partições, e um verificador que confere as propriedades de segurança a cada passo. No cenário 6, 60 s de caos (14 crashes, 37 partições, 5% de perda) deram 754 comandos aceitos, 683 commitados, 71 descartados e 0 violações. Depois, testes no estilo Jepsen sobre o sistema real.</p>
+    <p class="fu"><b>Follow-up:</b> "O que o verificador confere?" Que dois nós nunca aplicam entradas diferentes no mesmo índice, que nada commitado some, e que há no máximo um líder por termo.</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz com 3 nós em localhost. Os bugs de consenso aparecem na combinação de falhas, que só um teste com semente reproduz.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: 5 nós numa rede simulada em memória, com atrasos sintéticos e semente fixa; timeout de eleição entre 150 e 300 ms e heartbeat de 50 ms quando não dito outra coisa; no cenário 6, 5% de mensagens perdidas. O tempo é simulado, não de relógio de parede, e a saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/raft/RaftDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=11</code>.</p>
 </section>
 

@@ -65,8 +65,10 @@ final class Baselines {
         record Key(long score, long time, String member) {
         }
 
-        private static final Comparator<Key> ORDER = Comparator.comparingLong((Key k) -> -k.score())
+        long comparisons;
+        private final Comparator<Key> base = Comparator.comparingLong((Key k) -> -k.score())
                 .thenComparingLong(Key::time).thenComparing(Key::member);
+        private final Comparator<Key> ORDER = (x, y) -> { comparisons++; return base.compare(x, y); };
         private final TreeMap<Key, Boolean> tree = new TreeMap<>(ORDER);
         private final Map<String, Key> dict = new HashMap<>();
 

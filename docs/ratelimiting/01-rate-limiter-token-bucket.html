@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
-/* Layout: coluna única de ~980px; simulador ao vivo no topo, depois arquitetura → fluxo → código → escala → entrevista. */
+/* Layout: coluna única de ~980px; simulador ao vivo no topo, depois arquitetura → fluxo → código → algoritmos → escala → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F7;
   --surface: #FFFFFF;
@@ -167,6 +167,21 @@ details p, details ul { margin-top: 10px; color: var(--muted); font-size: 0.95re
 details ul { padding-left: 20px; margin-bottom: 0; }
 
 .run { display: flex; flex-direction: column; gap: 10px; }
+code, pre { font-variant-ligatures: none; }
+.hint { color: var(--muted); font-size: 0.92rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -178,6 +193,7 @@ details ul { padding-left: 20px; margin-bottom: 0; }
     <a href="01-rate-limiter-token-bucket.html" aria-current="page">01 · Token bucket</a>
     <a href="02-rate-limiter-sliding-window.html">02 · Sliding window</a>
     <a href="03-rate-limiter-leaky-bucket.html">03 · Leaky bucket</a>
+    <a href="79-distributed-rate-limiting.html">79 · Rate limiting distribuído</a>
   </nav>
   <span class="eyebrow">System design · exemplo 01 · rate limiting</span>
   <h1>Token Bucket Rate Limiter</h1>
@@ -410,7 +426,7 @@ t=  2.5s  alice req #9  -&gt; 200 OK  {Remaining=0}                          <sp
 t=  2.5s  alice req #10 -&gt; 429     {Retry-After=1}                         <span class="c">← falta 0,5 → 0,5s → arredonda p/ 1s</span>
 t= 62.5s  » Ocioso por 60s: o balde enche só até 5, não acumula 60
 t= 62.5s  alice req #16 -&gt; 429                                             <span class="c">← 6ª da rajada</span></pre>
-    <p style="font-size:.92rem;color:var(--muted)">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/ratelimiting/tokenbucket/TokenBucketDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=01</code>. <code>Clock</code>, <code>FakeClock</code>, <code>Decision</code> e <code>ApiGateway</code> ficam em <code>src/main/java/systemdesign/ratelimiting/common/</code>, compartilhados com os outros exemplos de rate limiting.</p>
+    <p class="hint">Como rodar e as premissas dos números: veja <a href="#run-h">Rodando o exemplo</a>, no fim da página.</p>
   </div>
 </section>
 
@@ -514,25 +530,156 @@ redis.call(<span class="k">"PEXPIRE"</span>, KEYS[1], math.ceil(cap / rate * 100
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Seis lugares conhecidos onde um balde de tokens (ou um primo próximo dele) decide quem passa. Cada um escolheu de um jeito diferente o que fazer com quem não tem token: rejeitar, esperar ou enfileirar.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Stripe · API pública</span><h3>Vários limitadores, cada um para um problema</h3>
+      <p><b>Problema:</b> um cliente com um script em loop não pode tirar a API do ar para todos os outros.</p>
+      <p><b>Escolha:</b> segundo o texto de engenharia "Scaling your API with rate limiters" (2017), um limitador de taxa por usuário com token bucket no Redis, mais um limitador de requisições simultâneas e descarte de carga por tipo de tráfego quando a frota inteira está apertada.</p>
+      <p><b>Por quê:</b> a taxa média resolve o abuso comum, e a capacidade do balde deixa passar a rajada legítima de quem acabou de abrir o painel (os 5 primeiros pedidos do cenário 1 passam juntos).</p>
+      <p><b>Trade-off:</b> taxa não protege contra requisições lentas; para isso existe o limite de concorrência (exemplo <a href="../resilience/07-bulkhead.html">07, bulkhead</a>).</p></div>
+    <div class="case"><span class="who">AWS API Gateway</span><h3>Rate e burst em camadas</h3>
+      <p><b>Problema:</b> a mesma conta hospeda muitas APIs e muitos clientes, e cada um precisa de um teto próprio.</p>
+      <p><b>Escolha:</b> throttling documentado como token bucket, com dois números: <em>rate</em> (taxa de reposição) e <em>burst</em> (capacidade do balde). Há limite na conta por região, no estágio, no método e por chave de API num usage plan; quem estoura recebe <code>429</code>.</p>
+      <p><b>Por quê:</b> os dois parâmetros mapeiam direto para o que o cliente contrata: vazão sustentada e rajada tolerada, exatamente o par capacidade e taxa deste exemplo.</p>
+      <p><b>Trade-off:</b> o limite da conta é compartilhado por todas as APIs da região: uma API barulhenta consome a folga das outras.</p></div>
+    <div class="case"><span class="who">Guava · RateLimiter</span><h3>Esperar em vez de rejeitar</h3>
+      <p><b>Problema:</b> dentro de um processo, limitar quantas chamadas um job faz a um serviço externo.</p>
+      <p><b>Escolha:</b> <code>acquire()</code> bloqueia a thread até haver permissão; <code>tryAcquire()</code> devolve falso, como o 429. <code>SmoothBursty</code> guarda permissões ociosas (por padrão, até 1 s delas) e <code>SmoothWarmingUp</code> começa devagar depois de um período parado.</p>
+      <p><b>Por quê:</b> num cliente, esperar é melhor que falhar. E o Guava cobra depois: um pedido grande num limitador ocioso passa na hora, e quem vem a seguir paga a espera. No cenário 3, este exemplo faz o contrário: o export de custo 8 é negado e recebe "tente em 3500 ms".</p>
+      <p><b>Trade-off:</b> bloquear segura threads; num servidor, sob carga, isso vira fila escondida.</p></div>
+    <div class="case"><span class="who">Linux · tc tbf</span><h3>O balde que molda pacotes</h3>
+      <p><b>Problema:</b> limitar a banda de saída de uma interface sem descartar tudo que passa do limite.</p>
+      <p><b>Escolha:</b> a qdisc <code>tbf</code> (token bucket filter): tokens em bytes, <code>rate</code> e <code>burst</code> como aqui, e uma fila (<code>limit</code> ou <code>latency</code>) para os pacotes que chegam sem token.</p>
+      <p><b>Por quê:</b> moldar (atrasar) em vez de policiar (descartar) evita retransmissões do TCP; o pacote espera o token em vez de morrer.</p>
+      <p><b>Trade-off:</b> a fila adiciona latência; com fila cheia, descarta do mesmo jeito. A versão "fila que esvazia em ritmo fixo" é o <a href="03-rate-limiter-leaky-bucket.html">leaky bucket (03)</a>.</p></div>
+    <div class="case"><span class="who">Envoy · local rate limit</span><h3>Um balde por instância do proxy</h3>
+      <p><b>Problema:</b> proteger um serviço na malha sem uma chamada de rede extra por requisição.</p>
+      <p><b>Escolha:</b> o filtro de rate limit local usa um token bucket (<code>max_tokens</code>, <code>tokens_per_fill</code>, <code>fill_interval</code>) em cada instância do Envoy e responde <code>429</code>. Para cota global, há um filtro separado que consulta um serviço de rate limit externo.</p>
+      <p><b>Por quê:</b> é o mesmo trade-off do diagrama acima: local é barato e sem dependência, mas com N proxies o cliente ganha N vezes a cota.</p>
+      <p><b>Trade-off:</b> combinar local (proteção grossa, barata) com global (cota exata) é o padrão; a parte global é o exemplo <a href="79-distributed-rate-limiting.html">79</a>.</p></div>
+    <div class="case"><span class="who">GitHub · REST API</span><h3>Um contraste: janela com horário de reset</h3>
+      <p><b>Problema:</b> uma cota por hora fácil de explicar para milhões de integrações.</p>
+      <p><b>Escolha:</b> 5.000 requisições por hora para usuários autenticados e 60 por hora para anônimos (por IP), com os cabeçalhos <code>x-ratelimit-limit</code>, <code>-remaining</code>, <code>-used</code> e <code>-reset</code> (horário, em segundos Unix, em que a cota volta). Há ainda limites secundários para concorrência e rajadas.</p>
+      <p><b>Por quê:</b> "você tem X até o horário Y" é simples de mostrar e de cobrar. Mas é uma janela, não um balde: quem gasta tudo no primeiro minuto espera o resto da hora, e na virada pode haver o dobro (exemplo <a href="02-rate-limiter-sliding-window.html">02</a>).</p>
+      <p><b>Trade-off:</b> por isso existem os limites secundários: a cota por hora sozinha não segura uma rajada.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo são a capacidade e a taxa deste exemplo com outros nomes, mais as decisões em volta (esperar ou rejeitar, que status devolver, de onde vem a chave). Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>AWS API Gateway</td><td class="param"><code>throttling rate</code> · <code>burst</code></td><td>taxa de reposição e capacidade do balde, na conta, no estágio, no método ou no usage plan</td><td>conta: 10.000 req/s e burst 5.000 por região</td><td>esquecer que o limite da conta é dividido por todas as APIs da região</td></tr>
+      <tr><td>AWS API Gateway</td><td class="param">usage plan <code>quota</code></td><td>teto por dia, semana ou mês por chave de API, além do rate/burst</td><td>sem quota</td><td>usar a quota como proteção: ela conta o mês, não segura uma rajada de segundos</td></tr>
+      <tr><td>Guava</td><td class="param"><code>RateLimiter.create(permitsPerSecond)</code></td><td><code>SmoothBursty</code>: taxa fixa, guarda permissões ociosas</td><td>até 1 s de permissões guardadas</td><td>esperar uma rajada grande: a capacidade fica presa em 1 s da taxa</td></tr>
+      <tr><td>Guava</td><td class="param"><code>create(rate, warmupPeriod, unit)</code></td><td><code>SmoothWarmingUp</code>: depois de ocioso, começa devagar e sobe até a taxa</td><td>—</td><td>usar para um cliente que precisa de rajada logo ao acordar; é o contrário do que ele faz</td></tr>
+      <tr><td>Guava</td><td class="param"><code>acquire()</code> × <code>tryAcquire(n, timeout, unit)</code></td><td>bloquear até ter permissão × desistir depois de um prazo</td><td>—</td><td>chamar <code>acquire()</code> numa thread de servidor: sob carga, a fila de threads esperando cresce sem limite</td></tr>
+      <tr><td>Bucket4j</td><td class="param"><code>capacity</code> · <code>refillGreedy</code> × <code>refillIntervally</code></td><td>reposição contínua (um token por fração do período) × o lote inteiro no fim do período</td><td>—</td><td>com reposição por intervalo, todos os clientes recebem a cota no mesmo instante e voltam juntos</td></tr>
+      <tr><td>Spring Cloud Gateway</td><td class="param"><code>redis-rate-limiter.replenishRate</code> · <code>burstCapacity</code> · <code>requestedTokens</code></td><td>token bucket no Redis com script Lua: taxa, capacidade e custo por requisição</td><td>—</td><td>a chave vem de um <code>KeyResolver</code>; requisição sem chave é negada por padrão, e trocar isso por "uma chave para todos" vira um balde global</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>token_bucket.max_tokens</code> · <code>tokens_per_fill</code> · <code>fill_interval</code></td><td>capacidade, quanto entra por reposição e de quanto em quanto tempo</td><td>—</td><td>reposição em lotes grossos (100 tokens a cada 1 s) cria uma rajada por segundo; lotes pequenos e frequentes se comportam como a taxa contínua daqui</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>filter_enabled</code> · <code>filter_enforced</code></td><td>frações do tráfego em que o filtro avalia e em que ele de fato bloqueia</td><td>—</td><td>ligar direto em 100% bloqueando; avaliar sem bloquear primeiro mostra quem seria limitado</td></tr>
+      <tr><td>nginx</td><td class="param"><code>limit_req_zone … rate=</code> · <code>limit_req burst= nodelay</code></td><td>é leaky bucket: <code>burst</code> é o tamanho da fila e <code>nodelay</code> atende a fila na hora (exemplo <a href="03-rate-limiter-leaky-bucket.html">03</a>)</td><td>sem <code>burst</code></td><td>sem <code>burst</code>, duas requisições no mesmo instante já estouram; e o status padrão de rejeição é <code>503</code></td></tr>
+      <tr><td>nginx</td><td class="param"><code>limit_req_status</code></td><td>status devolvido a quem foi limitado</td><td><code>503</code></td><td>deixar 503: o cliente entende "servidor fora" e tenta de novo, em vez de entender "você passou do limite"</td></tr>
+      <tr><td>Linux tc</td><td class="param"><code>tbf rate</code> · <code>burst</code> · <code>latency</code>/<code>limit</code></td><td>taxa em bytes/s, balde em bytes e quanto esperar na fila</td><td>—</td><td><code>burst</code> menor que o que a taxa repõe a cada tick do kernel: a interface não chega à taxa configurada</td></tr>
+      <tr><td>Resilience4j</td><td class="param"><code>limitForPeriod</code> · <code>limitRefreshPeriod</code> · <code>timeoutDuration</code></td><td>quantas permissões por ciclo, duração do ciclo e quanto a thread espera por uma</td><td>50 · 500 ns · 5 s</td><td>achar que é token bucket: o lote inteiro renova a cada ciclo, mais perto de uma janela fixa</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Retry-After</code></td><td>segundos (ou uma data) até valer a pena tentar de novo</td><td>—</td><td>arredondar para baixo: no cenário 1, faltam 0,5 s e o certo é responder 1, não 0</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Ligue em modo sombra</h3><p>Antes de bloquear, registre quem seria limitado. Um limite novo quase sempre pega primeiro um cliente legítimo de quem ninguém lembrava (o job noturno, a integração do parceiro).</p></div>
+    <div class="note"><h3>Meça 429 por chave e por regra</h3><p>A taxa geral de 429 esconde o caso que importa: um único cliente grande sendo barrado o dia inteiro. Alerte por cliente e por regra, não só no total.</p></div>
+    <div class="note"><h3>Limites em camadas</h3><p>IP para anônimos, chave de API para autenticados, e um limite mais baixo nas operações caras (o custo 8 do cenário 3). Cada camada é um balde; a requisição passa se todos tiverem token.</p></div>
+    <div class="note"><h3>Configuração sem deploy</h3><p>Capacidade e taxa por cliente mudam com o plano comercial e com incidentes. Guarde em configuração dinâmica e deixe uma exceção temporária fácil de dar e de tirar.</p></div>
+    <div class="note"><h3>Ensine o cliente a esperar</h3><p>Sem <code>Retry-After</code> respeitado, o cliente tenta de novo na hora e gasta o pouco que repôs. Documente os cabeçalhos e recomende backoff com jitter (exemplo <a href="../resilience/08-retry-backoff.html">08</a>).</p></div>
+    <div class="note"><h3>Cuidado com o tráfego interno</h3><p>Health checks, filas de reprocessamento e chamadas entre serviços passam pelo mesmo gateway. Se dividirem o balde do cliente, um retry interno pode bloquear o usuário real.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Onde você colocaria o rate limiter?</summary>
-      <p>Na borda: API gateway, load balancer ou um middleware antes da lógica de negócio. Rejeitar cedo é barato. Limites mais finos (por exemplo, por operação cara) podem ficar também dentro do serviço.</p></details>
+      <p>Na borda: API gateway, load balancer ou um middleware antes da lógica de negócio. Rejeitar cedo é barato, e o backend nem vê o excesso. Limites mais finos (por exemplo, por operação cara) podem ficar também dentro do serviço, onde se sabe o custo da operação.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o gateway for a única proteção?" Um serviço interno chamado por outros caminhos (fila, job, outro serviço) fica sem limite. A borda protege da internet; dentro, cada serviço caro se protege também.</p>
+      <p class="pit"><b>Erro comum:</b> pôr o limite depois da autenticação e da consulta ao banco: o pedido barrado já gastou o que o limite devia poupar.</p></details>
     <details><summary>Limitar por qual chave?</summary>
-      <p>Depende da ameaça: API key ou userId para clientes autenticados, IP para tráfego anônimo (cuidado com NAT, onde muitos usuários compartilham um IP), ou uma combinação como <code>userId + endpoint</code>. É comum ter várias camadas de limite ao mesmo tempo.</p></details>
+      <p>Depende da ameaça: chave de API ou id de usuário para clientes autenticados, IP para tráfego anônimo, ou uma combinação como <code>usuário + endpoint</code>. Cada chave tem seu balde, e um cliente não gasta a cota do outro (no cenário 2, alice esgota a dela e bob continua com o balde cheio).</p>
+      <p class="fu"><b>Follow-up:</b> "E o IP de uma empresa inteira atrás de um NAT?" Muitos usuários legítimos dividem um IP. Use IP só para anônimos, com limite mais folgado, e mude para a chave do usuário assim que ele se autenticar.</p>
+      <p class="pit"><b>Erro comum:</b> confiar no cabeçalho <code>X-Forwarded-For</code> vindo do cliente. Ele é fácil de forjar; só vale o valor que o seu próprio proxy escreveu.</p></details>
     <details><summary>O que o cliente recebe quando é limitado?</summary>
-      <p><code>429 Too Many Requests</code> com <code>Retry-After</code>, e em toda resposta os headers <code>X-RateLimit-Limit</code> e <code>X-RateLimit-Remaining</code> (existe um rascunho IETF padronizando como <code>RateLimit</code> e <code>RateLimit-Policy</code>). Com isso o cliente faz backoff em vez de insistir.</p></details>
+      <p><code>429 Too Many Requests</code> com <code>Retry-After</code>, e em toda resposta <code>X-RateLimit-Limit</code> e <code>X-RateLimit-Remaining</code> (há um rascunho IETF padronizando isso como <code>RateLimit</code> e <code>RateLimit-Policy</code>). Com isso o cliente desacelera antes de ser barrado e sabe quanto esperar depois.</p>
+      <p class="fu"><b>Follow-up:</b> "429 ou 503?" 429 diz "você passou do seu limite"; 503 diz "o servidor está mal". Clientes e SDKs tratam os dois de forma diferente, e o 503 costuma disparar retry imediato.</p>
+      <p class="pit"><b>Erro comum:</b> devolver 429 sem <code>Retry-After</code>: o cliente chuta um intervalo, geralmente curto demais, e volta a gastar tokens que ainda não repuseram.</p></details>
     <details><summary>Como escolher capacidade e taxa?</summary>
-      <p>Taxa = vazão sustentada que o backend aguenta por cliente (ou que o plano comercial vende). Capacidade = maior rajada legítima observada, por exemplo as chamadas que um app faz ao abrir. Ajuste com métricas de 429 por cliente.</p></details>
+      <p>Taxa é a vazão sustentada que o backend aguenta por cliente (ou que o plano vende). Capacidade é a maior rajada legítima, por exemplo as chamadas que um app faz ao abrir. No cenário 1, capacidade 5 e taxa 1/s: 5 pedidos juntos passam, o 6º não, e depois de 60 s parado o balde volta a 5, não a 60.</p>
+      <p class="fu"><b>Follow-up:</b> "Como saber a maior rajada legítima?" Pelos dados: histograma de requisições por cliente em janelas de 1 s, olhando um percentil alto dos clientes bons, e começando em modo sombra.</p>
+      <p class="pit"><b>Erro comum:</b> pôr capacidade igual à cota diária "para não atrapalhar". O balde vira uma janela enorme e o cliente pode gastar o dia inteiro em um segundo.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
     <details><summary>Como garantir que duas requisições simultâneas não gastem o mesmo token?</summary>
-      <p>Refill, verificação e consumo precisam ser uma única operação atômica: <code>synchronized</code> num processo, script Lua no Redis em sistemas distribuídos. Um <code>GET</code> seguido de <code>SET</code> separados tem race condition.</p></details>
+      <p>Repor, conferir e consumir têm que ser uma operação atômica: <code>synchronized</code> num processo, script Lua no Redis entre processos. No cenário 4, 8 threads fazem 200 tentativas num balde de 50: passam exatamente 50, e nenhum token é gasto duas vezes.</p>
+      <p class="fu"><b>Follow-up:</b> "E sem lock?" Um compare-and-set sobre o par (tokens, instante) num <code>AtomicReference</code> funciona: quem perde a corrida relê e tenta de novo.</p>
+      <p class="pit"><b>Erro comum:</b> ler os tokens, decidir e gravar em passos separados (<code>GET</code> e depois <code>SET</code>): duas requisições leem o mesmo valor e as duas passam.</p></details>
+    <details><summary>Refill preguiçoso ou uma thread que reabastece?</summary>
+      <p>Preguiçoso: o balde guarda só os tokens e o instante da última conta, e cada requisição calcula quanto pingou desde então. Não há timer, o custo é O(1) e um balde parado não gasta nada, nem CPU nem acesso ao Redis.</p>
+      <p class="fu"><b>Follow-up:</b> "E com milhões de clientes?" Exatamente por isso: uma thread passando por milhões de baldes a cada intervalo custaria mais que todo o tráfego. O preguiçoso só trabalha para quem pede.</p>
+      <p class="pit"><b>Erro comum:</b> repor em degraus de 1 token inteiro e perder a fração. Com 2,5 s passados, entram 2,5 tokens, não 2; a meia sobra (cenário 1) e conta na próxima conta.</p></details>
+    <details><summary>Como calcular o <code>Retry-After</code>?</summary>
+      <p>Tokens que faltam divididos pela taxa, arredondado para cima. No cenário 1, depois de duas liberadas sobra 0,5 token: falta 0,5, com taxa 1/s dá 0,5 s, e a resposta é <code>Retry-After: 1</code>. No cenário 3, faltam 7 tokens a 2/s: 3500 ms.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o pedido custa mais que a capacidade?" Nunca vai passar, por mais que espere. Responda um erro definitivo (por exemplo, 400 ou 413), não 429.</p>
+      <p class="pit"><b>Erro comum:</b> arredondar para baixo e responder 0: o cliente volta na hora e é barrado de novo.</p></details>
+    <details><summary>Todas as requisições custam o mesmo?</summary>
+      <p>Não precisam. Cada uma pode gastar n tokens conforme o custo: no cenário 3, um <code>GET</code> custa 1 e um export custa 8, então dois exports seguidos estouram um balde de 10, e mesmo 3 s depois (com 7 tokens) o export ainda espera 500 ms.</p>
+      <p class="fu"><b>Follow-up:</b> "Como definir o custo?" Pelo recurso que mais pesa (tempo de CPU, linhas lidas, bytes); APIs de GraphQL costumam calcular um custo da consulta antes de executar.</p>
+      <p class="pit"><b>Erro comum:</b> cobrar o custo só depois de executar: o pedido caro já rodou. Estime antes, ou reserve e acerte a diferença no fim.</p></details>
     <details><summary>Por que <code>nanoTime</code> e não <code>currentTimeMillis</code>?</summary>
-      <p><code>currentTimeMillis</code> é o relógio de parede e pode pular para trás ou para frente (NTP, ajustes manuais). Um salto para frente criaria tokens do nada. <code>nanoTime</code> é monotônico. No caso distribuído, use o relógio do próprio Redis (<code>TIME</code>) para que instâncias com relógios diferentes não briguem.</p></details>
+      <p><code>currentTimeMillis</code> é o relógio de parede e pode pular para trás ou para frente (NTP, ajuste manual). Um salto para frente cria tokens do nada; para trás, congela o balde. <code>nanoTime</code> é monotônico. Entre instâncias, use o relógio de um lugar só, como o <code>TIME</code> do Redis no script acima.</p>
+      <p class="fu"><b>Follow-up:</b> "Como testar isso?" Com um relógio injetado: aqui, o <code>FakeClock</code> avança 2,5 s ou 60 s sem nenhum <code>Thread.sleep</code>, e a saída é a mesma em toda execução.</p>
+      <p class="pit"><b>Erro comum:</b> usar o relógio local de cada instância para gravar o instante num estado compartilhado: com relógios diferentes, cada uma calcula uma reposição diferente.</p></details>
     <details><summary>E se eu precisar de "10 por segundo E 1000 por dia"?</summary>
-      <p>Use dois baldes por cliente (capacidade 10 com taxa 10/s, e capacidade 1000 com taxa 1000/86400s) e libere só se ambos tiverem token. Consuma dos dois na mesma operação atômica.</p></details>
+      <p>Dois baldes por cliente (capacidade 10 com taxa 10/s, e capacidade 1000 com taxa 1000 por 86.400 s), liberando só se os dois tiverem token, e consumindo dos dois na mesma operação atômica.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o primeiro libera e o segundo nega?" Não consuma nada: confira os dois e só então desconte, senão o cliente perde tokens do limite curto em pedidos que nem passaram.</p>
+      <p class="pit"><b>Erro comum:</b> fazer o limite diário com um balde: ele repõe aos poucos ao longo do dia, enquanto o contrato costuma ser "zera à meia-noite", que é uma janela.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Rejeitar ou fazer a requisição esperar?</summary>
+      <p>No servidor, rejeitar: esperar segura conexões e threads, e a espera vira uma fila escondida que piora tudo sob carga. No cliente, esperar é melhor (é o <code>acquire()</code> do Guava): quem chama um serviço externo prefere atrasar a falhar.</p>
+      <p class="fu"><b>Follow-up:</b> "E uma fila curta?" Faz sentido quando a saída precisa ser suave, como mandar pedidos a um parceiro em ritmo fixo; é o <a href="03-rate-limiter-leaky-bucket.html">leaky bucket</a>.</p>
+      <p class="pit"><b>Erro comum:</b> <code>Thread.sleep</code> dentro do handler até repor o token: com tráfego alto, todas as threads do servidor ficam dormindo.</p></details>
+    <details><summary>Milhões de chaves. Quanta memória?</summary>
+      <p>Cada balde são 2 números, mas o mapa do exemplo nunca encolhe. Um balde parado por capacidade ÷ taxa segundos já estaria cheio e pode ser apagado sem mudar o comportamento: no Redis, é o <code>PEXPIRE</code> do script; em memória, um cache com expiração por acesso (exemplo <a href="../caching/09-lru-cache.html">09</a>).</p>
+      <p class="fu"><b>Follow-up:</b> "E um ataque que inventa uma chave nova por pedido?" Cada chave nasce com balde cheio e passa. Por isso o limite por chave inventável vem depois de um limite por IP ou por conta, que o atacante não escolhe.</p>
+      <p class="pit"><b>Erro comum:</b> criar o balde antes de validar a chave: uma API key falsa por requisição enche a memória.</p></details>
+    <details><summary>O gateway tem 3 instâncias. O que muda?</summary>
+      <p>Com baldes locais, o cliente ganha 3 vezes a cota (diagrama acima). As saídas são estado central (Redis com script atômico), dividir a cota por instância ou sincronizar de tempos em tempos; cada uma erra de um jeito, medido no exemplo <a href="79-distributed-rate-limiting.html">79</a>.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o Redis cair?" Deixar passar (fail open) protege a disponibilidade; bloquear (fail closed) protege o backend. É comum cair para um limite local de emergência.</p>
+      <p class="pit"><b>Erro comum:</b> dividir a cota por N com o balanceador sem afinidade e achar que está certo: o cliente que cai sempre na mesma instância recebe só 1/N.</p></details>
+    <details><summary>Como você testaria um rate limiter?</summary>
+      <p>Com relógio falso e casos de borda: balde cheio, rajada de capacidade + 1, reposição fracionada (2,5 s → 2,5 tokens), ocioso muito tempo (não passa da capacidade), custo maior que a capacidade e concorrência (200 tentativas, 50 aceitas). É o que o demo faz nos 4 cenários.</p>
+      <p class="fu"><b>Follow-up:</b> "E em produção?" Modo sombra comparando "teria bloqueado" com o tráfego real, antes de ligar o bloqueio.</p>
+      <p class="pit"><b>Erro comum:</b> testar com <code>Thread.sleep</code> e relógio real: o teste fica lento e falha de vez em quando, sem ninguém saber por quê.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado com <code>FakeClock</code> (a saída é a mesma em toda execução), um balde por cliente em memória, e os parâmetros de cada cenário: capacidade 5 e taxa 1/s no cenário 1, capacidade 3 no 2, capacidade 10 e taxa 2/s no 3 (custos 1 e 8), e capacidade 50 com 8 threads × 25 tentativas no 4.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/ratelimiting/tokenbucket/TokenBucketDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=01</code>. <code>Clock</code>, <code>FakeClock</code>, <code>Decision</code> e <code>ApiGateway</code> ficam em <code>src/main/java/systemdesign/ratelimiting/common/</code>, compartilhados com os outros exemplos de rate limiting.</p>
 </section>
 
 </main>

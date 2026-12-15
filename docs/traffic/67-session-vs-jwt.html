@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento índigo do tema tráfego (exemplos 05, 45, 46, 53, 67).
-   Simulador de login no topo (sessão × JWT, logout, credencial velha, store fora do ar); depois os dois caminhos → custo → queda do store → revogação → refresh → rotação de chave → tamanho → quem valida → relógios → produção → entrevista. */
+   Simulador de login no topo (sessão × JWT, logout, credencial velha, store fora do ar); depois os dois caminhos → custo → queda do store → revogação → refresh → rotação de chave → tamanho → quem valida → relógios → onde guardar → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas / aprofundamento / follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F2F3F8;
   --surface: #FFFFFF;
@@ -168,6 +168,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* casos, perguntas em grupos e tabela de configurações */
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -175,6 +189,9 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="05-load-balancer.html">05 · Load balancer</a>
+    <a href="45-cdn-edge-cache.html">45 · CDN e cache na borda</a>
+    <a href="46-service-discovery.html">46 · Service discovery e balanceamento global</a>
     <a href="53-tail-latency.html">53 · Latência de cauda</a>
     <a href="67-session-vs-jwt.html" aria-current="page">67 · Sessão × JWT</a>
     <a href="69-connection-pooling.html">69 · Connection pooling</a>
@@ -294,11 +311,11 @@ Claims c = claims(token);
       <tbody>
         <tr><td>Sessão, sem cache</td><td>200.000</td><td>0,44 ms</td><td>1,88 ms</td></tr>
         <tr><td>Sessão, cache local de 5 s (2,2% de acerto)</td><td>195.655</td><td>0,44 ms</td><td>2,14 ms</td></tr>
-        <tr class="us"><td>JWT (HS256), validação local*</td><td>0</td><td>0,0013 ms</td><td>—</td></tr>
+        <tr class="us"><td>JWT (HS256), validação local*</td><td>0</td><td>0,0020 ms</td><td>—</td></tr>
       </tbody>
     </table>
   </div>
-  <p>A latência do store é um modelo declarado (0,3 ms de base, cauda de 5 a 25 ms em 1% das consultas). * O custo do JWT foi medido nesta máquina: cerca de 1,3 µs por validação, e varia de máquina para máquina. O cache local quase não ajuda: com 10 servidores atrás de um balanceador, cada usuário raramente volta ao mesmo servidor dentro de 5 s.</p>
+  <p>A latência do store é um modelo declarado (0,3 ms de base, cauda de 5 a 25 ms em 1% das consultas). * O custo do JWT é uma premissa declarada, não uma medição: 2 µs de CPU por validação HS256, a ordem de grandeza típica (varia com máquina e algoritmo; RS256 e ES256 custam mais). O demo valida os 200 mil tokens de verdade, mas não cronometra, para dar sempre a mesma saída. O cache local quase não ajuda: com 10 servidores atrás de um balanceador, cada usuário raramente volta ao mesmo servidor dentro de 5 s.</p>
 </section>
 
 <section aria-labelledby="down-h">
@@ -427,13 +444,13 @@ Claims c = claims(token);
     <table class="num">
       <thead><tr><th>Requisição passando por 6 serviços em série</th><th>Consultas</th><th>+p50</th><th>+p99</th></tr></thead>
       <tbody>
-        <tr><td>Só o gateway valida (o resto confia na rede)</td><td>0</td><td>0,001 ms</td><td>0,001 ms</td></tr>
-        <tr class="us"><td>Cada serviço valida o JWT localmente*</td><td>0</td><td>0,007 ms</td><td>0,007 ms</td></tr>
+        <tr><td>Só o gateway valida (o resto confia na rede)</td><td>0</td><td>0,002 ms</td><td>0,002 ms</td></tr>
+        <tr class="us"><td>Cada serviço valida o JWT localmente*</td><td>0</td><td>0,012 ms</td><td>0,012 ms</td></tr>
         <tr><td>Cada serviço pergunta ao IdP (introspecção)</td><td>6</td><td>2,97 ms</td><td><span class="pill bad">24,47 ms</span></td></tr>
       </tbody>
     </table>
   </div>
-  <p>* Custo de CPU medido no cenário 1 (varia por máquina); a latência do IdP usa o modelo do store. Validar só no gateway é barato, mas um serviço interno alcançado por outro caminho aceita qualquer coisa. Validar o JWT em cada serviço custa microssegundos. Perguntar ao IdP em cada salto soma a cauda seis vezes, o mesmo efeito do fan-out do <a href="53-tail-latency.html">exemplo 53</a>. O gateway (<a href="46-service-discovery.html">exemplo 46</a> para o roteamento) continua útil para recusar cedo o que nem tem token.</p>
+  <p>* Custo de CPU = a premissa de 2 µs do cenário 1; a latência do IdP usa o modelo do store. Validar só no gateway é barato, mas um serviço interno alcançado por outro caminho aceita qualquer coisa. Validar o JWT em cada serviço custa microssegundos. Perguntar ao IdP em cada salto soma a cauda seis vezes, o mesmo efeito do fan-out do <a href="53-tail-latency.html">exemplo 53</a>. O gateway (<a href="46-service-discovery.html">exemplo 46</a> para o roteamento) continua útil para recusar cedo o que nem tem token.</p>
 </section>
 
 <section aria-labelledby="clk-h">
@@ -468,34 +485,148 @@ Claims c = claims(token);
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O desenho que aparece em quase todo lugar é o do cenário 4: access token curto e verificado localmente, refresh token revogável guardado no servidor. O que muda é onde cada peça mora e quem confere o quê.</p>
+  <div class="cases">
+    <div class="case"><span class="who">OAuth 2.0 · OpenID Connect</span><h3>Três tokens, três papéis</h3>
+      <p><b>Problema:</b> padronizar como apps obtêm credenciais sem lidar com a senha do usuário.</p>
+      <p><b>Escolha:</b> o servidor de autorização emite um access token curto (para chamar APIs), um refresh token (para renovar) e, no OIDC, um ID token (para o app saber quem entrou). O access token pode ser JWT (perfil da RFC 9068) ou opaco.</p>
+      <p><b>Trade-off:</b> o TTL do access token é o botão do cenário 4: com 5 min, 12 idas ao store por hora e até 5 min de janela de revogação. O erro clássico é mandar o ID token para a API; ele foi feito para o cliente, com <code>aud</code> do cliente.</p></div>
+    <div class="case"><span class="who">Auth0 · Okta · Keycloak</span><h3>JWKS publicado e kid em cada token</h3>
+      <p><b>Problema:</b> milhares de serviços precisam validar tokens sem conhecer um segredo compartilhado.</p>
+      <p><b>Escolha:</b> assinatura assimétrica (RS256 ou ES256), chaves públicas no endpoint <code>jwks_uri</code> anunciado em <code>/.well-known/openid-configuration</code>, e o <code>kid</code> no cabeçalho de cada token para achar a chave certa.</p>
+      <p><b>Trade-off:</b> a rotação depende de os validadores recarregarem o JWKS a tempo. É o cenário 5: a troca seca gera 10.371 falhas; publicar antes e assinar depois, nenhuma. O Keycloak, por exemplo, vem com access token de 5 min.</p></div>
+    <div class="case"><span class="who">Rotação de refresh token</span><h3>Reuso denuncia o roubo</h3>
+      <p><b>Problema:</b> um refresh token de longa duração vazado vale por dias.</p>
+      <p><b>Escolha:</b> cada renovação devolve um refresh token novo e invalida o anterior; se o antigo aparecer de novo, o servidor revoga a família inteira. As práticas de segurança atuais do OAuth recomendam isso para clientes públicos, e Auth0 e Keycloak oferecem a opção.</p>
+      <p><b>Trade-off:</b> duas abas ou uma rede instável que repete a renovação parecem reuso e derrubam o usuário. Por isso existe uma pequena janela de tolerância para o reuso legítimo.</p></div>
+    <div class="case"><span class="who">Spring Session · Redis</span><h3>A sessão clássica, com store compartilhado</h3>
+      <p><b>Problema:</b> várias instâncias da aplicação precisam enxergar a mesma sessão.</p>
+      <p><b>Escolha:</b> id opaco no cookie e os dados da sessão num Redis, lidos a cada requisição. Logout é apagar a chave: a janela de revogação do cenário 3 é a do próprio store (5,1 s, que é o intervalo entre tentativas).</p>
+      <p><b>Trade-off:</b> o Redis passa a ser dependência de toda requisição autenticada: no cenário 2, 30 s de queda viram 29.948 falhas, 25% do tráfego, e um cache local de 60 s quase não ajuda (24.325).</p></div>
+    <div class="case"><span class="who">Gateways · AWS API Gateway, Envoy</span><h3>Validar na borda</h3>
+      <p><b>Problema:</b> não repetir a validação em cada serviço escrito em linguagens diferentes.</p>
+      <p><b>Escolha:</b> o authorizer JWT do API Gateway (HTTP API) e o filtro <code>jwt_authn</code> do Envoy conferem assinatura, emissor, audiência e validade, com o JWKS em cache, e repassam as claims ao serviço.</p>
+      <p><b>Trade-off:</b> é o "só o gateway valida" do cenário 7: barato, mas qualquer caminho que contorne o gateway (outro serviço, um job, um port-forward) chega sem conferência. Por isso muitos times também validam no serviço, que custa microssegundos.</p></div>
+    <div class="case"><span class="who">Introspecção · RFC 7662</span><h3>Token opaco e uma pergunta ao emissor</h3>
+      <p><b>Problema:</b> revogação imediata e token pequeno, sem expor claims ao cliente.</p>
+      <p><b>Escolha:</b> o token é um id opaco e o serviço pergunta ao servidor de autorização se ele está <code>active</code>. Um padrão comum, às vezes chamado de "phantom token", faz o gateway trocar o token opaco por um JWT interno.</p>
+      <p><b>Trade-off:</b> perguntar em cada salto soma a cauda: no cenário 7, seis introspecções em série dão +24,47 ms no p99, contra +0,012 ms validando o JWT em cada serviço. Trocar uma vez na borda concentra esse custo num lugar só.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Biblioteca JWT</td><td class="param">lista de algoritmos aceitos</td><td>o validador só aceita os algoritmos configurados, não o que o cabeçalho do token pede</td><td>varia por biblioteca</td><td>confiar no campo <code>alg</code> do próprio token: é assim que surgem as falhas conhecidas de <code>alg: none</code> e de confusão entre algoritmo simétrico e assimétrico</td></tr>
+      <tr><td>OIDC</td><td class="param"><code>/.well-known/openid-configuration</code> · <code>jwks_uri</code></td><td>o validador descobre o emissor e onde buscar as chaves públicas</td><td>—</td><td>fixar as chaves no código: a primeira rotação do emissor derruba o serviço (cenário 5)</td></tr>
+      <tr><td>Spring Security</td><td class="param"><code>…resourceserver.jwt.issuer-uri</code> · <code>jwk-set-uri</code></td><td>com <code>issuer-uri</code>, descobre o JWKS e também confere o <code>iss</code>; com só <code>jwk-set-uri</code>, confere a assinatura</td><td>—</td><td>usar só <code>jwk-set-uri</code> e achar que o emissor está sendo conferido</td></tr>
+      <tr><td>Spring Security</td><td class="param"><code>JwtTimestampValidator</code> (<code>clockSkew</code>)</td><td>tolerância ao comparar <code>exp</code> e <code>nbf</code> com o relógio local (cenário 8)</td><td>60 s</td><td>zerar a tolerância "por segurança": com relógios desalinhados, tokens recém-emitidos são recusados</td></tr>
+      <tr><td>Spring Security</td><td class="param">audiência (<code>aud</code>)</td><td>recusa token emitido para outra API do mesmo emissor</td><td>não conferida sem configurar</td><td>aceitar qualquer token do emissor: um token pedido para a API A passa na API B</td></tr>
+      <tr><td>Spring Boot</td><td class="param"><code>server.servlet.session.timeout</code></td><td>tempo de inatividade até a sessão expirar no servidor</td><td>30 min</td><td>sessão sem limite absoluto: renovada a cada clique, nunca expira</td></tr>
+      <tr><td>Spring Session</td><td class="param"><code>spring.session.redis.namespace</code></td><td>prefixo das chaves de sessão no Redis</td><td><code>spring:session</code></td><td>duas aplicações no mesmo Redis e mesmo prefixo enxergam as sessões uma da outra</td></tr>
+      <tr><td>Keycloak</td><td class="param">Access Token Lifespan · Revoke Refresh Token</td><td>TTL do access token; e se cada renovação invalida o refresh token anterior</td><td>5 min · desligado</td><td>aumentar o TTL do access token para "aliviar o servidor" e esquecer que ele é a janela de revogação (cenário 4)</td></tr>
+      <tr><td>AWS Cognito</td><td class="param">validade do access, do ID e do refresh token</td><td>quanto cada token dura</td><td>60 min · 60 min · 30 dias</td><td>usar o ID token nas APIs no lugar do access token</td></tr>
+      <tr><td>AWS API Gateway (HTTP API)</td><td class="param">JWT authorizer: <code>issuer</code> · <code>audience</code> · <code>identitySource</code></td><td>confere assinatura, emissor, audiência e validade antes de chamar a integração</td><td><code>identitySource</code>: cabeçalho <code>Authorization</code></td><td>tratar a validação como autorização: o authorizer diz quem é, não o que pode (escopos e regras ficam por sua conta)</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>jwt_authn</code>: <code>remote_jwks.cache_duration</code> · <code>forward_payload_header</code></td><td>quanto tempo o JWKS fica em cache; e o cabeçalho com as claims repassado ao serviço</td><td>—</td><td>o serviço confiar no cabeçalho de claims sem garantir que só o Envoy consegue chamá-lo (cenário 7)</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>jwt_authn</code>: <code>clock_skew_seconds</code></td><td>tolerância de relógio para <code>exp</code> e <code>nbf</code></td><td>60 s</td><td>somar tolerâncias em camadas (gateway e serviço) e aceitar o token bem depois do <code>exp</code></td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Set-Cookie</code>: <code>HttpOnly</code> · <code>Secure</code> · <code>SameSite</code></td><td>esconde o cookie do JavaScript, só envia por HTTPS e limita o envio a partir de outros sites</td><td><code>SameSite</code> ausente vira <code>Lax</code> nos navegadores atuais</td><td>contar só com <code>SameSite</code> e dispensar a proteção contra requisições forjadas em ações sensíveis</td></tr>
+      <tr><td>OAuth</td><td class="param">introspecção (RFC 7662): campo <code>active</code></td><td>o emissor diz se o token opaco ainda vale</td><td>—</td><td>chamar em cada salto da cadeia; o certo é uma vez na borda, com cache curto (cenário 7)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>OAuth 2.0 e OpenID Connect</h3><p>Padronizam quem emite os tokens (o servidor de autorização), o access token curto, o refresh token e o ID token (quem é o usuário). O JWKS é o endpoint com as chaves públicas, identificadas por <code>kid</code>.</p></div>
-    <div class="note"><h3>Auth0, Cognito, Keycloak</h3><p>Provedores de identidade prontos: emitem JWTs assinados (em geral RS256 ou ES256, com chave pública, para que os serviços validem sem conhecer o segredo) e publicam o JWKS.</p></div>
-    <div class="note"><h3>Sessões em Redis</h3><p>O desenho clássico de aplicações web: id opaco no cookie, dados da sessão num Redis replicado. Simples de revogar; a disponibilidade do Redis vira a do login.</p></div>
-    <div class="note"><h3>Introspecção</h3><p>O OAuth também define um endpoint de introspecção: o serviço pergunta ao servidor de autorização se um token opaco ainda vale. É a "sessão" do mundo OAuth, com o custo do cenário 7.</p></div>
+    <div class="note"><h3>401 por motivo</h3><p>Conte as recusas separadas por causa: expirado, <code>kid</code> desconhecido, assinatura inválida, audiência errada. Um salto de <code>kid</code> desconhecido logo depois de uma rotação é o cenário 5 acontecendo.</p></div>
+    <div class="note"><h3>kid desconhecido: recarregue, com freio</h3><p>Ao ver um <code>kid</code> que não está no cache, busque o JWKS de novo antes de recusar, mas no máximo uma vez a cada poucos segundos, para um token forjado não virar uma enxurrada de buscas ao emissor.</p></div>
+    <div class="note"><h3>Ensaie a rotação de emergência</h3><p>Chave vazada não espera o calendário: é a troca seca do cenário 5, com falhas até todos recarregarem. Tenha o procedimento escrito, o TTL curto e o recarregamento por <code>kid</code> desconhecido, para que a troca dure minutos.</p></div>
+    <div class="note"><h3>Logout de verdade</h3><p>Apague a sessão ou revogue o refresh token no servidor. Apagar o token só no navegador deixa uma cópia roubada valendo até o <code>exp</code>: 451,2 s em média com tokens de 15 min, no cenário 3.</p></div>
+    <div class="note"><h3>Store de sessão é infraestrutura crítica</h3><p>Réplica, failover testado e alarme de latência. Se ele cai, cai o login de todos (cenário 2). Com JWT, o store só é consultado na renovação, e a queda atinge só quem renova naquela janela.</p></div>
+    <div class="note"><h3>Relógios monitorados, tokens fora dos logs</h3><p>Alerte desvio de NTP nos validadores e mantenha a tolerância em segundos (cenário 8). E nunca registre tokens completos em logs ou rastreamento: quem lê o log ganha a credencial.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Sessão ou JWT?</summary>
-      <p>Sessão: estado no servidor, revogação imediata, uma consulta ao store por requisição e o store como dependência crítica. JWT: estado no token assinado, validação local sem rede, mas difícil de revogar antes do exp. O comum é combinar: access token JWT curto, conferido localmente, e refresh token revogável guardado no servidor.</p></details>
-    <details><summary>Como revogar um JWT?</summary>
-      <p>Não dá para "apagar" um token emitido. As opções: TTL curto com refresh token revogável; lista de revogação consultada a cada requisição (volta o custo da sessão); ou uma versão do usuário dentro do token, comparada com a atual num cache curto, para invalidar todos os tokens de uma conta de uma vez.</p></details>
-    <details><summary>O que é o kid e como rotacionar chaves?</summary>
-      <p>O kid diz qual chave assinou, e permite várias chaves válidas ao mesmo tempo. A ordem segura: publicar a nova no JWKS, esperar todos os serviços buscarem, começar a assinar com ela, e só tirar a antiga depois que o último token assinado com ela vencer.</p></details>
-    <details><summary>Onde validar numa arquitetura de microsserviços?</summary>
-      <p>No gateway, para recusar cedo, e também em cada serviço, porque validar localmente custa microssegundos e protege de quem chega por outro caminho. Evite perguntar ao servidor de identidade em cada salto: soma latência e cria uma dependência em cadeia.</p></details>
-    <details><summary>Por que não colocar as permissões no token?</summary>
-      <p>Porque o token cresce (vários KB, e cabeçalhos costumam ter limite de ~8 KB) e porque permissões mudam: a mudança só vale quando o token for renovado. O token identifica; a decisão de autorização é melhor tomada por um serviço que conhece as permissões atuais.</p></details>
-    <details><summary>Que cuidado tomar com relógios?</summary>
-      <p>exp e nbf são comparados com o relógio de quem valida. Relógios desalinhados recusam tokens novos ou aceitam tokens vencidos. Use NTP e uma tolerância pequena, de segundos.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Sessão ou JWT?</summary>
+    <p>Sessão: estado no servidor, revogação imediata, uma consulta ao store por requisição (200.000 em 200.000 no cenário 1) e o store como dependência crítica. JWT: estado no token assinado, validação local sem rede, mas difícil de revogar antes do <code>exp</code>. O comum é combinar: access token JWT curto, conferido localmente, e refresh token revogável guardado no servidor.</p>
+    <p class="fu"><b>Follow-up:</b> "E num app web simples, com um servidor só?" Sessão: o store é local, a revogação é trivial e não há JWKS para operar.</p>
+    <p class="pit"><b>Erro comum:</b> escolher JWT "porque escala" num sistema que vai consultar uma lista de revogação a cada requisição de qualquer jeito.</p></details>
+  <details><summary>Como revogar um JWT?</summary>
+    <p>Não dá para apagar um token emitido. As opções: TTL curto com refresh token revogável; lista de revogação consultada a cada requisição (janela de 5,1 s, mas 1,00 consulta por requisição, como a sessão); ou uma versão do usuário dentro do token, comparada com um cache de 30 s (janela média de 20,0 s com 0,33 consulta por requisição, no cenário 3).</p>
+    <p class="fu"><b>Follow-up:</b> "Qual você escolheria para um banco?" Para ações sensíveis, consulta na hora; para leitura comum, TTL curto e versão do usuário.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o logout "invalida o JWT" quando ele só apaga o token do navegador.</p></details>
+  <details><summary>Assinado é o mesmo que cifrado?</summary>
+    <p>Não. Um JWT assinado (JWS) tem o corpo em base64url: qualquer um que tenha o token lê as claims. A assinatura só garante que ninguém alterou o conteúdo. Para esconder o conteúdo existe o JWE, bem menos comum.</p>
+    <p class="fu"><b>Follow-up:</b> "O que você não colocaria no token?" Dados pessoais, segredos e qualquer coisa que o cliente não deva ver.</p>
+    <p class="pit"><b>Erro comum:</b> colocar e-mail, CPF ou permissões detalhadas no token achando que a assinatura os protege.</p></details>
+  <details><summary>Onde guardar a credencial no navegador?</summary>
+    <p>Cookie <code>HttpOnly</code>, <code>Secure</code> e <code>SameSite</code> esconde a credencial do JavaScript, mas vai sozinho em toda requisição ao domínio, então pede proteção contra requisições forjadas. Memória ou <code>localStorage</code> com cabeçalho <code>Authorization</code> é mais simples para APIs, mas qualquer script na página consegue ler.</p>
+    <p class="fu"><b>Follow-up:</b> "E um SPA que chama uma API em outro domínio?" Um backend próprio do frontend (BFF) que guarda os tokens e expõe um cookie de sessão ao navegador.</p>
+    <p class="pit"><b>Erro comum:</b> guardar o refresh token de longa duração em <code>localStorage</code>.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que é o kid e como rotacionar chaves?</summary>
+    <p>O <code>kid</code> diz qual chave assinou e permite várias chaves válidas ao mesmo tempo. A ordem segura: publicar a nova no JWKS, esperar todos os validadores buscarem, começar a assinar com ela, e só tirar a antiga depois que o último token assinado com ela vencer. No cenário 5, essa ordem dá 0 falhas; a troca seca, 10.371.</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto esperar entre publicar e assinar?" No mínimo o intervalo de recarga do JWKS nos validadores (10 min no cenário), com folga.</p>
+    <p class="pit"><b>Erro comum:</b> manter a chave antiga no JWKS mas assinar com a nova na mesma hora: ainda falham 9.594 requisições, de quem não recarregou.</p></details>
+  <details><summary>O que um serviço precisa conferir num JWT?</summary>
+    <p>Assinatura com um algoritmo da lista permitida (nunca o que o token pede); <code>kid</code> de uma chave conhecida; <code>iss</code> do emissor esperado; <code>aud</code> desta API; <code>exp</code> e <code>nbf</code> com tolerância pequena. Só então olhar o <code>sub</code> e as claims.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que conferir a audiência?" Porque o mesmo emissor atende várias APIs; sem <code>aud</code>, um token de uma serve em todas.</p>
+    <p class="pit"><b>Erro comum:</b> decodificar o token e ler as claims sem verificar a assinatura, "porque o gateway já verificou".</p></details>
+  <details><summary>Onde validar numa arquitetura de microsserviços?</summary>
+    <p>No gateway, para recusar cedo, e também em cada serviço, porque validar localmente custa microssegundos (+0,012 ms em 6 saltos, no cenário 7) e protege de quem chega por outro caminho. Evite perguntar ao emissor em cada salto: +24,47 ms no p99 e uma dependência em cadeia.</p>
+    <p class="fu"><b>Follow-up:</b> "E chamadas entre serviços sem usuário?" Token próprio da máquina (client credentials) ou identidade do serviço por mTLS.</p>
+    <p class="pit"><b>Erro comum:</b> serviços internos confiando num cabeçalho com o id do usuário que qualquer chamador interno pode preencher.</p></details>
+  <details><summary>Por que não colocar as permissões no token?</summary>
+    <p>Porque o token cresce (5.670 bytes com 200 permissões no cenário 6, contra 203 do mínimo, e cabeçalhos costumam ter limite de ~8 KB) e porque permissões mudam: a mudança só vale quando o token for renovado. O token identifica; a decisão de autorização é melhor tomada por um serviço que conhece as permissões atuais.</p>
+    <p class="fu"><b>Follow-up:</b> "Nem papéis?" Poucos papéis estáveis cabem (443 bytes com 20); permissões finas, não.</p>
+    <p class="pit"><b>Erro comum:</b> só perceber o limite de cabeçalho quando um usuário com muitos papéis passa a receber erro 431 ou 400 do proxy.</p></details>
+  <details><summary>Como funciona a rotação de refresh token?</summary>
+    <p>Cada renovação devolve um refresh token novo e invalida o anterior. Se um token já usado aparece de novo, alguém tem uma cópia: o servidor revoga a família inteira e obriga novo login. Isso limita o estrago de um refresh token vazado a uma renovação.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o app fizer duas renovações ao mesmo tempo?" Uma janela curta de tolerância ao reuso, ou serializar a renovação no cliente.</p>
+    <p class="pit"><b>Erro comum:</b> rotacionar sem detectar reuso: o atacante e o usuário passam a renovar em paralelo, cada um com sua cadeia.</p></details>
+  <details><summary>Que cuidado tomar com relógios?</summary>
+    <p><code>exp</code> e <code>nbf</code> são comparados com o relógio de quem valida. No cenário 8, com erro de 20 s, sem tolerância 46,76% dos tokens novos são recusados; com 60 s, 0,14%, mas o token passa a valer até 151 s depois do <code>exp</code>. NTP e tolerância de segundos.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual tolerância usar?" A menor que absorve o desvio medido da frota; 30 a 60 s é comum, e é o padrão de várias bibliotecas.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar a tolerância para minutos para esconder um problema de NTP.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>O store de sessões caiu por 30 s. O que acontece e como você protegeria?</summary>
+    <p>Com sessão pura, toda requisição autenticada falha: 29.948 falhas, 25% do tráfego, no cenário 2. Com JWT de 5 min e refresh no store, falham só as renovações daquela janela: 3.454, 2,9%. Além disso: store replicado, failover testado e timeout curto na consulta.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não um cache local de sessão?" Com 10 servidores e 20 mil usuários, ele quase não acerta (2,2% no cenário 1) e atrasa a revogação.</p>
+    <p class="pit"><b>Erro comum:</b> deixar a falha do store virar "aceitar sem conferir" por falta de um comportamento definido.</p></details>
+  <details><summary>A chave de assinatura vazou. Qual o plano?</summary>
+    <p>Gerar uma chave nova, publicar e assinar com ela imediatamente, tirar a vazada do JWKS e forçar os validadores a recarregar. Todos os tokens assinados com a chave vazada param de valer, e os usuários renovam ou fazem login de novo. É a troca seca do cenário 5, de propósito: aceita-se a falha para fechar a janela.</p>
+    <p class="fu"><b>Follow-up:</b> "Como reduzir o impacto?" TTL curto, recarga por <code>kid</code> desconhecido e o procedimento ensaiado antes.</p>
+    <p class="pit"><b>Erro comum:</b> fazer a rotação "segura" e lenta, mantendo a chave vazada no JWKS até os tokens vencerem.</p></details>
+  <details><summary>O usuário trocou a senha. Como derrubar todas as sessões dele?</summary>
+    <p>Com sessão, apagar todas as sessões da conta e revogar os refresh tokens. Com JWT, revogar os refresh tokens e incrementar a versão do usuário que vai no token; os validadores comparam com a versão atual num cache curto. No cenário 3, isso fecha a janela em 20,0 s em média, com 0,33 consulta por requisição.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o cache de versões cair?" Decidir de antemão: recusar (mais seguro) ou aceitar por alguns segundos (mais disponível).</p>
+    <p class="pit"><b>Erro comum:</b> esquecer os refresh tokens: o access token vence, mas o atacante renova e continua dentro.</p></details>
+  <details><summary>Um app móvel usa access token de 1 h. Segurança pede revogação em 1 min. E agora?</summary>
+    <p>O TTL é o botão: no cenário 4, com 1 h é 1 ida ao store por hora e até 1 h de janela; com 5 min, 12 idas e até 5 min; com 1 min, 60 idas e até 1 min. Ou mantém o TTL e adiciona a versão do usuário ou uma lista de revogação só para ações sensíveis.</p>
+    <p class="fu"><b>Follow-up:</b> "60 renovações por hora por usuário aguentam?" Faça a conta da frota; a renovação é uma consulta simples, mas multiplica pelos usuários ativos.</p>
+    <p class="pit"><b>Erro comum:</b> prometer revogação em 1 min e manter o TTL de 1 h sem nenhum outro mecanismo.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado com sementes fixas; 20 mil usuários e 10 servidores de aplicação; latência do store e do emissor por um modelo declarado (0,3 ms de base, mais uma parcela aleatória pequena, e cauda de 5 a 25 ms em 1% das consultas); custo de validar um JWT HS256 fixado em 2 µs de CPU, que é uma premissa, não uma medição. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/traffic/auth/AuthDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=67</code>.</p>
 </section>
 

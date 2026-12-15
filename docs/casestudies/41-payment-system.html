@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33–36, 41).
-   Checkout ao vivo no topo (estratégia de retry, falhas do provedor, livro-razão, conciliação); depois arquitetura → estados → partidas dobradas → centavos → timeout e idempotência → webhooks → conciliação → carteira → saga → peças → produção → entrevista. */
+   Checkout ao vivo no topo (estratégia de retry, falhas do provedor, livro-razão, conciliação); depois arquitetura → estados → partidas dobradas → centavos → timeout e idempotência → webhooks → conciliação → carteira → saga → peças → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -179,6 +179,19 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 .bal b { text-align: right; }
 .bal .sum { border-top: 1px solid var(--line); padding-top: 3px; font-weight: 600; }
 .n.bad { color: var(--bad); }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -186,9 +199,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
     <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
     <a href="41-payment-system.html" aria-current="page">41 · Sistema de pagamentos</a>
     <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 41 · estudo de caso</span>
   <h1>Sistema de Pagamentos</h1>
@@ -500,36 +528,151 @@ soma de todos os saldos = R$ 0,00</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de artigos de engenharia, documentação de provedores e regras públicas. Detalhes e versões mudam; o desenho por trás é o deste exemplo. A chave de idempotência da Stripe, a biblioteca Orpheus da Airbnb e o outbox estão na <a href="../messaging/14-exactly-once.html">14</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Square Books · Uber LedgerStore</span><h3>O livro é imutável e soma zero</h3>
+      <p><b>Problema:</b> saldos guardados como número editável não explicam de onde veio cada centavo, e um bug que grava o valor errado some no meio das atualizações seguintes.</p>
+      <p><b>Escolha:</b> a Square descreveu o Books, um serviço de contabilidade com partidas dobradas em que os lançamentos não são editados; a Uber descreveu o LedgerStore, um armazenamento imutável para os livros da plataforma de pagamentos. É o desenho do cenário 1: 10.000 transações e 1.429 estornos depois, a soma de todos os saldos continua R$ 0,00 e os saldos em cache batem com o diário.</p>
+      <p><b>Trade-off:</b> corrigir vira lançar de novo (estorno e relançamento), o livro só cresce e as consultas de saldo precisam de projeções; em troca, auditoria completa e erro de soma detectado na entrada. Ver também a <a href="../messaging/16-cqrs-event-sourcing.html">16</a>.</p></div>
+    <div class="case"><span class="who">Stripe · webhooks</span><h3>Assinados, repetidos e sem ordem</h3>
+      <p><b>Problema:</b> o provedor avisa mudanças de estado por HTTP, e a rede, os retries e o paralelismo do lado dele entregam eventos repetidos e fora de ordem.</p>
+      <p><b>Escolha:</b> cada evento vem com o cabeçalho <code>Stripe-Signature</code> (carimbo de tempo e HMAC do corpo); em produção, a Stripe reenvia por até 3 dias o que não recebeu 2xx, e a documentação avisa que a ordem não é garantida. É o cenário 5: 4.827 eventos para 2.000 pagamentos; "o último vence" deixa 596 no estado errado e 34 reembolsados duas vezes, e dedup pelo id mais estado que só avança deixa 0.</p>
+      <p><b>Trade-off:</b> o consumidor precisa guardar ids de eventos e saber quais transições são válidas; quando a dúvida é grande, buscar o objeto atual na API em vez de confiar no evento.</p></div>
+    <div class="case"><span class="who">Cartões · autorização × captura</span><h3>Reservar agora, cobrar quando entregar</h3>
+      <p><b>Problema:</b> cobrar no checkout e devolver quando o pedido falha gera estornos, taxas e reclamação; não cobrar arrisca entregar sem dinheiro.</p>
+      <p><b>Escolha:</b> separar autorização (o emissor reserva o valor) de captura (o valor é cobrado de fato). Na Stripe, isso é <code>capture_method=manual</code>, e um pagamento autorizado e não capturado é cancelado depois de 7 dias por padrão. A saga do cenário 8 fica mais barata: cancelar uma autorização não gera estorno.</p>
+      <p><b>Trade-off:</b> a reserva expira, então pedidos longos precisam de outra estratégia; e a captura vira mais um passo que pode falhar e precisa de chave de idempotência. Ver a <a href="../messaging/15-saga.html">15</a>.</p></div>
+    <div class="case"><span class="who">Pix · Banco Central</span><h3>Um identificador por transação, ponta a ponta</h3>
+      <p><b>Problema:</b> transferências instantâneas, 24 horas por dia, não deixam espaço para "vamos ver amanhã no extrato": um timeout precisa ser resolvido na hora.</p>
+      <p><b>Escolha:</b> cada Pix tem um identificador ponta a ponta (<code>endToEndId</code>) que viaja entre os participantes e serve para consultar o estado e conciliar; a devolução é uma transação nova que referencia a original, como o estorno do cenário 1. Num timeout, consulte pelo identificador antes de reenviar, como a estratégia "consulta e só então retry" do cenário 3 (0 cobranças em dobro).</p>
+      <p><b>Trade-off:</b> a liquidação é imediata e não há janela de captura; o que dá errado vira devolução, com seu próprio fluxo e prazo.</p></div>
+    <div class="case"><span class="who">Adquirentes · arquivos de liquidação</span><h3>Conciliação diária contra o extrato</h3>
+      <p><b>Problema:</b> idempotência, consultas e webhooks cobrem os erros conhecidos; bugs, timeouts mal tratados e taxas que mudaram escapam.</p>
+      <p><b>Escolha:</b> provedores e adquirentes publicam relatórios ou arquivos de liquidação com cada transação, taxa e repasse; o time de pagamentos cruza linha a linha com o livro. No cenário 6, isso acha 9 cobranças sem registro nosso (R$ 1.785,08), 2 registros sem cobrança e 3 valores diferentes.</p>
+      <p><b>Trade-off:</b> acha tudo, mas um dia depois, e cada formato de arquivo é diferente; o processo precisa de dono, de prazo e de um jeito de corrigir com lançamentos, nunca editando o livro.</p></div>
+    <div class="case"><span class="who">PCI DSS · tokenização</span><h3>O cartão não passa pelos seus servidores</h3>
+      <p><b>Problema:</b> guardar ou trafegar o número do cartão coloca o sistema inteiro no escopo de auditoria do PCI DSS, com custo alto e muitos controles.</p>
+      <p><b>Escolha:</b> o app envia o cartão direto ao provedor, por campos hospedados ou redirecionamento, e recebe um token; o serviço de pagamentos guarda só o token. Com o cartão nunca tocando seus servidores, o escopo encolhe para o questionário mais simples (SAQ A, na terminologia do PCI).</p>
+      <p><b>Trade-off:</b> trocar de provedor fica mais difícil, porque os tokens são dele; alguns times usam um cofre de tokens próprio ou de terceiros, que volta a trazer escopo para dentro.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>BIGINT</code> (centavos) · <code>NUMERIC(19,4)</code></td><td>valor exato: inteiro na menor unidade, ou decimal com escala fixa (cenário 2)</td><td>—</td><td><code>REAL</code>/<code>DOUBLE PRECISION</code> perdem centavos; o tipo <code>money</code> depende de <code>lc_monetary</code> e não guarda a moeda</td></tr>
+      <tr><td>Java</td><td class="param"><code>long</code> · <code>BigDecimal</code> + <code>RoundingMode.HALF_EVEN</code></td><td>conta em inteiros; quando precisa de casas, decimal com regra de arredondamento explícita</td><td>—</td><td><code>new BigDecimal(0.1)</code> já traz o erro do double (use a string ou <code>valueOf</code>); <code>equals</code> compara a escala, então 2.0 ≠ 2.00 (use <code>compareTo</code>)</td></tr>
+      <tr><td>ISO 4217</td><td class="param">casas decimais da moeda</td><td>quantas casas tem a menor unidade: JPY 0, BRL 2, KWD 3</td><td>—</td><td>supor 2 casas para tudo; guardar o valor sem a moeda ao lado</td></tr>
+      <tr><td>Stripe</td><td class="param"><code>amount</code> na menor unidade</td><td><code>amount=1999</code> em BRL é R$ 19,99; em moedas sem casas, como JPY, é o valor inteiro</td><td>—</td><td>mandar reais em vez de centavos e cobrar 100× menos (ou mais)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>UNIQUE (transacao_id)</code> no diário</td><td>relançar a mesma transação é recusado (cenário 1: "repasse:p1" ignorado)</td><td>—</td><td>id gerado a cada tentativa: a unicidade não protege nada</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE CONSTRAINT TRIGGER … DEFERRABLE INITIALLY DEFERRED</code></td><td>confere no commit que as linhas de cada transação somam zero</td><td>—</td><td><code>CHECK</code> só olha uma linha; a soma por transação precisa de trigger adiado ou de validação no serviço do livro</td></tr>
+      <tr><td>SQL</td><td class="param"><code>UPDATE … SET saldo = saldo - :v WHERE id = :id AND saldo &gt;= :v</code></td><td>confere e debita numa instrução só (cenário 7)</td><td>—</td><td>não olhar as linhas afetadas: 0 linhas é saldo insuficiente, não sucesso</td></tr>
+      <tr><td>SQL</td><td class="param"><code>SELECT … FOR UPDATE</code> · coluna de versão</td><td>trava a linha ou detecta a escrita concorrente (cenário 7: 2.411 pares pagos, 0 negativos)</td><td>—</td><td>travar e chamar o provedor com o lock aberto; ver a <a href="../storage/21-mvcc-isolation.html">21</a></td></tr>
+      <tr><td>Stripe</td><td class="param"><code>capture_method</code></td><td><code>manual</code> separa autorização de captura</td><td><code>automatic</code></td><td>esquecer de capturar: a autorização é cancelada depois de 7 dias</td></tr>
+      <tr><td>Stripe</td><td class="param"><code>Stripe-Signature</code> · tolerância</td><td>HMAC do corpo com carimbo de tempo; as bibliotecas oficiais recusam eventos mais velhos que a tolerância</td><td>300 s</td><td>verificar sobre o JSON já parseado e reserializado: a assinatura é do corpo cru</td></tr>
+      <tr><td>Stripe</td><td class="param">reentrega de webhooks</td><td>sem resposta 2xx, o evento volta com backoff</td><td>até 3 dias (produção)</td><td>processar tudo antes de responder e estourar o tempo: o evento volta de novo; responda rápido e enfileire (<a href="../messaging/13-dead-letter-queue.html">13</a>)</td></tr>
+      <tr><td>Pix</td><td class="param"><code>endToEndId</code></td><td>identifica a transação entre os participantes; base para consulta e conciliação</td><td>—</td><td>conciliar por valor e horário em vez do identificador</td></tr>
+      <tr><td>cliente HTTP</td><td class="param">timeout de conexão × de leitura</td><td>quanto esperar a resposta do provedor antes de marcar DESCONHECIDO</td><td>—</td><td>leitura abaixo do p99 do provedor fabrica DESCONHECIDOS; tratar timeout como recusa (cenário 3: 461 status errados)</td></tr>
+      <tr><td>retry</td><td class="param">mesma chave em toda tentativa</td><td>repetir a chamada sem cobrar de novo (cenário 3: 0 cobranças em dobro)</td><td>—</td><td>chave nova por tentativa: 458 clientes cobrados duas vezes; backoff na <a href="../resilience/08-retry-backoff.html">08</a></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Idempotency-Key</h3><p>APIs de pagamento como a da Stripe aceitam um cabeçalho <code>Idempotency-Key</code>: a mesma chave devolve a mesma resposta, e a chave expira depois de um tempo. É a forma documentada de tentar de novo com segurança.</p></div>
-    <div class="note"><h3>Livros-razão</h3><p>Fintechs e bancos mantêm livros com partidas dobradas, imutáveis, com estornos em vez de edição. A contabilidade é a mesma de séculos; o que muda é o volume e a exigência de que o código nunca quebre o "soma zero".</p></div>
-    <div class="note"><h3>PCI DSS</h3><p>O número do cartão não deve passar pelos seus servidores se não for preciso: o app manda o cartão direto ao provedor, que devolve um token. O sistema de pagamentos guarda o token, não o cartão, e fica fora da maior parte do escopo de auditoria.</p></div>
-    <div class="note"><h3>Vários adquirentes</h3><p>Grandes lojas usam mais de um provedor, para custo e disponibilidade. Cada um tem o seu formato de resposta, de webhook e de extrato, e a conciliação precisa normalizar todos.</p></div>
+    <div class="note"><h3>DESCONHECIDO tem fila própria</h3><p>Pagamentos sem resposta vão para uma fila de resolução que consulta o provedor até ter certeza. Alerte pela idade do DESCONHECIDO mais velho: no cenário 3, tratar timeout como falha deixa 461 pagamentos com status errado.</p></div>
+    <div class="note"><h3>O livro é a fonte, o saldo é cache</h3><p>Confira continuamente que o diário soma zero e que os saldos em cache batem com ele, como no fim do cenário 1. Divergência ali é bug, e quanto antes aparecer, menos lançamentos de correção.</p></div>
+    <div class="note"><h3>Conciliação com dono e prazo</h3><p>Cada divergência vira um caso com responsável e prazo, e a correção é um lançamento. Meça quantas aparecem por dia e quanto valem; no cenário 6, 9 cobranças sem registro somam R$ 1.785,08 de clientes que pagaram e não receberam.</p></div>
+    <div class="note"><h3>Vários adquirentes</h3><p>Grandes lojas usam mais de um provedor, para custo e disponibilidade. Cada um tem o seu formato de resposta, de webhook e de extrato; normalize tudo num modelo interno antes do livro, e use um circuit breaker para desviar quando um cai (<a href="../resilience/06-circuit-breaker.html">06</a>).</p></div>
+    <div class="note"><h3>Valor sempre com moeda</h3><p>Nenhum campo de valor sem a moeda ao lado, e as casas decimais vêm da ISO 4217, não de uma constante. Conversão de moeda é uma transação no livro, com taxa registrada.</p></div>
+    <div class="note"><h3>Teste com o provedor falhando</h3><p>Sandbox não basta: simule resposta perdida depois da cobrança, webhook duplicado e fora de ordem, e extrato com divergência, como os cenários 3, 5 e 6. O teste passa quando nenhum cliente é cobrado duas vezes e a conciliação fecha.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
   <div>
     <details><summary>Como evitar cobrar o cliente duas vezes?</summary>
-      <p>Chave de idempotência gerada no cliente e reenviada em toda tentativa, guardada no serviço de pagamentos (com a resposta) e repassada ao provedor. Em timeout, o estado é DESCONHECIDO: consultar o provedor ou tentar de novo com a mesma chave, nunca com uma nova. A conciliação diária pega o que escapar.</p></details>
-    <details><summary>O que fazer quando o provedor não responde?</summary>
-      <p>Não tratar como recusa. Marcar o pagamento como DESCONHECIDO, consultar o provedor pela referência do pedido e, se não houver cobrança, tentar de novo com a mesma chave. Se o provedor seguir fora, o pagamento fica pendente e é resolvido pela consulta seguinte, pelo webhook ou pela conciliação.</p></details>
+      <p>Chave de idempotência gerada no cliente antes do primeiro envio e reenviada em toda tentativa, guardada no serviço de pagamentos junto com a resposta e repassada ao provedor. No cenário 4, 1.000 checkouts enviados 2 vezes dão 1.000 cobranças com a chave e 2.000 com um id novo a cada envio. A conciliação diária pega o que escapar.</p>
+      <p class="fu"><b>Follow-up:</b> e se a chave chega com outro valor? Recuse: a mesma chave com parâmetros diferentes é erro do cliente, não uma nova cobrança.</p>
+      <p class="pit"><b>Erro comum:</b> gerar a chave no servidor, a cada requisição: o duplo clique chega como duas requisições e ganha duas chaves.</p></details>
     <details><summary>Por que partidas dobradas?</summary>
-      <p>Cada movimento é um débito numa conta e um crédito em outra, somando zero. Dinheiro não aparece nem some, o saldo é derivado do histórico, e qualquer erro de soma é detectado na entrada. O livro nunca é editado: correções são estornos, o que dá auditoria completa.</p></details>
+      <p>Cada movimento debita uma conta e credita outra, somando zero. Dinheiro não aparece nem some, o saldo é derivado do histórico e qualquer erro de soma é recusado na entrada (o lançamento de +50,00 / −49,99 do cenário 1). O livro nunca é editado: correções são estornos, o que dá auditoria completa.</p>
+      <p class="fu"><b>Follow-up:</b> como representar a taxa do provedor? Como conta própria de despesa: a venda de R$ 100,00 vira +R$ 96,71 a receber e +R$ 3,29 de taxa contra −R$ 100,00 de vendas.</p>
+      <p class="pit"><b>Erro comum:</b> guardar só uma coluna de saldo e atualizar: não há como explicar, nem conferir, de onde veio o número.</p></details>
     <details><summary>Por que não usar double para dinheiro?</summary>
-      <p>Porque frações decimais como 0,1 não têm representação exata em binário, e os erros se acumulam. Guarde centavos (ou a menor unidade da moeda) em inteiros, e defina explicitamente a regra de arredondamento nas divisões, garantindo que as partes somem o total.</p></details>
-    <details><summary>Como lidar com webhooks?</summary>
-      <p>Supor entrega pelo menos uma vez e fora de ordem. Validar a assinatura, guardar o id do evento para descartar repetidos, aplicar só transições válidas da máquina de estados (ignorando eventos que voltam no tempo) e responder rápido, deixando o processamento para uma fila.</p></details>
-    <details><summary>O que é conciliação e por que fazer se já temos idempotência?</summary>
-      <p>Comparar, todo dia, o livro interno com o extrato do provedor, transação por transação. Idempotência e consultas evitam os erros conhecidos; a conciliação prova que funcionou e pega o desconhecido: timeouts mal tratados, taxas que mudaram, bugs, fraude.</p></details>
-    <details><summary>Como garantir que uma carteira não fique negativa com saques concorrentes?</summary>
-      <p>A conferência do saldo e o débito precisam ser atômicos: lock na linha (<code>SELECT … FOR UPDATE</code>), versão otimista com nova tentativa, ou um <code>UPDATE ... WHERE saldo &gt;= valor</code> que confere e grava numa instrução só. Ler, conferir e gravar em passos separados deixa os dois passarem.</p></details>
+      <p>Porque 0,1 não tem representação exata em binário e os erros se acumulam: no cenário 2, 1 milhão de cobranças de R$ 0,10 somam 100000,0000013329 em double e R$ 100.000,00 em centavos inteiros. Guarde a menor unidade da moeda em inteiros, ou decimal de escala fixa, e defina a regra de arredondamento.</p>
+      <p class="fu"><b>Follow-up:</b> e para calcular uma taxa de 2,90%? Conta em inteiros com arredondamento explícito: 2,90% de R$ 19,99 dá 58 centavos pela regra "meio para cima"; o double dá 0,57971 e deixa a decisão para o acaso.</p>
+      <p class="pit"><b>Erro comum:</b> trocar double por BigDecimal construído a partir de um double: o erro já entrou.</p></details>
+    <details><summary>Qual a diferença entre autorização, captura e estorno?</summary>
+      <p>Autorizar reserva o valor no cartão; capturar cobra de fato; estornar devolve depois da captura. Cancelar uma autorização não captura nada e não gera estorno. No livro, cada passo que move dinheiro é uma transação nova; o estorno é a venda com os sinais trocados, e a original continua lá (cenário 1).</p>
+      <p class="fu"><b>Follow-up:</b> por que separar? Para cobrar só quando o pedido sai: se a entrega falha, cancela a reserva em vez de estornar. A autorização expira (na Stripe, 7 dias por padrão), então serve para pedidos curtos.</p>
+      <p class="pit"><b>Erro comum:</b> apagar ou editar a venda no estorno: o livro perde a história e a conciliação não fecha com o extrato.</p></details>
   </div>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>O que fazer quando o provedor não responde?</summary>
+      <p>Não tratar como recusa. Marcar o pagamento como DESCONHECIDO, consultar o provedor pela referência e, se não houver cobrança, tentar de novo com a mesma chave. No cenário 3, com 5% das respostas perdidas, "timeout = falha" deixa 461 pagamentos com status errado, retry sem chave cobra 458 clientes duas vezes (R$ 123.601,99 a mais) e as estratégias com chave e com consulta ficam em 0.</p>
+      <p class="fu"><b>Follow-up:</b> e se o provedor continuar fora? O pagamento fica pendente e é resolvido pela próxima consulta, pelo webhook ou pela conciliação; o cliente vê "processando", não "recusado".</p>
+      <p class="pit"><b>Erro comum:</b> mostrar "pagamento recusado" num timeout: o cliente paga de novo por outro meio e é cobrado duas vezes.</p></details>
+    <details><summary>Onde guardar a chave de idempotência e por quanto tempo?</summary>
+      <p>No serviço de pagamentos, numa tabela com a chave única, os parâmetros e a resposta, gravada na mesma transação do registro do pagamento. O prazo precisa cobrir a janela de retries do cliente e do provedor; depois disso, a conciliação é a rede de segurança. Detalhes da chave e do outbox estão na <a href="../messaging/14-exactly-once.html">14</a>.</p>
+      <p class="fu"><b>Follow-up:</b> e duas requisições com a mesma chave ao mesmo tempo? A segunda espera ou recebe "em andamento"; a unicidade no banco decide quem processa.</p>
+      <p class="pit"><b>Erro comum:</b> gravar a chave só depois de chamar o provedor: uma queda entre os dois passos perde o registro e o retry cobra de novo.</p></details>
+    <details><summary>Como lidar com webhooks?</summary>
+      <p>Supor entrega pelo menos uma vez e fora de ordem. Validar a assinatura sobre o corpo cru, guardar o id do evento para descartar repetidos, aplicar só transições válidas da máquina de estados e responder rápido, deixando o processamento para uma fila. No cenário 5, isso leva de 596 pagamentos no estado errado para 0, ignorando 615 duplicatas e 530 eventos atrasados.</p>
+      <p class="fu"><b>Follow-up:</b> e um "aprovado" que chega depois do "reembolsado"? A máquina de estados recusa voltar no tempo; o evento é registrado e descartado.</p>
+      <p class="pit"><b>Erro comum:</b> aplicar o último evento que chegou: 34 pagamentos reembolsados duas vezes no cenário 5.</p></details>
+    <details><summary>O que é conciliação e por que fazer se já temos idempotência?</summary>
+      <p>Comparar todo dia o livro com o extrato do provedor, transação por transação. Idempotência e consultas evitam os erros conhecidos; a conciliação prova que funcionou e pega o resto. No cenário 6, acha 9 cobranças sem registro (R$ 1.785,08), 2 registros sem cobrança (−R$ 133,35) e 3 valores diferentes (R$ 147,43).</p>
+      <p class="fu"><b>Follow-up:</b> como corrigir o que ela acha? Com lançamentos no livro e, se for o caso, reembolso ou entrega do pedido; nunca editando a transação original.</p>
+      <p class="pit"><b>Erro comum:</b> conciliar só totais do dia: diferenças que se compensam somem, e o cliente que pagou sem receber continua sem receber.</p></details>
+    <details><summary>Como garantir que uma carteira não fique negativa com saques concorrentes?</summary>
+      <p>A conferência do saldo e o débito precisam ser atômicos: <code>SELECT … FOR UPDATE</code>, versão otimista com nova tentativa, ou um <code>UPDATE … WHERE saldo &gt;= valor</code> que confere e grava numa instrução só. No cenário 7, ler, conferir e gravar em passos separados paga os dois saques em 7.238 de 10.000 pares (R$ 453.181,26 sem saldo); com lock ou versão, 2.411 pares, sem nenhum saldo negativo.</p>
+      <p class="fu"><b>Follow-up:</b> lock ou versão? Lock para disputa alta numa mesma carteira; versão quando a disputa é rara (7.238 releituras no cenário 7 são o custo dela sob disputa).</p>
+      <p class="pit"><b>Erro comum:</b> achar que o livro-razão sozinho resolve: sem lock, ele registra os dois saques corretamente e deixa 4.827 carteiras negativas.</p></details>
+    <details><summary>Como dividir R$ 100,00 em três parcelas?</summary>
+      <p>Calcule em centavos e distribua o resto: 10.000 / 3 dá 3.333 e sobra 1, que vai para uma das parcelas. No cenário 2, o ingênuo dá 3 × R$ 33,33 = R$ 99,99 e some 1 centavo; o método dos maiores restos dá R$ 33,34 + R$ 33,33 + R$ 33,33 = R$ 100,00.</p>
+      <p class="fu"><b>Follow-up:</b> e dividir uma taxa entre vários vendedores? A mesma regra: as partes somam o total, e a regra de quem leva o centavo é explícita e repetível.</p>
+      <p class="pit"><b>Erro comum:</b> arredondar cada parte isoladamente e confiar que a soma fecha.</p></details>
+  </div>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>A cobrança deu certo, mas a entrega falhou. E agora?</summary>
+      <p>Compensar com estorno (ou cancelar a autorização, se a captura ainda não aconteceu), com id derivado do pedido para que rodar a compensação de novo não devolva duas vezes. No cenário 8, 81 entregas falham, a compensação roda 162 vezes e são lançados 81 estornos; vendas fecham com o valor dos pedidos entregues. Padrão completo na <a href="../messaging/15-saga.html">15</a>.</p>
+      <p class="fu"><b>Follow-up:</b> por que não um 2PC com o provedor? Porque ele não participa do seu protocolo; ver a <a href="../messaging/20-two-phase-commit.html">20</a>.</p>
+      <p class="pit"><b>Erro comum:</b> gerar um id novo a cada execução da compensação: cada retry devolve o dinheiro de novo.</p></details>
+    <details><summary>O provedor ficou fora por 20 minutos. O que acontece?</summary>
+      <p>Novas tentativas falham rápido pelo circuit breaker e, se houver, vão para outro adquirente; pagamentos em andamento ficam DESCONHECIDO e são resolvidos por consulta quando ele volta. Depois, a conciliação confere o período inteiro.</p>
+      <p class="fu"><b>Follow-up:</b> e os retries quando ele voltar? Com backoff e jitter, e sempre com a mesma chave, para não derrubar o provedor de novo nem cobrar duas vezes (<a href="../resilience/08-retry-backoff.html">08</a>).</p>
+      <p class="pit"><b>Erro comum:</b> trocar de adquirente no meio de um pagamento DESCONHECIDO: o primeiro pode ter cobrado.</p></details>
+    <details><summary>Um cliente diz que foi cobrado e não recebeu o pedido. Como investigar?</summary>
+      <p>Procure o pagamento pela referência: estado no seu sistema, chamadas ao provedor com resposta, webhooks recebidos e a linha no extrato. O caso típico é o "cobrado no provedor, sem registro nosso" do cenário 6: um timeout tratado como falha. A correção é um lançamento e a entrega ou o reembolso.</p>
+      <p class="fu"><b>Follow-up:</b> como evitar que aconteça? Estado DESCONHECIDO com consulta, em vez de "timeout = falha"; no cenário 3, isso zera os status errados.</p>
+      <p class="pit"><b>Erro comum:</b> procurar só no seu banco: se o registro não existe, a prova está no provedor.</p></details>
+    <details><summary>Como testar um sistema de pagamentos?</summary>
+      <p>Com um provedor simulado que perde respostas depois de cobrar, recusa, duplica e embaralha webhooks e gera extrato com divergências, como os cenários do demo. As propriedades são fixas: ninguém é cobrado duas vezes, o livro soma zero, os saldos batem com o diário e a conciliação fecha.</p>
+      <p class="fu"><b>Follow-up:</b> e em produção? Conciliação diária e alertas de DESCONHECIDO antigo são o teste contínuo.</p>
+      <p class="pit"><b>Erro comum:</b> testar só o caminho feliz na sandbox do provedor, onde nada se perde.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: provedor simulado em memória, sementes fixas e valores em centavos. Taxa de 3,29% na venda do cenário 1; 10.000 pagamentos com 5% das respostas perdidas, 2% recusados e até 3 tentativas no cenário 3; 1.000 checkouts enviados duas vezes no cenário 4; 2.000 pagamentos com 15% de eventos duplicados e 25% fora de ordem no cenário 5; divergências injetadas no extrato do cenário 6; 10.000 pares de saques com saldo de R$ 50 a 150 e saques de R$ 30 a 100 no cenário 7; entrega falhando em 8% dos 1.000 pedidos do cenário 8. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/payments/PaymentsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=41</code>.</p>
 </section>
 

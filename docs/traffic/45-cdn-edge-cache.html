@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento índigo do tema tráfego (exemplos 05, 45).
-   CDN ao vivo no topo; depois latência → acerto × PoPs → TTL e frescor → deploy → stampede → chave de cache → roteamento → produção → entrevista. */
+   CDN ao vivo no topo; depois latência → acerto × PoPs → TTL e frescor → deploy → stampede → chave de cache → roteamento → produção → como o mercado usa → tecnologias e configurações → entrevista → rodando o exemplo. */
 :root {
   --bg: #F2F3F8;
   --surface: #FFFFFF;
@@ -171,6 +171,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -181,7 +194,10 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="05-load-balancer.html">05 · Load balancer</a>
     <a href="45-cdn-edge-cache.html" aria-current="page">45 · CDN e cache na borda</a>
-    <a href="46-service-discovery.html">46 · Service discovery</a>
+    <a href="46-service-discovery.html">46 · Service discovery e balanceamento global</a>
+    <a href="53-tail-latency.html">53 · Latência de cauda</a>
+    <a href="67-session-vs-jwt.html">67 · Sessão × JWT</a>
+    <a href="69-connection-pooling.html">69 · Connection pooling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 45 · tráfego</span>
   <h1>CDN e cache na borda</h1>
@@ -464,35 +480,157 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 </section>
 
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Cloudflare, Akamai, CloudFront, Fastly</h3><p>Todas oferecem as peças desta página: TTL por <code>Cache-Control</code> ou por regra, purge por URL ou por tag, camada intermediária (Tiered Cache, Origin Shield), colapsamento de pedidos iguais e controle da chave de cache.</p></div>
-    <div class="note"><h3>Cache-Control</h3><p><code>max-age</code> vale para navegador e CDN; <code>s-maxage</code> só para caches compartilhados; <code>stale-while-revalidate</code> e <code>stale-if-error</code> estão na RFC 5861; <code>no-store</code> impede guardar (dados pessoais).</p></div>
+    <div class="note"><h3>Meça acerto por byte e por pedido</h3><p>Ícones e JSON pequenos dominam a contagem de pedidos; vídeo e imagens grandes dominam os bytes. A conta da origem (egress e CPU) segue os bytes que passam do cache. Um painel só com a taxa por pedido pode estar ótimo enquanto a fatura de saída da origem sobe.</p></div>
+    <div class="note"><h3>Shield perto da origem</h3><p>O shield existe para juntar os misses antes da origem (cenário 2: ~56% chegam lá com 1 ou com 64 PoPs). Posto longe da origem, cada miss paga dois trechos longos. Posto ao lado dela, o trecho shield → origem fica curto e o PoP → shield passa a usar a rede interna da CDN.</p></div>
+    <div class="note"><h3>A origem só aceita a CDN</h3><p>Se a origem responde para qualquer IP, quem quer derrubá-la contorna a CDN e todo o cálculo de carga desta página deixa de valer. Restrinja a entrada à faixa de IPs da CDN, a um cabeçalho secreto ou a TLS mútuo entre CDN e origem.</p></div>
+    <div class="note"><h3>Normalize a chave na borda</h3><p>Tirar <code>utm_*</code>, ordenar a query string, reduzir <code>Accept-Encoding</code> a br ou gzip e ignorar cookies em estáticos é a diferença entre 31,5% e 68,3% de acerto no cenário 6. Faça isso numa regra da CDN, não em cada aplicação.</p></div>
+    <div class="note"><h3>Planeje o cache frio</h3><p>Um purge geral, um PoP novo ou uma troca de chave fazem o acerto ir a zero de uma vez. Sem colapsar pedidos, o cenário 5 manda ~1.000 pedidos iguais à origem a cada vencimento. Purgue por partes e confira se a origem aguenta a fatia de misses do pior minuto.</p></div>
+    <div class="note"><h3>Logs da borda com o motivo do miss</h3><p>Guarde, por amostra, a chave usada, se foi hit, miss, expirado ou revalidado, e a idade da cópia. É com eles que se descobre um <code>Vary</code> esquecido ou um parâmetro que fragmenta a chave.</p></div>
     <div class="note"><h3>Edge compute</h3><p>Funções que rodam no próprio PoP (Workers, Lambda@Edge, Compute@Edge) montam respostas dinâmicas perto do usuário: redirecionar, testar A/B, autenticar um token, juntar um HTML em cache com um pedaço personalizado.</p></div>
     <div class="note"><h3>Quando a CDN não ajuda</h3><p>Respostas únicas por usuário (o carrinho, o saldo) não são reaproveitadas. A CDN ainda encurta o handshake e protege a origem, mas o ganho de cache some. Para isso, um cache perto da aplicação (<a href="../caching/09-lru-cache.html">exemplo 09</a>) funciona melhor.</p></div>
   </div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis jeitos conhecidos de montar uma rede de borda. Cada caso aponta para o cenário do demo que mostra o mesmo efeito. Purge por etiqueta está no <a href="../caching/77-cache-invalidation.html">exemplo 77</a> e "guardar só no segundo pedido" no <a href="../caching/76-tinylfu.html">76</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix · Open Connect</span><h3>Empurrar o catálogo antes do pico</h3>
+      <p><b>Problema:</b> vídeo sob demanda é volume demais para atravessar a internet a cada sessão, e o horário de pico é previsível.</p>
+      <p><b>Escolha:</b> servidores próprios (Open Connect Appliances) instalados dentro de provedores de acesso e em pontos de troca de tráfego. O conteúdo é copiado para eles fora do horário de pico, a partir da previsão de popularidade, em vez de ser buscado no primeiro miss.</p>
+      <p><b>Por quê:</b> o catálogo é finito e conhecido de antemão. Como no cenário 2, o acerto depende de quanto cabe e de quão popular é o que está lá; escolhendo o que guardar com antecedência, o miss no horário de pico quase some.</p>
+      <p><b>Trade-off:</b> exige hardware, acordos com cada provedor e uma previsão boa. Não serve para conteúdo que nasce agora (ao vivo, uploads de usuários).</p></div>
+    <div class="case"><span class="who">Cloudflare · anycast e Tiered Cache</span><h3>O mesmo IP em todos os PoPs</h3>
+      <p><b>Problema:</b> com muitos PoPs, cada um vê pouco tráfego de cada objeto, e a origem recebe os misses de todos.</p>
+      <p><b>Escolha:</b> todos os PoPs anunciam os mesmos IPs (anycast), e o BGP leva o usuário ao mais próximo pela rede. Com Tiered Cache, o PoP de borda que erra pergunta a um PoP de nível superior antes da origem.</p>
+      <p><b>Por quê:</b> é o shield do cenário 2: sem a camada superior, 64 PoPs mandam 87,9% dos pedidos à origem; com ela, ~56%. Anycast também desvia sozinho de um PoP que para de anunciar.</p>
+      <p><b>Trade-off:</b> "mais perto pelo BGP" nem sempre é o de menor latência, e o PoP superior concentra misses de uma região inteira.</p></div>
+    <div class="case"><span class="who">Fastly · Varnish e shielding</span><h3>A lógica do cache em código</h3>
+      <p><b>Problema:</b> cada site tem regras próprias de chave, TTL e roteamento que um painel de opções não cobre.</p>
+      <p><b>Escolha:</b> o cache é baseado no Varnish, configurado em VCL (a lógica roda em cada pedido). Um PoP pode ser marcado como shield da origem, e pedidos iguais em andamento esperam uma busca só.</p>
+      <p><b>Por quê:</b> colapsar pedidos é o cenário 5: de 9.861 pedidos à origem para 10, e de 1.013 simultâneos para 1. A chave escrita em VCL resolve o cenário 6 sem depender da aplicação.</p>
+      <p><b>Trade-off:</b> com shield, o VCL roda na borda e de novo no shield; uma regra que altera o pedido pode ser aplicada duas vezes.</p></div>
+    <div class="case"><span class="who">Akamai · rede dentro dos provedores</span><h3>Escolher o servidor pelo DNS</h3>
+      <p><b>Problema:</b> chegar perto do usuário em muitos países, inclusive onde os grandes pontos de troca ficam longe.</p>
+      <p><b>Escolha:</b> servidores espalhados em milhares de redes de provedores, e um sistema de mapeamento que responde ao DNS com o servidor mais adequado, a partir de medições da rede e da carga. O artigo "The Akamai Network" (2010) descreve a arquitetura.</p>
+      <p><b>Por quê:</b> o DNS permite decidir por servidor, carga e rede, não só por proximidade de rota; é o caminho "DNS geográfico" de <a href="#route-h">Como o usuário chega ao PoP certo</a>.</p>
+      <p><b>Trade-off:</b> quem pergunta é o resolvedor, não o usuário. Resolvedores distantes erram o mapeamento (o EDNS Client Subnet atenua), e mudar a rota espera o TTL do DNS.</p></div>
+    <div class="case"><span class="who">AWS · CloudFront</span><h3>Duas camadas antes da origem</h3>
+      <p><b>Problema:</b> clientes com uma origem só, numa região, e usuários no mundo todo.</p>
+      <p><b>Escolha:</b> PoPs de borda pedem primeiro a caches regionais (regional edge caches), uma camada intermediária automática. Origin Shield, opcional, acrescenta uma camada central numa região escolhida, que junta os misses de todas as regionais.</p>
+      <p><b>Por quê:</b> cada camada é um shield do cenário 2. Com a central, uma origem atrás de várias regiões vê cada objeto buscado uma vez, em vez de uma vez por região.</p>
+      <p><b>Trade-off:</b> cada camada é mais um salto num miss e, no Origin Shield, um custo por pedido. Ele compensa quando a origem é cara ou frágil.</p></div>
+    <div class="case"><span class="who">Google · Global Cache</span><h3>Cache dentro do provedor, para a cauda longa</h3>
+      <p><b>Problema:</b> vídeos e outros conteúdos do Google pedidos por usuários de muitos provedores, com um catálogo que cresce o tempo todo.</p>
+      <p><b>Escolha:</b> nós de cache do Google instalados dentro das redes dos provedores, que servem o conteúdo popular localmente e buscam o resto na rede do Google.</p>
+      <p><b>Por quê:</b> a parte popular cabe e acerta muito; o tráfego que sai do provedor cai. É o efeito do cenário 2: os 10% mais populares recebem 60,9% dos pedidos.</p>
+      <p><b>Trade-off:</b> num catálogo enorme com uploads constantes, a cauda longa nunca fica toda no cache local: o vídeo pouco visto ainda vem de longe, mais devagar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e planos mudam, então confira a documentação da versão que você usa. Os cabeçalhos <code>Cache-Control</code> estão no <a href="../caching/09-lru-cache.html">exemplo 09</a> e o purge no <a href="../caching/77-cache-invalidation.html">77</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>CloudFront</td><td class="param">cache policy: <code>QueryStringsConfig</code> · <code>HeadersConfig</code> · <code>CookiesConfig</code></td><td>define o que entra na chave de cache (cenário 6); a origin request policy, separada, manda dados à origem sem entrar na chave</td><td>política gerenciada <code>CachingOptimized</code>: nenhum header, cookie ou query string</td><td>pôr um header na chave só porque a origem precisa dele: use a origin request policy</td></tr>
+      <tr><td>CloudFront</td><td class="param"><code>MinTTL</code> · <code>DefaultTTL</code> · <code>MaxTTL</code></td><td>limites e valor usado quando a origem não manda <code>Cache-Control</code></td><td>0 · 86.400 s · 31.536.000 s</td><td>HTML dinâmico sem <code>Cache-Control</code> fica 1 dia em cache pelo <code>DefaultTTL</code></td></tr>
+      <tr><td>CloudFront</td><td class="param">Origin Shield (<code>Enabled</code> · <code>OriginShieldRegion</code>)</td><td>camada central extra antes da origem (cenário 2)</td><td>desligado</td><td>escolher uma região longe da origem: o trecho mais caro do miss fica longo</td></tr>
+      <tr><td>Cloudflare</td><td class="param">Cache Rules: elegibilidade e <code>cache key</code></td><td>decide o que é guardado e quais partes do pedido formam a chave</td><td>guarda por extensão de arquivo (estáticos); HTML não entra sem regra</td><td>achar que o HTML está em cache porque o site está "atrás da CDN"</td></tr>
+      <tr><td>Cloudflare</td><td class="param">Tiered Cache (topologia)</td><td>PoPs de borda perguntam a PoPs de nível superior antes da origem</td><td>—</td><td>medir o acerto só na borda e não ver que a camada superior é quem segura a origem</td></tr>
+      <tr><td>Fastly</td><td class="param"><code>shield</code> no backend</td><td>marca um PoP como shield daquela origem</td><td>desligado</td><td>o VCL roda na borda e de novo no shield: regras que alteram o pedido são aplicadas duas vezes</td></tr>
+      <tr><td>Varnish · VCL</td><td class="param"><code>vcl_hash</code> com <code>hash_data()</code></td><td>monta a chave de cache</td><td>URL + Host (ou IP do servidor)</td><td>adicionar um cookie ao hash multiplica as cópias como no cenário 6 (0,0% de acerto com cookie de sessão)</td></tr>
+      <tr><td>Varnish · VCL</td><td class="param"><code>beresp.grace</code></td><td>serve a cópia vencida enquanto busca a nova (o SWR do cenário 3)</td><td>10 s (parâmetro <code>default_grace</code>)</td><td>grace curto num objeto popular devolve a espera do cenário 5 a cada vencimento</td></tr>
+      <tr><td>Varnish · VCL</td><td class="param">fila de espera e <code>beresp.uncacheable</code> (hit-for-miss)</td><td>pedidos iguais esperam uma busca; resposta não guardável vira marca para não enfileirar de novo</td><td>colapsa por padrão; marca de 120 s no VCL embutido</td><td>resposta não guardável sem a marca serializa os pedidos atrás de cada busca</td></tr>
+      <tr><td>nginx</td><td class="param"><code>proxy_cache_lock</code> · <code>proxy_cache_lock_timeout</code></td><td>só um pedido por chave vai à origem; os outros esperam (cenário 5)</td><td>off · 5 s</td><td>depois do timeout, os que esperavam vão à origem e a resposta deles não é guardada</td></tr>
+      <tr><td>nginx</td><td class="param"><code>proxy_cache_key</code></td><td>chave de cache</td><td><code>$scheme$proxy_host$request_uri</code></td><td><code>$request_uri</code> inclui a query string inteira: <code>utm_*</code> fragmenta a chave (31,5% no cenário 6)</td></tr>
+      <tr><td>nginx</td><td class="param"><code>proxy_cache_use_stale updating</code> · <code>proxy_cache_background_update</code></td><td>serve a cópia velha e atualiza em segundo plano</td><td>off · off</td><td>ligar só o <code>use_stale</code> e esquecer o <code>background_update</code>: o primeiro pedido ainda espera</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Vary</code></td><td>cada valor do header listado vira uma cópia diferente</td><td>—</td><td><code>Vary: User-Agent</code> cria centenas de cópias (16,4% de acerto no cenário 6); normalize antes</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Age</code> · <code>Cache-Status</code> (RFC 9211)</td><td>idade da cópia e resultado do cache em cada camada</td><td>—</td><td>cada CDN tem seu header próprio (<code>X-Cache</code>, <code>cf-cache-status</code>); compare camadas com cuidado</td></tr>
+      <tr><td>DNS</td><td class="param">EDNS Client Subnet (RFC 7871) · TTL do registro</td><td>o resolvedor manda um prefixo do IP do usuário; o TTL limita quanto tempo uma resposta vale</td><td>—</td><td>nem todo resolvedor manda o prefixo; TTL alto atrasa tirar um PoP da rota, TTL baixo multiplica consultas</td></tr>
+    </tbody>
+  </table></div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>O que uma CDN melhora, além do cache?</summary>
-      <p>A latência do handshake (TCP e TLS acontecem com o PoP, perto), a carga na origem (a maior parte dos pedidos nem chega lá), a proteção contra picos e ataques (o PoP absorve) e a disponibilidade (com stale-if-error, conteúdo em cache continua no ar se a origem cair).</p></details>
-    <details><summary>Por que mais PoPs podem significar menos acerto?</summary>
-      <p>Cada PoP vê só o tráfego da sua região. Com TTL, um objeto só é reaproveitado se for pedido de novo antes de vencer, e dividindo o tráfego cada PoP pede cada objeto menos vezes. A solução é uma camada intermediária (shield) que junta os misses de todos os PoPs antes da origem.</p></details>
-    <details><summary>Como escolher o TTL?</summary>
-      <p>Pelo atraso que o conteúdo tolera. Arquivos com hash no nome podem ter TTL de um ano (nunca mudam). HTML e APIs públicas, segundos ou minutos, com stale-while-revalidate para não fazer o usuário esperar. Conteúdo pessoal, não vai para cache compartilhado.</p></details>
-    <details><summary>Como publicar uma nova versão do site sem quebrar ninguém?</summary>
-      <p>Colocar o hash do conteúdo no nome dos arquivos estáticos (app.3f9a.js) e TTL longo neles; HTML com TTL curto, e purge do HTML no deploy. Cada HTML referencia exatamente os arquivos da sua versão, então nunca há mistura, e as versões antigas continuam disponíveis para quem ainda tem o HTML velho.</p></details>
-    <details><summary>O que acontece quando um objeto muito popular vence?</summary>
-      <p>Sem proteção, todos os pedidos que chegam enquanto o PoP busca a nova versão vão à origem ao mesmo tempo (thundering herd). Request collapsing junta os pedidos iguais numa busca só; stale-while-revalidate serve a cópia velha enquanto a nova chega, sem ninguém esperar.</p></details>
-    <details><summary>Por que a taxa de acerto da minha CDN está baixa?</summary>
-      <p>Olhar a chave de cache: parâmetros de rastreamento, cache-busters, cookies ou um Vary amplo multiplicam as cópias. Depois, o TTL (curto demais ou <code>no-cache</code> sem motivo), a cauda longa (muitos objetos pedidos poucas vezes) e a falta de shield.</p></details>
+      <p>A latência do handshake (TCP e TLS acontecem com o PoP, perto), a carga na origem (a maior parte dos pedidos nem chega lá), a proteção contra picos e ataques (o PoP absorve) e a disponibilidade (com stale-if-error, o que está em cache continua no ar se a origem cair). No cenário 1, um usuário em Sydney com 90% de acerto paga 60 ms em média por pedido em conexão nova, contra 620 ms sem CDN; mesmo num miss, 256 ms em vez de 620 ms, porque o PoP fala com a origem por uma conexão já aberta.</p>
+      <p class="fu"><b>Follow-up:</b> "E para uma API que nunca pode ser guardada?" Ainda ganha o handshake curto, a conexão reaproveitada até a origem e a absorção de ataques.</p>
+      <p class="pit"><b>Erro comum:</b> reduzir CDN a "cache de arquivos estáticos". O handshake e a proteção da origem valem mesmo com 0% de acerto.</p></details>
     <details><summary>DNS geográfico ou anycast?</summary>
-      <p>DNS geográfico escolhe o PoP pela localização do resolvedor, o que erra com resolvedores distantes (atenuado pelo EDNS Client Subnet) e demora a reagir por causa do TTL do DNS. Anycast usa o roteamento da internet: reage rápido e não depende do resolvedor, mas segue a rota do BGP, que nem sempre é a de menor latência. Muitas CDNs usam anycast.</p></details>
+      <p>DNS geográfico escolhe o PoP pela localização do resolvedor, o que erra com resolvedores distantes (atenuado pelo EDNS Client Subnet) e demora a reagir por causa do TTL do DNS, mas permite decidir por carga e medição. Anycast usa o roteamento da internet: reage rápido e não depende do resolvedor, mas segue a rota do BGP, que nem sempre é a de menor latência. Muitas CDNs usam anycast; outras, como a Akamai, mapeiam por DNS.</p>
+      <p class="fu"><b>Follow-up:</b> "Anycast não quebra conexões TCP quando a rota muda?" Pode, se a rota mudar no meio da conexão. Na prática as rotas são estáveis o bastante para pedidos HTTP curtos; conexões longas sentem mais.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que anycast "sempre manda para o PoP mais rápido". Manda para o mais próximo segundo o BGP.</p></details>
+    <details><summary>Como escolher o TTL?</summary>
+      <p>Pelo atraso que o conteúdo tolera. No cenário 3, 10 s de TTL dão 61,7% de acerto com 0,15% de respostas velhas; 5 min dão 94,3% com 7,02% velhas; 1 h, 99,4% com metade velha. Arquivos com hash no nome podem ter TTL de um ano (nunca mudam). HTML e APIs públicas, segundos ou minutos, com stale-while-revalidate. Conteúdo pessoal não vai para cache compartilhado.</p>
+      <p class="fu"><b>Follow-up:</b> "E se eu precisar mudar algo antes do TTL?" Purge para o HTML, URL versionada para os estáticos (cenário 4).</p>
+      <p class="pit"><b>Erro comum:</b> procurar o TTL "certo". É uma troca entre acerto e idade; decide quem conhece o conteúdo.</p></details>
+    <details><summary>Puxar no miss ou empurrar antes?</summary>
+      <p>Puxar (pull) é o padrão: o PoP busca na origem no primeiro miss. Funciona para qualquer conteúdo, mas o primeiro pedido de cada PoP paga o miss. Empurrar (push ou pré-posicionar) copia o conteúdo antes, como o Open Connect faz fora do horário de pico. Só compensa quando se sabe o que vai ser pedido e quando.</p>
+      <p class="fu"><b>Follow-up:</b> "E para o lançamento de uma série às 0h?" Pré-posicionar nos PoPs e aquecer o shield antes do horário, em vez de deixar o primeiro minuto bater na origem.</p>
+      <p class="pit"><b>Erro comum:</b> empurrar o catálogo inteiro. Ocupa espaço com a cauda longa que ninguém vai pedir e expulsa o que é popular.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Por que mais PoPs podem significar menos acerto?</summary>
+      <p>Cada PoP vê só o tráfego da sua região. Com TTL, um objeto só é reaproveitado se for pedido de novo antes de vencer, e dividindo o tráfego cada PoP pede cada objeto menos vezes. No cenário 2, com TTL de 10 min, o acerto cai de 43,7% com 1 PoP para 12,1% com 64. A solução é uma camada intermediária (shield) que junta os misses: a origem recebe ~56% com 1 ou com 64 PoPs.</p>
+      <p class="fu"><b>Follow-up:</b> "E sem TTL?" O LRU acerta o mesmo com 1 ou 16 PoPs (48,7% e 46,2%); o problema volta com 64, quando cada PoP recebe pouco e nunca enche.</p>
+      <p class="pit"><b>Erro comum:</b> pensar que mais PoPs só melhoram. Melhoram a latência e pioram o acerto por PoP.</p></details>
+    <details><summary>Como publicar uma nova versão do site sem quebrar ninguém?</summary>
+      <p>Hash do conteúdo no nome dos estáticos (app.3f9a.js) com TTL longo, HTML com TTL curto e purge do HTML no deploy. No cenário 4, esperar o TTL deixa 77,8% das páginas com HTML e JS de versões trocadas; purgar só o JS ainda deixa 30,8%; URL versionada com purge do HTML chega a 0,0% e a 99,6% de páginas novas.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não purgar tudo a cada deploy?" Porque o cache fica frio de uma vez e a origem recebe todos os misses juntos.</p>
+      <p class="pit"><b>Erro comum:</b> purgar o JS e esquecer o HTML. Quem ainda tem o HTML velho recebe o JS novo: página quebrada por até 5 min.</p></details>
+    <details><summary>O que acontece quando um objeto muito popular vence?</summary>
+      <p>Sem proteção, todos os pedidos que chegam enquanto o PoP busca a nova versão vão à origem (thundering herd). No cenário 5, a 5.000 pedidos/s com TTL de 60 s, são 9.861 pedidos à origem e um pico de 1.013 simultâneos em 10 min. Request collapsing junta os pedidos iguais numa busca: 10 pedidos à origem e pico de 1. Com stale-while-revalidate, só os 979 da primeira busca esperam.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a resposta não puder ser guardada?" Os pedidos em espera ficam em fila atrás de cada busca; por isso o Varnish marca a chave como "não guardável" por um tempo (hit-for-miss).</p>
+      <p class="pit"><b>Erro comum:</b> achar que o collapsing resolve a espera. Ele protege a origem; quem tira a espera do usuário é servir a cópia velha.</p></details>
+    <details><summary>Por que a taxa de acerto da minha CDN está baixa?</summary>
+      <p>Primeiro a chave: no cenário 6, só o caminho dá 68,3%; com a query string, 31,5%; com cookie de sessão, 0,0%; com <code>Vary: User-Agent</code>, 16,4%; normalizada por compressão, 60,3%. Depois o TTL (curto demais ou <code>no-cache</code> sem motivo), a cauda longa (muitos objetos pedidos poucas vezes), PoPs demais sem shield e conteúdo que a CDN nem tenta guardar, como HTML sem regra.</p>
+      <p class="fu"><b>Follow-up:</b> "Como você descobre qual é o caso?" Pelos logs da borda: chaves distintas por URL, motivo do miss e idade das cópias.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o TTL primeiro. Se a chave está fragmentada, TTL maior só guarda mais cópias que ninguém reaproveita.</p></details>
+    <details><summary>Acerto por pedido ou por byte?</summary>
+      <p>Os dois, porque contam coisas diferentes. Por pedido mede quantos usuários foram atendidos pela borda; por byte mede quanto tráfego deixou de sair da origem. Num site com ícones pequenos muito pedidos e vídeos grandes pouco pedidos, o acerto por pedido pode ser alto e o por byte baixo, e é este que paga o egress da origem.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual você otimiza?" Depende do que dói: latência do usuário pede acerto por pedido; custo de saída e capacidade da origem pedem acerto por byte. Políticas que favorecem objetos pequenos sobem um e podem baixar o outro.</p>
+      <p class="pit"><b>Erro comum:</b> comparar CDNs ou configurações por um número só, sem dizer qual.</p></details>
+    <details><summary>Onde pôr o shield e quantas camadas usar?</summary>
+      <p>Perto da origem, para que o trecho shield → origem seja curto. Uma camada já resolve o cenário 2 (origem em ~56% com 64 PoPs). Mais camadas (borda → regional → central) ajudam quando há muitas regiões e uma origem frágil, mas cada uma é mais um salto num miss e mais um lugar para medir.</p>
+      <p class="fu"><b>Follow-up:</b> "E com duas origens em regiões diferentes?" Um shield por origem, cada um ao lado da sua.</p>
+      <p class="pit"><b>Erro comum:</b> escolher o shield perto dos usuários. Ele vira só mais um PoP, e o miss continua atravessando o mundo.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>A origem caiu por 5 minutos. O que o usuário vê?</summary>
+      <p>Depende da configuração. No cenário 3, com a origem fora do ar entre 20 e 25 min e TTL de 60 s, só com TTL há 140.149 erros 5xx; com stale-while-revalidate, os mesmos 140.149; com stale-if-error, 2 erros, e 140.147 respostas vencidas servidas no lugar. O que estava em cache continua no ar, um pouco velho; o que nunca foi guardado falha de qualquer jeito.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a queda durar 2 horas?" Defina até quando a cópia velha vale; passado esse prazo, uma página de erro amigável servida pela própria borda é melhor que um timeout.</p>
+      <p class="pit"><b>Erro comum:</b> achar que stale-while-revalidate cobre a queda. Ele tira a espera; quem cobre o erro é o stale-if-error.</p></details>
+    <details><summary>Como usar a CDN numa página com o nome do usuário?</summary>
+      <p>Separar o que é igual para todos do que é pessoal. O HTML base vai para o cache; o pedaço pessoal vem de uma chamada à API (que não é guardada) ou é montado no próprio PoP por uma função de borda que junta o HTML em cache com o fragmento. Pôr o cookie de sessão na chave leva ao 0,0% de acerto do cenário 6.</p>
+      <p class="fu"><b>Follow-up:</b> "E para não vazar dados de um usuário para outro?" Respostas pessoais com <code>Cache-Control: private</code> ou <code>no-store</code>, e testes que conferem que a resposta guardada não tem dado pessoal.</p>
+      <p class="pit"><b>Erro comum:</b> guardar a página inteira com o nome de quem pediu primeiro. É o vazamento clássico de cache compartilhado.</p></details>
+    <details><summary>Como impedir que alguém contorne a CDN e ataque a origem?</summary>
+      <p>Tornar a origem inalcançável sem passar pela CDN: aceitar só a faixa de IPs dela, exigir um cabeçalho secreto que a CDN acrescenta, ou TLS mútuo entre CDN e origem. Também esconder o IP da origem (ele aparece em DNS antigo, e-mails, subdomínios esquecidos).</p>
+      <p class="fu"><b>Follow-up:</b> "E se o atacante pedir URLs únicas para forçar misses?" A CDN não guarda nada, e cada pedido chega à origem: aí entram rate limiting na borda (<a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a>) e regras que ignoram parâmetros desconhecidos na chave.</p>
+      <p class="pit"><b>Erro comum:</b> confiar só no cache para absorver ataques. Pedidos que dão miss passam direto.</p></details>
+    <details><summary>Como você mostraria que a CDN está ajudando?</summary>
+      <p>Com números das duas pontas: acerto por pedido e por byte em cada camada (borda e shield), pedidos e bytes que chegam à origem, e a latência vista pelo usuário por região (medição no navegador, não só no PoP). Para testar uma mudança, comparar regiões ou uma fatia do tráfego antes e depois, olhando os headers <code>Age</code> e de status de cache.</p>
+      <p class="fu"><b>Follow-up:</b> "E como testar a chave e o TTL antes de ir para produção?" Reproduzir uma amostra dos logs reais num simulador como o deste exemplo, que conta acerto e chaves distintas para cada regra.</p>
+      <p class="pit"><b>Erro comum:</b> olhar só o acerto da borda. Com Tiered Cache ou shield, é a camada superior que decide quanto chega à origem.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado, sementes fixas e a mesma saída em toda execução. No cenário 1, os RTTs entre regiões são premissas declaradas e o PoP fica a poucos milissegundos do usuário. No cenário 2, 1 milhão de objetos Zipf 0,8, 4 milhões de pedidos em 4 h, 100 mil objetos por PoP e um shield de 200 mil. No cenário 3, 10 mil objetos a 500 pedidos/s por 1 h, cada um mudando em média a cada 30 min. No cenário 4, 20 PoPs a 10 páginas/s e um purge que leva de 0,2 a 5 s para chegar a cada PoP. No cenário 5, 5.000 pedidos/s num objeto com TTL de 60 s e origem de 200 ms. No cenário 6, 20 mil objetos Zipf 0,9, 50 mil usuários e um PoP com 4 mil objetos. São números do modelo, não de uma CDN real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/traffic/cdn/CdnDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=45</code>.</p>
 </section>
 

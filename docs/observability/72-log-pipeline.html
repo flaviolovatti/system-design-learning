@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento verde-floresta do tema observabilidade (exemplos 55, 56, 72).
-   Simulador no topo (o agente no pico); depois caminho da linha → políticas de buffer → parsing → máscara → índice × rótulos → cardinalidade → correlação → retenção → auditoria → produção → entrevista.
+   Simulador no topo (o agente no pico); depois caminho da linha → políticas de buffer → parsing → máscara → índice × rótulos → cardinalidade → correlação → retenção → auditoria → como o mercado usa → tecnologias e configurações → produção → entrevista.
    Gráfico: séries com o par azul/laranja da página 55 (o acento não é cor de série). */
 :root {
   --bg: #F1F4F8;
@@ -170,6 +170,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -178,6 +191,7 @@ details .table-wrap { margin-top: 10px; border: none; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="55-metrics-timeseries.html">55 · Métricas e séries temporais</a>
     <a href="56-distributed-tracing.html">56 · Tracing distribuído</a>
     <a href="72-log-pipeline.html" aria-current="page">72 · Pipeline de logs</a>
   </nav>
@@ -474,14 +488,14 @@ accepted = Math.min(want, room);
       <thead><tr><th>200.000 eventos (26,6 MB crus)</th><th>Índice completo</th><th>Só rótulos</th></tr></thead>
       <tbody>
         <tr><td>Armazenado</td><td><span class="pill bad">40,7 MB (1,53×)</span></td><td><span class="pill ok">3,9 MB (0,14×)</span></td></tr>
-        <tr><td>Consulta A: <code>pagamentos</code>, ERROR, "timeout"</td><td>159 achadas · 22.784 postings lidos · 3,5 ms</td><td>159 achadas · 509 linhas varridas (75,5 KB) · 2,5 ms</td></tr>
-        <tr><td>Consulta B: um <code>trace_id</code></td><td><span class="pill ok">1 posting lido · 0,07 ms</span></td><td><span class="pill bad">200.000 linhas varridas (26,7 MB) · 95 ms</span></td></tr>
+        <tr><td>Consulta A: <code>pagamentos</code>, ERROR, "timeout"</td><td>159 achadas · 22.784 postings lidos</td><td>159 achadas · 509 linhas varridas (75,5 KB) · ~0,15 ms no modelo</td></tr>
+        <tr><td>Consulta B: um <code>trace_id</code></td><td><span class="pill ok">1 posting lido</span></td><td><span class="pill bad">200.000 linhas varridas (26,7 MB) · ~53 ms no modelo</span></td></tr>
       </tbody>
     </table>
   </div>
   <div class="notes">
-    <div class="note"><h3>Quando o rótulo filtra, varrer é barato</h3><p>Na consulta A, os rótulos já levam a 1 stream de 509 linhas, e varrê-las custa o mesmo que cruzar as listas do índice (os tempos são desta máquina e variam entre execuções). É o caso comum: quase toda busca começa por serviço e nível.</p></div>
-    <div class="note"><h3>Quando não filtra, varre tudo</h3><p>Na consulta B, <code>trace_id</code> não é rótulo: são 80 streams, todos os blocos descomprimidos, mais de 1.000× mais lento que o índice. Com 23 GB por dia, essa varredura precisa de muitos processos em paralelo, e é isso que o Loki faz (quebra a consulta por intervalo de tempo e por stream).</p></div>
+    <div class="note"><h3>Quando o rótulo filtra, varrer é barato</h3><p>Na consulta A, os rótulos já levam a 1 stream de 509 linhas, e varrê-las custa ~0,15 ms no modelo (premissa: varredura a 500 MB/s por núcleo, entre descomprimir e procurar o texto), na mesma ordem de cruzar 22.784 postings do índice. É o caso comum: quase toda busca começa por serviço e nível.</p></div>
+    <div class="note"><h3>Quando não filtra, varre tudo</h3><p>Na consulta B, <code>trace_id</code> não é rótulo: são 80 streams, todos os blocos descomprimidos (26,7 MB, ~53 ms no modelo) contra 1 posting lido no índice. Com 23 GB por dia, essa varredura precisa de muitos processos em paralelo, e é isso que o Loki faz (quebra a consulta por intervalo de tempo e por stream).</p></div>
     <div class="note"><h3>O preço do índice</h3><p>O índice completo é maior que os próprios dados comprimidos (14,1 MB contra 3,9 MB) e cada linha ingerida atualiza vários termos, o que custa CPU e escrita aleatória no pico. Premissas do tamanho: 4 bytes por posting, termo + 8 bytes por entrada, documento em JSON sem compressão.</p></div>
   </div>
   <div class="codecol">
@@ -565,36 +579,148 @@ accepted = Math.min(want, room);
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de blogs de engenharia e da documentação pública dos projetos. Detalhes de versão e de limites mudam; o desenho por trás é o mesmo deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Elastic · Elasticsearch e OpenSearch</span><h3>Indexar cada campo de cada linha</h3>
+      <p><b>Problema:</b> times querem buscar qualquer texto em qualquer log, na hora.</p>
+      <p><b>Escolha:</b> um índice invertido por campo (o do <a href="../storage/39-inverted-index.html">exemplo 39</a>), em geral um índice por dia ou por rollover, e uma política de ciclo de vida que move índices antigos de nós quentes para mornos, frios e, por fim, apaga.</p>
+      <p><b>Trade-off:</b> toda busca é rápida, mas o índice ocupa mais que os dados: no cenário 5, 1,53× o cru contra 0,14× guardando só rótulos e blocos comprimidos. Cada linha também atualiza vários termos, o que pesa justamente no pico.</p></div>
+    <div class="case"><span class="who">Grafana · Loki</span><h3>Indexar só os rótulos</h3>
+      <p><b>Problema:</b> guardar muito log barato, aceitando buscas mais lentas fora do caminho comum.</p>
+      <p><b>Escolha:</b> o índice só sabe quais streams (combinações de rótulos) existem e em quais blocos estão; o conteúdo vai comprimido para o object storage, e a consulta filtra por rótulo e varre o resto em paralelo. A documentação recomenda poucos rótulos de baixa cardinalidade.</p>
+      <p><b>Trade-off:</b> um rótulo de alta cardinalidade explode o número de streams. No cenário 6, <code>trace_id</code> como rótulo cria 200.000 streams de 1 linha e 34,7 MB, contra 80 streams e 3,9 MB com <code>service</code> e <code>level</code>.</p></div>
+    <div class="case"><span class="who">Uber e Cloudflare · logs em ClickHouse</span><h3>Banco colunar no lugar do índice invertido</h3>
+      <p><b>Problema:</b> volumes em que o custo e a operação de um cluster de índice completo deixaram de compensar.</p>
+      <p><b>Escolha:</b> a Uber descreveu em 2021 a troca da plataforma de logs baseada em ELK por uma sobre ClickHouse, com os campos em colunas; a Cloudflare usa ClickHouse há anos para analisar logs HTTP. A compressão por coluna e a varredura vetorizada são as do <a href="../dataprocessing/44-columnar-storage.html">exemplo 44</a>.</p>
+      <p><b>Trade-off:</b> agregações e filtros por campo ficam baratos; busca de texto livre em qualquer lugar da linha vira varredura, como a consulta B do cenário 5.</p></div>
+    <div class="case"><span class="who">Fluent Bit, Fluentd, Vector, Logstash</span><h3>O agente decide o que acontece no pico</h3>
+      <p><b>Problema:</b> o destino fica lento ou fora do ar e as linhas continuam chegando.</p>
+      <p><b>Escolha:</b> buffer em memória com limite, buffer em disco, ou pausar a leitura. Fluent Bit e Vector rodam em cada máquina (num Kubernetes, como DaemonSet lendo os arquivos dos containers); Logstash é mais pesado e costuma ficar centralizado.</p>
+      <p><b>Trade-off:</b> é a tabela do cenário 2: memória perde 4.150.000 linhas sem escolher, incluindo 830.000 ERROR; disco não perde nada, mas atrasa até 700 s; amostrar por nível perde o mesmo volume e nenhum ERROR.</p></div>
+    <div class="case"><span class="who">Kafka · transporte entre agente e processamento</span><h3>Um log no meio do pipeline</h3>
+      <p><b>Problema:</b> o processamento e a indexação não aguentam o pico do incidente, e um bug no parser estraga horas de dados.</p>
+      <p><b>Escolha:</b> os agentes escrevem num tópico; indexação, arquivamento e outros consumidores leem no próprio ritmo. A retenção e as partições são as do <a href="../messaging/22-partitioned-log.html">exemplo 22</a>.</p>
+      <p><b>Trade-off:</b> mais uma peça para operar, mas o pico do cenário 1 (10× mais linhas por 5 min) vira atraso, não perda, e dá para reprocessar quando o formato muda, como o serviço pagamentos no cenário 3.</p></div>
+    <div class="case"><span class="who">Splunk, CloudWatch Logs · cobrança por volume</span><h3>Custo como critério de desenho</h3>
+      <p><b>Problema:</b> serviços gerenciados cobram por GB ingerido e por GB guardado.</p>
+      <p><b>Escolha:</b> filtrar e amostrar já no agente, reter pouco no serviço indexado e mandar o histórico para object storage, consultado com um motor de varredura (S3 + Athena, por exemplo).</p>
+      <p><b>Trade-off:</b> no modelo do cenário 7, 7 dias indexados mais 90 dias frios dão 3× mais histórico por 25% do custo de 30 dias indexados; a busca no frio é lenta. No CloudWatch Logs, a retenção padrão de um grupo de log é nunca expirar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa. Refresh, shards e merge do Elasticsearch estão no <a href="../storage/39-inverted-index.html">exemplo 39</a>; retenção e partições do Kafka, no <a href="../messaging/22-partitioned-log.html">exemplo 22</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Fluent Bit</td><td class="param"><code>Mem_Buf_Limit</code> (no input)</td><td>teto de memória do input; ao atingir, a leitura daquele input pausa (cenário 2, política "memória")</td><td>sem limite</td><td>sem o teto, o agente cresce até ser morto por falta de memória no pico; com input de rede, pausar significa recusar linhas</td></tr>
+      <tr><td>Fluent Bit</td><td class="param"><code>storage.type filesystem</code> · <code>storage.path</code></td><td>buffer em disco em vez de memória (política "disco")</td><td><code>memory</code></td><td>sem <code>storage.total_limit_size</code> no output, um destino fora por horas enche o disco da máquina</td></tr>
+      <tr><td>Fluent Bit</td><td class="param"><code>Retry_Limit</code> (no output)</td><td>quantas vezes reenviar um lote que falhou</td><td>1</td><td>com o padrão, um destino fora por alguns segundos já faz lotes serem descartados</td></tr>
+      <tr><td>Vector</td><td class="param"><code>buffer.type</code> · <code>buffer.max_events</code></td><td>buffer de cada destino em memória ou em disco</td><td><code>memory</code> · 500 eventos</td><td>achar que 500 eventos seguram um pico de 20.000 linhas/s</td></tr>
+      <tr><td>Vector</td><td class="param"><code>buffer.when_full</code></td><td><code>block</code> segura a entrada (backpressure); <code>drop_newest</code> descarta</td><td><code>block</code></td><td>bloquear propaga até a aplicação se ela escreve direto no agente (cenário 2: 1.334 s travada)</td></tr>
+      <tr><td>logback</td><td class="param"><code>AsyncAppender</code> <code>queueSize</code> · <code>discardingThreshold</code> · <code>neverBlock</code></td><td>fila entre a aplicação e o appender; com a fila 80% cheia, descarta TRACE, DEBUG e INFO</td><td>256 · 20% restante · false</td><td>com <code>neverBlock=false</code>, fila cheia trava a thread que loga</td></tr>
+      <tr><td>Log4j 2</td><td class="param"><code>log4j2.asyncQueueFullPolicy</code></td><td>o que fazer quando a fila dos loggers assíncronos enche</td><td><code>Default</code> (bloqueia)</td><td>trocar para <code>Discard</code> sem saber que ele descarta por nível e pode levar WARN junto</td></tr>
+      <tr><td>Loki</td><td class="param"><code>limits_config.ingestion_rate_mb</code> · <code>ingestion_burst_size_mb</code></td><td>teto de ingestão por tenant</td><td>4 · 6</td><td>um tenant em incidente bate no limite e recebe erro justamente quando mais loga</td></tr>
+      <tr><td>Loki</td><td class="param"><code>limits_config.max_global_streams_per_user</code></td><td>teto de streams ativos por tenant; protege contra rótulos de alta cardinalidade (cenário 6)</td><td>5000</td><td>subir o teto para acomodar um rótulo como <code>trace_id</code> em vez de tirar o rótulo</td></tr>
+      <tr><td>Loki</td><td class="param"><code>ingester.chunk_target_size</code></td><td>tamanho comprimido alvo de cada bloco</td><td>1.572.864 bytes (1,5 MB)</td><td>muitos streams pequenos nunca chegam ao alvo e viram muitos blocos minúsculos no object storage</td></tr>
+      <tr><td>Loki</td><td class="param"><code>limits_config.retention_period</code> · <code>compactor.retention_enabled</code></td><td>apaga blocos mais velhos que o período</td><td>0 (sem expiração) · false</td><td>configurar o período e esquecer de ligar a retenção no compactor: nada é apagado</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.lifecycle.name</code> · fases hot/warm/cold/frozen/delete</td><td>política de ciclo de vida: rollover, mudança de nó e exclusão (cenário 7)</td><td>—</td><td>política criada mas não ligada ao template do índice: índices novos nascem sem ela</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.mapping.total_fields.limit</code></td><td>teto de campos por índice com mapeamento dinâmico</td><td>1000</td><td>cada serviço inventa campos e o índice para de aceitar documentos (explosão de mapeamento)</td></tr>
+      <tr><td>OpenTelemetry Collector</td><td class="param">processadores <code>transform</code> · <code>redaction</code> · <code>filter</code></td><td>mascarar, remover atributos e descartar linhas antes de exportar (cenário 4)</td><td>—</td><td>mascarar só no destino: o dado já passou pelo transporte e pelos buffers</td></tr>
+      <tr><td>CloudWatch Logs</td><td class="param">retenção do grupo de log</td><td>por quanto tempo o grupo guarda os eventos</td><td>nunca expira</td><td>grupos criados automaticamente acumulando anos de logs sem ninguém decidir</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="pr-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="pr-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Agentes: Fluent Bit, Vector, Logstash</h3><p>Fluent Bit e Vector rodam em cada máquina (num Kubernetes, como DaemonSet lendo os arquivos dos containers) e têm buffer em memória ou em disco configurável, com limites. Logstash é mais pesado e costuma ficar no meio, processando.</p></div>
-    <div class="note"><h3>Transporte: Kafka</h3><p>Um tópico de logs entre os agentes e o processamento absorve o pico, permite vários consumidores (indexação, arquivamento, detecção de fraude) e reprocessar quando o parser muda.</p></div>
-    <div class="note"><h3>Índice completo: Elasticsearch e OpenSearch</h3><p>Índices invertidos por campo, geralmente um índice por dia, com políticas de ciclo de vida que movem índices antigos para nós mais baratos ou para snapshots em object storage.</p></div>
-    <div class="note"><h3>Só rótulos: Loki</h3><p>Indexa só rótulos e guarda blocos comprimidos em object storage; as consultas (LogQL) filtram por rótulo e varrem o conteúdo em paralelo. A documentação recomenda poucos rótulos de baixa cardinalidade.</p></div>
-    <div class="note"><h3>SaaS: Splunk, CloudWatch Logs e similares</h3><p>Cobram por GB ingerido e por GB guardado, o que torna amostragem, filtros no agente e retenção uma decisão de orçamento. CloudWatch Logs Insights varre os grupos de log por consulta.</p></div>
-    <div class="note"><h3>OpenTelemetry</h3><p>Padroniza o formato dos logs e a propagação do <code>trace_id</code>, e o OpenTelemetry Collector faz o papel de agente e de processamento (filtros, máscara, amostragem).</p></div>
+    <div class="note"><h3>Log com schema</h3><p>Campos fixos em todo serviço (horário, nível, serviço, <code>trace_id</code>) e uma versão do formato. No cenário 3, 6,5% das linhas em texto não casam com o regex, e 5.070 delas são de um serviço que só mudou o formato.</p></div>
+    <div class="note"><h3>Orçamento por serviço</h3><p>Medir quantas linhas e bytes cada serviço manda e pôr teto por serviço ou por tenant. Um serviço que passa a logar 10× mais não pode derrubar a busca de todos.</p></div>
+    <div class="note"><h3>Escolher o que perder antes do pico</h3><p>A amostragem por nível precisa estar configurada antes do incidente. No cenário 2, ela perde o mesmo volume que o buffer em memória, mas nenhum ERROR.</p></div>
+    <div class="note"><h3>Auditoria por outro caminho</h3><p>Fila durável, sem amostragem, com retenção definida por regra (cenário 8). Quem lê a auditoria não é quem lê o DEBUG.</p></div>
+    <div class="note"><h3>Máscara testada</h3><p>Um teste que manda linhas com e-mail, CPF e cartão pelo pipeline e confere o destino. No cenário 4, sem máscara, as 3.834 linhas com e-mail chegam visíveis.</p></div>
+    <div class="note"><h3>Medir o próprio pipeline</h3><p>Linhas descartadas por agente, uso do buffer em disco e atraso de ponta a ponta, como métricas (<a href="55-metrics-timeseries.html">exemplo 55</a>). Um pipeline que perde em silêncio parece um sistema sem erros.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Desenhe um sistema de logs para centenas de serviços.</summary>
-      <p>Logs estruturados (JSON) com <code>trace_id</code>; agente por máquina com buffer limitado; um log particionado como transporte; processamento que faz parse, enriquece e mascara; armazenamento em camadas, com dias recentes indexados e o histórico em blocos comprimidos no object storage. Auditoria por um caminho próprio. Dimensionar pelo pico de incidente, não pela média.</p></details>
-    <details><summary>O que acontece quando chegam mais logs do que o pipeline aguenta?</summary>
-      <p>O buffer enche e é preciso escolher: descartar (barato, mas perde ERROR junto com DEBUG), guardar em disco (sem perda, com atraso de minutos), bloquear a aplicação (nunca: o log derruba o serviço) ou amostrar por prioridade (perde DEBUG/INFO e mantém ERROR e auditoria). O transporte durável no meio reduz o problema ao agente.</p></details>
-    <details><summary>Por que não indexar todos os campos de todos os logs?</summary>
-      <p>Porque o índice é maior que os dados comprimidos (na demo, 1,53× o cru contra 0,14×), cada linha custa várias atualizações de índice no pico e o custo cresce com a retenção. Indexar só rótulos de baixa cardinalidade e varrer blocos comprimidos é muito mais barato; o preço são as buscas que não filtram por rótulo, mais lentas.</p></details>
-    <details><summary>Por que trace_id não deve ser rótulo?</summary>
-      <p>Cada valor distinto cria um stream: com <code>trace_id</code>, um por requisição, com blocos de 1 linha que não comprimem e um índice do tamanho dos dados (na demo, 34,7 MB contra 3,9 MB). Ele fica como campo do conteúdo, e a busca por ele é limitada pelo intervalo de tempo do trace.</p></details>
-    <details><summary>Como evitar que dados pessoais apareçam nos logs?</summary>
-      <p>Primeiro, não logar: objetos de domínio com <code>toString</code> seguro e listas do que pode ser logado. Depois, mascarar no processamento, antes de indexar, por padrões (e-mail, CPF, cartão). Depois de indexado, o dado está em índices, réplicas e backups, e apagar fica caro.</p></details>
-    <details><summary>Qual a diferença entre logs, métricas e traces?</summary>
-      <p>Métricas são números agregados, baratos e bons para alertar; logs são eventos individuais com detalhe, caros por volume; traces mostram o caminho de uma requisição entre serviços. O <code>trace_id</code> liga os três: do alerta para o trace e do trace para as linhas de log.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Desenhe um sistema de logs para centenas de serviços.</summary>
+    <p>Logs estruturados (JSON) com <code>trace_id</code>; agente por máquina com buffer limitado; um log particionado como transporte; processamento que faz parse, enriquece e mascara; armazenamento em camadas, com dias recentes indexados e o histórico em blocos comprimidos no object storage. Auditoria por um caminho próprio. Dimensionar pelo pico de incidente: no cenário 1, 5 minutos de incidente trazem 10× mais linhas e 67× mais ERROR.</p>
+    <p class="fu"><b>Follow-up:</b> qual parte você dimensiona pelo pico e qual pela média? O transporte e o buffer pelo pico; o armazenamento pela média vezes a retenção.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar pela média do dia e descobrir no primeiro incidente que os logs sumiram justo quando eram necessários.</p></details>
+  <details><summary>Qual a diferença entre logs, métricas e traces?</summary>
+    <p>Métricas são números agregados, baratos e bons para alertar; logs são eventos individuais com detalhe, caros por volume; traces mostram o caminho de uma requisição entre serviços. O <code>trace_id</code> liga os três: do alerta para o trace e do trace para as linhas de log (<a href="56-distributed-tracing.html">exemplo 56</a>).</p>
+    <p class="fu"><b>Follow-up:</b> taxa de erro deve vir dos logs? Melhor de uma métrica: contar linhas de log depende de amostragem e de parse.</p>
+    <p class="pit"><b>Erro comum:</b> alertar contando linhas de log com regex; quando a amostragem ou o formato mudam, o alerta muda junto.</p></details>
+  <details><summary>Por que log estruturado em vez de texto livre?</summary>
+    <p>Porque o parse de texto quebra em silêncio: no cenário 3, 13.548 de 208.478 linhas não casam com o regex, entre pedaços de stack trace e um serviço que mudou o formato. Em JSON, as 200.000 linhas são lidas, e a stack trace vai dentro de um campo.</p>
+    <p class="fu"><b>Follow-up:</b> e as linhas que já chegam em texto, de software de terceiros? Parse no processamento, com contador de linhas não parseadas e uma saída para elas.</p>
+    <p class="pit"><b>Erro comum:</b> descartar as linhas que não parseiam; elas somem das buscas e dos alertas, e ninguém percebe.</p></details>
+  <details><summary>Como evitar que dados pessoais apareçam nos logs?</summary>
+    <p>Primeiro, não logar: objetos de domínio com <code>toString</code> seguro e listas do que pode ser logado. Depois, mascarar no processamento, antes de indexar, por padrões (e-mail, CPF, cartão). No cenário 4, 3.834 linhas com e-mail viram 0 com a máscara.</p>
+    <p class="fu"><b>Follow-up:</b> e se já foi indexado? Está em índices, réplicas, buffers e backups: apagar exige reindexar e esperar o backup vencer.</p>
+    <p class="pit"><b>Erro comum:</b> mascarar só na tela de busca; o dado continua guardado em claro.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece quando chegam mais logs do que o pipeline aguenta?</summary>
+    <p>O buffer enche e é preciso escolher. Descartar sem critério perde ERROR junto com DEBUG (cenário 2: 830.000 ERROR perdidos); disco não perde, mas atrasa até 700 s; bloquear a aplicação trava o usuário por 1.334 s; amostrar por prioridade perde o mesmo volume e nenhum ERROR nem auditoria. O transporte durável no meio reduz o problema ao agente.</p>
+    <p class="fu"><b>Follow-up:</b> quem decide a prioridade? O nível e o tipo do evento, configurados no agente antes do pico.</p>
+    <p class="pit"><b>Erro comum:</b> escolher backpressure até a aplicação: o log passa a derrubar o serviço que deveria explicar.</p></details>
+  <details><summary>Por que não indexar todos os campos de todos os logs?</summary>
+    <p>Porque o índice é maior que os dados comprimidos (no cenário 5, 1,53× o cru contra 0,14×), cada linha custa várias atualizações de índice no pico e o custo cresce com a retenção. Indexar só rótulos de baixa cardinalidade e varrer blocos comprimidos é muito mais barato; o preço são as buscas que não filtram por rótulo: a consulta B varre 26,7 MB, ~53 ms no modelo, contra 1 posting no índice.</p>
+    <p class="fu"><b>Follow-up:</b> e se precisar buscar rápido por <code>trace_id</code>? Um índice separado só para esse campo, ou buscar pelo intervalo de tempo do trace.</p>
+    <p class="pit"><b>Erro comum:</b> comparar só o custo de disco e esquecer a CPU de indexar no pico.</p></details>
+  <details><summary>Por que trace_id não deve ser rótulo?</summary>
+    <p>Cada valor distinto cria um stream: com <code>trace_id</code>, um por requisição, com blocos de 1 linha que não comprimem e um índice do tamanho dos dados (no cenário 6, 200.000 streams e 34,7 MB contra 80 streams e 3,9 MB). Ele fica como campo do conteúdo, e a busca por ele é limitada pelo intervalo de tempo do trace.</p>
+    <p class="fu"><b>Follow-up:</b> e um shard de 64 valores como rótulo? 5.118 streams e 4,9 MB: aceitável se ajudar a paralelizar, mas cada rótulo multiplica os streams.</p>
+    <p class="pit"><b>Erro comum:</b> pôr id de usuário ou de pedido como rótulo "para facilitar a busca".</p></details>
+  <details><summary>Buffer em memória ou em disco no agente?</summary>
+    <p>Memória é rápida e some quando o agente reinicia ou estoura; disco segura o pico e o reinício, ao custo de atraso (cenário 2: buffer zera em 612 s com memória e 1.649 s com disco) e de espaço na máquina. Para logs que importam, disco com teto; para DEBUG, memória e descarte.</p>
+    <p class="fu"><b>Follow-up:</b> o que pôr de teto no disco? O suficiente para o destino ficar fora pelo tempo que você aceita, medido em GB pela taxa de pico.</p>
+    <p class="pit"><b>Erro comum:</b> buffer em disco sem limite na mesma partição da aplicação: o agente enche o disco e derruba o serviço.</p></details>
+  <details><summary>Como logar de forma assíncrona sem travar a aplicação nem perder ERROR?</summary>
+    <p>Uma fila entre a thread da requisição e o appender. No logback, o <code>AsyncAppender</code> tem fila de 256 e, com 80% dela cheia, descarta TRACE, DEBUG e INFO, mas mantém WARN e ERROR; com <code>neverBlock=false</code>, fila cheia bloqueia a thread. É a escolha do cenário 2, só que dentro do processo.</p>
+    <p class="fu"><b>Follow-up:</b> e quando o processo cai? O que estava na fila se perde; por isso auditoria não vai por esse caminho.</p>
+    <p class="pit"><b>Erro comum:</b> logar de forma síncrona para um destino de rede: uma lentidão do coletor vira latência da requisição.</p></details>
+  <details><summary>Quanto tempo guardar e onde?</summary>
+    <p>Camadas: poucos dias indexados para investigação, meses em blocos comprimidos para histórico, auditoria pelo prazo legal. No modelo do cenário 7, 7 dias indexados mais 90 frios custam 526, contra 2.127 de 30 dias indexados: 3× mais histórico por 25% do custo.</p>
+    <p class="fu"><b>Follow-up:</b> quem decide o prazo? O negócio e o jurídico, por tipo de log; o default técnico é o menor que ainda responde às investigações comuns.</p>
+    <p class="pit"><b>Erro comum:</b> retenção infinita por padrão "para garantir", e a conta e os dados pessoais crescendo sem dono.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>No incidente de ontem, os logs dos primeiros minutos sumiram. Por quê?</summary>
+    <p>Provavelmente o buffer do agente estourou no pico e descartou sem escolher, ou o destino recusou por limite de ingestão. Olhe as métricas de descarte dos agentes e os erros de limite no destino; o cenário 2 mostra 4.150.000 linhas perdidas em 5 minutos com buffer em memória.</p>
+    <p class="fu"><b>Follow-up:</b> como evitar no próximo? Amostragem por nível no agente, buffer em disco para ERROR e um transporte durável no meio.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o buffer em memória: só adia o estouro e aumenta o que se perde quando o agente reinicia.</p></details>
+  <details><summary>Preciso achar um trace_id em 90 dias de logs frios.</summary>
+    <p>Sem índice para o campo, é varredura: o custo cresce com o volume do intervalo (a consulta B já varre todos os 80 streams num conjunto pequeno). Reduza o intervalo pelo horário do trace, filtre pelos rótulos que der (serviço) e paralelize, como faz um motor sobre object storage.</p>
+    <p class="fu"><b>Follow-up:</b> e se essa busca for frequente? Um índice só de <code>trace_id</code> → bloco, bem menor que o índice completo.</p>
+    <p class="pit"><b>Erro comum:</b> varrer os 90 dias inteiros em vez de usar a janela de tempo que o próprio trace dá.</p></details>
+  <details><summary>Um serviço passou a logar 10× mais depois do deploy.</summary>
+    <p>Teto por serviço no agente ou no destino, para o problema ficar com ele; alerta pelo volume por serviço; e conversar com o time: quase sempre é DEBUG ligado ou um log dentro de um laço.</p>
+    <p class="fu"><b>Follow-up:</b> e se o aumento for legítimo? Renegociar o orçamento e a retenção daquele serviço, não subir o limite de todos.</p>
+    <p class="pit"><b>Erro comum:</b> deixar todos os serviços dividirem o mesmo limite, e o barulhento derrubar a ingestão dos outros.</p></details>
+  <details><summary>Como testar o pipeline de logs?</summary>
+    <p>Injetar carga de pico (como o cenário 1) com o destino lento ou fora e conferir o que foi perdido por nível; mandar linhas com dados pessoais e procurar no destino; mudar o formato de um serviço e ver o contador de não parseadas subir; derrubar o agente e conferir o que o buffer em disco devolveu.</p>
+    <p class="fu"><b>Follow-up:</b> como saber que perdeu? Contar no emissor e no destino por janela e comparar.</p>
+    <p class="pit"><b>Erro comum:</b> testar só com o destino saudável: o pipeline sempre funciona quando nada dá errado.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: eventos sintéticos com sementes fixas e tempo simulado. 20 serviços a 2.000 linhas/s com linha JSON média de 134 bytes; incidente de 5 min a 10×; no cenário 2, envio de até 6.000 linhas/s e buffer em memória de 50.000 linhas; nos cenários 3 a 6, 200 mil eventos. Os tempos de busca do cenário 5 vêm de um modelo (varredura a 500 MB/s por núcleo), não de medição; o custo do cenário 7 é relativo e não é preço de nenhum fornecedor.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/observability/logs/LogsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=72</code>.</p>
 </section>
 

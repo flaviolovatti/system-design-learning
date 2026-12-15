@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento rosa para o tema de cache (tokens do exemplo 09).
-   Simulador do cluster no topo; depois roteamento → chave viral → perda de nó → novo nó → aquecimento → memória → TTL → replicação → conexões → código → produção → entrevista. Gráfico do aquecimento: 4 séries com as cores 1–4 da paleta de referência do dataviz, validadas nas duas superfícies. */
+   Simulador do cluster no topo; depois roteamento → chave viral → perda de nó → novo nó → aquecimento → memória → TTL → replicação → conexões → código → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas / aprofundamento / follow-ups) → rodando o exemplo. Gráfico do aquecimento: 4 séries com as cores 1–4 da paleta de referência do dataviz, validadas nas duas superfícies. */
 :root {
   --bg: #F5F3F4;
   --surface: #FFFFFF;
@@ -227,6 +227,19 @@ svg .grid { stroke: var(--line); stroke-width: 1; }
 :root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; } }
 :root[data-theme="dark"] { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -234,6 +247,9 @@ svg .grid { stroke: var(--line); stroke-width: 1; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="09-lru-cache.html">09 · Cache LRU</a>
+    <a href="76-tinylfu.html">76 · W-TinyLFU e admissão</a>
+    <a href="77-cache-invalidation.html">77 · Invalidação de cache</a>
     <a href="78-cache-cluster.html" aria-current="page">78 · Cluster de cache</a>
   </nav>
   <span class="eyebrow">System design · exemplo 78 · cache</span>
@@ -646,29 +662,138 @@ svg .grid { stroke: var(--line); stroke-width: 1; }
   <p class="hint">Simplificado do arquivo real. O vetor <code>owner</code> é calculado uma vez por roteamento (<code>Routing.java</code>: CRC16 do Redis, anel do exemplo 04 ou MD5 % N), e a simulação não refaz o hash a cada pedido.</p>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Seis desenhos conhecidos de cluster de cache. Cada um escolheu onde fica o roteamento, o que fazer quando um nó cai e como encher um cluster vazio; as tabelas desta página medem exatamente essas escolhas.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Redis Cluster</span><h3>Slots no servidor, roteamento no cliente</h3>
+      <p><b>Problema:</b> dividir o espaço de chaves entre primários sem proxy no caminho e sem parar para mudar a topologia.</p>
+      <p><b>Escolha:</b> <code>CRC16(chave) % 16384</code> dá o slot, e cada primário é dono de faixas de slots. O cliente guarda o mapa; se errar o nó, recebe <code>MOVED</code> (o slot mudou de dono de vez) ou <code>ASK</code> (o slot está no meio de uma migração, só aquela chave vai ao nó novo). Os nós trocam estado por gossip e promovem uma réplica quando a maioria dos primários concorda que o nó está fora.</p>
+      <p><b>Por quê:</b> mover um slot leva as chaves junto (<code>MIGRATE</code>), por isso o 9º nó entra com 0 erros e o banco faz menos consultas do que sem ele (tabela do 9º nó).</p>
+      <p><b>Trade-off:</b> comandos com várias chaves só funcionam no mesmo slot (hash tag); o cliente precisa ser "cluster-aware"; e o tempo de detecção (<code>cluster-node-timeout</code>) é o que mais pesa quando um nó cai: 55.544 erros com 15 s contra 2.539 com 2 s.</p></div>
+    <div class="case"><span class="who">Facebook · mcrouter</span><h3>Memcached burro, roteador esperto</h3>
+      <p><b>Problema:</b> milhares de servidores memcached que não sabem nada uns dos outros, e dezenas de milhares de processos de aplicação falando com eles.</p>
+      <p><b>Escolha:</b> o mcrouter, um proxy que fala o protocolo do memcached e roda em cada host de aplicação, faz o hash consistente, separa pools por padrão de acesso (pools pequenos e replicados para chaves muito lidas), manda os pedidos de nós caídos para um <em>gutter pool</em> e faz o <em>cold cluster warmup</em>: no miss do cluster novo, lê do cluster quente antes de ir ao banco.</p>
+      <p><b>Por quê:</b> o warmup é a linha "miss lê do cluster antigo": pico de 9.321/s no banco e 0 erros, contra 18.750/s e 151.658 erros enchendo o cluster com todo o tráfego.</p>
+      <p><b>Trade-off:</b> durante o warmup o cluster novo pode servir valor que o antigo ainda não invalidou; o artigo <em>Scaling Memcache at Facebook</em> (NSDI 2013) trata isso com um atraso curto nos deletes do cluster novo. Mais um componente para operar em cada host.</p></div>
+    <div class="case"><span class="who">Twitter · twemproxy</span><h3>Um proxy para juntar conexões</h3>
+      <p><b>Problema:</b> cada processo abrindo conexão com cada nó: com 16.000 clientes, 16.000 conexões em cada nó, não importa quantos nós (tabela de conexões).</p>
+      <p><b>Escolha:</b> o twemproxy (nutcracker) fica entre a aplicação e os nós de memcached ou Redis, faz o sharding (por exemplo, ketama) e multiplexa muitos clientes em poucas conexões por nó, juntando pedidos em lote.</p>
+      <p><b>Por quê:</b> com um pool de 40 proxies, cada nó vê 40 conexões em vez de 16.000; a aplicação não precisa conhecer a topologia.</p>
+      <p><b>Trade-off:</b> um salto de rede a mais e um ponto a escalar; o proxy não migra dados, então tirar um nó do anel (<code>auto_eject_hosts</code>) remapeia as chaves dele para nós frios, como a linha "sem réplica: anel remapeia".</p></div>
+    <div class="case"><span class="who">Netflix · EVCache</span><h3>Uma cópia completa por zona</h3>
+      <p><b>Problema:</b> perder uma zona de disponibilidade inteira sem jogar a carga dela no banco.</p>
+      <p><b>Escolha:</b> o EVCache, construído sobre memcached, mantém uma cópia dos dados em cada zona. O cliente escreve em todas as cópias e lê da sua zona; se a leitura local falha, tenta outra zona.</p>
+      <p><b>Por quê:</b> um nó ou uma zona que cai vira leitura em outra zona, não miss: é o efeito da linha "réplica assume", sem esperar promoção.</p>
+      <p><b>Trade-off:</b> memória multiplicada pelo número de zonas e escritas em todas elas; as cópias podem divergir por um tempo se uma escrita falha numa zona. Para encher cópias novas, a Netflix descreveu publicamente ferramentas de aquecimento que copiam de uma cópia existente, a mesma ideia do pré-carregamento.</p></div>
+    <div class="case"><span class="who">AWS · ElastiCache e MemoryDB</span><h3>O mesmo cluster, gerenciado</h3>
+      <p><b>Problema:</b> operar resharding, failover e atualização de versão sem um time dedicado.</p>
+      <p><b>Escolha:</b> no ElastiCache, Redis ou Valkey em modo cluster é o Redis Cluster gerenciado, com réplicas em outra zona, failover automático e resharding online. O MemoryDB usa a mesma interface, mas grava cada escrita num log de transações durável entre zonas antes de confirmar.</p>
+      <p><b>Por quê:</b> no ElastiCache, a replicação continua assíncrona e o failover perde a janela da tabela de replicação (cerca de 20 escritas por queda com 10 ms de atraso). O MemoryDB troca latência de escrita por não perder escrita confirmada, e passa a servir como banco, não só cache.</p>
+      <p><b>Trade-off:</b> menos botões (alguns parâmetros não podem ser mudados) e o custo do serviço; o tamanho do nó e o número de shards continuam sendo decisão sua.</p></div>
+    <div class="case"><span class="who">Redis · detecção de chaves quentes</span><h3>Achar a chave antes que ela ache você</h3>
+      <p><b>Problema:</b> um nó com CPU no limite e os outros folgados, sem saber qual chave é a culpada.</p>
+      <p><b>Escolha:</b> o <code>redis-cli --hotkeys</code> varre as chaves e lê os contadores LFU de cada uma (exige uma política <code>maxmemory-policy</code> LFU); o <code>--bigkeys</code> acha os valores grandes, outra causa comum de nó quente. Em escala, muitos times fazem como esta demo: contam no cliente ou no proxy com um sketch e promovem as chaves marcadas para um L1 local.</p>
+      <p><b>Por quê:</b> o sketch no cliente marcou a chave viral em 654 ms com 16.576 bytes por cliente, e o L1 levou o nó mais cheio de 107% para 56% da capacidade.</p>
+      <p><b>Trade-off:</b> o <code>--hotkeys</code> é uma varredura (custa CPU no nó já quente e não é em tempo real); o L1 serve valor com até 1 s de idade.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o que as tabelas desta página medem: detecção de falha, failover, migração, conexões e aquecimento. Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Redis Cluster</td><td class="param"><code>cluster-node-timeout</code></td><td>quanto tempo sem resposta até um nó ser marcado como falho e a réplica poder assumir (tabela "um nó morre")</td><td>15000 ms</td><td>baixar demais gera failover falso numa pausa de GC, rede lenta ou <code>fork</code> para snapshot; subir demais deixa o banco recebendo o tráfego do nó morto</td></tr>
+      <tr><td>Redis Cluster</td><td class="param"><code>cluster-require-full-coverage</code></td><td>com <code>yes</code>, um slot sem dono faz o cluster inteiro recusar pedidos</td><td><code>yes</code></td><td>num cache, perder 1/8 das chaves derruba os outros 7/8; <code>no</code> deixa os slots com dono continuarem respondendo</td></tr>
+      <tr><td>Redis Cluster</td><td class="param"><code>cluster-allow-reads-when-down</code></td><td>deixa o nó responder leituras mesmo com o cluster marcado como fora</td><td><code>no</code></td><td>ligar sem lembrar que as leituras podem vir de uma visão velha da topologia</td></tr>
+      <tr><td>Redis Cluster</td><td class="param"><code>cluster-replica-validity-factor</code></td><td>réplica desconectada do primário por tempo demais não pode ser promovida</td><td>10</td><td>com 0, qualquer réplica pode assumir, até uma muito atrasada, e a perda no failover cresce como na tabela de replicação</td></tr>
+      <tr><td>Redis Cluster</td><td class="param"><code>cluster-migration-barrier</code></td><td>réplicas que um primário precisa manter antes de ceder uma para um primário órfão</td><td>1</td><td>sem réplicas sobrando, um primário que perdeu a sua fica sem proteção até alguém notar</td></tr>
+      <tr><td>Redis</td><td class="param"><code>repl-backlog-size</code></td><td>buffer de escritas recentes que permite à réplica reconectar só com o que faltou (resync parcial)</td><td>1 MB</td><td>pequeno para a taxa de escrita: cada reconexão vira cópia completa, com <code>fork</code> e rede cheia no primário</td></tr>
+      <tr><td>Redis</td><td class="param"><code>min-replicas-to-write</code> · <code>min-replicas-max-lag</code></td><td>o primário recusa escritas se não tiver N réplicas com atraso abaixo do limite</td><td>0 · 10 s</td><td>achar que isso torna a replicação síncrona: limita a janela de perda, não a zera (para isso, <code>WAIT</code>)</td></tr>
+      <tr><td>Redis</td><td class="param"><code>WAIT numreplicas timeout</code></td><td>bloqueia o cliente até N réplicas confirmarem as escritas anteriores</td><td>—</td><td>usar em toda escrita de cache: dobra a latência por um dado que pode ser refeito do banco</td></tr>
+      <tr><td>Redis Cluster</td><td class="param"><code>READONLY</code></td><td>permite que a conexão leia de uma réplica em vez de ser redirecionada ao primário</td><td>desligado</td><td>espalha a leitura de uma chave quente, mas a réplica pode estar atrás: lê valor que o primário já apagou</td></tr>
+      <tr><td>redis-cli</td><td class="param"><code>--cluster add-node</code> · <code>reshard</code> · <code>rebalance</code></td><td>entra um nó vazio e move slots com as chaves para ele (tabela do 9º nó)</td><td>—</td><td><code>add-node</code> sozinho não move nada: o nó novo fica sem slots até o reshard</td></tr>
+      <tr><td>redis-cli</td><td class="param"><code>--hotkeys</code> · <code>--bigkeys</code></td><td>varre as chaves e aponta as mais acessadas (contadores LFU) e os maiores valores</td><td>—</td><td><code>--hotkeys</code> falha sem política LFU; a varredura pesa no nó que já está quente</td></tr>
+      <tr><td>Lettuce (Java)</td><td class="param"><code>ClusterTopologyRefreshOptions</code></td><td>atualiza o mapa de slots do cliente periodicamente ou ao receber <code>MOVED</code>/desconexões</td><td>atualização periódica desligada</td><td>depois de um failover, o cliente insiste no nó antigo até alguém reiniciar a aplicação</td></tr>
+      <tr><td>mcrouter</td><td class="param"><code>PoolRoute</code> · <code>FailoverRoute</code> · <code>WarmUpRoute</code> · <code>AllSyncRoute</code></td><td>rotas compostas em JSON: hash num pool, desvio para gutter na falha, leitura do cluster quente no miss, escrita em todas as réplicas</td><td>—</td><td>replicar a escrita sem pensar no delete: uma réplica que perdeu o delete serve o valor velho até o TTL</td></tr>
+      <tr><td>twemproxy</td><td class="param"><code>distribution</code> · <code>hash</code> · <code>auto_eject_hosts</code> · <code>server_failure_limit</code></td><td>algoritmo de sharding (ketama, modula, random) e quando tirar um nó que falha do anel</td><td><code>auto_eject_hosts: false</code></td><td><code>modula</code> é o <code>hash % N</code> da tabela do 9º nó; ligar o eject remapeia as chaves do nó para nós frios</td></tr>
+      <tr><td>Memcached</td><td class="param"><code>-c</code> (conexões máximas)</td><td>limite de conexões simultâneas por servidor</td><td>1024</td><td>com roteamento direto e milhares de processos, o limite estoura antes da memória (tabela de conexões)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Redis Cluster</h3><p>São 16.384 slots, com o roteamento no cliente. Um cliente que manda a chave ao nó errado recebe <code>MOVED</code> ou <code>ASK</code> (durante uma migração). Cada primário tem réplicas assíncronas, e os nós detectam a falha por gossip, com <code>cluster-node-timeout</code> de 15 s por padrão. Por padrão, um slot sem dono derruba o cluster inteiro (<code>cluster-require-full-coverage yes</code>).</p></div>
-    <div class="note"><h3>Memcached no Facebook</h3><p>Os nós não conversam entre si; o roteamento fica no mcrouter, um proxy que roda junto da aplicação. O artigo <em>Scaling Memcache at Facebook</em> (NSDI 2013) descreve leases contra manada e valor velho, pools separados para chaves de padrões diferentes, <em>cold cluster warmup</em> lendo do cluster quente, e o "gutter pool", que assume os pedidos de nós caídos para não jogá-los no banco.</p></div>
-    <div class="note"><h3>Twemproxy e ElastiCache</h3><p>O twemproxy (nutcracker), do Twitter, é um proxy que faz o sharding por ketama para memcached e Redis e agrega conexões. No ElastiCache da AWS, o Redis ou o Valkey em modo cluster é o Redis Cluster gerenciado, com failover para réplica em outra zona.</p></div>
-    <div class="note"><h3>Chaves quentes</h3><p>O <code>redis-cli --hotkeys</code> usa os contadores LFU do próprio Redis (exige uma política <code>maxmemory-policy</code> LFU). Grandes empresas usam detecção no cliente ou no proxy, como aqui, e mandam as chaves marcadas para um L1 local por alguns segundos.</p></div>
+    <div class="note"><h3>Olhe o nó mais cheio, não a média</h3><p>A média do cluster esconde o problema: com a chave viral, a média ficou longe do limite e o nó mais cheio chegou a 107%. Alerte por max/média de carga e de memória por nó, e por comandos lentos no nó.</p></div>
+    <div class="note"><h3>Folga para perder um nó</h3><p>Um oitavo dos pedidos vira miss quando um nó cai, e o banco foi a 18.179/s com capacidade de 15 mil/s. Dimensione o banco (ou o load shedding) para a perda de um nó durante o tempo de detecção, não para o cluster saudável.</p></div>
+    <div class="note"><h3>Reinicie um nó por vez</h3><p>Atualização de versão ou de tipo de máquina é rolante: promova a réplica, troque o antigo, espere a réplica nova sincronizar e só então passe ao próximo. Reiniciar tudo junto é a linha "frio, 100% do tráfego de uma vez".</p></div>
+    <div class="note"><h3>Hash tag com parcimônia</h3><p><code>{user:1000}</code> junta as chaves de um usuário no mesmo slot para <code>MGET</code> e transações. Uma tag muito popular (<code>{config}</code>, <code>{home}</code>) concentra tráfego num slot e cria o nó quente de propósito.</p></div>
+    <div class="note"><h3>Ensaie o failover</h3><p>Derrube um primário em homologação e meça: quanto tempo até a promoção, quantos erros na aplicação e se o cliente atualizou o mapa de slots sozinho. É o ensaio que mostra se o <code>cluster-node-timeout</code> e o refresh do cliente estão certos.</p></div>
+    <div class="note"><h3>Capacidade por memória total</h3><p>O acerto depende da memória somada (40% das chaves deu 90,43%); o equilíbrio depende do roteamento. Antes de adicionar nós para "ganhar memória", confira se não é um nó desequilibrado: com 1 vnode, o pior nó era dono de 25,36% das chaves.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="int-h">
   <h2 id="int-h">Perguntas de entrevista</h2>
-  <details><summary>Uma chave recebe 15% do tráfego e derruba um nó. O que fazer?</summary><p>Primeiro detectar, porque não dá para tratar todas as chaves assim: um Count-Min por cliente (ou no proxy), com janela curta, marca a chave em menos de 1 s. Depois, ou espalhar (N cópias com sufixo aleatório; cada escrita apaga as N) ou tirá-la do cluster (L1 local de 1 s; cada cliente busca no máximo 1×/s). Na demo, o nó mais cheio caiu de 107% para 78% com cópias e para 56% com L1. O L1 aceita até 1 s de valor velho.</p></details>
-  <details><summary>Por que não usar hash % N?</summary><p>Porque ao entrar ou sair um nó quase todas as chaves mudam de dono: 88,88% de 8 para 9 nós. Na demo, isso deu 112 mil erros, como num reinício a frio. Com anel ou slots, só ~1/N das chaves muda.</p></details>
-  <details><summary>Um nó de cache morreu. O que o banco sente, e como diminuir isso?</summary><p>Todo o tráfego daquele nó vira miss: um oitavo do total foi direto ao banco, que passou da capacidade. Uma réplica por nó resolve a parte longa, porque a promovida já tem os dados. Mas o que mais pesa é o tempo até declarar o nó morto: com 15 s de detecção foram 55 mil erros, contra 2,5 mil com 2 s. Outras defesas são um gutter pool, limitar o banco (load shedding) ou servir valor velho.</p></details>
-  <details><summary>Como pôr no ar um cluster de cache vazio?</summary><p>Nunca com todo o tráfego de uma vez: foram 15 s de banco saturado e 151 mil erros. Há três boas opções. Ler do cluster antigo nos misses (Facebook), desviar o tráfego em rampa ou restaurar um snapshot. Aquecer só as chaves mais quentes ajuda pouco se o resto dos misses não couber no banco.</p></details>
-  <details><summary>O que se perde num failover do Redis?</summary><p>As escritas confirmadas que ainda não tinham chegado à réplica: em média, a taxa de escrita vezes o atraso. Num cache, o pior é um <code>DEL</code> perdido, porque a réplica promovida volta a servir o valor velho até o TTL. <code>WAIT</code> reduz a janela, ao custo de latência.</p></details>
-  <details><summary>Por que colocar jitter no TTL?</summary><p>Chaves gravadas juntas (num aquecimento ou num deploy) expiram juntas. Com 120 s fixos, o banco saturou por 5 s; com ±10%, o pico caiu para 12,3 mil/s, sem erros. A coalescência (lease ou single-flight) tira os misses duplicados da mesma chave, mas não resolve chaves diferentes expirando juntas.</p></details>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que não usar hash % N?</summary><p>Porque ao entrar ou sair um nó quase todas as chaves mudam de dono: 88,88% de 8 para 9 nós. Na demo, isso deu 111.897 erros, como num reinício a frio. Com anel ou slots, só ~1/N das chaves muda (11,1%).</p>
+    <p class="fu"><b>Follow-up:</b> "Anel ou slots?" Slots são uma tabela explícita (slot → nó), então dá para mover um slot de cada vez, com as chaves, e equilibrar à mão; o anel calcula o dono e não guarda tabela, mas mover dados junto fica por conta de quem opera.</p>
+    <p class="pit"><b>Erro comum:</b> achar que hash consistente resolve chave quente. Ele distribui chaves, não popularidade: com slots, as chaves ficam em 1,000 de max/média e a carga em 1,456.</p></details>
+  <details><summary>O que é hash tag e quando usar?</summary><p>No Redis Cluster, só o trecho entre chaves entra no hash: <code>{user:1000}:perfil</code> e <code>{user:1000}:pedidos</code> caem no mesmo slot (1649 na demo). É o que permite <code>MGET</code>, transação ou script com várias chaves.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu precisar de chaves de usuários diferentes juntas?" Não dá sem concentrar: ou o cliente divide o <code>MGET</code> por slot e faz em paralelo, ou o modelo de dados muda.</p>
+    <p class="pit"><b>Erro comum:</b> usar uma tag fixa para "facilitar" (<code>{app}:…</code>), que põe o cluster inteiro num slot.</p></details>
+  <details><summary>Um nó de cache morreu. O que o banco sente, e como diminuir isso?</summary><p>Todo o tráfego daquele nó vira miss: um oitavo do total foi direto ao banco, que passou da capacidade (18.179/s contra 15 mil/s). Uma réplica por nó resolve a parte longa, porque a promovida já tem os dados. Mas o que mais pesa é o tempo até declarar o nó morto: com 15 s de detecção foram 55.544 erros, contra 2.539 com 2 s.</p>
+    <p class="fu"><b>Follow-up:</b> "E sem réplica?" Gutter pool (nós reservados que recebem os pedidos do nó caído, com TTL curto), load shedding no banco ou servir valor velho de um L1.</p>
+    <p class="pit"><b>Erro comum:</b> responder só "tem réplica" e esquecer a janela de detecção, que é onde estão quase todos os erros.</p></details>
+  <details><summary>Vale a pena ter réplica num cache?</summary><p>Depende do custo de um nó frio. Sem réplica, o acerto ficou em 88,86% em vez de 90,26% e o banco fez 77.366 consultas extras; com réplica assumindo em 2 s, foram 15.467. Se o banco aguenta um nó frio com folga, a réplica é memória dobrada para pouco ganho.</p>
+    <p class="fu"><b>Follow-up:</b> "E ler das réplicas para dividir carga?" Ajuda numa chave quente de leitura, mas a réplica está atrás do primário: lê valor que já foi apagado.</p>
+    <p class="pit"><b>Erro comum:</b> tratar a réplica de cache como durabilidade. A replicação é assíncrona e o failover perde a janela de escrita.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Uma chave recebe 15% do tráfego e derruba um nó. O que fazer?</summary><p>Primeiro detectar, porque não dá para tratar todas as chaves assim: um Count-Min por cliente (ou no proxy), com janela curta, marcou a chave em 654 ms. Depois, ou espalhar (8 cópias com sufixo; cada escrita apaga as 8) ou tirá-la do cluster (L1 local de 1 s; cada cliente busca no máximo 1×/s). O nó mais cheio caiu de 107% para 78% com cópias e para 56% com L1.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual dos dois?" L1 quando 1 s de idade é aceitável (contadores, home, configuração); cópias quando não é, pagando escrita multiplicada.</p>
+    <p class="pit"><b>Erro comum:</b> "adicionar mais nós". Uma chave mora num nó só; mais nós não dividem uma chave.</p></details>
+  <details><summary>Como pôr no ar um cluster de cache vazio?</summary><p>Nunca com todo o tráfego de uma vez: foram cerca de 15 s de banco saturado e 151.658 erros. Há três boas opções: ler do cluster antigo nos misses (0 erros, pico de 9.321/s), desviar o tráfego em rampa (pico de 9.593/s) ou restaurar um snapshot (91,23% de acerto desde o início).</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não pré-carregar as chaves mais quentes?" As 100 mil mais quentes cobrem 83,02% do tráfego e sobram 17 mil misses/s para um banco de 15 mil/s: ainda houve 1.358 erros.</p>
+    <p class="pit"><b>Erro comum:</b> confiar no hit ratio do primeiro minuto. Ele sobe rápido; o banco é que satura no começo.</p></details>
+  <details><summary>O que se perde num failover do Redis?</summary><p>As escritas confirmadas que ainda não tinham chegado à réplica: em média, a taxa de escrita vezes o atraso (20,3 por queda com 10 ms). Num cache, o pior é um <code>DEL</code> perdido (6,1 por queda), porque a réplica promovida volta a servir o valor velho até o TTL.</p>
+    <p class="fu"><b>Follow-up:</b> "Como zerar?" <code>WAIT</code> na escrita que importa, ou um serviço com log durável antes de confirmar (MemoryDB). Para cache comum, TTL em tudo limita o estrago.</p>
+    <p class="pit"><b>Erro comum:</b> achar que <code>min-replicas-to-write</code> torna a escrita síncrona.</p></details>
+  <details><summary>Por que colocar jitter no TTL?</summary><p>Chaves gravadas juntas (num aquecimento ou num deploy) expiram juntas. Com 120 s fixos, o banco saturou por 5 s e houve 35.839 erros; com ±10%, o pico caiu para 12.315/s, sem erros.</p>
+    <p class="fu"><b>Follow-up:</b> "E coalescer os misses não basta?" Tira os 9.140 misses duplicados da mesma chave, mas não resolve chaves diferentes expirando juntas: com TTL fixo e coalescência ainda houve 23.288 erros.</p>
+    <p class="pit"><b>Erro comum:</b> pôr jitter só no TTL e carregar o cluster inteiro de uma vez com o mesmo instante de gravação.</p></details>
+  <details><summary>Como o Redis Cluster move um slot sem parar?</summary><p>O slot fica "migrando" na origem e "importando" no destino. As chaves vão uma a uma com <code>MIGRATE</code>. Uma chave que já saiu responde <code>ASK</code>: o cliente manda aquele pedido ao destino (precedido de <code>ASKING</code>) sem mudar o mapa. Quando o slot inteiro passou, os nós anunciam o novo dono e o cliente passa a receber <code>MOVED</code> e atualiza o mapa.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual o custo?" Cada chave fica bloqueada durante a cópia; valores grandes travam o nó por mais tempo. Por isso o reshard é feito aos poucos.</p>
+    <p class="pit"><b>Erro comum:</b> confundir <code>ASK</code> com <code>MOVED</code> e atualizar o mapa a cada <code>ASK</code>, mandando o resto do slot ao nó errado.</p></details>
+  <details><summary>Roteamento no cliente ou proxy?</summary><p>No cliente, sem salto extra, mas cada processo abre conexão com cada nó: 16.000 conexões por nó na demo, e 8.192.000 no total com 512 nós. Um proxy por host junta os processos (1.000 por nó); um pool de proxies junta tudo (40 por nó) e esconde a topologia.</p>
+    <p class="fu"><b>Follow-up:</b> "E a latência?" Um proxy local custa pouco (mesmo host); um pool remoto acrescenta uma ida e volta inteira em cada pedido.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o proxy também precisa escalar e falhar bem: ele vira o ponto único se for um só.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"Vamos baixar o cluster-node-timeout para 1 s." Boa ideia?</summary><p>Menos tempo de detecção é menos erro (2 s deram 2.539 erros contra 55.544 com 15 s). Mas o timeout precisa ser maior que as pausas normais do nó: <code>fork</code> para snapshot, rede congestionada, um comando lento. Failover falso também custa: a réplica promovida perde a janela de escrita e o primário antigo volta como réplica e precisa ressincronizar.</p>
+    <p class="fu"><b>Follow-up:</b> "Como escolher?" Medir as pausas reais (latência do nó em p99,9 e tempo de <code>fork</code>) e ficar acima delas com folga; ensaiar.</p>
+    <p class="pit"><b>Erro comum:</b> mexer no timeout sem mexer no cliente: se ele não atualiza o mapa, a promoção rápida não ajuda.</p></details>
+  <details><summary>Um nó está com CPU em 100% e os outros em 40%. Como investigar?</summary><p>Três suspeitos: chave quente (<code>--hotkeys</code>, ou o sketch no cliente), valor grande (<code>--bigkeys</code>, um <code>HGETALL</code> numa hash enorme) ou slots demais naquele nó (distribuição de slots por nó). Os dois primeiros não se resolvem movendo slots.</p>
+    <p class="fu"><b>Follow-up:</b> "E se for chave quente de escrita?" L1 não ajuda; dividir a chave (contador por partição somado na leitura) ou agregar no cliente antes de escrever.</p>
+    <p class="pit"><b>Erro comum:</b> rebalancear slots e ver o problema mudar de nó junto com a chave.</p></details>
+  <details><summary>Quantos nós e quanta memória por nó?</summary><p>Comece pelo acerto que o banco aguenta: com 50 mil chaves por nó (40% do total), o acerto foi 90,43% e o banco precisou de 9.570/s; com 25 mil, 83,27% e 16.730/s, acima da capacidade. Depois, nós suficientes para que perder um caiba no banco e para que nenhum nó passe do limite de CPU e conexões.</p>
+    <p class="fu"><b>Follow-up:</b> "Poucos nós grandes ou muitos pequenos?" Muitos pequenos: perder um custa menos e o reshard é mais fino; o preço é mais conexões e mais operação.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar pela memória média e esquecer o desequilíbrio de chaves e de carga por nó.</p></details>
+  <details><summary>E com várias zonas de disponibilidade?</summary><p>Duas escolhas: réplicas do Redis em outra zona (uma cópia de cada shard, failover entre zonas) ou uma cópia completa por zona, como o EVCache, com leitura local. A primeira gasta menos memória; a segunda transforma a queda de uma zona em leitura remota, sem miss.</p>
+    <p class="fu"><b>Follow-up:</b> "E entre regiões?" Normalmente um cluster por região, com invalidação entre regiões; o valor e a consistência ficam no banco (ver a <a href="77-cache-invalidation.html">invalidação</a>).</p>
+    <p class="pit"><b>Erro comum:</b> ler o cache de outra região no caminho normal: a latência da rede come o ganho do cache.</p></details>
 </section>
 
 <section aria-labelledby="run-h">
-  <h2 id="run-h">Para rodar</h2>
-  <p>A demo imprime as nove tabelas desta página com semente fixa: os números se repetem a cada execução, que leva cerca de 40 s. São cerca de 240 milhões de pedidos simulados, em passos de 10 ms.</p>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: 1 milhão de chaves com popularidade Zipf (s = 0,99), 8 nós com 25 mil ops/s de capacidade cada, banco de 15 mil consultas/s, 500 clientes, tempo simulado em passos de 10 ms e semente fixa. A saída é a mesma em toda execução, que leva cerca de 40 s (cerca de 240 milhões de pedidos simulados). São números do modelo, não de um Redis ou memcached real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/caching/cachecluster/CacheClusterDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=78</code>.</p>
 </section>
 

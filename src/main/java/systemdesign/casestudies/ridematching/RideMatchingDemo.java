@@ -45,6 +45,9 @@ public class RideMatchingDemo {
         System.out.println("  » As posições são efêmeras: valem por segundos. Ficam em memória, por região, e não num banco com fsync por escrita.");
     }
 
+    /** Premissa do custo de examinar um candidato na busca (distância + comparação), declarada e não medida. */
+    static final int NS_PER_EXAMINED = 14;
+
     static void scenario2_geoIndex() {
         title("Cenário 2 — Índice geográfico em memória: 50 mil motoristas, buscar os 10 mais próximos");
         Random rnd = new Random(11);
@@ -53,8 +56,7 @@ public class RideMatchingDemo {
         for (int i = 0; i < n; i++) p[i] = City.demandPoint(rnd);
         List<double[]> queries = new ArrayList<>();
         for (int i = 0; i < 5_000; i++) queries.add(City.demandPoint(rnd));
-        System.out.printf("  %-14s %16s %16s %18s %16s%n", "", "examinados/busca", "busca (µs)*", "trocam de célula", "update (µs)*");
-        long t0 = System.nanoTime();
+        System.out.printf("  %-14s %16s %16s %18s %16s%n", "", "examinados/busca", "busca (µs)*", "trocam de célula", "ops/update*");
         long exam = 0;
         for (double[] q : queries) {
             double[] best = new double[10];
@@ -65,21 +67,19 @@ public class RideMatchingDemo {
                 if (dist < best[9]) { best[9] = dist; java.util.Arrays.sort(best); }
             }
         }
-        double scanUs = (System.nanoTime() - t0) / 1e3 / queries.size();
+        double scanUs = (double) exam / queries.size() * NS_PER_EXAMINED / 1e3;
         System.out.printf("  %-14s %16s %16.1f %18s %16s%n", "varrer todos", String.format("%,d", exam / queries.size()), scanUs, "—", "—");
         for (double cell : new double[]{0.25, 0.5, 1, 2}) {
             GridIndex idx = new GridIndex(cell);
             for (int i = 0; i < n; i++) idx.update(i, p[i][0], p[i][1]);
             idx.examined = 0; idx.queries = 0;
-            t0 = System.nanoTime();
             for (double[] q : queries) idx.nearest(q[0], q[1], 10, 5, i -> true);
-            double qUs = (System.nanoTime() - t0) / 1e3 / queries.size();
             double ex = (double) idx.examined / idx.queries;
+            double qUs = ex * NS_PER_EXAMINED / 1e3;
             // 4 s a 30 km/h: cada motorista anda ~33 m
             Random mv = new Random(3);
             idx.updates = 0; idx.cellChanges = 0;
             double step = City.KM_PER_MIN / 60 * 4;
-            t0 = System.nanoTime();
             for (int round = 0; round < 5; round++) {
                 for (int i = 0; i < n; i++) {
                     double a = mv.nextDouble() * 2 * Math.PI;
@@ -88,10 +88,11 @@ public class RideMatchingDemo {
                     idx.update(i, np[0], np[1]);
                 }
             }
-            double uUs = (System.nanoTime() - t0) / 1e3 / idx.updates;
+            // sobrescrever a posição = 1 operação; trocar de célula = sobrescrever + remover + inserir = 3
+            double uUs = 1 + 2.0 * idx.cellChanges / idx.updates;
             System.out.printf("  %-14s %16.0f %16.1f %17.1f%% %16.2f%n", "grade " + fmtKm(cell), ex, qUs, 100.0 * idx.cellChanges / idx.updates, uUs);
         }
-        System.out.println("  * tempos medidos nesta máquina; variam de uma execução para outra");
+        System.out.printf("  * modelo, não medição: busca = examinados × %d ns; update = 1 operação, ou 3 quando troca de célula%n", NS_PER_EXAMINED);
         System.out.println("  » Célula pequena: busca olha poucos motoristas, mas mais gente troca de célula a cada atualização.");
         System.out.println("  » Célula grande: atualizar é quase sempre só sobrescrever a posição, mas a busca varre mais gente no centro.");
     }

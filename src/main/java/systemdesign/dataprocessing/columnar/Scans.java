@@ -106,32 +106,40 @@ final class Scans {
         long eval(int row);
     }
 
+    /** Quantas vezes um nó da árvore foi avaliado: o custo de interpretação, contado (não medido). */
+    static long nodeEvals;
+
     record ColRef(long[] col) implements Expr {
         public long eval(int row) {
+            nodeEvals++;
             return col[row];
         }
     }
 
     record Const(long v) implements Expr {
         public long eval(int row) {
+            nodeEvals++;
             return v;
         }
     }
 
     record Ge(Expr a, Expr b) implements Expr {
         public long eval(int row) {
+            nodeEvals++;
             return a.eval(row) >= b.eval(row) ? 1 : 0;
         }
     }
 
     record Le(Expr a, Expr b) implements Expr {
         public long eval(int row) {
+            nodeEvals++;
             return a.eval(row) <= b.eval(row) ? 1 : 0;
         }
     }
 
     record And(Expr a, Expr b) implements Expr {
         public long eval(int row) {
+            nodeEvals++;
             return a.eval(row) != 0 && b.eval(row) != 0 ? 1 : 0;
         }
     }
@@ -153,6 +161,9 @@ final class Scans {
         return new Result(sum, matched);
     }
 
+    /** Chamadas de operador no modo vetorizado: duas por lote de 1.024. */
+    static long operatorCalls;
+
     /** Lotes de 1.024: primeiro o filtro gera um vetor de seleção, depois a agregação percorre só os selecionados. */
     static Result vectorized(SalesTable t, long from, long to) {
         long[] date = t.cols[SalesTable.DATE], region = t.cols[SalesTable.REGION], total = t.cols[SalesTable.TOTAL];
@@ -168,29 +179,8 @@ final class Scans {
             }
             for (int i = 0; i < k; i++) sum[(int) region[sel[i]]] += total[sel[i]];
             matched += k;
+            operatorCalls += 2;                         // um filtro e uma agregação por lote
         }
         return new Result(sum, matched);
-    }
-
-    /** Onde os resultados medidos vão parar: sem isso, a JIT pode eliminar a consulta inteira como código morto. */
-    static volatile long sink;
-
-    /** Menor tempo (ms) de {@code reps} execuções, depois de 3 aquecimentos. O resultado é sempre consumido. */
-    static double bestMs(int reps, java.util.function.Supplier<Result> query) {
-        for (int i = 0; i < 3; i++) consume(query.get());
-        double best = Double.MAX_VALUE;
-        for (int i = 0; i < reps; i++) {
-            long t0 = System.nanoTime();
-            Result r = query.get();
-            best = Math.min(best, (System.nanoTime() - t0) / 1e6);
-            consume(r);
-        }
-        return best;
-    }
-
-    private static void consume(Result r) {
-        long s = r.rowsMatched();
-        for (long x : r.sumByRegion()) s += x;
-        sink += s;
     }
 }

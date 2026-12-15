@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–16, 20, 22, 31).
-   Roda ao vivo no topo (simples × hierárquica); depois o problema → por dentro → precisão → prazos longos → ticks vazios → cancelar → fila com atraso → comparação → produção → entrevista. */
+   Roda ao vivo no topo (simples × hierárquica); depois o problema → por dentro → precisão → prazos longos → ticks vazios → cancelar → fila com atraso → comparação → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F3F4EF;
   --surface: #FFFFFF;
@@ -163,6 +163,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 </style>
 
 <main>
@@ -170,8 +184,14 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
+    <a href="15-saga.html">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
     <a href="22-partitioned-log.html">22 · Log particionado</a>
     <a href="31-timing-wheel.html" aria-current="page">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
   </nav>
   <span class="eyebrow">System design · exemplo 31 · mensageria</span>
   <h1>Timing Wheel</h1>
@@ -450,32 +470,160 @@ t=816 ms  msg-2 tentativa 4 → OK</pre>
   <p>b é o número de buckets ocupados, bem menor que o de timers. Para algumas dezenas de milhares de timers, um heap com índice resolve. A roda vale a pena quando os timers são muitos, quase sempre cancelados, e precisão de milissegundos não importa.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>As estruturas dos cenários 1 a 6 aparecem quase sem mudança em bibliotecas e sistemas conhecidos. O que muda é o tick, o alcance, quem roda a ação do timer e se o prazo sobrevive a um restart.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Varghese &amp; Lauck · SOSP 1987</span><h3>De onde vem a ideia</h3>
+      <p><b>Problema:</b> sistemas operacionais e pilhas de rede mantinham timers numa lista ordenada, e agendar ficava caro com muitos timers, como a lista do cenário 1.</p>
+      <p><b>Escolha:</b> o artigo "Hashed and Hierarchical Timing Wheels" compara vários esquemas e propõe as duas formas desta página: a roda com hash pelo prazo (roda simples com voltas, cenário 2) e a roda hierárquica (cenário 4).</p>
+      <p><b>Trade-off:</b> agendar e cancelar em O(1) em troca de precisão limitada ao tick. Quase tudo o que vem abaixo é uma variação desses esquemas.</p></div>
+    <div class="case"><span class="who">Netty · HashedWheelTimer</span><h3>Timeouts de milhares de conexões</h3>
+      <p><b>Problema:</b> um servidor com muitas conexões abertas precisa de um timeout de leitura, escrita ou inatividade para cada uma, e a maioria é cancelada ou renovada antes de vencer.</p>
+      <p><b>Escolha:</b> uma roda simples com contador de voltas, como no cenário 2, com uma única thread que avança o ponteiro. Novos timers entram numa fila e só são colocados nos buckets no tick seguinte, então quem agenda não disputa a roda com a thread do timer.</p>
+      <p><b>Trade-off:</b> precisão de um tick (100 ms por padrão) e uma thread só: uma tarefa lenta atrasa todas as outras. Prazos muito maiores que uma volta pagam uma visita por volta, como os 60,2 visitas por timer do cenário 4.</p></div>
+    <div class="case"><span class="who">Apache Kafka · purgatório</span><h3>Requisições que esperam</h3>
+      <p><b>Problema:</b> o broker segura muitas requisições até uma condição ou um prazo: um produce com <code>acks=all</code> esperando as réplicas, um fetch esperando dados. Quase todas se completam antes do prazo e o timer é descartado.</p>
+      <p><b>Escolha:</b> a implementação original usava a <code>DelayQueue</code> do Java e acumulava requisições já completadas, que precisavam de faxinas periódicas (o lixo do cenário 6). Foi trocada por uma roda hierárquica de 20 buckets com tick de 1 ms, e só os buckets ocupados entram numa <code>DelayQueue</code>, o desenho dos cenários 4 e 5.</p>
+      <p><b>Trade-off:</b> mais código que um heap pronto, em troca de inserir e cancelar em O(1) e de uma thread que dorme até o próximo bucket ocupado.</p></div>
+    <div class="case"><span class="who">Kernel Linux · timer wheel + hrtimers</span><h3>Duas estruturas para dois usos</h3>
+      <p><b>Problema:</b> o kernel tem timeouts em massa (rede, I/O), quase sempre cancelados, e também timers que precisam ser precisos (escalonamento, <code>nanosleep</code>).</p>
+      <p><b>Escolha:</b> os timeouts ficam numa timer wheel hierárquica; desde a versão 4.8 ela não faz mais cascata, e timers distantes ficam em níveis de granularidade mais grossa e disparam com menos precisão. Os timers precisos ficam nos hrtimers, numa árvore ordenada.</p>
+      <p><b>Trade-off:</b> é o cenário 3 aplicado: quem pode perder precisão usa a roda, barata; quem não pode paga a estrutura ordenada.</p></div>
+    <div class="case"><span class="who">Java e Go · heaps</span><h3>O heap continua sendo o padrão</h3>
+      <p><b>Problema:</b> uma biblioteca de uso geral não sabe se o usuário vai ter dez timers ou um milhão, nem se precisa de precisão.</p>
+      <p><b>Escolha:</b> o <code>ScheduledThreadPoolExecutor</code> do Java usa um heap com índice em cada tarefa (o "heap removendo" do cenário 1, quando a remoção ao cancelar está ligada). O runtime do Go guarda os timers em heaps, um por processador lógico, para não ter um heap único disputado entre threads.</p>
+      <p><b>Trade-off:</b> precisão exata e nenhum parâmetro para escolher, com O(log n) por operação. Para a maioria dos serviços isso basta; a roda entra quando o volume e o cancelamento dominam.</p></div>
+    <div class="case"><span class="who">Redis · sorted set (ex.: Sidekiq)</span><h3>Timers que sobrevivem a um restart</h3>
+      <p><b>Problema:</b> "reenvie daqui a 10 minutos" ou "rode este job amanhã às 9h" não pode sumir quando o processo reinicia, e as rodas acima vivem só na memória.</p>
+      <p><b>Escolha:</b> um sorted set com o prazo como score. Um poller busca periodicamente os itens com score até agora e os move para a fila de trabalho. O Sidekiq guarda os jobs agendados e os retries assim.</p>
+      <p><b>Trade-off:</b> durável e compartilhado entre processos, mas com precisão do intervalo de polling e com o cuidado de dois pollers não pegarem o mesmo item. É a fila com atraso do cenário 7, persistida.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o tick, o alcance, o custo de cancelar ou a durabilidade estudados nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Netty</td><td class="param"><code>tickDuration</code></td><td>tamanho do tick: a precisão e quantas vezes a thread acorda (cenários 3 e 5)</td><td>100 ms</td><td>tick de 1 ms "para ser preciso": a thread acorda mil vezes por segundo, quase sempre em buckets vazios</td></tr>
+      <tr><td>Netty</td><td class="param"><code>ticksPerWheel</code></td><td>número de buckets; com o tick, define quanto tempo cobre uma volta</td><td>512</td><td>volta muito menor que os prazos típicos: cada timer é visitado em toda volta (60,2 visitas por timer no cenário 4)</td></tr>
+      <tr><td>Netty</td><td class="param"><code>maxPendingTimeouts</code></td><td>teto de timers pendentes; acima dele, agendar lança exceção</td><td>sem limite</td><td>sem teto, um vazamento (timer agendado e nunca cancelado) cresce até faltar memória</td></tr>
+      <tr><td>Netty</td><td class="param"><code>TimerTask.run</code></td><td>a ação do timer roda na thread única da roda</td><td>—</td><td>fazer I/O ou trabalho pesado ali atrasa todos os outros timers; despache para outro executor. Criar uma roda por conexão também é erro: cada uma tem a sua thread</td></tr>
+      <tr><td>Java</td><td class="param"><code>ScheduledThreadPoolExecutor.setRemoveOnCancelPolicy</code></td><td>se <code>cancel</code> tira a tarefa da fila ou só a marca</td><td><code>false</code> (só marca)</td><td>muitos timeouts cancelados ficam na fila até o prazo: o pico de 150.000 contra 2.846 vivos do cenário 6</td></tr>
+      <tr><td>Java</td><td class="param"><code>scheduleAtFixedRate</code> / <code>scheduleWithFixedDelay</code></td><td>período contado do início de cada execução ou do fim da anterior</td><td>—</td><td>uma exceção não tratada na tarefa cancela as execuções seguintes em silêncio; envolva o corpo em try/catch</td></tr>
+      <tr><td>Java</td><td class="param"><code>java.util.Timer</code></td><td>timer antigo com uma thread e uma fila ordenada</td><td>—</td><td>uma exceção na tarefa mata a thread e todos os timers pendentes; prefira <code>ScheduledThreadPoolExecutor</code></td></tr>
+      <tr><td>Akka</td><td class="param"><code>akka.scheduler.tick-duration</code> / <code>ticks-per-wheel</code></td><td>tick e tamanho da roda do scheduler padrão</td><td>10 ms / 512</td><td>agendar algo para menos que um tick não fica mais rápido: arredonda para o tick seguinte</td></tr>
+      <tr><td>Kafka (broker)</td><td class="param"><code>purgatory.purge.interval.requests</code></td><td>a cada quantas requisições o purgatório varre as listas de espera e tira as já completadas</td><td>1000</td><td>as listas de quem espera cada condição (não a roda, que cancela em O(1)) guardam requisições completadas até a varredura; valor alto com muito tráfego é memória parada</td></tr>
+      <tr><td>Kafka (consumidor)</td><td class="param"><code>fetch.max.wait.ms</code> + <code>fetch.min.bytes</code></td><td>quanto um fetch espera no purgatório do broker até juntar bytes suficientes</td><td>500 ms / 1 byte</td><td>subir <code>fetch.min.bytes</code> para ganhar vazão em tópico de pouco tráfego soma até <code>fetch.max.wait.ms</code> de latência em cada leitura</td></tr>
+      <tr><td>Linux</td><td class="param"><code>timer_slack_ns</code> / <code>prctl(PR_SET_TIMERSLACK)</code></td><td>quanto o kernel pode atrasar um timer do processo para agrupar despertares</td><td>50 µs</td><td>processo sensível a latência herdando um slack grande (ex.: de um cgroup ou do pai) e vendo sleeps mais longos que o pedido</td></tr>
+      <tr><td>SQS</td><td class="param"><code>DelaySeconds</code></td><td>atraso antes de a mensagem ficar visível, na fila ou em cada mensagem</td><td>0; máximo 900 s (15 min)</td><td>usar como agendador: acima de 15 min não funciona, e em filas FIFO o atraso por mensagem não é aceito, só o da fila</td></tr>
+      <tr><td>RabbitMQ</td><td class="param">exchange <code>x-delayed-message</code> + <code>x-delayed-type</code> + header <code>x-delay</code></td><td>plugin que segura a mensagem pelo atraso em ms antes de rotear</td><td>plugin desligado</td><td>a mensagem atrasada fica guardada no nó do exchange, não na fila; a documentação do plugin avisa limites de volume e de replicação. Para muitos atrasos longos, use um agendador durável</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZADD</code> + <code>ZRANGEBYSCORE</code> + <code>ZREM</code></td><td>fila com atraso: score = prazo; o poller lê os vencidos e os reivindica</td><td>—</td><td>dois pollers lendo o mesmo item; só quem recebe 1 do <code>ZREM</code> processa, ou faça leitura e remoção juntas num script Lua</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Netty HashedWheelTimer</h3><p>Roda simples com rounds, como a do cenário 2. Padrão: 512 buckets de 100 ms. Usado para timeouts de leitura e escrita de milhares de conexões, e por bibliotecas como o cliente do Cassandra e o Redisson.</p></div>
-    <div class="note"><h3>Kafka purgatory</h3><p>Requisições que esperam (um produce com acks=all aguardando réplicas, um fetch esperando dados) ficam no purgatório com um prazo. Roda hierárquica de 20 buckets com tick de 1 ms e uma DelayQueue só dos buckets ocupados, o desenho do cenário 4.</p></div>
-    <div class="note"><h3>Linux</h3><p>O kernel sempre usou timer wheels hierárquicas. Desde a versão 4.8, elas não fazem mais cascata: timers distantes ficam em níveis de granularidade grossa e disparam com menos precisão. A justificativa é a mesma desta página: quase todos os timeouts são cancelados antes de vencer.</p></div>
-    <div class="note"><h3>Akka</h3><p>O scheduler padrão (LightArrayRevolverScheduler) é uma roda com tick de 10 ms e 512 buckets, usada para timeouts de mensagens e tarefas periódicas.</p></div>
+    <div class="note"><h3>Meça o atraso do disparo</h3><p>Prazo e momento real do disparo, em p99. Ele junta o tick (cenário 3), a fila de tarefas da thread do timer e pausas de GC; contar timers disparados não mostra nada disso.</p></div>
+    <div class="note"><h3>A ação não roda na thread do timer</h3><p>A thread da roda só deve mover timers e entregar a ação a um executor. Uma ação que bloqueia 200 ms atrasa em 200 ms todos os timers do bucket seguinte.</p></div>
+    <div class="note"><h3>Uma roda por processo</h3><p>Rodas são baratas por timer e caras por instância (uma thread cada). Compartilhe uma, e use um teto de pendentes para que um vazamento apareça como erro, não como falta de memória.</p></div>
+    <div class="note"><h3>Em memória some no restart</h3><p>Timeouts de requisição podem sumir: a requisição também some. Prazos de negócio ("cobrar em 3 dias") vão para um armazenamento durável, e só a janela próxima é carregada numa roda, como no <a href="../casestudies/50-distributed-scheduler.html">exemplo 50</a>.</p></div>
+    <div class="note"><h3>Relógio monotônico</h3><p>Prazos relativos ("daqui a 30 s") devem usar um relógio que não volta (<code>System.nanoTime</code> no Java). Um ajuste do NTP no relógio de parede dispara ou adia timers de uma vez. Horário de calendário ("às 9h") é outra coisa e precisa do relógio de parede e do fuso.</p></div>
+    <div class="note"><h3>Espalhe os prazos iguais</h3><p>Mil sessões criadas no mesmo segundo com o mesmo TTL vencem no mesmo bucket e geram um pico. Um jitter pequeno no prazo, como no backoff do cenário 7, espalha o trabalho.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como você implementaria um serviço com milhões de timers?</summary>
-      <p>Uma timing wheel: um array circular de buckets, cada um com uma lista ligada de timers, e um ponteiro que anda um bucket por tick. Agendar e cancelar são O(1). Para prazos longos, rodas hierárquicas (ou um contador de voltas). Para evitar acordar em ticks vazios, uma fila de prioridade só com os buckets ocupados, como no Kafka.</p></details>
-    <details><summary>Por que não um heap?</summary>
-      <p>Um heap com índice funciona bem e é o que o ScheduledThreadPoolExecutor usa. A roda ganha quando os timers são muitos e quase sempre cancelados: O(1) no pior caso, cancelamento sem lixo, nenhuma comparação entre timers e menos disputa por um único heap entre threads. Sem índice, o heap tem que escolher entre remover em O(n) ou deixar o cancelado como lixo até vencer.</p></details>
-    <details><summary>Qual é o preço da timing wheel?</summary>
-      <p>Precisão: um timer dispara no primeiro tick depois do prazo, com atraso de até um tick (em média, meio). E, na roda simples, trabalho em todo tick mesmo sem nada para disparar, além de visitas repetidas a timers com prazo maior que uma volta.</p></details>
-    <details><summary>Como lidar com prazos muito maiores que uma volta?</summary>
-      <p>Duas opções: guardar no timer quantas voltas faltam (Netty), pagando uma visita por volta; ou usar rodas hierárquicas, em que prazos distantes ficam em rodas de tick maior e descem (cascata) conforme se aproximam (Kafka, kernel Linux antigo).</p></details>
-    <details><summary>Onde timers aparecem num sistema distribuído?</summary>
-      <p>Timeouts de requisição, retries com backoff, TTL de sessões e caches, mensagens atrasadas, visibility timeout de filas, heartbeats e detecção de falhas, eleição de líder, leases de locks distribuídos e o tempo em OPEN de circuit breakers.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como você implementaria um serviço com milhões de timers?</summary>
+    <p>Uma timing wheel: um array circular de buckets, cada um com uma lista duplamente ligada de timers, e um ponteiro que anda um bucket por tick. Agendar e cancelar são O(1). Para prazos longos, rodas hierárquicas ou um contador de voltas. Para não acordar em ticks vazios, uma fila de prioridade só com os buckets ocupados, como no Kafka.</p>
+    <p class="fu"><b>Follow-up:</b> "e se quase todos forem cancelados?" Melhor ainda para a roda: no cenário 1, 99% são cancelados e o pico de guardados fica em 2.846, os realmente vivos.</p>
+    <p class="pit"><b>Erro comum:</b> começar por "um cron que roda a cada segundo e varre uma tabela". Funciona para poucos jobs, mas a varredura cresce com o total de timers, não com os que vencem.</p>
+  </details>
+  <details><summary>Por que não um heap?</summary>
+    <p>Um heap com índice funciona bem e é o que o <code>ScheduledThreadPoolExecutor</code> usa: 3,3 a 4,5 passos por timer no cenário 1, mesmo com 10× a carga. A roda ganha quando os timers são muitos e quase sempre cancelados: O(1) no pior caso, cancelamento sem lixo, nenhuma comparação entre timers e menos disputa entre threads. Sem índice, o heap escolhe entre remover em O(n) ou deixar o cancelado como lixo até vencer.</p>
+    <p class="fu"><b>Follow-up:</b> "então quando você usaria heap?" Para dezenas de milhares de timers, precisão exata ou prazos muito variados sem parâmetro para ajustar.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o heap é "lento, O(log n)". Na média, inserir sobe poucos níveis; o argumento contra é o lixo do cancelamento e o pior caso, não a média.</p>
+  </details>
+  <details><summary>Qual é o preço da timing wheel?</summary>
+    <p>Precisão: o timer dispara no primeiro tick depois do prazo, com atraso de até um tick e, em média, meio (49,4 ms com tick de 100 ms no cenário 3). Na roda simples, há trabalho em todo tick mesmo sem nada para disparar, e prazos maiores que uma volta são visitados uma vez por volta.</p>
+    <p class="fu"><b>Follow-up:</b> "e se eu precisar de precisão de 1 ms?" Tick de 1 ms custa 61.000 ticks visitados em 60 s contra 610 com 100 ms; para poucos timers precisos, um heap ou um timer do sistema operacional é melhor.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o atraso é sempre para depois. A roda nunca dispara antes do prazo, só atrasa.</p>
+  </details>
+  <details><summary>Onde timers aparecem num sistema distribuído?</summary>
+    <p>Timeouts de requisição, retries com backoff, TTL de sessões e caches, mensagens atrasadas, visibility timeout de filas, heartbeats e detecção de falhas, eleição de líder, leases de locks distribuídos e o tempo em OPEN de circuit breakers.</p>
+    <p class="fu"><b>Follow-up:</b> "qual desses precisa sobreviver a um restart?" Mensagens atrasadas e jobs agendados, sim. Timeouts de requisição e heartbeats, não: a conexão também morreu.</p>
+    <p class="pit"><b>Erro comum:</b> tratar lease de lock como timer local confiável. Com pausa de GC ou relógio adiantado, o dono acha que ainda tem o lock (veja o <a href="../partitioning/12-distributed-lock.html">exemplo 12</a>).</p>
+  </details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como lidar com prazos muito maiores que uma volta?</summary>
+    <p>Duas opções: guardar no timer quantas voltas faltam (Netty), pagando uma visita por volta; ou rodas hierárquicas, em que prazos distantes ficam em rodas de tick maior e descem conforme se aproximam (Kafka). No cenário 4, com 512 buckets, são 60,2 visitas por timer; a hierárquica cobre 160 s com 80 buckets e 2,7 cascatas por timer.</p>
+    <p class="fu"><b>Follow-up:</b> "por que não só aumentar o número de buckets?" Com 65.536 buckets cada timer é visitado uma vez, mas a memória cresce com o alcance: um bucket por milissegundo coberto.</p>
+    <p class="pit"><b>Erro comum:</b> achar que a cascata é de graça. Cada descida reinsere o timer; com muitos timers longos, ela é o custo dominante.</p>
+  </details>
+  <details><summary>Como escolher o tick e o número de buckets?</summary>
+    <p>O tick vem da precisão que o uso tolera: para timeouts de rede, 10 a 100 ms bastam. Depois, o número de buckets vezes o tick deve cobrir os prazos mais comuns numa volta; os raros e longos podem pagar voltas ou ir para o nível de cima. No cenário 3, tick de 10 ms dá atraso médio de 4,5 ms e 2,3 passos por timer.</p>
+    <p class="fu"><b>Follow-up:</b> "e se os prazos variam de 1 ms a 1 dia?" Hierárquica, ou duas estruturas: uma roda para os curtos e um armazenamento ordenado para os longos.</p>
+    <p class="pit"><b>Erro comum:</b> escolher o tick pela precisão desejada sem olhar o custo de acordar: 1 ms de tick são mil despertares por segundo.</p>
+  </details>
+  <details><summary>Por que cancelar barato importa tanto?</summary>
+    <p>Porque timeouts quase nunca vencem: a resposta chega antes. No cenário 1, 296.982 de 300.000 foram cancelados. Se cancelar só marca, o lixo fica até o prazo: o heap marcando chega a 150.000 guardados para 2.846 vivos, 53 vezes mais, e a 688.880 com 10× a carga.</p>
+    <p class="fu"><b>Follow-up:</b> "como o timer sabe onde está para sair em O(1)?" Ele guarda o bucket e os ponteiros da lista duplamente ligada; no heap, guarda o próprio índice.</p>
+    <p class="pit"><b>Erro comum:</b> medir só a velocidade de agendar e ignorar a memória. O custo do "marcar como cancelado" aparece no pico de guardados e no GC, não no tempo por operação.</p>
+  </details>
+  <details><summary>Como evitar que a thread acorde à toa?</summary>
+    <p>Não ande tick a tick: coloque só os buckets ocupados numa fila de prioridade pelo vencimento e durma até o próximo. No cenário 5, com 100 timers em 1 hora, a roda simples acorda 3.600.000 vezes; a hierárquica com fila de buckets, 393.</p>
+    <p class="fu"><b>Follow-up:</b> "isso não traz o heap de volta?" Traz, mas com um elemento por bucket ocupado, não por timer, e tocado uma vez por bucket.</p>
+    <p class="pit"><b>Erro comum:</b> achar que uma thread que acorda mil vezes por segundo sem fazer nada é custo zero. Em contêineres e máquinas ociosas, ela impede economia de energia e aparece no uso de CPU.</p>
+  </details>
+  <details><summary>Como a roda funciona com várias threads agendando?</summary>
+    <p>Separe quem agenda de quem move timers. No Netty, agendar e cancelar entram em filas concorrentes, e só a thread da roda mexe nos buckets a cada tick; nenhum bucket precisa de lock. No Kafka, cada bucket tem a sua lista com sincronização própria, e o avanço do relógio é protegido por um lock de leitura e escrita.</p>
+    <p class="fu"><b>Follow-up:</b> "e a ação do timer, roda onde?" Fora da thread da roda, num executor, para um disparo lento não atrasar os outros.</p>
+    <p class="pit"><b>Erro comum:</b> pôr um lock global na roda inteira. Volta a ser o gargalo que se queria evitar com milhões de agendamentos por segundo.</p>
+  </details>
+  <details><summary>Cascata ou granularidade grossa para os distantes?</summary>
+    <p>Com cascata (cenário 4, Kafka), o timer distante desce de nível e acaba disparando com precisão de 1 tick, ao custo de reinserções. Sem cascata (Linux desde 4.8), ele fica no nível grosso e dispara com o erro daquele nível, sem trabalho extra. A segunda opção vale quando os timers distantes quase sempre são cancelados antes.</p>
+    <p class="fu"><b>Follow-up:</b> "qual o erro aceitável?" Proporcional ao prazo: atrasar 1 s um timeout de 5 min raramente importa; atrasar 1 s um de 100 ms importa.</p>
+    <p class="pit"><b>Erro comum:</b> tratar a precisão como um número único. Em rodas hierárquicas sem cascata, o erro depende do nível em que o timer caiu.</p>
+  </details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Projete um serviço de mensagens atrasadas: "entregue isto daqui a 3 dias".</summary>
+    <p>Durabilidade primeiro: grave a mensagem com o prazo num armazenamento particionado por tempo (por hora, por exemplo) e replicado. Um processo carrega só a próxima janela numa roda em memória e entrega quando vence, com idempotência no consumidor, porque um restart no meio pode entregar duas vezes. É o desenho do agendador do <a href="../casestudies/50-distributed-scheduler.html">exemplo 50</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o processo dono de uma partição cair?" Outra instância assume a partição por lease e recarrega a janela; mensagens já vencidas são entregues na hora, atrasadas.</p>
+    <p class="pit"><b>Erro comum:</b> pôr os 3 dias de mensagens numa roda em memória. Um restart perde tudo, e a memória cresce com o total agendado.</p>
+  </details>
+  <details><summary>O processo reinicia. O que acontece com os timers?</summary>
+    <p>Os em memória somem. Para timeouts de requisição, tudo bem. Para prazos de negócio, o estado de verdade precisa estar fora: ao subir, o processo lê os pendentes, dispara os que venceram durante a queda e agenda o resto.</p>
+    <p class="fu"><b>Follow-up:</b> "e os que venceram enquanto estava fora?" Dispare atrasados, e decida por tipo se ainda fazem sentido (um lembrete de reunião que já passou talvez deva ser descartado).</p>
+    <p class="pit"><b>Erro comum:</b> confiar no "sempre roda no horário". Depois de uma queda, a pergunta é o que fazer com os atrasados, e isso precisa estar decidido.</p>
+  </details>
+  <details><summary>Mil timers vencem no mesmo milissegundo. E agora?</summary>
+    <p>A roda dispara todos no mesmo tick, e o que vem depois (banco, API) leva uma rajada. Espalhe na origem com jitter no prazo, como o backoff do cenário 7, e limite a taxa no disparo com uma fila e um pool de tamanho fixo.</p>
+    <p class="fu"><b>Follow-up:</b> "onde isso acontece sem ninguém perceber?" TTLs de cache criados juntos num warmup e retries de clientes que falharam ao mesmo tempo.</p>
+    <p class="pit"><b>Erro comum:</b> resolver aumentando o tick. Isso junta ainda mais timers por bucket.</p>
+  </details>
+  <details><summary>Como testar código que depende de timers?</summary>
+    <p>Injete o relógio e avance o tempo na mão, como a demo faz: prazos e disparos ficam determinísticos e um teste de 1 hora roda em milissegundos (cenário 5). Teste nos limites: prazo exatamente no tick, cancelar no mesmo tick do disparo, prazo maior que uma volta.</p>
+    <p class="fu"><b>Follow-up:</b> "e a thread de verdade?" Um teste de integração curto com tick pequeno, verificando só que dispara e que cancelar impede o disparo.</p>
+    <p class="pit"><b>Erro comum:</b> testes com <code>Thread.sleep</code> e margem. Ficam lentos e falham de vez em quando em máquinas carregadas.</p>
+  </details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado, sementes fixas e prazos em milissegundos inteiros. "Passos" contam comparações, deslocamentos e visitas, e são estáveis entre execuções; o tempo de CPU da demo varia e não é usado no texto.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/timingwheel/TimingWheelDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=31</code>.</p>
 </section>
 

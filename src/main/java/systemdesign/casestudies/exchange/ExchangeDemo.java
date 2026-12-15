@@ -2,8 +2,6 @@ package systemdesign.casestudies.exchange;
 
 import static systemdesign.common.Console.title;
 
-import java.lang.management.GarbageCollectorMXBean;
-import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -181,29 +179,40 @@ public class ExchangeDemo {
     // =====================================================================================
 
     static void scenario3_structures() {
-        title("Cenário 3 — Estruturas e custo por operação (medido nesta máquina; varia)");
+        title("Cenário 3 — Estruturas e custo por operação (elementos visitados por comando)");
         List<Command> log = Workload.generate(2_000_000, 11);
         List<Command> deep = deepBook(20_000, 100_000, 12);
+        List<Command> logShort = log.subList(0, 200_000);
         System.out.printf("  %-34s %16s %16s%n", "", "livro raso", "livro fundo");
         System.out.printf("  %-34s %16s %16s%n", "", "(2 mi comandos)", "(+20 mil ordens)");
-        double[] tree = {rate(() -> new OrderBook(), log, 3), rate(() -> new OrderBook(), deep, 3)};
-        double[] arr = {rate(() -> new ArrayBook(4096), log, 3), rate(() -> new ArrayBook(4096), deep, 3)};
-        List<Command> logShort = log.subList(0, 200_000);
-        double[] naive = {rate(() -> new NaiveBook(), logShort, 1), rate(() -> new NaiveBook(), deep, 1)};
+        double[] naive = {perCommand(new NaiveBook(), logShort), perCommand(new NaiveBook(), deep)};
+        double[] tree = {perCommand(new OrderBook(), log), perCommand(new OrderBook(), deep)};
+        double[] arr = {perCommand(new ArrayBook(4096), log), perCommand(new ArrayBook(4096), deep)};
         NaiveBook probe = new NaiveBook();
         Engine pe = new Engine(probe);
         for (Command c : deep) pe.apply(c, Book.NONE);
         OrderBook probeT = new OrderBook();
         Engine pt = new Engine(probeT);
         for (Command c : deep) pt.apply(c, Book.NONE);
-        System.out.printf("  %-34s %13s/s %13s/s%n", "listas ordenadas (ingênuo)", fmt((long) naive[0]), fmt((long) naive[1]));
-        System.out.printf("  %-34s %13s/s %13s/s%n", "mapa ordenado + filas + índice", fmt((long) tree[0]), fmt((long) tree[1]));
-        System.out.printf("  %-34s %13s/s %13s/s%n", "array por tick + filas + índice", fmt((long) arr[0]), fmt((long) arr[1]));
-        System.out.printf("  livro fundo: o ingênuo percorreu %s elementos (%s por comando); ordens no livro no fim: %s%n",
-                fmt(probe.scanned), fmt(probe.scanned / deep.size()), fmt(probeT.restingOrders()));
+        System.out.printf("  %-34s %16s %16s%n", "listas ordenadas (ingênuo)", one(naive[0]), one(naive[1]));
+        System.out.printf("  %-34s %16s %16s%n", "mapa ordenado + filas + índice", one(tree[0]), one(tree[1]));
+        System.out.printf("  %-34s %16s %16s%n", "array por tick + filas + índice", one(arr[0]), one(arr[1]));
+        System.out.println("  (o ingênuo no livro raso roda 200 mil comandos; cada busca no mapa conta a altura da árvore)");
+        System.out.printf("  livro fundo: o ingênuo percorreu %s elementos no total; ordens no livro no fim: %s%n",
+                fmt(probe.steps()), fmt(probeT.restingOrders()));
         System.out.printf("  níveis de preço no livro fundo: %s compra, %s venda%n", fmt(probeT.bids.size()), fmt(probeT.asks.size()));
         System.out.println("  » O ingênuo depende do tamanho do livro (inserir e cancelar andam pela lista). Os outros dois não.");
-        System.out.println("  » Num único núcleo, milhões de comandos por segundo: o gargalo de uma bolsa raramente é o matching.");
+        System.out.println("  » Poucas dezenas de elementos por comando cabem em nanossegundos: o gargalo de uma bolsa raramente é o matching.");
+    }
+
+    private static double perCommand(Book book, List<Command> log) {
+        Engine e = new Engine(book);
+        for (Command c : log) e.apply(c, Book.NONE);
+        return book.steps() / (double) log.size();
+    }
+
+    private static String one(double v) {
+        return String.format("%,.1f", v);
     }
 
     /** Pré-carrega o livro com ordens passivas espalhadas (até R$ 2,00 do preço) e depois roda a carga normal. */
@@ -218,18 +227,6 @@ public class ExchangeDemo {
         }
         for (Command c : Workload.generate(ops, seed)) out.add(c.withSeq(out.size() + 1));
         return out;
-    }
-
-    private static double rate(java.util.function.Supplier<Book> books, List<Command> log, int runs) {
-        double best = 0;
-        for (int r = 0; r < runs + 1; r++) {                 // a primeira rodada aquece a JIT
-            Engine e = new Engine(books.get());
-            long t0 = System.nanoTime();
-            for (Command c : log) e.apply(c, Book.NONE);
-            double rate = log.size() / ((System.nanoTime() - t0) / 1e9);
-            if (r > 0 || runs == 1) best = Math.max(best, rate);
-        }
-        return best;
     }
 
     // =====================================================================================
@@ -293,7 +290,7 @@ public class ExchangeDemo {
     // =====================================================================================
 
     static void scenario5_replication() {
-        title("Cenário 5 — Réplica quente, snapshot e recuperação (tempos medidos nesta máquina)");
+        title("Cenário 5 — Réplica quente, snapshot e recuperação");
         int n = 2_000_000;
         List<Command> log = Workload.generate(n, 31);
         Engine primary = new Engine(new OrderBook()), replica = new Engine(new OrderBook()), arrayReplica = new Engine(new ArrayBook(4096));
@@ -314,20 +311,19 @@ public class ExchangeDemo {
         System.out.printf("  primária e duas réplicas (uma com outra estrutura de livro) comparadas a cada 100 mil comandos: %d de %d iguais%n", equal, compared);
         long crashAt = 1_900_000;
         Map.Entry<Long, List<Order>> snap = snapshots.floorEntry(crashAt);
-        long t0 = System.nanoTime();
         Engine fromSnap = new Engine(OrderBook.restore(snap.getValue()));
         for (int i = (int) (long) snap.getKey(); i < crashAt; i++) fromSnap.apply(log.get(i), Book.NONE);
-        double snapMs = (System.nanoTime() - t0) / 1e6;
-        t0 = System.nanoTime();
         Engine full = new Engine(new OrderBook());
         for (int i = 0; i < crashAt; i++) full.apply(log.get(i), Book.NONE);
-        double fullMs = (System.nanoTime() - t0) / 1e6;
         long h = primary.book.hash();
         System.out.printf("  a primária cai no comando %s:%n", fmt(crashAt));
         System.out.printf("    réplica quente: já está no mesmo estado, assume na hora%n");
-        System.out.printf("    do snapshot do comando %s (%s ordens) + %s comandos do log: %.0f ms, livro %s%n",
-                fmt(snap.getKey()), fmt(snap.getValue().size()), fmt(crashAt - snap.getKey()), snapMs, fromSnap.book.hash() == h ? "idêntico" : "DIFERENTE");
-        System.out.printf("    do zero, reaplicando %s comandos: %.0f ms, livro %s%n", fmt(crashAt), fullMs, full.book.hash() == h ? "idêntico" : "DIFERENTE");
+        long fromSnapWork = snap.getValue().size() + (crashAt - snap.getKey());
+        System.out.printf("    do snapshot do comando %s (%s ordens) + %s comandos do log: livro %s%n",
+                fmt(snap.getKey()), fmt(snap.getValue().size()), fmt(crashAt - snap.getKey()), fromSnap.book.hash() == h ? "idêntico" : "DIFERENTE");
+        System.out.printf("    do zero, reaplicando %s comandos: livro %s%n", fmt(crashAt), full.book.hash() == h ? "idêntico" : "DIFERENTE");
+        System.out.printf("    trabalho para voltar: %s itens (ordens restauradas + comandos) contra %s, %.1f× menos%n",
+                fmt(fromSnapWork), fmt(crashAt), crashAt / (double) fromSnapWork);
         System.out.println("  » O log é a fonte da verdade (event sourcing, exemplo 16); o livro é uma consequência dele.");
         System.out.println("  » A ordem só é confirmada ao cliente depois de gravada no log replicado, como no commit do Raft (exemplo 11).");
     }
@@ -533,54 +529,40 @@ public class ExchangeDemo {
 
     // =====================================================================================
 
-    record Trade(long maker, long taker, long price, long qty) {
-    }
-
     /** Onde os negócios de cada ordem são guardados na variante que aloca (campo, para o lambda poder trocar a lista). */
-    private static List<Trade> sink = new ArrayList<>();
+    /** Premissa do cálculo de lixo do cenário 9 (não é medição): bytes por objeto criado no caminho quente. */
+    static final int BYTES_PER_OBJECT = 32;
 
     static void scenario9_allocation() {
-        title("Cenário 9 — Latência por comando: estrutura e alocação (medido nesta máquina; varia)");
+        title("Cenário 9 — A cauda por comando: estrutura e alocação (contado, não cronometrado)");
         List<Command> log = Workload.generate(2_000_000, 51);
-        System.out.printf("  %-44s %8s %8s %9s %9s %10s %12s%n", "", "p50", "p99", "p99,9", "máx.", "coletas", "pausa total");
-        String[] labels = {"mapa ordenado, lista de negócios por ordem", "mapa ordenado, eventos primitivos",
-                "array por tick, lista de negócios por ordem", "array por tick, eventos primitivos"};
-        for (int variant = 0; variant < 4; variant++) {
-            long[] lat = new long[log.size()];
-            Book book = variant < 2 ? new OrderBook() : new ArrayBook(4096);
-            boolean allocates = variant % 2 == 0;
+        System.out.printf("  %-34s %8s %8s %8s %8s   (elementos visitados por comando)%n", "", "p50", "p99", "p99,9", "máx.");
+        Book[] books = {new OrderBook(), new ArrayBook(4096)};
+        String[] labels = {"mapa ordenado + filas + índice", "array por tick + filas + índice"};
+        long trades = 0;
+        for (int v = 0; v < 2; v++) {
+            Book book = books[v];
             Engine e = new Engine(book);
-            long[] count = {0};
-            Book.Listener alloc = (m, t, s, p, q) -> sink.add(new Trade(m, t, p, q));
-            Book.Listener prim = (m, t, s, p, q) -> count[0] += q;
-            System.gc();                                         // começa cada variante com o heap limpo (fora da medição)
-            long gc0 = gcCount(), gt0 = gcTime();
+            long[] cost = new long[log.size()];
+            long[] n = {0};
+            Book.Listener count = (m, t, s, p, q) -> n[0]++;
             for (int i = 0; i < log.size(); i++) {
-                long t0 = System.nanoTime();
-                if (allocates) { sink = new ArrayList<>(); e.apply(log.get(i), alloc); }
-                else e.apply(log.get(i), prim);
-                lat[i] = System.nanoTime() - t0;
+                long before = book.steps();
+                e.apply(log.get(i), count);
+                cost[i] = book.steps() - before;
             }
-            long gcs = gcCount() - gc0, gt = gcTime() - gt0;
-            Arrays.sort(lat);
-            System.out.printf("  %-44s %6d ns %6d ns %7d ns %6.2f ms %10d %9d ms%n", labels[variant], lat[lat.length / 2], lat[(int) (lat.length * 0.99)],
-                    lat[(int) (lat.length * 0.999)], lat[lat.length - 1] / 1e6, gcs, gt);
+            trades = n[0];
+            Arrays.sort(cost);
+            System.out.printf("  %-34s %8d %8d %8d %8d%n", labels[v], cost[cost.length / 2], cost[(int) (cost.length * 0.99)],
+                    cost[(int) (cost.length * 0.999)], cost[cost.length - 1]);
         }
-        System.out.println("  » A mediana é de dezenas de nanossegundos; a diferença está na cauda (p99,9 e máximo), não na média.");
-        System.out.println("  » Numa execução curta com heap grande, quase não há coleta; o lixo criado aqui viraria pausas numa execução de horas.");
+        long objects = log.size() + trades;                        // uma lista por comando + um objeto por negócio
+        System.out.printf("  lista de negócios por ordem: %s objetos em %s comandos (≈ %s MB de lixo a %d bytes por objeto)%n",
+                fmt(objects), fmt(log.size()), fmt(objects * BYTES_PER_OBJECT / 1_000_000), BYTES_PER_OBJECT);
+        System.out.println("  eventos primitivos (o Listener recebe números): 0 objetos no caminho quente");
+        System.out.println("  » A mediana é de poucos elementos; a cauda vem das ordens que varrem vários níveis e das buscas pelo próximo nível.");
+        System.out.println("  » Todo objeto criado por comando vira coleta depois; numa execução de horas, isso é pausa no p99,9.");
         System.out.println("  » Por isso motores reais pré-alocam tudo (ordens, eventos, ring buffer) e evitam criar objetos no caminho quente.");
-    }
-
-    private static long gcCount() {
-        long n = 0;
-        for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) n += Math.max(0, b.getCollectionCount());
-        return n;
-    }
-
-    private static long gcTime() {
-        long n = 0;
-        for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) n += Math.max(0, b.getCollectionTime());
-        return n;
     }
 
     // ---------- formatação ----------

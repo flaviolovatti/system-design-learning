@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17–18, 21, 23, 30, 39–40, 58).
-   Bucket ao vivo no topo (metadados, chunks nos nós de dados, uploads, GC, LIST); depois desenho → atomicidade → multipart → versões → lixo → dedup → LIST → prefixo quente → objetos pequenos → produção → entrevista. */
+   Bucket ao vivo no topo (metadados, chunks nos nós de dados, uploads, GC, LIST); depois desenho → atomicidade → multipart → versões → lixo → dedup → LIST → prefixo quente → objetos pequenos → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -183,6 +183,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -191,9 +204,16 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
-    <a href="40-erasure-coding.html">40 · Erasure coding</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
     <a href="58-object-storage.html" aria-current="page">58 · Object storage</a>
-    <a href="64-vector-search.html">64 · Busca vetorial</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 58 · armazenamento</span>
   <h1>Object Storage</h1>
@@ -506,38 +526,152 @@ LIST logs/ de 1.000 em 1.000 → 192 páginas</pre>
   <p>Num objeto de 4 KB, o RS(10,4) faz 14 fragmentos de 400 B, e cada um ocupa um bloco de 4 KB: 14×, pior que replicar. E os metadados de 10 milhões de objetos pequenos já são 37% do tamanho dos dados. A saída é empacotar objetos pequenos em volumes grandes e aplicar o erasure coding no volume, guardando no metadado só o volume e a posição. É a ideia publicada do Haystack e do f4, do Facebook.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Limites e preços mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Amazon S3 · consistência</span><h3>De eventual para forte, sem custo extra</h3>
+      <p><b>Problema:</b> até 2020, uma sobrescrita ou um DELETE no S3 podia não aparecer logo numa leitura ou num LIST. Ferramentas de dados mantinham uma tabela à parte (o S3Guard do Hadoop, a "consistent view" do EMR) só para saber quais arquivos existiam de verdade.</p>
+      <p><b>Escolha:</b> desde dezembro de 2020, leitura depois da escrita é fortemente consistente para PUT, DELETE e LIST. É o commit do metadado do cenário 1: quem lê vê a versão inteira de antes ou a de depois (17 leituras antigas, 1 nova, 0 misturadas).</p>
+      <p><b>Trade-off:</b> consistência por objeto não é transação. Dois PUTs na mesma chave ao mesmo tempo: o último vence. Para "criar só se não existir", o S3 passou a aceitar escritas condicionais em 2024; antes, isso exigia um banco ao lado.</p></div>
+    <div class="case"><span class="who">Amazon S3 · prefixos</span><h3>Taxa por prefixo, que escala sozinha, mas não na hora</h3>
+      <p><b>Problema:</b> o índice de chaves é particionado por faixa. Um prefixo concentra a carga numa partição, e o S3 responde <code>503 Slow Down</code> quando ela satura.</p>
+      <p><b>Escolha:</b> em 2018 a AWS publicou que cada prefixo aguenta pelo menos 3.500 escritas e 5.500 leituras por segundo, que as partições se dividem sozinhas, e deixou de recomendar prefixos aleatórios. Para mais vazão, mais prefixos em paralelo.</p>
+      <p><b>Trade-off:</b> a divisão automática leva tempo e não resolve chave crescente: no cenário 7, mesmo com split a partição do fim recebe 100% das escritas novas; com um prefixo de hash, a maior fica com 1,9%. Pico súbito num prefixo novo ainda precisa de retry com backoff (<a href="../resilience/08-retry-backoff.html">exemplo 08</a>).</p></div>
+    <div class="case"><span class="who">Facebook · Haystack (OSDI 2010)</span><h3>Uma leitura de disco por foto</h3>
+      <p><b>Problema:</b> fotos guardadas como arquivos num sistema de arquivos de rede custavam várias leituras de disco por foto só para achar diretório e inode, e os metadados não cabiam em memória.</p>
+      <p><b>Escolha:</b> juntar milhões de fotos em poucos arquivos grandes (volumes) e manter na memória um índice pequeno: id → volume e posição. Ler uma foto vira uma única leitura.</p>
+      <p><b>Trade-off:</b> é o cenário 8. Com 10 milhões de objetos de 4 KB, só os metadados somam 15,0 GB; empacotados, o espaço com RS(10,4) cai de 573,4 GB para 56,0 GB. Em troca, apagar vira marcar e compactar o volume depois. A camada morna, o f4, está no <a href="40-erasure-coding.html">exemplo 40</a>.</p></div>
+    <div class="case"><span class="who">Amazon S3 · multipart</span><h3>Partes independentes e um commit no fim</h3>
+      <p><b>Problema:</b> um PUT de vários GB perde tudo a cada queda de conexão e fica preso à vazão de uma conexão só.</p>
+      <p><b>Escolha:</b> PUT único até 5 GB; acima disso, multipart, com partes de 5 MiB a 5 GiB (a última pode ser menor), até 10.000 partes e objeto de até 5 TiB. O complete com a lista das partes é o ponto de commit. A AWS CLI parte em 8 MB por padrão, com 10 requisições em paralelo.</p>
+      <p><b>Trade-off:</b> cenário 2. Com falha a cada 2 GB, o PUT único envia 4,56× o objeto e o multipart de 100 MB, 1,02×; partes de 8 MB pagam 629 requisições. Partes de um upload abandonado ficam guardadas (e cobradas) até uma regra de lifecycle apagar, como o lixo do cenário 4. E o ETag de um multipart não é o MD5 do objeto: é o MD5 dos MD5 das partes com "-8" no fim.</p></div>
+    <div class="case"><span class="who">Ceph RGW · MinIO</span><h3>Onde fica o índice do bucket</h3>
+      <p><b>Problema:</b> um object store aberto precisa responder LIST em ordem, e o índice de um bucket com centenas de milhões de chaves não cabe num lugar só.</p>
+      <p><b>Escolha:</b> o RGW guarda o índice do bucket em objetos do RADOS divididos em shards, e redistribui os shards quando o bucket cresce (dynamic resharding). O MinIO não tem banco central: grava os metadados junto de cada objeto, nos mesmos discos dos dados.</p>
+      <p><b>Trade-off:</b> cenário 6. Índice dividido por hash espalha escrita, mas cada página de LIST consulta todas as partes (16 de 16); por faixa, um prefixo estreito mora em 1. Sem índice central, o LIST do MinIO percorre os discos, e bucket enorme listado com frequência fica caro.</p></div>
+    <div class="case"><span class="who">Google Cloud Storage · Azure Blob</span><h3>A mesma ideia com outros nomes</h3>
+      <p><b>Problema:</b> montar um objeto grande a partir de pedaços enviados em paralelo, sem que ninguém o veja pela metade.</p>
+      <p><b>Escolha:</b> no GCS, cada pedaço vira um objeto e o <code>compose</code> junta até 32 numa chamada; o GCS também é fortemente consistente. No Azure, um block blob recebe blocos com Put Block e só aparece quando o Put Block List confirma a lista, com até 50.000 blocos.</p>
+      <p><b>Trade-off:</b> igual ao multipart: os pedaços são invisíveis até o commit (cenário 2, "objeto visível antes do complete: não"), mas ocupam espaço até alguém confirmar ou limpar. No GCS, os objetos intermediários do compose continuam lá e precisam ser apagados.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; limites e preços mudam, então confira a documentação do serviço que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>S3</td><td class="param">limites do multipart</td><td>parte de 5 MiB a 5 GiB (a última pode ser menor), até 10.000 partes, objeto de até 5 TiB; PUT único até 5 GB</td><td>—</td><td>partes pequenas demais limitam o tamanho máximo: 8 MB × 10.000 dá cerca de 78 GB</td></tr>
+      <tr><td>AWS CLI</td><td class="param"><code>multipart_threshold</code> · <code>multipart_chunksize</code> · <code>max_concurrent_requests</code></td><td>quando partir, tamanho da parte e partes em paralelo (cenário 2)</td><td>8 MB · 8 MB · 10</td><td>subir arquivos de centenas de GB sem aumentar o <code>multipart_chunksize</code> e bater no limite de 10.000 partes</td></tr>
+      <tr><td>S3 lifecycle</td><td class="param"><code>AbortIncompleteMultipartUpload</code> (<code>DaysAfterInitiation</code>)</td><td>apaga as partes de uploads iniciados e nunca completados</td><td>sem regra: as partes ficam para sempre</td><td>as partes não aparecem no LIST normal (só em <code>ListMultipartUploads</code>), mas são cobradas: é o lixo do cenário 4</td></tr>
+      <tr><td>S3 lifecycle</td><td class="param"><code>Expiration</code> · <code>NoncurrentVersionExpiration</code> (<code>NoncurrentDays</code>, <code>NewerNoncurrentVersions</code>)</td><td>expira a versão atual; apaga versões antigas depois de N dias ou mantendo as N mais novas</td><td>sem regra</td><td>num bucket versionado, <code>Expiration</code> só cria um delete marker; o espaço só volta com a regra de versões antigas (cenário 3: 3,0 MB para um objeto "apagado")</td></tr>
+      <tr><td>S3 lifecycle</td><td class="param"><code>Transition</code> (<code>StorageClass</code>, <code>Days</code>)</td><td>move para uma classe mais barata e mais lenta de ler</td><td>sem regra</td><td>cada classe tem duração mínima cobrada (Standard-IA 30 dias, Glacier Flexible Retrieval 90, Deep Archive 180) e cada transição é uma requisição: mover milhões de objetos pequenos pode custar mais do que economiza</td></tr>
+      <tr><td>S3</td><td class="param">versionamento: <code>Enabled</code> · <code>Suspended</code></td><td>todo PUT e DELETE vira uma versão nova; DELETE cria delete marker</td><td>desligado</td><td>uma vez ligado, o bucket nunca volta a "sem versionamento", só a suspenso; e sem regra de lifecycle o custo cresce a cada sobrescrita</td></tr>
+      <tr><td>S3</td><td class="param">Object Lock: <code>GOVERNANCE</code> × <code>COMPLIANCE</code></td><td>impede apagar ou sobrescrever uma versão até a data de retenção (WORM)</td><td>desligado; exige versionamento</td><td>em <code>COMPLIANCE</code>, ninguém encurta a retenção, nem a conta root: um teste com retenção de anos fica pago por anos</td></tr>
+      <tr><td>S3</td><td class="param">URL pré-assinada (SigV4, <code>X-Amz-Expires</code>)</td><td>dá a quem tem o link permissão de GET ou PUT numa chave, sem credenciais</td><td>máximo 7 dias (604.800 s)</td><td>assinar com credencial temporária: o link morre quando a credencial expira, antes do prazo pedido; e o link vale para quem o tiver, então prazo curto</td></tr>
+      <tr><td>S3</td><td class="param"><code>ListObjectsV2</code>: <code>Prefix</code> · <code>Delimiter</code> · <code>MaxKeys</code> · <code>ContinuationToken</code></td><td>LIST ordenado por chave, agrupando "pastas" e paginando (cenário 6)</td><td>até 1.000 chaves por página</td><td>usar LIST como consulta de negócio ("arquivos do cliente X de ontem"): para isso, um índice num banco ou o S3 Inventory</td></tr>
+      <tr><td>S3</td><td class="param"><code>503 SlowDown</code></td><td>o prefixo passou da vazão atual da partição</td><td>—</td><td>repetir sem backoff e sem jitter, ou concentrar tudo num prefixo crescente (cenário 7)</td></tr>
+      <tr><td>S3</td><td class="param">checksums: <code>Content-MD5</code> · <code>x-amz-checksum-crc32c</code> / <code>sha256</code></td><td>o servidor recusa o upload se os bytes não baterem com o checksum enviado</td><td>depende do SDK e da versão</td><td>comparar o ETag com o MD5 do arquivo num objeto multipart: nunca bate (cenário 2, ETag com "-8")</td></tr>
+      <tr><td>S3</td><td class="param">Block Public Access</td><td>bloqueia ACLs e políticas que tornariam o bucket público</td><td>ligado em buckets novos (desde 2023)</td><td>desligar para "servir um arquivo" em vez de usar CDN ou URL pré-assinada</td></tr>
+      <tr><td>Ceph RGW</td><td class="param"><code>rgw_dynamic_resharding</code> · <code>rgw_max_objs_per_shard</code></td><td>divide o índice do bucket quando um shard passa do limite</td><td>ligado · 100.000</td><td>em multissite, versões antigas não faziam resharding dinâmico: buckets enormes com um shard deixam LIST e escritas lentos</td></tr>
+      <tr><td>GCS · Azure</td><td class="param"><code>compose</code> · Put Block / Put Block List</td><td>monta um objeto a partir de pedaços enviados à parte</td><td>até 32 objetos por compose · até 50.000 blocos</td><td>esquecer os pedaços: no GCS os objetos intermediários ficam, e no Azure blocos nunca confirmados ocupam espaço até serem descartados</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Amazon S3</h3><p>Consistência forte de leitura depois da escrita, inclusive para LIST, desde dezembro de 2020. PUT único de até 5 GB; acima disso, multipart, com até 10.000 partes. A AWS publica que cada prefixo aguenta pelo menos 3.500 escritas e 5.500 leituras por segundo, e que o S3 divide prefixos quentes sozinho, o que não ajuda chaves que só crescem.</p></div>
-    <div class="note"><h3>Google Cloud Storage e Azure Blob</h3><p>GCS também é fortemente consistente e permite compor até 32 objetos num só. No Azure, um block blob é montado a partir de blocos enviados separadamente e confirmados por uma lista (Put Block e Put Block List), a mesma ideia do multipart.</p></div>
-    <div class="note"><h3>Ceph RGW e MinIO</h3><p>O RGW expõe a API do S3 sobre o RADOS, com o índice do bucket separado dos dados. O MinIO usa erasure coding por padrão e grava os metadados junto de cada objeto, sem um banco central.</p></div>
-    <div class="note"><h3>O que costuma morar aqui</h3><p>Imagens e vídeos atrás de uma <a href="../traffic/45-cdn-edge-cache.html">CDN</a>, backups, o data lake de arquivos Parquet do <a href="../dataprocessing/44-columnar-storage.html">exemplo 44</a> e os segmentos frios de bancos e filas (tiered storage).</p></div>
+    <div class="note"><h3>Chave pensando no LIST e no prefixo</h3><p>A chave é o único índice que o object store dá. Prefixe pelo que você lista junto (cliente, dia) e evite que toda escrita nova caia no mesmo fim de faixa: no cenário 7, chave crescente põe 100% das escritas numa partição.</p></div>
+    <div class="note"><h3>Lifecycle desde o primeiro dia</h3><p>Uma regra de <code>AbortIncompleteMultipartUpload</code> e outra de versões antigas em todo bucket. Sem elas, o lixo do cenário 4 e as versões do cenário 3 crescem em silêncio na fatura.</p></div>
+    <div class="note"><h3>Não use o bucket como banco</h3><p>Sem transação entre objetos e com LIST paginado de 1.000 em 1.000, consultas de negócio ficam num banco. O bucket guarda os bytes; um evento de "objeto criado" mantém o índice do banco em dia.</p></div>
+    <div class="note"><h3>Integridade de ponta a ponta</h3><p>Envie um checksum com o upload e confira na leitura. Em multipart, o ETag não é o hash do arquivo; guarde o seu próprio hash no metadado ou no banco.</p></div>
+    <div class="note"><h3>Objetos pequenos custam em requisição</h3><p>Milhões de arquivos de poucos KB pagam por requisição, por metadado e pelo tamanho mínimo das classes frias. Junte em arquivos maiores (lotes, Parquet) antes de guardar, como no cenário 8.</p></div>
+    <div class="note"><h3>Acesso por link curto</h3><p>Upload e download direto do cliente com URL pré-assinada de minutos, bucket privado e Block Public Access ligado. O servidor só assina; os bytes não passam por ele.</p></div>
+    <div class="note"><h3>O que costuma morar aqui</h3><p>Imagens e vídeos atrás de uma <a href="../traffic/45-cdn-edge-cache.html">CDN</a>, backups (<a href="66-backup-disaster-recovery.html">exemplo 66</a>), o data lake de arquivos Parquet do <a href="../dataprocessing/44-columnar-storage.html">exemplo 44</a> e os segmentos frios de bancos e filas (tiered storage, <a href="../messaging/22-partitioned-log.html">exemplo 22</a>).</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como você desenharia um object store como o S3?</summary>
-      <p>Uma camada de API sem estado, um serviço de metadados (chave → versões → lista de chunks, particionado) e nós de dados com chunks imutáveis, replicados ou com erasure coding. O PUT grava os chunks e depois o metadado, que é o ponto de commit. Por cima: multipart para objetos grandes, versionamento, coleta de lixo e lifecycle.</p></details>
-    <details><summary>Como garantir que ninguém leia um objeto pela metade?</summary>
-      <p>Nunca editar no lugar. Os chunks novos são gravados em ids novos, invisíveis, e o objeto só muda quando a entrada de metadado é trocada numa única operação. Quem lê pega a versão antiga inteira ou a nova inteira.</p></details>
-    <details><summary>Como enviar um arquivo de 100 GB?</summary>
-      <p>Upload multipart: iniciar, enviar partes em paralelo, reenviar só as que falharem e completar com a lista das partes. Permite retomar depois de uma queda do cliente e usar várias conexões. Partes muito pequenas pagam o custo por requisição; muito grandes voltam a perder muito em cada falha.</p></details>
-    <details><summary>O que acontece com os chunks antigos quando um objeto é sobrescrito ou apagado?</summary>
-      <p>Viram lixo e precisam de coleta. A contagem de referências apaga na hora, mas vaza o que ficou de processos que caíram antes do commit. O mark-and-sweep varre os metadados e acha tudo, desde que respeite uma carência maior que o upload mais longo, para não apagar chunks de quem ainda está enviando.</p></details>
-    <details><summary>Vale deduplicar?</summary>
-      <p>Com endereçamento por conteúdo (o id é o hash), chunks iguais são guardados uma vez: ótimo para backups e versões. Chunks de tamanho fixo não sobrevivem a inserções no meio (para isso, chunks definidos pelo conteúdo). Entre clientes diferentes, a dedup revela quem já tem um arquivo; costuma ser por cliente.</p></details>
-    <details><summary>Por que um LIST pode ser lento?</summary>
-      <p>Porque não há pastas: é uma varredura ordenada de chaves por prefixo. Com metadados particionados por hash, cada página consulta todas as partições e junta os resultados; por faixa, um prefixo estreito mora em uma só. Paginar com token de continuação e usar delimitador para pular "pastas" inteiras ajuda.</p></details>
-    <details><summary>O que é um prefixo quente e como evitar?</summary>
-      <p>Chaves que crescem (horário, id sequencial) fazem toda escrita nova cair no fim da mesma faixa, e dividir a partição não adianta. Espalhar com um prefixo de hash resolve as escritas, ao custo de não listar por ordem de tempo com um prefixo só. Alternativa: vários prefixos de tempo em paralelo (por exemplo, por servidor).</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Object storage, block storage e sistema de arquivos: qual a diferença?</summary>
+    <p>Bloco é um disco virtual: o cliente escreve em posições e monta um sistema de arquivos em cima. Sistema de arquivos tem diretórios de verdade, renomear barato e escrita no meio do arquivo. Object storage tem um namespace plano de chaves, objetos imutáveis inteiros (PUT substitui tudo) e acesso por HTTP, e em troca escala para trilhões de objetos e muitos leitores.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para editar 10 bytes no meio de um objeto?" Não: é um PUT novo do objeto inteiro (ou das partes, num multipart). Por isso bancos guardam no object store só segmentos fechados, que não mudam mais.</p>
+    <p class="pit"><b>Erro comum:</b> tratar "pastas" como diretórios. Renomear uma pasta é copiar e apagar cada chave com aquele prefixo.</p></details>
+  <details><summary>Como você desenharia um object store como o S3?</summary>
+    <p>Uma camada de API sem estado, um serviço de metadados (chave → versões → lista de chunks, particionado) e nós de dados com chunks imutáveis, replicados ou com erasure coding (<a href="40-erasure-coding.html">exemplo 40</a>). O PUT grava os chunks e depois o metadado, que é o ponto de commit. Por cima: multipart para objetos grandes, versionamento, coleta de lixo e lifecycle.</p>
+    <p class="fu"><b>Follow-up:</b> "Particiona os metadados por hash ou por faixa?" Por faixa, o LIST de um prefixo estreito consulta 1 partição de 16 (cenário 6), mas chave crescente cria um ponto quente; por hash, escrita espalhada e todo LIST consulta as 16.</p>
+    <p class="pit"><b>Erro comum:</b> guardar os bytes dentro do banco de metadados. Ele vira o gargalo de vazão; metadado e dado escalam de jeitos diferentes.</p></details>
+  <details><summary>Como garantir que ninguém leia um objeto pela metade?</summary>
+    <p>Nunca editar no lugar. Os chunks novos são gravados em ids novos, invisíveis, e o objeto só muda quando a entrada de metadado é trocada numa única operação. No cenário 1, com um GET entre cada passo da sobrescrita, o object store devolve 17 leituras antigas, 1 nova e 0 misturadas; o arquivo sobrescrito no lugar dá 15 misturadas.</p>
+    <p class="fu"><b>Follow-up:</b> "E dois PUTs ao mesmo tempo na mesma chave?" O último commit vence. Para evitar sobrescrever, escrita condicional (criar só se não existir, ou só se o ETag ainda for o esperado).</p>
+    <p class="pit"><b>Erro comum:</b> achar que consistência forte por objeto dá transação entre objetos. Gravar o arquivo e o seu índice continuam sendo duas operações.</p></details>
+  <details><summary>Como enviar um arquivo de 100 GB?</summary>
+    <p>Upload multipart: iniciar, enviar partes em paralelo, reenviar só as que falharem e completar com a lista das partes. No cenário 2, com uma falha a cada 2 GB, o PUT único reenvia até chegar a 4,56× o objeto (p99 de 18,82×) e o multipart de 100 MB fica em 1,02×; e 8 conexões de 50 MB/s enchem o enlace.</p>
+    <p class="fu"><b>Follow-up:</b> "Que tamanho de parte?" Grande o bastante para não pagar requisições demais (partes de 8 MB fazem 629 requisições num objeto de 5 GB) e pequena o bastante para reenviar pouco (partes de 1 GB reenviam 1,30×). Para 100 GB, partes de 8 MB nem cabem nas 10.000.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer os uploads abandonados: sem a regra de lifecycle, as partes ficam guardadas e cobradas.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece com os chunks antigos quando um objeto é sobrescrito ou apagado?</summary>
+    <p>Viram lixo e precisam de coleta. No cenário 4, a contagem de referências termina com 3.484 chunks órfãos (218 MB) de processos que caíram antes do commit, e nunca os acha. O mark-and-sweep acha tudo, mas sem carência corrompe 1.011 objetos de quem ainda estava enviando; com carência de 100 ticks, 0 corrompidos e 0 órfãos.</p>
+    <p class="fu"><b>Follow-up:</b> "De quanto deve ser a carência?" Maior que o upload mais longo possível, com folga: na prática horas ou dias, e o lixo médio sobe junto (38 MB contra 9,9 MB com 5 ticks).</p>
+    <p class="pit"><b>Erro comum:</b> confiar só na contagem de referências porque "apaga na hora". Ela vaza exatamente o que um crash larga.</p></details>
+  <details><summary>Vale deduplicar?</summary>
+    <p>Com endereçamento por conteúdo (o id é o hash), chunks iguais são guardados uma vez: no cenário 5, 859 MB lógicos ocupam 147 MB (17,1%). Chunks de tamanho fixo não sobrevivem a inserções no meio: inserir 10 bytes num arquivo de 1 MB grava 576 KB novos; trocar 10 bytes, 64 KB.</p>
+    <p class="fu"><b>Follow-up:</b> "E entre clientes diferentes?" O "upload instantâneo" revela que alguém já tem o arquivo. Por isso costuma ser por cliente, ou com chave de criptografia por cliente. Para inserções, chunks definidos pelo conteúdo (<a href="../casestudies/59-file-sync.html">exemplo 59</a>).</p>
+    <p class="pit"><b>Erro comum:</b> deduplicar e depois criptografar com chaves diferentes por cliente: os chunks deixam de ser iguais e a dedup some.</p></details>
+  <details><summary>Por que um LIST pode ser lento?</summary>
+    <p>Porque não há pastas: é uma varredura ordenada de chaves por prefixo. No cenário 6, LIST de <code>logs/</code> inteiro de 1.000 em 1.000 dá 192 páginas, uma depois da outra, porque cada uma depende do token da anterior. O delimitador ajuda: 24 chaves examinadas para achar as 24 "pastas" de horas.</p>
+    <p class="fu"><b>Follow-up:</b> "Como listar 1 bilhão de objetos todo dia?" Não liste: use um relatório de inventário (o S3 Inventory gera um arquivo diário ou semanal), ou paralelize por prefixos conhecidos.</p>
+    <p class="pit"><b>Erro comum:</b> rodar um LIST do bucket inteiro a cada requisição do usuário para "achar os arquivos dele".</p></details>
+  <details><summary>O que é um prefixo quente e como evitar?</summary>
+    <p>Chaves que crescem (horário, id sequencial) fazem toda escrita nova cair no fim da mesma faixa. No cenário 7, mesmo com split automático para 108 partições a maior recebe 100,0%; com um prefixo de hash, 1,9%; particionado por hash, 12,7%, perto do ideal de 12,5%.</p>
+    <p class="fu"><b>Follow-up:</b> "E o preço do prefixo de hash?" Não dá mais para listar por ordem de tempo com um prefixo só. Alternativa: vários prefixos de tempo em paralelo, um por servidor ou por shard.</p>
+    <p class="pit"><b>Erro comum:</b> esperar que a divisão automática da partição resolva. A metade de cima continua recebendo tudo.</p></details>
+  <details><summary>Como um object store distribuído oferece leitura forte depois da escrita?</summary>
+    <p>A leitura passa pelo mesmo serviço de metadados que fez o commit, e esse serviço é replicado com consenso ou com um líder por partição. O dado em si é imutável e endereçado pelo id do chunk, então não há versão velha do chunk para ler; o que pode estar velho é só o metadado, e é ele que precisa ser forte.</p>
+    <p class="fu"><b>Follow-up:</b> "E os caches de metadado nos front-ends?" Precisam de invalidação ou de versão conferida na origem; um cache sem isso traz de volta a consistência eventual (<a href="../caching/77-cache-invalidation.html">exemplo 77</a>).</p>
+    <p class="pit"><b>Erro comum:</b> achar que forte por objeto vale entre regiões: a replicação para outra região costuma ser assíncrona.</p></details>
+  <details><summary>Por que objetos pequenos são um problema?</summary>
+    <p>Cada objeto paga metadado, requisição e arredondamento de bloco. No cenário 8, 40 GB em objetos de 4 KB são 10 milhões de entradas com 15,0 GB de metadados, e o RS(10,4) por objeto ocupa 573,4 GB (14,3×), pior que replicar 3×. Empacotar em volumes leva a 56,0 GB (1,4×).</p>
+    <p class="fu"><b>Follow-up:</b> "E nas classes frias?" Muitas cobram um tamanho mínimo por objeto e uma requisição por transição; mover milhões de objetos pequenos pode custar mais do que economiza.</p>
+    <p class="pit"><b>Erro comum:</b> gravar um evento por objeto num data lake: milhões de arquivos minúsculos deixam as consultas lentas e caras.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Alguém apagou um objeto importante. Dá para recuperar?</summary>
+    <p>Se o bucket é versionado, sim: o DELETE só criou um delete marker. No cenário 3, depois do DELETE o GET dá 404, mas <code>?versionId=v2</code> devolve a versão inteira; apagar o marker traz o objeto de volta.</p>
+    <p class="fu"><b>Follow-up:</b> "E se apagarem as versões também?" Para isso, Object Lock (retenção que nem o administrador encurta, em modo compliance) e uma cópia em outra conta ou região (<a href="66-backup-disaster-recovery.html">exemplo 66</a>).</p>
+    <p class="pit"><b>Erro comum:</b> ligar versionamento sem regra de lifecycle: o objeto "apagado" do cenário 3 continua ocupando 3,0 MB.</p></details>
+  <details><summary>O usuário precisa enviar um vídeo de 2 GB pelo navegador. Como?</summary>
+    <p>O servidor autentica o usuário e devolve URLs pré-assinadas de curta duração, uma por parte do multipart; o navegador envia direto ao object store, em paralelo, e o servidor completa o upload com a lista das partes. Os bytes não passam pela sua API.</p>
+    <p class="fu"><b>Follow-up:</b> "Como saber que o upload terminou?" Pelo complete chamado pelo servidor, ou por um evento de "objeto criado" que dispara o processamento (transcodificação, por exemplo).</p>
+    <p class="pit"><b>Erro comum:</b> URL pré-assinada válida por dias e reaproveitada: qualquer um com o link escreve na chave.</p></details>
+  <details><summary>A conta do armazenamento cresce, mas os dados úteis não. O que investigar?</summary>
+    <p>Três suspeitos: versões antigas de objetos sobrescritos (cenário 3), partes de multipart abandonado (cenário 4) e objetos pequenos em classes com tamanho e duração mínimos. Um relatório de inventário com versões e uploads em andamento mostra quem é quem.</p>
+    <p class="fu"><b>Follow-up:</b> "Como evitar que volte?" Regras de lifecycle em todo bucket novo, criadas pelo mesmo código que cria o bucket, e um alarme de custo por bucket.</p>
+    <p class="pit"><b>Erro comum:</b> olhar só o LIST: ele não mostra versões antigas nem partes de multipart.</p></details>
+  <details><summary>Como você testaria um object store caseiro?</summary>
+    <p>Com crash no meio de cada etapa e leitores concorrentes, conferindo três invariantes: ninguém lê objeto misturado (cenário 1), nenhum objeto completo perde chunk para o GC (cenário 4) e nenhum chunk fica órfão depois da carência. Tudo com relógio e falhas simulados e semente fixa, como no demo.</p>
+    <p class="fu"><b>Follow-up:</b> "E durabilidade?" Scrub periódico relendo os chunks e conferindo o checksum, e o reparo medido (<a href="40-erasure-coding.html">exemplo 40</a>).</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz de PUT e GET; os bugs moram no GC e nos uploads interrompidos.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: chunks de até 1 MB no cenário 1 e de 64 KB no 5; multipart modelado com 50 MB/s por conexão, enlace de 400 MB/s, 0,05 s por requisição e falhas de rede com intervalo médio de 20, 5 e 2 GB; 20 mil uploads com 2% de quedas no cenário 4; 200 mil chaves e 16 partições no 6; 100 mil escritas e 8 partições no 7; 500 B de metadado por objeto ×3 e blocos de 4 KB no 8. Tudo em tempo simulado com sementes fixas, então a saída do demo é a mesma em toda execução. São números do modelo, não de um serviço real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/objectstorage/ObjectStorageDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=58</code>.</p>
 </section>
+
 
 </main>
 

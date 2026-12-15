@@ -38,20 +38,20 @@ public class VectorSearchDemo {
         scenario8_deletes(h);
     }
 
+    /** Premissa (não é medição): custo de uma distância L2 de 64 floats numa thread, para projetar tempos. */
+    static final long NS_PER_DIST = 36;
+
     static void scenario1_bruteForce() {
         title("Cenário 1 — Força bruta: a verdade, e quanto ela custa (N = 20 mil, 64 dimensões)");
         BruteForce bf = new BruteForce();
         truth = new int[Q][];
-        for (int i = 0; i < 20; i++) bf.search(base, queries[i], K, null);   // aquece a JIT
         bf.comparisons = 0;
-        long t0 = System.nanoTime();
         for (int i = 0; i < Q; i++) truth[i] = bf.search(base, queries[i], K, null);
-        double ms = (System.nanoTime() - t0) / 1e6 / Q;
-        System.out.printf("  distâncias por consulta: %s · tempo por consulta: %.2f ms (medido nesta máquina)%n", fmt(bf.comparisons / Q), ms);
+        System.out.printf("  distâncias por consulta: %s (uma por vetor da base)%n", fmt(bf.comparisons / Q));
         System.out.printf("  memória dos vetores: %s (%d × %d floats de 4 bytes)%n", mb((long) N * DIM * 4), N, DIM);
-        System.out.println("  projeção linear para outros tamanhos (mesma máquina, uma thread):");
+        System.out.printf("  projeção para outros tamanhos (premissa: %d ns por distância de %d dimensões, uma thread):%n", NS_PER_DIST, DIM);
         for (long n : new long[]{1_000_000L, 10_000_000L, 100_000_000L}) {
-            System.out.printf("    N = %-11s → %8.0f ms por consulta · %s de vetores%n", fmt(n), ms * n / N, mb(n * DIM * 4));
+            System.out.printf("    N = %-11s → %8s distâncias · ~%,6d ms por consulta · %s lidos%n", fmt(n), fmt(n), n * NS_PER_DIST / 1_000_000, mb(n * DIM * 4));
         }
         System.out.printf("  » Força bruta é exata e simples, mas o custo cresce com N: com 10 milhões, cada consulta leria %s.%n", mb(10_000_000L * DIM * 4));
     }
@@ -84,11 +84,10 @@ public class VectorSearchDemo {
     static void scenario3_ivf() {
         title("Cenário 3 — IVF: k-means em 128 células, abre só as nprobe mais próximas");
         Ivf ivf = new Ivf();
-        long t0 = System.nanoTime();
         ivf.train(base, 128, 10, 8_000, 3);
-        double trainMs = (System.nanoTime() - t0) / 1e6;
+        long trainDist = (10L * 8_000 + N) * 128;   // 10 iterações na amostra de 8 mil + atribuir os N vetores, contra 128 centroides
         int maxList = Arrays.stream(ivf.lists).mapToInt(l -> l.length).max().orElse(0);
-        System.out.printf("  treino: %.0f ms · lista média %d vetores, maior %d%n", trainMs, N / 128, maxList);
+        System.out.printf("  treino: %s distâncias · lista média %d vetores, maior %d%n", fmt(trainDist), N / 128, maxList);
         System.out.printf("  %7s %12s %22s%n", "nprobe", "recall@10", "distâncias/consulta");
         for (int np : new int[]{1, 2, 4, 8, 16, 32}) {
             ivf.comparisons = 0;
@@ -102,24 +101,21 @@ public class VectorSearchDemo {
     static Hnsw scenario4_hnsw() {
         title("Cenário 4 — HNSW (M = 16, efConstruction = 100): recall × custo ao variar efSearch");
         Hnsw h = new Hnsw(base, 16, 100, 4);
-        long t0 = System.nanoTime();
+        h.distances = 0;
         h.build();
-        double buildS = (System.nanoTime() - t0) / 1e9;
+        long buildDist = h.distances;
         long linkBytes = h.edges() * 4;
-        System.out.printf("  construção: %.1f s · %d camadas · nós por camada: ", buildS, h.maxLevel() + 1);
+        System.out.printf("  construção: %s distâncias (%s por vetor) · %d camadas · nós por camada: ", fmt(buildDist), fmt(buildDist / N), h.maxLevel() + 1);
         for (int l = 0; l <= h.maxLevel(); l++) System.out.print(fmt(h.nodesAtLevel(l)) + (l < h.maxLevel() ? " / " : "\n"));
         System.out.printf("  memória: vetores %s + arestas %s (%,.1f vizinhos por nó, em média)%n", mb((long) N * DIM * 4), mb(linkBytes), (double) h.edges() / N);
-        for (int i = 0; i < 50; i++) h.search(queries[i], K, 64, null);   // aquece
-        System.out.printf("  %9s %12s %22s %18s%n", "efSearch", "recall@10", "distâncias/consulta", "tempo/consulta");
+        System.out.printf("  %9s %12s %22s %14s%n", "efSearch", "recall@10", "distâncias/consulta", "% da base");
         long d80 = 0;
         double r80 = 0;
         for (int ef : new int[]{10, 20, 40, 80, 160, 320}) {
             h.distances = 0;
             double rec = 0;
-            long t1 = System.nanoTime();
             for (int i = 0; i < Q; i++) rec += Vectors.recall(h.search(queries[i], K, ef, null), truth[i]);
-            double us = (System.nanoTime() - t1) / 1e3 / Q;
-            System.out.printf("  %9d %11.1f%% %22s %15.0f µs%n", ef, 100 * rec / Q, fmt(h.distances / Q), us);
+            System.out.printf("  %9d %11.1f%% %22s %13.1f%%%n", ef, 100 * rec / Q, fmt(h.distances / Q), 100.0 * h.distances / Q / N);
             if (ef == 80) { d80 = h.distances / Q; r80 = 100 * rec / Q; }
         }
         System.out.printf("  » Com efSearch = 80, calcula %s distâncias (%.1f%% da base) e acha %.1f%% dos 10 vizinhos. efSearch se ajusta por consulta, sem reconstruir.%n", fmt(d80), 100.0 * d80 / N, r80);
@@ -128,16 +124,16 @@ public class VectorSearchDemo {
 
     static void scenario5_parameterM() {
         title("Cenário 5 — O parâmetro M: vizinhos por nó (efConstruction = 100, efSearch = 64)");
-        System.out.printf("  %4s %12s %22s %14s %12s%n", "M", "recall@10", "distâncias/consulta", "arestas", "construção");
+        System.out.printf("  %4s %12s %22s %14s %24s%n", "M", "recall@10", "distâncias/consulta", "arestas", "construção (distâncias)");
         for (int m : new int[]{4, 8, 16, 32}) {
             Hnsw h = new Hnsw(base, m, 100, 5);
-            long t0 = System.nanoTime();
+            h.distances = 0;
             h.build();
-            double s = (System.nanoTime() - t0) / 1e9;
+            long buildDist = h.distances;
             h.distances = 0;
             double rec = 0;
             for (int i = 0; i < Q; i++) rec += Vectors.recall(h.search(queries[i], K, 64, null), truth[i]);
-            System.out.printf("  %4d %11.1f%% %22s %14s %10.1f s%n", m, 100 * rec / Q, fmt(h.distances / Q), mb(h.edges() * 4), s);
+            System.out.printf("  %4d %11.1f%% %22s %14s %24s%n", m, 100 * rec / Q, fmt(h.distances / Q), mb(h.edges() * 4), fmt(buildDist));
         }
         System.out.println("  » M pequeno economiza memória, mas o grafo fica mal conectado e o recall cai; M grande custa memória e construção.");
     }

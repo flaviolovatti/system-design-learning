@@ -69,44 +69,52 @@ public class LeaderboardDemo {
         }
         long t = N;
         // atualização
-        double upNaive = timeMicros(100_000, k -> naive.zadd(players.get(k % N), scores[k % N] + 10, k), rnd);
-        double upIndex = timeMicros(100_000, k -> index.zadd(players.get(k % N), scores[k % N] + 10, k), rnd);
-        double upSkip = timeMicros(100_000, k -> skip.zincrby(players.get(k % N), 10, N + k), rnd);
+        applyOps(100_000, k -> naive.zadd(players.get(k % N), scores[k % N] + 10, k), rnd);
+        applyOps(100_000, k -> index.zadd(players.get(k % N), scores[k % N] + 10, k), rnd);
+        applyOps(100_000, k -> skip.zincrby(players.get(k % N), 10, N + k), rnd);
         skip.resetComparisons();
         for (int k = 0; k < 100_000; k++) skip.zincrby(players.get(rnd.nextInt(N)), 10, 2L * N + k);
         double cmpUpdate = skip.comparisons() / 100_000.0;
         // top-10
-        double topNaive = timeMicros(20, k -> naive.top(10), rnd);
+        applyOps(20, k -> naive.top(10), rnd);
         naive.comparisons = 0;
         naive.top(10);
         double cmpTopNaive = naive.comparisons;
-        double topIndex = timeMicros(10_000, k -> index.top(10), rnd);
-        double topSkip = timeMicros(10_000, k -> skip.zrevrange(1, 10), rnd);
+        applyOps(10_000, k -> index.top(10), rnd);
+        applyOps(10_000, k -> skip.zrevrange(1, 10), rnd);
         skip.resetComparisons();
         skip.zrevrange(1, 10);
         double cmpTopSkip = skip.comparisons();
         // rank
-        double rankNaive = timeMicros(20, k -> naive.rank(players.get(k)), rnd);
+        applyOps(20, k -> naive.rank(players.get(k)), rnd);
         naive.comparisons = 0;
         naive.rank(players.get(7));
         double cmpRankNaive = naive.comparisons;
-        double rankIndex = timeMicros(20, k -> index.rank(players.get(k)), rnd);
-        double rankSkip = timeMicros(100_000, k -> skip.zrevrank(players.get(k)), rnd);
+        applyOps(20, k -> index.rank(players.get(k)), rnd);
+        applyOps(100_000, k -> skip.zrevrank(players.get(k)), rnd);
         skip.resetComparisons();
         for (int k = 0; k < 100_000; k++) skip.zrevrank(players.get(rnd.nextInt(N)));
         double cmpRankSkip = skip.comparisons() / 100_000.0;
 
+        // índice ordenado: comparações ao atualizar e elementos percorridos no "minha posição", com sorteios próprios
+        Random r2 = new Random(77);
+        index.comparisons = 0;
+        for (int k = 0; k < 10_000; k++) { int i = r2.nextInt(N); index.zadd(players.get(i), scores[i] + 20, 3L * N + k); }
+        double cmpUpdateIndex = index.comparisons / 10_000.0;
+        long walked = 0;
+        for (int k = 0; k < 100; k++) walked += index.rank(players.get(r2.nextInt(N))) - 1;
+        double walkRankIndex = walked / 100.0;
+
+        System.out.println("  trabalho por operação (comparações ou elementos percorridos; contado, não cronometrado):");
         System.out.printf("  %-40s %14s %14s %16s%n", "", "atualizar", "top-10", "\"minha posição\"");
-        System.out.printf("  %-40s %11.2f µs %11.0f µs %13.0f µs%n", "tabela sem índice (COUNT / ORDER BY)", upNaive, topNaive, rankNaive);
-        System.out.printf("  %-40s %11.2f µs %11.2f µs %13.0f µs%n", "índice ordenado sem contagem (TreeMap)", upIndex, topIndex, rankIndex);
-        System.out.printf("  %-40s %11.2f µs %11.2f µs %13.2f µs%n", "skip list com span (sorted set)", upSkip, topSkip, rankSkip);
-        System.out.printf("  comparações por operação: sem índice %s (top-10) e %s (rank) · skip list %.0f (atualizar), %.0f (top-10), %.0f (rank)%n",
-                fmt((long) cmpTopNaive), fmt((long) cmpRankNaive), cmpUpdate, cmpTopSkip, cmpRankSkip);
+        System.out.printf("  %-40s %14s %14s %16s%n", "tabela sem índice (COUNT / ORDER BY)", "1 escrita", fmt((long) cmpTopNaive), fmt((long) cmpRankNaive));
+        System.out.printf("  %-40s %14.0f %14s %16s%n", "índice ordenado sem contagem (TreeMap)", cmpUpdateIndex, "10", fmt((long) walkRankIndex));
+        System.out.printf("  %-40s %14.0f %14.0f %16.0f%n", "skip list com span (sorted set)", cmpUpdate, cmpTopSkip, cmpRankSkip);
         System.out.printf("  log₂(1 milhão) = %.1f%n", Math.log(N) / Math.log(2));
         System.out.println("  » Sem índice, escrever é barato e TODA leitura varre 1 milhão de linhas.");
         System.out.println("  » O índice ordenado resolve o top-10, mas não sabe contar quem vem antes: \"minha posição\" continua O(n).");
         System.out.println("  » A skip list com span faz as três em O(log n): o span de cada atalho é a contagem que faltava.");
-        System.out.println("  (tempos nesta máquina, Java em memória; a ordem de grandeza é o que importa)");
+        System.out.println("  (contagens do modelo em memória; a ordem de grandeza é o que importa)");
     }
 
     /** Por dentro da skip list: alturas aleatórias, ponteiros por nó e comparações por busca. */
@@ -150,14 +158,12 @@ public class LeaderboardDemo {
             }
             days.add(day);
         }
-        long t0 = System.nanoTime();
         Leaderboard week = Leaderboard.union(days, 99);
-        double unionMs = (System.nanoTime() - t0) / 1e6;
         int inputs = days.stream().mapToInt(Leaderboard::size).sum();
         System.out.printf("  7 conjuntos diários (ranking:2026-12-04 ... ranking:2026-12-10), %s ZINCRBY%n", fmt(writes));
         System.out.printf("  jogadores por dia: %s a %s · na semana: %s%n", fmt(days.stream().mapToInt(Leaderboard::size).min().orElse(0)),
                 fmt(days.stream().mapToInt(Leaderboard::size).max().orElse(0)), fmt(week.size()));
-        System.out.printf("  ZUNIONSTORE semana 7 dias AGGREGATE SUM: %s entradas lidas, %.0f ms%n", fmt(inputs), unionMs);
+        System.out.printf("  ZUNIONSTORE semana 7 dias AGGREGATE SUM: %s entradas lidas%n", fmt(inputs));
         System.out.println("  top 3 do dia 10/12 × top 3 da semana:");
         List<Leaderboard.Entry> d7 = days.get(6).zrevrange(1, 3), w = week.zrevrange(1, 3);
         for (int i = 0; i < 3; i++) System.out.printf("    %dº  dia: %-7s %6s   semana: %-7s %7s%n", i + 1, d7.get(i).member(), fmt(d7.get(i).score()), w.get(i).member(), fmt(w.get(i).score()));
@@ -259,16 +265,10 @@ public class LeaderboardDemo {
         for (int i = 0; i < N; i++) global.zadd("j" + i, paretoScore(rnd), i);
         List<String> friends = new ArrayList<>();
         for (int i = 0; i < 300; i++) friends.add("j" + rnd.nextInt(N));
-        List<Map.Entry<String, Long>> ranked = null;
-        long t0 = 0;
-        for (int rep = 0; rep < 1_100; rep++) {                                             // 100 de aquecimento, 1.000 medidas
-            if (rep == 100) t0 = System.nanoTime();
-            ranked = new ArrayList<>();
-            for (String f : friends) ranked.add(Map.entry(f, global.zscore(f)));            // ZMSCORE
-            ranked.sort(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()));
-        }
-        double us = (System.nanoTime() - t0) / 1e3 / 1_000;
-        System.out.printf("  ZMSCORE de 300 amigos + ordenar: %.0f µs · o primeiro amigo está em %sº no global%n", us, fmt(global.zrevrank(ranked.get(0).getKey())));
+        List<Map.Entry<String, Long>> ranked = new ArrayList<>();
+        for (String f : friends) ranked.add(Map.entry(f, global.zscore(f)));                // ZMSCORE
+        ranked.sort(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()));
+        System.out.printf("  ZMSCORE de 300 amigos + ordenar 300 na aplicação (O(k log k), k = 300) · o primeiro amigo está em %sº no global%n", fmt(global.zrevrank(ranked.get(0).getKey())));
         for (int i = 0; i < 3; i++) System.out.printf("    %dº entre os amigos: %s (%s pontos)%n", i + 1, ranked.get(i).getKey(), fmt(ranked.get(i).getValue()));
         System.out.println("  » Com poucos amigos, buscar as pontuações e ordenar na hora é barato. Com milhares, mantém-se um conjunto por grupo.");
     }
@@ -284,13 +284,11 @@ public class LeaderboardDemo {
         void run(int k);
     }
 
-    static double timeMicros(int n, Op op, Random rnd) {
+    static void applyOps(int n, Op op, Random rnd) {
         int[] keys = new int[n];
         for (int i = 0; i < n; i++) keys[i] = rnd.nextInt(N);
-        for (int i = 0; i < Math.min(n, 2_000); i++) op.run(keys[i]);     // aquece a JIT
-        long t0 = System.nanoTime();
-        for (int k : keys) op.run(k);
-        return (System.nanoTime() - t0) / 1e3 / n;
+        for (int i = 0; i < Math.min(n, 2_000); i++) op.run(keys[i]);     // passada extra (era o aquecimento; mantida para não mudar os sorteios)
+        for (int k : keys) op.run(k);                                     // sem cronômetro: só aplica as operações
     }
 
     static String fmt(long v) {

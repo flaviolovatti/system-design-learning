@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
-   Cluster ao vivo no topo (líder + 3 réplicas, atraso, leituras da Ana, failover); depois o log → modos → atraso → anomalias → failover → escalar leitura → topologias → produção → entrevista. */
+   Cluster ao vivo no topo (líder + 3 réplicas, atraso, leituras da Ana, failover); depois o log → modos → atraso → anomalias → failover → escalar leitura → topologias → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -179,6 +179,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 </style>
 
 <main>
@@ -186,9 +200,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
     <a href="26-crdts.html">26 · CRDTs</a>
     <a href="27-leader-follower-replication.html" aria-current="page">27 · Replicação líder-seguidor</a>
     <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 27 · particionamento e replicação</span>
   <h1>Replicação líder-seguidor</h1>
@@ -454,34 +480,149 @@ sim.after(1, () -&gt; waitFor(...));          <span class="c">// tenta de novo</
   <p>O Raft pode ser visto como líder-seguidor com o failover feito do jeito certo: cada escrita espera a maioria (uma "semi-síncrona" que conta votos), e a eleição garante um só líder por termo, o mesmo papel da época aqui.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Postgres e MySQL replicam assim por padrão, e quase todo o trabalho de produção está em volta do algoritmo: quanto esperar antes de confirmar, quem decide o failover e como impedir que o líder antigo continue aceitando escritas. Os casos abaixo são as escolhas mais conhecidas para os cenários 1, 3 e 6.</p>
+  <div class="cases">
+    <div class="case"><span class="who">GitHub · 21 de outubro de 2018</span><h3>43 segundos de partição, 24 horas de degradação</h3>
+      <p><b>Problema:</b> uma partição de rede de 43 s separou o datacenter da costa leste dos EUA do resto. O Orchestrator, que gerencia o failover dos clusters MySQL, viu o primário sumir e promoveu réplicas na costa oeste.</p>
+      <p><b>Escolha:</b> quando a rede voltou, havia escritas na costa leste que não tinham chegado à oeste, e escritas novas na oeste. Em vez de descartar umas ou outras, o time deixou o site degradado, restaurou de backup e reaplicou as escritas pendentes. O postmortem público descreve cerca de 24 horas de serviço degradado.</p>
+      <p><b>Trade-off:</b> é o cenário 6 em escala real: o failover automático foi rápido, mas assíncrono e entre regiões. A latência da aplicação passou a incluir a ida até a outra costa (o efeito dos 40 ms do cenário 1), e as escritas que só o primário antigo tinha viraram trabalho manual de reconciliação.</p></div>
+    <div class="case"><span class="who">Patroni · PostgreSQL</span><h3>O líder é quem segura a chave no DCS</h3>
+      <p><b>Problema:</b> o Postgres não decide sozinho quem é o primário; um script de failover que erra cria dois líderes.</p>
+      <p><b>Escolha:</b> cada nó roda um agente que disputa uma chave com TTL num armazenamento de consenso (etcd, Consul, ZooKeeper ou a API do Kubernetes). Quem renova a chave é o primário; quem não consegue renovar se rebaixa. Na promoção, réplicas mais atrasadas que <code>maximum_lag_on_failover</code> ficam de fora.</p>
+      <p><b>Trade-off:</b> o split brain do cenário 6 vira um problema do lock com lease do <a href="12-distributed-lock.html">exemplo 12</a> e do serviço de coordenação do <a href="48-coordination-service.html">exemplo 48</a>. Sem <code>synchronous_mode</code>, a promoção continua podendo perder escritas confirmadas.</p></div>
+    <div class="case"><span class="who">PostgreSQL · commit síncrono por quórum</span><h3>Esperar 1 de 2, não "a réplica"</h3>
+      <p><b>Problema:</b> com uma réplica síncrona fixa, se ela cai, todo commit fica esperando: o modo "síncrono (todas)" do cenário 1, com uma só.</p>
+      <p><b>Escolha:</b> <code>synchronous_standby_names = 'ANY 1 (r1, r2)'</code> confirma quando qualquer uma das duas gravou. <code>synchronous_commit</code> escolhe o quanto esperar: só receber (<code>remote_write</code>), gravar (<code>on</code>) ou aplicar (<code>remote_apply</code>).</p>
+      <p><b>Trade-off:</b> <code>remote_apply</code> dá "ler o que escrevi" na réplica síncrona, o problema do cenário 3, mas cada commit espera a réplica aplicar, e uma pausa dela (como as de 600 ms do cenário 2) vira latência de escrita.</p></div>
+    <div class="case"><span class="who">MySQL · semi-síncrona sem perda</span><h3>AFTER_SYNC e o timeout que desliga tudo</h3>
+      <p><b>Problema:</b> na semi-síncrona antiga (<code>AFTER_COMMIT</code>), o commit ficava visível para outras sessões antes de a réplica confirmar; num failover, alguém podia ter lido um dado que deixou de existir.</p>
+      <p><b>Escolha:</b> <code>AFTER_SYNC</code>, o padrão desde o 5.7, espera a réplica gravar o evento no relay log antes de o commit aparecer para os outros. É a linha "semi-síncrona" do cenário 1: 2,05 ms no p50 e nenhuma escrita confirmada perdida.</p>
+      <p><b>Trade-off:</b> se nenhuma réplica responde dentro de <code>rpl_semi_sync_source_timeout</code>, o primário volta a ser assíncrono sem erro para a aplicação. A garantia some exatamente quando a rede está ruim, que é quando o failover acontece.</p></div>
+    <div class="case"><span class="who">ProxySQL · pgpool-II</span><h3>Quem roteia a leitura decide a anomalia</h3>
+      <p><b>Problema:</b> a aplicação manda leitura para qualquer réplica e esbarra nos cenários 3 e 4: perfil antigo depois de salvar, comentário que aparece e some.</p>
+      <p><b>Escolha:</b> o proxy separa escrita e leitura, tira de rotação a réplica atrasada (<code>max_replication_lag</code> no ProxySQL) e, no MySQL, pode rotear pela posição do GTID para que a leitura vá a uma réplica que já tem a escrita da sessão.</p>
+      <p><b>Trade-off:</b> o limite de atraso protege contra a réplica 10 s atrás, não contra a de 500 ms: abaixo do limite, a leitura velha continua possível. Para "ler o que escrevi", o que resolve é a posição da escrita (o LSN do cenário 3), não um limite global.</p></div>
+    <div class="case"><span class="who">Amazon Aurora · SIGMOD 2017</span><h3>Replicar o log para o armazenamento</h3>
+      <p><b>Problema:</b> no modelo do cenário 7, cada réplica repete todas as escritas e tem o banco inteiro em disco.</p>
+      <p><b>Escolha:</b> o primário manda só o log para uma camada de armazenamento com 6 cópias em 3 zonas, que confirma com 4 de 6. As réplicas de leitura leem o mesmo armazenamento e só atualizam as páginas que têm em cache.</p>
+      <p><b>Trade-off:</b> continua havendo um só líder para escrita, e as réplicas continuam um pouco atrás. A durabilidade passou a ser um quórum, como no <a href="10-quorum-replication.html">exemplo 10</a>, enquanto a escrita segue com um líder só.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros que decidem quando a escrita é confirmada, quanto a réplica pode atrasar e o que acontece no failover, em Postgres, MySQL e nas ferramentas em volta. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. Os equivalentes do Kafka estão no <a href="../messaging/22-partitioned-log.html">exemplo 22</a>, os do Redis no <a href="../caching/78-cache-cluster.html">78</a> e os do MongoDB no <a href="11-raft-consensus.html">11</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>synchronous_commit</code></td><td>quanto o commit espera: <code>off</code>, <code>local</code>, <code>remote_write</code>, <code>on</code>, <code>remote_apply</code> (cenário 1)</td><td><code>on</code></td><td>sem réplica síncrona configurada, <code>on</code> só espera o disco local; e <code>on</code> com réplica síncrona não garante que ela já aplicou, só que gravou</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>synchronous_standby_names</code></td><td>quais réplicas são síncronas: <code>FIRST n (…)</code> por prioridade ou <code>ANY n (…)</code> por quórum</td><td>vazio (tudo assíncrono)</td><td>uma réplica síncrona só: se ela cai, todos os commits ficam esperando</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pg_stat_replication</code> (<code>write_lag</code>, <code>flush_lag</code>, <code>replay_lag</code>)</td><td>atraso de cada réplica em tempo, visto do primário; em bytes, com <code>pg_wal_lsn_diff</code></td><td>—</td><td>olhar só a média: o p50 do cenário 2 é 2,6 ms e o p99, 557 ms</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>max_wal_senders</code></td><td>conexões de replicação simultâneas</td><td>10</td><td>backups com <code>pg_basebackup</code> e réplicas novas também contam; faltar vaga impede uma réplica de voltar</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>wal_keep_size</code> · replication slots</td><td>quanto WAL o primário guarda para réplicas que atrasaram</td><td>0 · sem slot</td><td>sem nenhum dos dois, a réplica que ficou muito atrás precisa ser reconstruída; com slot de réplica morta, o WAL enche o disco do primário (limite em <code>max_slot_wal_keep_size</code>, no <a href="../caching/77-cache-invalidation.html">exemplo 77</a>)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pg_promote()</code> · <code>pg_rewind</code></td><td>promove a réplica; depois, volta o primário antigo como réplica descartando o que divergiu</td><td>—</td><td><code>pg_rewind</code> exige <code>wal_log_hints</code> ou checksums ligados antes do incidente; e o que ele descarta são as escritas confirmadas e perdidas do cenário 6</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>rpl_semi_sync_source_wait_point</code></td><td><code>AFTER_SYNC</code> espera a réplica antes de o commit ficar visível; <code>AFTER_COMMIT</code>, depois</td><td><code>AFTER_SYNC</code></td><td>até a 8.0.26 os nomes usam <code>master</code>/<code>slave</code>; scripts antigos procuram variáveis que mudaram de nome</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>rpl_semi_sync_source_timeout</code></td><td>quanto esperar uma réplica antes de voltar a assíncrona</td><td>10000 ms</td><td>a volta é silenciosa para a aplicação; vigie <code>Rpl_semi_sync_source_status</code></td></tr>
+      <tr><td>MySQL</td><td class="param"><code>rpl_semi_sync_source_wait_for_replica_count</code></td><td>quantas réplicas precisam confirmar</td><td>1</td><td>subir para 2 com só 2 réplicas é a síncrona "todas" do cenário 1, com a mesma fragilidade</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>gtid_mode</code> · <code>enforce_gtid_consistency</code></td><td>cada transação ganha um id global; a nova réplica sabe de onde continuar seguindo outro líder</td><td><code>OFF</code></td><td>sem GTID, re-apontar réplicas no failover depende de calcular posições de binlog à mão</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>super_read_only</code></td><td>impede escrita nas réplicas, inclusive de usuários administrativos</td><td><code>OFF</code></td><td><code>read_only</code> sozinho deixa usuários com privilégio administrativo escreverem na réplica: um segundo líder acidental</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>replica_parallel_workers</code></td><td>threads que aplicam o binlog em paralelo na réplica</td><td>4 (desde a 8.0.27)</td><td>com uma thread, a capacidade de aplicar é o teto do cenário 7; paralelizar ajuda, mas transações dependentes continuam em série</td></tr>
+      <tr><td>Patroni</td><td class="param"><code>ttl</code> · <code>loop_wait</code> · <code>retry_timeout</code></td><td>validade da chave de líder, intervalo do laço e prazo para tentar o DCS de novo</td><td>30 s · 10 s · 10 s</td><td>baixar o <code>ttl</code> para failover rápido sem respeitar <code>loop_wait + 2 × retry_timeout</code>: o líder perde a chave numa lentidão do DCS</td></tr>
+      <tr><td>Patroni</td><td class="param"><code>maximum_lag_on_failover</code></td><td>réplica mais atrasada que isso não pode ser promovida</td><td>1 MB</td><td>em assíncrona, até esse limite as escritas confirmadas ainda podem se perder</td></tr>
+      <tr><td>Patroni</td><td class="param"><code>synchronous_mode</code> · <code>synchronous_mode_strict</code></td><td>só promove uma réplica que estava síncrona; o estrito para de aceitar escrita sem réplica síncrona</td><td>false · false</td><td>sem o estrito, com a réplica síncrona fora, o primário segue sozinho e volta a poder perder escritas</td></tr>
+      <tr><td>ProxySQL</td><td class="param"><code>max_replication_lag</code> (em <code>mysql_servers</code>)</td><td>tira de rotação a réplica com mais segundos de atraso</td><td>0 (desligado)</td><td>a medida é em segundos; atrasos de centenas de ms, como os do cenário 2, passam pelo filtro</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>PostgreSQL</h3><p>Streaming replication: o walsender manda o WAL para cada réplica. Assíncrona por padrão; <code>synchronous_standby_names</code> e <code>synchronous_commit</code> definem quem e quanto esperar (<code>remote_write</code>, <code>on</code>, <code>remote_apply</code>). O failover é externo: Patroni, repmgr ou o serviço gerenciado.</p></div>
-    <div class="note"><h3>MySQL</h3><p>Replicação pelo binlog, assíncrona por padrão, com GTIDs para saber a posição de cada réplica. O plugin semi-síncrono espera uma réplica gravar o relay log. Group Replication e InnoDB Cluster usam consenso.</p></div>
-    <div class="note"><h3>Amazon Aurora</h3><p>Separa armazenamento e computação: o líder manda só o log para um armazenamento replicado em 6 cópias e 3 zonas, com quórum de 4 para escrever. As réplicas de leitura leem o mesmo armazenamento, com atraso típico de dezenas de milissegundos.</p></div>
-    <div class="note"><h3>MongoDB</h3><p>Replica set com eleição (protocolo baseado em Raft). O cliente escolhe a durabilidade (<code>writeConcern: "majority"</code>) e de onde ler (<code>readPreference: secondary</code>), e pode pedir sessões causais para ler o que escreveu.</p></div>
+    <div class="note"><h3>Meça o atraso em tempo e no p99</h3><p>A média engana: no cenário 2, o p50 é 2,6 ms e o p99 passa de 550 ms. Alerte pelo p99 e pela réplica mais atrasada, e guarde o atraso em bytes também: é ele que diz quanto se perde num failover assíncrono.</p></div>
+    <div class="note"><h3>Failover automático dentro da região</h3><p>Promover outra réplica na mesma região é rápido e perde pouco. Entre regiões, a promoção automática mistura escritas, como no caso do GitHub; muitos times exigem uma decisão humana ou regras explícitas. Multirregião está no <a href="62-multi-region.html">exemplo 62</a>.</p></div>
+    <div class="note"><h3>O líder antigo não volta sozinho</h3><p>Depois da promoção, o antigo primário precisa ser cercado: tirado do proxy e do DNS, ou desligado (STONITH). Só volta como réplica, reconstruído ou com <code>pg_rewind</code>, nunca como líder.</p></div>
+    <div class="note"><h3>Decida o que acontece quando a síncrona cai</h3><p>Ou o banco para de aceitar escrita (seguro, indisponível), ou volta a assíncrono (disponível, pode perder). As duas são válidas; o erro é descobrir qual é o padrão no meio de um incidente.</p></div>
+    <div class="note"><h3>Ensaie o failover</h3><p>Derrube o primário de propósito em horário controlado e meça o tempo sem escrita (os ~5 s do cenário 6), quantas escritas falharam e se os clientes reconectaram ao novo líder.</p></div>
+    <div class="note"><h3>Réplica não é backup</h3><p>Um <code>DELETE</code> sem <code>WHERE</code> chega às réplicas em milissegundos. Backup com retenção e restauração testada é outra coisa, no <a href="../storage/66-backup-disaster-recovery.html">exemplo 66</a>.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como funciona a replicação líder-seguidor?</summary>
-      <p>Todas as escritas vão ao líder, que as registra num log ordenado (WAL, binlog) e manda esse log às réplicas. Cada réplica aplica as mesmas mudanças na mesma ordem e serve leituras. A posição no log (LSN) diz quanto cada réplica está atrás.</p></details>
-    <details><summary>Assíncrona, semi-síncrona ou síncrona?</summary>
-      <p>Assíncrona confirma depois do commit local: menor latência, mas o que não chegou às réplicas se perde no failover. Semi-síncrona espera uma réplica: custa uma ida e volta e garante que o confirmado está em dois lugares. Síncrona espera todas: a mais lenta dita a latência e uma réplica fora para o banco; por isso quase sempre é uma réplica síncrona e as outras assíncronas.</p></details>
-    <details><summary>O usuário salva e não vê a mudança. Como resolver?</summary>
-      <p>É a consistência "ler o que escrevi". Ler do líder por um tempo depois de escrever; guardar o LSN (ou GTID) da escrita na sessão e ler de uma réplica que já chegou nele, esperando ou caindo no líder; ou ler do líder só o que o próprio usuário pode ter mudado, como o perfil dele.</p></details>
-    <details><summary>E o dado que aparece e some?</summary>
-      <p>Leituras monotônicas: o usuário trocou para uma réplica mais atrasada. Fixar a réplica por usuário (hash do id) resolve; ou guardar o maior LSN que ele já viu e exigir pelo menos isso.</p></details>
-    <details><summary>Como funciona o failover e o que pode dar errado?</summary>
-      <p>Detectar que o líder morreu (heartbeat com timeout), escolher a réplica mais adiantada, promovê-la e apontar clientes e réplicas para ela. Dá errado de três jeitos: escritas confirmadas perdidas (assíncrona); promover por engano numa pausa (timeout curto); e o líder antigo voltar aceitando escritas (split brain), que se evita com época/fencing e com STONITH.</p></details>
-    <details><summary>Adicionar réplicas resolve um banco lento?</summary>
-      <p>Para leituras, sim. Para escritas, não: cada réplica repete todas as escritas, e se o líder (ou a capacidade de aplicar da réplica) é o gargalo, o atraso cresce sem limite. Aí a saída é particionar (sharding) ou reduzir as escritas.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como funciona a replicação líder-seguidor?</summary>
+    <p>Todas as escritas vão ao líder, que as registra num log ordenado (WAL no Postgres, binlog no MySQL) e manda esse log às réplicas. Cada réplica aplica as mesmas mudanças na mesma ordem e serve leituras. A posição no log (LSN ou GTID) diz quanto cada réplica está atrás.</p>
+    <p class="fu"><b>Follow-up:</b> o que vai no log, a instrução SQL ou a mudança? As duas existem. Replicar a instrução quebra com funções não determinísticas como <code>NOW()</code>; por isso o padrão é a mudança física (WAL) ou por linha (binlog em formato <code>ROW</code>).</p>
+    <p class="pit"><b>Erro comum:</b> descrever as réplicas como "cópias" atualizadas ao mesmo tempo. Cada uma está numa posição diferente do log, e é daí que vêm todas as anomalias dos cenários 3 a 5.</p></details>
+  <details><summary>Assíncrona, semi-síncrona ou síncrona?</summary>
+    <p>Assíncrona confirma depois do commit local: 1,00 ms no cenário 1, mas 1 escrita confirmada se perdeu no failover. Semi-síncrona espera a réplica mais rápida: 2,05 ms, nenhuma perdida. Síncrona espera todas: a réplica em outra região põe 80 ms em toda escrita (81,05 ms), e uma réplica fora para o banco. Na prática, uma ou duas síncronas na mesma região e o resto assíncrono.</p>
+    <p class="fu"><b>Follow-up:</b> e se a réplica síncrona cair? Ou o banco para de confirmar, ou degrada para assíncrono; por isso se configura um quórum (<code>ANY 1 (r1, r2)</code>) em vez de uma réplica fixa.</p>
+    <p class="pit"><b>Erro comum:</b> achar que semi-síncrona garante que a réplica já <em>aplicou</em>. Ela garante que recebeu e gravou; ler dela logo depois ainda pode mostrar o valor antigo.</p></details>
+  <details><summary>Adicionar réplicas resolve um banco lento?</summary>
+    <p>Para leituras, sim. Para escritas, não: cada réplica repete todas as escritas. No cenário 7, a réplica aplica até 5.000 entradas/s; com 5.100 escritas/s no líder, fica 1,1 s atrás em 60 s, e com 6.000/s, 9,9 s, crescendo sem parar. A saída é particionar (<a href="29-sharding.html">exemplo 29</a>) ou reduzir as escritas.</p>
+    <p class="fu"><b>Follow-up:</b> dá para a réplica aplicar mais rápido? Aplicação em paralelo (<code>replica_parallel_workers</code>) ajuda até onde as transações são independentes; o líder continua sendo o teto.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que cada réplica também guarda o banco inteiro: réplicas não resolvem falta de disco.</p></details>
+  <details><summary>Uma réplica serve de backup?</summary>
+    <p>Não. Ela protege contra a perda da máquina, não contra erro: um <code>DROP TABLE</code> ou um <code>DELETE</code> errado chega à réplica em milissegundos (o p50 de 2,6 ms do cenário 2). Backup precisa de retenção, de cópia fora do sistema e de restauração testada.</p>
+    <p class="fu"><b>Follow-up:</b> e uma réplica com atraso proposital? Dá uma janela para parar a replicação antes de o erro chegar, mas continua não sendo backup (<a href="../storage/66-backup-disaster-recovery.html">exemplo 66</a>).</p>
+    <p class="pit"><b>Erro comum:</b> contar a réplica de leitura como uma das "3 cópias" da regra 3-2-1.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O usuário salva e não vê a mudança. Como resolver?</summary>
+    <p>É a consistência "ler o que escrevi". No cenário 3, com leitura em réplica aleatória 50 ms depois de salvar, 16,3% viram o perfil antigo. Ler do líder por 1 s após escrever zera isso, mas manda 2.000 leituras para ele. Guardar o LSN da escrita na sessão e esperar a réplica chegar nele também zera: em 84% das vezes sem espera, e só 33 de 2.000 caíram no líder depois de 500 ms.</p>
+    <p class="fu"><b>Follow-up:</b> e se o usuário usar dois dispositivos? A posição precisa estar no servidor (na sessão ou num token), não num cookie do navegador.</p>
+    <p class="pit"><b>Erro comum:</b> ler tudo do líder "para garantir": a réplica deixa de aliviar a carga justamente nas leituras mais frequentes.</p></details>
+  <details><summary>E o dado que aparece e some?</summary>
+    <p>Leituras monotônicas: o usuário trocou para uma réplica mais atrasada. No cenário 4, 423 de 5.000 (8,46%) voltaram no tempo com réplica aleatória; fixando a réplica por usuário (hash do id), 0. Outra saída é guardar o maior LSN que ele já viu e exigir pelo menos isso.</p>
+    <p class="fu"><b>Follow-up:</b> e quando a réplica fixa cai? O usuário vai para outra, que pode estar mais atrás; com o LSN guardado, ele espera ou vai ao líder em vez de ver o passado.</p>
+    <p class="pit"><b>Erro comum:</b> confundir com "ler o que escrevi": aqui o usuário não escreveu nada, só leu duas vezes.</p></details>
+  <details><summary>Como alguém vê a resposta antes da pergunta?</summary>
+    <p>Prefixo consistente: pergunta e resposta foram para partições diferentes, cada uma com seu log e seu atraso. No cenário 5, a resposta apareceu antes da pergunta em 63 de 500 conversas, com janela de até 575 ms; na mesma partição, 0.</p>
+    <p class="fu"><b>Follow-up:</b> e se as duas coisas precisarem ficar em partições diferentes? Então a leitura precisa de um carimbo causal (as dependências do <a href="28-logical-clocks.html">exemplo 28</a>) e espera a outra partição chegar nele.</p>
+    <p class="pit"><b>Erro comum:</b> achar que um só líder por partição dá ordem global: a ordem vale dentro de cada log.</p></details>
+  <details><summary>Como funciona o failover e o que pode dar errado?</summary>
+    <p>Detectar que o líder morreu (heartbeat com timeout), escolher a réplica mais adiantada, promovê-la e apontar clientes e réplicas para ela. No cenário 6, foram ~5 s sem escrita (5.014 falhas a 1.000/s). Dá errado de três jeitos: escritas confirmadas perdidas (4, na assíncrona); promoção por engano numa pausa (timeout curto); e o líder antigo voltando e aceitando escritas.</p>
+    <p class="fu"><b>Follow-up:</b> quem decide o failover? Um processo externo (Patroni, Orchestrator, o serviço gerenciado) que precisa ele mesmo de consenso para não decidir duas vezes.</p>
+    <p class="pit"><b>Erro comum:</b> encurtar o timeout para "failover mais rápido" sem contar as promoções falsas, o mesmo dilema do <a href="19-gossip.html">exemplo 19</a>.</p></details>
+  <details><summary>Como evitar split brain?</summary>
+    <p>Com uma época (ou termo) que sobe a cada promoção e que as réplicas conferem, e com a confirmação dependendo de quem confere. No cenário 6, sem época as réplicas aplicaram 1.000 entradas do líder antigo; checando a época, 0, mas o líder assíncrono ainda confirmou 500 de 500 ao cliente. Só com semi-síncrona + época nada passou. Fora do banco: tirar o antigo do proxy e do DNS, ou desligá-lo (STONITH).</p>
+    <p class="fu"><b>Follow-up:</b> onde fica a época? Num armazenamento com consenso: a chave do líder no etcd ou no Consul (Patroni), ou o termo do Raft (<a href="11-raft-consensus.html">exemplo 11</a>).</p>
+    <p class="pit"><b>Erro comum:</b> confiar só em "o líder antigo vai perceber e se rebaixar": ele pode estar pausado ou isolado e não perceber nada.</p></details>
+  <details><summary>A semi-síncrona garante que não se perde nada?</summary>
+    <p>Enquanto está ligada e com <code>AFTER_SYNC</code>, toda escrita confirmada está em pelo menos uma réplica, como no cenário 1. Mas, se nenhuma réplica responde dentro do timeout (10 s no MySQL), o primário volta a assíncrono sem erro para a aplicação, e a garantia some.</p>
+    <p class="fu"><b>Follow-up:</b> como saber? Monitorando o estado da semi-síncrona (<code>Rpl_semi_sync_source_status</code>) e alertando quando desliga; ou, no Patroni, usando o modo estrito.</p>
+    <p class="pit"><b>Erro comum:</b> ligar a semi-síncrona com <code>AFTER_COMMIT</code> e achar que é sem perda: outras sessões já leram um commit que a réplica ainda não tinha.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>A rede entre duas regiões caiu por 43 segundos. O que acontece?</summary>
+    <p>Se o failover é automático e cruza regiões, a réplica do outro lado pode ser promovida enquanto o primário antigo continua aceitando escritas dos clientes que ainda o alcançam. Quando a rede volta, há escritas nos dois lados: foi o caso do GitHub em 2018, com cerca de 24 horas de serviço degradado para reconciliar.</p>
+    <p class="fu"><b>Follow-up:</b> como você desenharia? Failover automático só dentro da região, promoção entre regiões por decisão explícita, e o primário isolado parando de aceitar escrita quando perde o contato com a maioria.</p>
+    <p class="pit"><b>Erro comum:</b> responder "promove a réplica mais adiantada" sem dizer o que fazer com as escritas que só o lado isolado tem.</p></details>
+  <details><summary>Uma réplica está 10 s atrás e o atraso cresce. O que você investiga?</summary>
+    <p>Se o atraso só cresce, a réplica aplica menos do que o líder escreve: o cenário 7 a partir de 5.100/s. Olhe a taxa de escrita no líder (um job em lote?), a aplicação na réplica (uma thread só, consulta longa segurando a aplicação, disco) e a rede. Se o atraso sobe e desce, são pausas, como no cenário 2.</p>
+    <p class="fu"><b>Follow-up:</b> e enquanto investiga? Tire a réplica da rotação de leitura (limite de atraso no proxy) para os usuários não verem dados velhos.</p>
+    <p class="pit"><b>Erro comum:</b> adicionar réplicas: cada uma nova tem o mesmo teto de aplicação.</p></details>
+  <details><summary>Quando escolher líder-seguidor e quando consenso?</summary>
+    <p>Líder-seguidor assíncrono ou semi-síncrono é simples, rápido e está em todo banco relacional, mas o failover é externo e pode perder escritas ou criar dois líderes. Consenso (Raft, Paxos) espera a maioria em cada escrita e faz a eleição de forma segura. Quando perder uma escrita confirmada não é aceitável e o failover precisa ser automático, consenso; quando a latência e a simplicidade pesam mais, líder-seguidor com um orquestrador cuidadoso.</p>
+    <p class="fu"><b>Follow-up:</b> e o Patroni, é consenso? O Postgres continua líder-seguidor; só a decisão de quem é líder usa consenso (no etcd ou no Consul).</p>
+    <p class="pit"><b>Erro comum:</b> achar que semi-síncrona com uma réplica é o mesmo que maioria: com três nós, sim; com cinco, uma réplica não é maioria.</p></details>
+  <details><summary>Como você testaria a replicação e o failover?</summary>
+    <p>Com rede e relógio simulados, como o demo: atrasos e pausas controlados, o líder morrendo num instante conhecido, e contadores de escritas confirmadas que sumiram e de leituras velhas. Em ambiente real, derrubar o primário de propósito, medir o tempo sem escrita e conferir se o antigo foi cercado.</p>
+    <p class="fu"><b>Follow-up:</b> o que você conferiria depois de cada teste? Que toda escrita confirmada ao cliente existe no novo líder, e que nenhuma réplica aplicou escrita do líder antigo depois da promoção.</p>
+    <p class="pit"><b>Erro comum:</b> testar só "o líder morre e volta": o caso perigoso é o líder isolado que continua vivo.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: rede e relógio simulados, com seguidores a 0,5 ms, 2 ms e 40 ms de ida e fsync local de 1 ms no cenário 1 (5.000 escritas/s, líder morre em t = 10 s); 1.500 escritas/s com réplicas a cerca de 75% da capacidade de aplicar e pausas de 600 ms no cenário 2; 2.000 usuários recarregando 50 ms depois de salvar no cenário 3; 5.000 usuários com 100 ms entre duas leituras no cenário 4; 500 conversas no cenário 5; heartbeat de 1 s e timeout de 5 s no cenário 6; capacidade de aplicar de 5.000 entradas/s no cenário 7. As sementes são fixas, e a saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/replication/ReplicationDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=27</code>.</p>
 </section>
 

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplo 25).
-   Encurtador ao vivo no topo; depois estimativas → arquitetura → gerar o código → leitura com cache e shards → 301 × 302 e cliques → abuso → peças do caderno → entrevista.
+   Encurtador ao vivo no topo; depois estimativas → arquitetura → gerar o código → leitura com cache e shards → 301 × 302 e cliques → abuso → peças do caderno → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo.
    Acento validado com o validador do dataviz: contraste e croma nas duas superfícies. */
 :root {
   --bg: #F5F2EE;
@@ -160,6 +160,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -169,6 +182,22 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="25-url-shortener.html" aria-current="page">25 · Encurtador de URL</a>
     <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 25 · estudo de caso</span>
   <h1>Encurtador de URL</h1>
@@ -441,25 +470,147 @@ dia 3: promo24 → <span class="hl">410 Gone</span>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de blogs de engenharia e de anúncios públicos das empresas. Detalhes de versão e de limites mudam; o desenho por trás é o mesmo deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Bitly</span><h3>Um redirecionamento barato, um clique caro</h3>
+      <p><b>Problema:</b> servir redirecionamentos com latência baixa e, ao mesmo tempo, vender estatísticas detalhadas de cada clique.</p>
+      <p><b>Escolha:</b> o caminho do redirecionamento só lê o destino e devolve a resposta; o clique vira um evento que segue para uma fila e alimenta, depois, os relatórios por link, país e origem. É o desenho do cenário 6: o redirecionamento não espera escrita nenhuma.</p>
+      <p><b>Trade-off:</b> as estatísticas chegam com atraso e o pipeline de eventos precisa ser idempotente para não contar em dobro (<a href="../messaging/14-exactly-once.html">exemplo 14</a>).</p></div>
+    <div class="case"><span class="who">Twitter · t.co</span><h3>Encurtar tudo, inclusive o que já é curto</h3>
+      <p><b>Problema:</b> contar cliques de qualquer link publicado e proteger quem clica de destinos maliciosos.</p>
+      <p><b>Escolha:</b> todo link postado passa pelo encurtador próprio, mesmo que já seja curto. Assim cada clique passa pelo serviço, que pode conferir o destino contra listas de sites perigosos e registrar o clique.</p>
+      <p><b>Trade-off:</b> o serviço vira dependência de todo link da plataforma: se ele cair, nenhum link funciona. É por isso que o redirecionamento precisa de cache e de réplicas (cenário 5), e de 302, para que cada clique volte ao servidor (cenário 6).</p></div>
+    <div class="case"><span class="who">Twitter · Snowflake (2010)</span><h3>Ids sem coordenação</h3>
+      <p><b>Problema:</b> gerar ids únicos e mais ou menos ordenados por tempo em muitos servidores, sem um contador central no caminho de cada escrita.</p>
+      <p><b>Escolha:</b> 64 bits com 41 de tempo em ms, 10 de máquina e 12 de sequência, exatamente o layout do cenário 4. O mesmo padrão aparece nos ids do Instagram, descritos no <a href="../partitioning/29-sharding.html">exemplo 29</a>.</p>
+      <p><b>Trade-off:</b> o código fica com 10 a 11 caracteres em base62, e o gerador depende do relógio. No cenário 4, quando o relógio volta 5 ms, os ids continuam únicos só porque o gerador segura o último instante já emitido (relógios no <a href="../partitioning/28-logical-clocks.html">exemplo 28</a>).</p></div>
+    <div class="case"><span class="who">Flickr · ticket servers (2010)</span><h3>Contador central, mas em dois servidores</h3>
+      <p><b>Problema:</b> ids numéricos únicos para fotos, sem depender de um único banco.</p>
+      <p><b>Escolha:</b> dois servidores MySQL dedicados só a emitir ids, um entregando os ímpares e o outro os pares, com <code>auto_increment_increment = 2</code> e offsets 1 e 2. O cliente alterna entre eles.</p>
+      <p><b>Trade-off:</b> os ids deixam de ser estritamente em ordem de criação e há lacunas quando um servidor fica para trás. É um meio-termo entre o contador único do cenário 3 e os blocos pré-alocados do cenário 4, que tiram o contador do caminho de cada escrita (1.001 idas para 1 milhão de links).</p></div>
+    <div class="case"><span class="who">Google · goo.gl</span><h3>O link continua circulando depois que o serviço acaba</h3>
+      <p><b>Problema:</b> encerrar um encurtador público com bilhões de links espalhados em documentos, e-mails e páginas.</p>
+      <p><b>Escolha:</b> o Google parou de aceitar links novos em 2019 e, anos depois, anunciou o fim dos redirecionamentos, avisando com antecedência quem ainda tinha links em uso.</p>
+      <p><b>Trade-off:</b> quem publicou um link curto perde o controle do destino quando o serviço some. A lição para quem projeta: um link é para sempre. Nunca reaproveite códigos expirados (cenário 7) e trate a tabela de links como dado de longa vida, com backup (<a href="../storage/66-backup-disaster-recovery.html">exemplo 66</a>).</p></div>
+    <div class="case"><span class="who">Google Safe Browsing</span><h3>Conferir o destino, não só quem cria</h3>
+      <p><b>Problema:</b> encurtadores são usados para esconder links de phishing e malware atrás de um domínio confiável.</p>
+      <p><b>Escolha:</b> conferir o destino contra listas de sites perigosos na criação e, de novo, de tempos em tempos. A API do Safe Browsing tem um modo de consulta por URL e outro em que o cliente baixa prefixos de hash e consulta localmente.</p>
+      <p><b>Trade-off:</b> a consulta custa latência na criação, e um destino limpo hoje pode virar malicioso amanhã. Junto com o limite por usuário do cenário 7 (19 de 1.000 tentativas do robô aceitas), reduz o abuso, mas não o elimina.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa. Cache na frente do banco está nos exemplos <a href="../caching/09-lru-cache.html">09</a> e <a href="../caching/78-cache-cluster.html">78</a>, CDN no <a href="../traffic/45-cdn-edge-cache.html">45</a> e limite de criação no <a href="../ratelimiting/01-rate-limiter-token-bucket.html">01</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>HTTP</td><td class="param"><code>301 Moved Permanently</code> · <code>308 Permanent Redirect</code></td><td>redirecionamento permanente; o navegador e os caches podem guardar o destino (cenário 6: 200 requisições para 1.000 cliques)</td><td>cacheável por heurística, mesmo sem <code>Cache-Control</code></td><td>usar 301 num serviço com estatísticas: os cliques repetidos somem e o destino não pode mais mudar para quem já visitou</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>302 Found</code> · <code>307 Temporary Redirect</code></td><td>redirecionamento temporário; todo clique volta ao servidor (cenário 6: 1.000 de 1.000)</td><td>só é guardado em cache com <code>Cache-Control</code> ou <code>Expires</code> explícitos</td><td>esquecer que o 307 e o 308 preservam o método e o corpo, e o 301 e o 302 podem virar GET num POST</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Cache-Control</code> na resposta do redirecionamento</td><td>quanto tempo navegador e CDN podem reusar o destino sem perguntar</td><td>ausente</td><td>pôr <code>max-age</code> longo e depois precisar trocar o destino ou bloquear um link de phishing já guardado na borda</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>410 Gone</code> · <code>404 Not Found</code></td><td>link expirado (cenário 7, dia 3) × código que nunca existiu</td><td>ambos cacheáveis por heurística</td><td>responder 404 para expirado e perder a distinção nas métricas; um pico de 404 costuma ser alguém varrendo códigos</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>auto_increment_increment</code> · <code>auto_increment_offset</code></td><td>passo e início do contador, para dividir os ids entre servidores (o caso do Flickr)</td><td>1 · 1</td><td>mudar os valores num servidor que já emitiu ids e criar sobreposição com o outro</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>REPLACE INTO</code> numa tabela de uma linha + <code>LAST_INSERT_ID()</code></td><td>servidor de tickets: cada chamada gera um id novo sem a tabela crescer</td><td>—</td><td>ler o id em outra conexão: <code>LAST_INSERT_ID()</code> vale por conexão</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE SEQUENCE … CACHE n</code></td><td>cada sessão reserva n valores de uma vez, como os blocos do cenário 4</td><td><code>CACHE 1</code></td><td>esperar ids sem lacunas: <code>nextval</code> não volta com rollback e o cache de uma sessão encerrada se perde (os 969 ids do cenário 4)</td></tr>
+      <tr><td>PostgreSQL · MySQL</td><td class="param"><code>UNIQUE (codigo)</code> + <code>INSERT … ON CONFLICT DO NOTHING</code> / <code>INSERT IGNORE</code></td><td>quem garante que duas criações simultâneas não ficam com o mesmo código (cenário 2)</td><td>—</td><td>confiar só no "SELECT antes do INSERT": duas criações passam na consulta ao mesmo tempo</td></tr>
+      <tr><td>Redis</td><td class="param"><code>INCRBY contador 1000</code></td><td>reserva um bloco de 1.000 ids de forma atômica (cenário 4)</td><td>—</td><td>com <code>appendonly no</code> (o padrão) ou snapshot antigo, um reinício faz o contador voltar e repetir ids; persista ou guarde o maior id emitido no banco</td></tr>
+      <tr><td>Snowflake</td><td class="param">bits de tempo · máquina · sequência, e a época</td><td>41 · 10 · 12 bits: 1.024 máquinas e 4.096 ids por ms em cada uma (cenário 4)</td><td>época escolhida pelo serviço</td><td>id de máquina repetido em dois processos, ou relógio que volta sem a regra de segurar o último instante (<a href="../partitioning/28-logical-clocks.html">exemplo 28</a>)</td></tr>
+      <tr><td>Qualquer encurtador</td><td class="param">alfabeto e tamanho do código</td><td>base62 com 7 caracteres dá 3.521.614.606.208 códigos (cenário 1); 6 já cobrem os 6 bilhões de links com contador</td><td>—</td><td>caracteres parecidos (0/O, l/1/I) em links impressos ou ditados; o base58 do Bitcoin tira esses caracteres</td></tr>
+      <tr><td>Qualquer encurtador</td><td class="param">embaralhamento do id (<code>(A·id + B) mod 62⁷</code>)</td><td>esconde a ordem e o volume sem perder a garantia de não colidir (cenário 3)</td><td>—</td><td>tratar o código embaralhado como segredo: link privado precisa de código aleatório longo ou de autenticação</td></tr>
+      <tr><td>Safe Browsing</td><td class="param">Lookup API × Update API</td><td>consultar cada URL no Google × baixar prefixos de hash e consultar localmente</td><td>—</td><td>conferir só na criação: o destino pode passar a redirecionar para outro lugar depois</td></tr>
+      <tr><td>Redis</td><td class="param"><code>PFADD</code> · <code>PFCOUNT</code></td><td>visitantes únicos por link em 12 KB, contra cerca de 8,1 MB para o conjunto exato do link mais popular (cenário 6; <a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>)</td><td>—</td><td>somar os únicos de cada dia para ter o do mês; o certo é unir os sketches</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Um link é para sempre</h3><p>Links curtos ficam em e-mails, PDFs e páginas por décadas. Não reaproveite códigos expirados (cenário 7), não troque o domínio sem manter o antigo redirecionando e faça backup da tabela de links como dado crítico (<a href="../storage/66-backup-disaster-recovery.html">exemplo 66</a>).</p></div>
+    <div class="note"><h3>Ler é o produto</h3><p>O redirecionamento tem que funcionar mesmo com a criação fora do ar: cache local e distribuído, réplicas de leitura, e a criação num caminho separado. No cenário 5, 1% dos links em cache já tira 58,5% das leituras do banco.</p></div>
+    <div class="note"><h3>Clique é evento, não UPDATE</h3><p>Publique o clique numa fila ou log (<a href="../messaging/22-partitioned-log.html">exemplo 22</a>) e some em lote. No cenário 6, o lote de 100 mil faz 4,1× menos escritas, e um pico de cliques vira fila em vez de carga no banco.</p></div>
+    <div class="note"><h3>O domínio tem reputação</h3><p>Se o encurtador for usado em massa para phishing, o próprio domínio pode entrar em listas de bloqueio de navegadores e provedores de e-mail, e todos os links dele param de funcionar para os usuários. Limite a criação, confira destinos e tenha como bloquear um código rapidamente, inclusive na CDN.</p></div>
+    <div class="note"><h3>Proteja o gerador de ids</h3><p>Com blocos pré-alocados, o contador central sai do caminho de cada escrita (1.001 idas para 1 milhão de links), mas um reinício que faça ele voltar repete códigos. Persista o maior id emitido e mantenha a constraint UNIQUE como última defesa.</p></div>
+    <div class="note"><h3>O que medir</h3><p>Latência do redirecionamento no p99, taxa de acerto do cache, taxa de 404 (varredura de códigos), criações por usuário e atraso do pipeline de cliques. Um 404 subindo junto com criações vindas de poucos IPs é o sinal típico de abuso.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
-  <h2 id="iv-h">Como conduzir a entrevista</h2>
-  <div>
-    <details><summary>Por onde começar?</summary>
-      <p>Pelos requisitos e pela conta: quantos links por mês, qual a razão leitura/escrita, por quanto tempo guardar, se precisa de estatísticas, links personalizados e expiração. A conta (39 escritas e 3.858 leituras por segundo, 6 bilhões de links, 3 TB) mostra que o desafio é a leitura e define o tamanho do código.</p></details>
-    <details><summary>Como gerar o código curto?</summary>
-      <p>Discuta as opções: hash truncado (colide e exige consulta ao banco), contador + base62 (sem colisão, previsível e centralizado), blocos de ids pré-alocados por servidor (sem colisão e sem gargalo) e Snowflake (sem coordenação, código mais longo). Blocos com embaralhamento é uma boa resposta padrão. Com 7 caracteres há 3,5 trilhões de códigos.</p></details>
-    <details><summary>301 ou 302?</summary>
-      <p>301 é permanente: o navegador guarda e não volta, o que alivia o servidor mas perde cliques e impede mudar o destino. 302 (ou 307) passa todo clique pelo servidor, que é o que um serviço com estatísticas quer.</p></details>
-    <details><summary>Como escalar a leitura?</summary>
-      <p>Cache na frente do banco (a popularidade segue Zipf: 1% dos links em cache resolve mais da metade dos cliques), banco particionado por código, réplicas de leitura e, para links muito populares, até uma CDN ou cache no próprio servidor de borda.</p></details>
-    <details><summary>Como contar cliques?</summary>
-      <p>Fora do caminho do redirecionamento: publicar um evento numa fila ou log e somar em lote num consumidor (idempotente, para não contar em dobro em reprocessamentos). Visitantes únicos com HyperLogLog. Para relatórios por hora ou país, um banco analítico alimentado pelo mesmo log.</p></details>
-    <details><summary>E links personalizados (bit.ly/minha-loja)?</summary>
-      <p>O usuário escolhe o código: só precisa da constraint UNIQUE e de um espaço de nomes separado (ou de um prefixo) para não colidir com os códigos gerados. Reserve palavras como admin, api e login.</p></details>
-    <details><summary>O que pode dar errado?</summary>
-      <p>Um link viral concentrando tráfego num shard (o cache absorve), abuso para phishing (rate limiting e verificação de domínio), o contador central cair (blocos pré-alocados dão autonomia por um tempo) e códigos expirados reaproveitados levando a outro destino (não reaproveitar).</p></details>
-  </div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por onde começar?</summary>
+    <p>Pelos requisitos e pela conta: quantos links por mês, qual a razão leitura/escrita, por quanto tempo guardar, se precisa de estatísticas, links personalizados e expiração. A conta do cenário 1 (39 escritas e 3.858 leituras por segundo em média, 11.574 no pico, 6 bilhões de links e 3 TB em 5 anos) mostra que o desafio é a leitura e define o tamanho do código.</p>
+    <p class="fu"><b>Follow-up:</b> por que o pico e não a média? Porque é o pico que derruba o banco: 3× a média é uma premissa comum quando não há dados reais.</p>
+    <p class="pit"><b>Erro comum:</b> começar pela tabela e pelo algoritmo de hash, sem saber se o sistema faz 10 ou 10 mil leituras por segundo.</p></details>
+  <details><summary>Como gerar o código curto?</summary>
+    <p>Quatro opções: hash truncado (colide e exige consulta ao banco), contador + base62 (sem colisão, mas previsível e centralizado), blocos de ids pré-alocados por servidor (sem colisão e sem gargalo) e Snowflake (sem coordenação, código mais longo). Blocos com embaralhamento é uma boa resposta padrão.</p>
+    <p class="fu"><b>Follow-up:</b> e se dois servidores pegarem o mesmo bloco? O contador central entrega blocos com uma operação atômica (<code>INCRBY</code>, sequência do banco), e a constraint UNIQUE no código pega qualquer erro que sobrar.</p>
+    <p class="pit"><b>Erro comum:</b> escolher MD5 truncado "porque é aleatório" e não falar das colisões nem da consulta extra a cada criação.</p></details>
+  <details><summary>301 ou 302?</summary>
+    <p>301 é permanente: o navegador guarda e não volta, o que alivia o servidor mas perde cliques e impede mudar o destino. 302 (ou 307) passa todo clique pelo servidor. No cenário 6, 200 visitantes clicando 5 vezes dão 200 requisições com 301 e 1.000 com 302.</p>
+    <p class="fu"><b>Follow-up:</b> dá para ter o alívio do 301 sem perder o controle? Um 302 com <code>Cache-Control: max-age</code> curto na CDN: a borda responde, e o destino pode mudar quando o cache vencer.</p>
+    <p class="pit"><b>Erro comum:</b> responder 301 "porque é mais rápido" num serviço cujo produto são as estatísticas de clique.</p></details>
+  <details><summary>Quantos caracteres o código precisa ter?</summary>
+    <p>Depende do gerador. Com contador, 6 caracteres em base62 (56,8 bilhões) já cobrem os 6 bilhões de links do cenário 1, com 10,56% de ocupação. Com hash truncado, as colisões crescem com n²: mesmo com 7 caracteres seriam cerca de 5,1 milhões de colisões em 6 bilhões de links, e com 8, 82.440.</p>
+    <p class="fu"><b>Follow-up:</b> e se o serviço crescer 10×? Com contador, um caractere a mais multiplica o espaço por 62; códigos antigos continuam válidos.</p>
+    <p class="pit"><b>Erro comum:</b> calcular o tamanho como se o hash não colidisse, esquecendo o paradoxo do aniversário.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como escalar a leitura?</summary>
+    <p>Cache na frente do banco, porque a popularidade segue Zipf: no cenário 5, os 1.000 links mais populares levam 52% dos cliques, e um cache com 1% dos links acerta 58,5%. Depois, banco particionado por código (<a href="../partitioning/29-sharding.html">exemplo 29</a>), réplicas de leitura e, para links muito populares, a CDN.</p>
+    <p class="fu"><b>Follow-up:</b> por que o cache também equilibra os shards? Sem cache, o shard do link mais popular leva 38% das leituras; com cache, volta perto da fatia de links que ele guarda (28%).</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar o cache pela quantidade total de links, em vez da parte quente que realmente recebe cliques.</p></details>
+  <details><summary>Como contar cliques?</summary>
+    <p>Fora do caminho do redirecionamento: publicar um evento numa fila ou log e somar em lote num consumidor idempotente. No cenário 6, lotes de 100 mil fazem 488.641 escritas em vez de 2 milhões. Visitantes únicos com HyperLogLog: 12 KB por link contra 8,1 MB do conjunto exato.</p>
+    <p class="fu"><b>Follow-up:</b> por que o lote ajuda pouco na cauda longa? Porque ele só junta cliques do mesmo link; os populares viram uma escrita, os pouco clicados continuam quase uma escrita por clique.</p>
+    <p class="pit"><b>Erro comum:</b> um <code>UPDATE contador = contador + 1</code> por clique, na mesma transação do redirecionamento.</p></details>
+  <details><summary>Hash ou contador: e as colisões?</summary>
+    <p>Com hash truncado, toda criação precisa perguntar ao banco se o código existe. No cenário 2, com 5 caracteres e 1 milhão de URLs, há 547 colisões: 547 retentativas com sal e 1.000.547 consultas. A vantagem é deduplicar: a mesma URL dá o mesmo código.</p>
+    <p class="fu"><b>Follow-up:</b> como evitar que duas criações simultâneas fiquem com o mesmo código? A constraint UNIQUE no banco; a consulta prévia sozinha deixa as duas passarem.</p>
+    <p class="pit"><b>Erro comum:</b> supor que a deduplicação é sempre desejada; dois usuários encurtando a mesma URL podem querer estatísticas separadas.</p></details>
+  <details><summary>Como gerar ids em vários servidores sem gargalo?</summary>
+    <p>Blocos pré-alocados: cada servidor pega 1.000 ids de uma vez do contador central e só volta quando acabam. No cenário 4, 1 milhão de links custam 1.001 idas ao contador; se um servidor cai, os ids da faixa dele se perdem (969), mas nenhum se repete. Snowflake dispensa o contador, ao custo de códigos de 10 a 11 caracteres.</p>
+    <p class="fu"><b>Follow-up:</b> e se o contador central cair? Os servidores continuam até o fim do bloco atual; blocos maiores dão mais autonomia e mais ids perdidos em quedas.</p>
+    <p class="pit"><b>Erro comum:</b> um Snowflake sem tratar o relógio voltando: ids repetidos ou fora de ordem depois de um ajuste do NTP.</p></details>
+  <details><summary>E links personalizados (bit.ly/minha-loja)?</summary>
+    <p>O usuário escolhe o código: só precisa da constraint UNIQUE e de um espaço de nomes separado, ou de um formato que nunca coincida com os gerados (por exemplo, com hífen). Reserve palavras como admin, api e login.</p>
+    <p class="fu"><b>Follow-up:</b> e se o código escolhido já existir? Responder na hora que está ocupado; nunca sobrescrever, porque o link antigo continua circulando.</p>
+    <p class="pit"><b>Erro comum:</b> deixar os personalizados no mesmo espaço do contador e descobrir a colisão quando o contador chegar naquele valor.</p></details>
+  <details><summary>Dá para esconder quantos links existem?</summary>
+    <p>Sim, embaralhando o id antes de converter: <code>(A·id + B) mod 62⁷</code> é uma bijeção. No cenário 3, 1 milhão de ids embaralhados dão 0 colisões e 0 erros ao desfazer. Sem isso, "g8" é o link 1.000 e quem recebe sabe que "g9" existe.</p>
+    <p class="fu"><b>Follow-up:</b> isso protege um link privado? Não: quem conhece A e B, ou observa muitos códigos, desfaz. Link privado precisa de código aleatório longo ou de autenticação.</p>
+    <p class="pit"><b>Erro comum:</b> chamar o embaralhamento de criptografia e usá-lo para links que dão acesso a documentos.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Um link viralizou. O que acontece?</summary>
+    <p>A chave daquele link fica quente: sem cache, um shard recebe a maior parte das leituras (38% no cenário 5). Cache local em cada servidor, cache distribuído e CDN absorvem; a contagem de cliques segue pela fila sem tocar o banco do link.</p>
+    <p class="fu"><b>Follow-up:</b> e se a chave quente estourar um nó do cache distribuído? Cópias da chave em vários nós ou cache local de curta duração (<a href="../caching/78-cache-cluster.html">exemplo 78</a>).</p>
+    <p class="pit"><b>Erro comum:</b> resolver aumentando réplicas do banco, quando o problema é uma única chave.</p></details>
+  <details><summary>Como evitar abuso?</summary>
+    <p>Limite de criação por usuário e por IP: no cenário 7, o token bucket aceita 19 de 1.000 tentativas do robô e as 5 da ana. Some a isso a verificação do destino contra listas de sites perigosos, conta obrigatória para volume e um jeito rápido de bloquear um código, inclusive na CDN.</p>
+    <p class="fu"><b>Follow-up:</b> e se o destino era limpo e ficou malicioso depois? Reverificar os links ativos de tempos em tempos e servir uma página de aviso em vez do redirecionamento.</p>
+    <p class="pit"><b>Erro comum:</b> limitar só por IP; quem abusa troca de IP, e usuários atrás de um mesmo NAT são bloqueados juntos.</p></details>
+  <details><summary>O destino precisa mudar, ou o link expirou. E os caches?</summary>
+    <p>A expiração é conferida na leitura e devolve 410, inclusive para o que estava em cache (cenário 7, dia 3). Para mudar o destino, invalida-se o cache e a CDN (<a href="../caching/77-cache-invalidation.html">exemplo 77</a>). O que não dá para desfazer é um 301 já guardado no navegador.</p>
+    <p class="fu"><b>Follow-up:</b> quando apagar o link expirado? Um job apaga depois; o código nunca volta a ser usado.</p>
+    <p class="pit"><b>Erro comum:</b> apagar o link e deixar o código livre para outro usuário: o link antigo, ainda em e-mails, passa a levar a outro lugar.</p></details>
+  <details><summary>Como testar o serviço?</summary>
+    <p>Gerador: milhões de ids com várias threads e servidores simulados, conferindo unicidade, inclusive com relógio voltando e servidor caindo no meio do bloco (cenário 4). Leitura: carga Zipf, não uniforme, medindo acerto de cache e p99. Cliques: reprocessar eventos e conferir que a contagem não muda.</p>
+    <p class="fu"><b>Follow-up:</b> por que Zipf? Com carga uniforme, o cache parece inútil e o teste não mostra a chave quente.</p>
+    <p class="pit"><b>Erro comum:</b> testar o gerador com uma thread só e um relógio de verdade, onde as corridas e os saltos nunca aparecem.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: 100 milhões de links novos por mês, 100 leituras por escrita, pico de 3× a média e 500 bytes por link, por 5 anos (cenário 1); 1 milhão de URLs sintéticas no cenário 2; 1 milhão de links em 4 shards com 100 nós virtuais e 2 milhões de redirecionamentos Zipf (s = 1) no cenário 5; relógio simulado no Snowflake e no token bucket. Os geradores aleatórios têm semente fixa, e a saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/urlshortener/UrlShortenerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=25</code>.</p>
 </section>
 

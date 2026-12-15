@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
-   Duas réplicas ao vivo no topo (árvore de comparação); depois a ideia → diff e reparo → custo × diferenças → formato da árvore → construir × manter → conflitos → onde entra no quórum → produção → entrevista. */
+   Duas réplicas ao vivo no topo (árvore de comparação); depois a ideia → diff e reparo → custo × diferenças → formato da árvore → construir × manter → conflitos → onde entra no quórum → outros usos → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -169,6 +169,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -176,9 +189,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
     <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
     <a href="24-merkle-anti-entropy.html" aria-current="page">24 · Merkle tree e anti-entropy</a>
     <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 24 · particionamento e replicação</span>
   <h1>Merkle tree e anti-entropy</h1>
@@ -276,8 +301,8 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 → em sincronia, nada a fazer
 
 ingênuo (chave + hash de cada valor): 4,1 MB
-construir a árvore: 5,3 MB hasheados em 93 ms
-  (primeira execução; aquecida, 48 ms: cenário 5)
+construir a árvore: 5,3 MB hasheados
+  (~11 ms a 500 MB/s de SHA-256, premissa)
 árvore na memória: 2,0 MB (65.535 nós de 32 bytes)</pre>
       <span class="file-tag">Cenário 2 · B perdeu 7 atualizações e 3 chaves novas</span>
 <pre>raízes diferentes → descer
@@ -344,15 +369,15 @@ depois: raízes IGUAIS · diferenças reais: 0
   <div class="split">
     <div class="table-wrap">
       <table class="num">
-        <thead><tr><th>Chaves</th><th>Dados hasheados</th><th>Construir</th><th>Manter: por escrita</th></tr></thead>
+        <thead><tr><th>Chaves</th><th>Dados hasheados</th><th>Construir (estimado)</th><th>Manter: por escrita (estimado)</th></tr></thead>
         <tbody>
-          <tr><td>100.000</td><td>5,3 MB</td><td>48 ms</td><td>5,1 µs (1,1 KB)</td></tr>
-          <tr><td>1.000.000</td><td>36,2 MB</td><td>896 ms</td><td>34,7 µs (2,1 KB)</td></tr>
+          <tr><td>100.000</td><td>5,3 MB</td><td>11,2 ms</td><td>2,2 µs (1,1 KB)</td></tr>
+          <tr><td>1.000.000</td><td>36,2 MB</td><td>76,0 ms</td><td>4,2 µs (2,1 KB)</td></tr>
         </tbody>
       </table>
     </div>
     <div class="notes" style="grid-template-columns:minmax(0,1fr)">
-      <div class="note"><h3>Construir sob demanda (Cassandra)</h3><p>O repair monta a árvore numa "validation compaction" que lê todas as SSTables da faixa. Em memória, 1 milhão de chaves levam ~0,9 s; num nó com terabytes no disco, horas de I/O e CPU, disputando com o tráfego normal.</p></div>
+      <div class="note"><h3>Construir sob demanda (Cassandra)</h3><p>O repair monta a árvore numa "validation compaction" que lê todas as SSTables da faixa. Os bytes hasheados são contados pelo demo; o tempo é estimado com a premissa de 500 MB/s de SHA-256 num núcleo. 1 milhão de chaves (36,2 MB) custam ~76 ms; num nó com terabytes no disco, são horas de I/O e CPU, disputando com o tráfego normal.</p></div>
       <div class="note"><h3>Manter a cada escrita (Riak AAE)</h3><p>Cada escrita recalcula só o bucket da chave e o caminho até a raiz: 16 hashes aqui, microssegundos por escrita. A árvore fica sempre pronta para comparar, ao custo de um pouco de trabalho em toda escrita e de memória ou disco para guardá-la.</p></div>
     </div>
   </div>
@@ -400,36 +425,157 @@ carrinho:ana  em B: "1 livro"   carimbo 1.010,0 s
 </section>
 
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Árvores de Merkle em produção</h2>
+  <span class="eyebrow">Onde mais aparece</span>
+  <h2 id="prod-h">Outros usos da mesma ideia</h2>
   <div class="notes">
-    <div class="note"><h3>Cassandra e ScyllaDB</h3><p><code>nodetool repair</code> monta uma árvore por faixa de tokens em cada réplica, compara e transmite só as faixas diferentes. Incremental repair e subrange repair reduzem o trabalho; o ScyllaDB trocou as árvores por um repair baseado em linhas para evitar o overstreaming.</p></div>
-    <div class="note"><h3>Dynamo e Riak</h3><p>O paper do Dynamo (2007) usa uma árvore de Merkle por faixa de chaves de cada nó. O Riak mantém as árvores atualizadas a cada escrita (active anti-entropy) e as compara continuamente com as das outras réplicas.</p></div>
-    <div class="note"><h3>Git</h3><p>Cada commit aponta para uma árvore cujo hash depende dos hashes de todos os arquivos e subdiretórios. Para sincronizar, comparam-se hashes: um subdiretório com o mesmo hash não precisa ser transferido.</p></div>
+    <div class="note"><h3>Git</h3><p>Cada commit aponta para uma árvore cujo hash depende dos hashes de todos os arquivos e subdiretórios. Um subdiretório com o mesmo hash dos dois lados não precisa ser transferido: é a mesma poda dos ramos iguais do cenário 2.</p></div>
     <div class="note"><h3>Bitcoin e blockchains</h3><p>O cabeçalho de cada bloco guarda a raiz de Merkle das transações. Um cliente leve prova que uma transação está no bloco com só log₂(n) hashes, sem baixar o bloco inteiro.</p></div>
-    <div class="note"><h3>Certificate Transparency e IPFS</h3><p>Os logs de CT são árvores de Merkle só de append: qualquer um verifica que um certificado está no log e que o log nunca foi reescrito. No IPFS, arquivos são DAGs de Merkle endereçados pelo próprio hash.</p></div>
+    <div class="note"><h3>IPFS</h3><p>Arquivos são DAGs de Merkle endereçados pelo próprio hash: dois arquivos que compartilham blocos compartilham nós, e baixar de qualquer par é seguro porque cada bloco se verifica sozinho.</p></div>
+    <div class="note"><h3>rsync, para contraste</h3><p>O rsync compara um arquivo por blocos com um checksum que desliza byte a byte mais um hash forte por bloco. Não é uma árvore: manda a lista de checksums inteira. Funciona porque é um arquivo; para um banco com milhões de chaves, a árvore poupa a lista quando quase tudo é igual (cenário 1).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Todos resolvem o mesmo problema dos cenários 1 a 5: achar poucas diferenças em muitos dados sem ler tudo pela rede. O que muda é quando a árvore é montada, o tamanho da folha e o que acontece depois de achar a diferença.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Amazon · Dynamo (SOSP 2007)</span><h3>Uma árvore por faixa de chaves</h3>
+      <p><b>Problema:</b> réplicas que ficaram fora por muito tempo, além do que o hinted handoff cobre (<a href="10-quorum-replication.html">exemplo 10</a>).</p>
+      <p><b>Escolha:</b> cada nó mantém uma árvore de Merkle por faixa de chaves que hospeda; duas réplicas comparam as árvores da faixa em comum e trocam só o que difere, como no cenário 2.</p>
+      <p><b>Trade-off:</b> o próprio artigo aponta o custo: quando um nó entra ou sai, as faixas mudam e as árvores precisam ser recalculadas. É um motivo a mais para as partições fixas do <a href="04-consistent-hashing.html">exemplo 04</a>.</p></div>
+    <div class="case"><span class="who">Cassandra · nodetool repair e Reaper</span><h3>Árvore montada sob demanda</h3>
+      <p><b>Problema:</b> anti-entropia em nós com terabytes, sem estrutura extra a cada escrita.</p>
+      <p><b>Escolha:</b> o repair monta a árvore na hora, numa <em>validation compaction</em> que lê a faixa inteira (cenário 5), compara entre as réplicas e transmite as faixas diferentes. O Reaper, criado no Spotify e mantido depois pela The Last Pickle, divide o anel em subfaixas e agenda o trabalho aos poucos.</p>
+      <p><b>Trade-off:</b> nenhum custo na escrita, mas cada rodada lê tudo. Folhas grandes demais reenviam dados certos, o overstreaming da linha "profundidade 8" do cenário 4 (62.080 entradas para 100 diferenças).</p></div>
+    <div class="case"><span class="who">Riak · active anti-entropy</span><h3>Árvore mantida a cada escrita</h3>
+      <p><b>Problema:</b> não depender de um repair manual, pesado e esquecido.</p>
+      <p><b>Escolha:</b> árvores persistentes em disco, atualizadas a cada escrita (o "manter" do cenário 5: 16 hashes por escrita aqui), comparadas continuamente em segundo plano e reconstruídas do zero de tempos em tempos para não acumular erro.</p>
+      <p><b>Trade-off:</b> custo em toda escrita e espaço para guardar as árvores, em troca de um repair sempre pronto e barato de comparar.</p></div>
+    <div class="case"><span class="who">ScyllaDB · row-level repair</span><h3>Folhas do tamanho de uma linha</h3>
+      <p><b>Problema:</b> o overstreaming das árvores por faixa: uma linha diferente reenviava a faixa inteira.</p>
+      <p><b>Escolha:</b> trocar a árvore por faixa por hashes de linhas, negociados entre as réplicas, para transmitir só as linhas que diferem. É o extremo "folha pequena" do cenário 4 (profundidade 18: 248 entradas, árvore de 16 MB).</p>
+      <p><b>Trade-off:</b> mais hashes e mais coordenação por rodada, menos bytes de dados transmitidos e menos compactação depois do repair.</p></div>
+    <div class="case"><span class="who">ZFS · checksums em árvore</span><h3>Merkle dentro de um disco</h3>
+      <p><b>Problema:</b> um disco que devolve dados errados sem avisar (corrupção silenciosa).</p>
+      <p><b>Escolha:</b> o checksum de cada bloco fica no ponteiro do bloco pai, e assim até a raiz: a árvore inteira se verifica. O <code>zpool scrub</code> lê tudo e confere; com redundância (espelho ou raidz, <a href="../storage/40-erasure-coding.html">exemplo 40</a>), corrige a cópia ruim.</p>
+      <p><b>Trade-off:</b> sem redundância o ZFS só detecta. E, como no cenário 5, conferir tudo significa ler tudo.</p></div>
+    <div class="case"><span class="who">Certificate Transparency · BitTorrent v2</span><h3>Provar sem mandar tudo</h3>
+      <p><b>Problema:</b> provar que um item está num conjunto enorme, ou que um log nunca foi reescrito, para quem não confia no servidor.</p>
+      <p><b>Escolha:</b> os logs de CT (RFC 6962) são árvores de Merkle só de acréscimo, com provas de inclusão e de consistência em log₂(n) hashes. O BitTorrent v2 (BEP 52) dá a cada arquivo uma árvore de SHA-256 com folhas de 16 KiB, para verificar cada pedaço assim que chega.</p>
+      <p><b>Trade-off:</b> aqui a árvore serve para verificar, não para achar diferenças, mas é a mesma propriedade do cenário 1: a raiz resume tudo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros que decidem quanto cada rodada lê, quanto reenvia e de quanto em quanto tempo toda réplica é conferida. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. O prazo dos tombstones (<code>gc_grace_seconds</code>) está no <a href="../storage/18-lsm-tree.html">exemplo 18</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cassandra</td><td class="param"><code>nodetool repair</code> × <code>nodetool repair -full</code></td><td>incremental (só dados ainda não marcados como reparados) × completo (todos os dados da faixa)</td><td>incremental, desde a 2.2</td><td>o incremental teve problemas sérios antes da 4.0 (anticompaction, dados reparados divergindo); muitos times rodavam só <code>-full</code> por subfaixa até lá</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>-pr</code></td><td>repara só a faixa primária do nó, para não repetir a mesma faixa em cada réplica</td><td>desligado</td><td>rodar <code>-pr</code> em só alguns nós: as faixas primárias dos outros nunca são reparadas</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>-st</code> · <code>-et</code></td><td>repara uma subfaixa de tokens; é o que o Reaper usa para dividir o trabalho</td><td>faixa inteira</td><td>uma faixa grande numa sessão só: validation compaction longa, e uma falha no meio perde tudo</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>-seq</code></td><td>uma réplica por vez em vez de todas em paralelo</td><td>paralelo</td><td>paralelo é mais rápido, mas todas as réplicas da faixa leem o disco ao mesmo tempo e a latência de leitura sofre</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>nodetool repair_admin</code> (4.0+)</td><td>lista e cancela sessões de repair incremental</td><td>—</td><td>sessões presas seguram SSTables no estado "pendente" e atrapalham a compactação</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>sstablemetadata</code> · "Repaired at"</td><td>mostra se uma SSTable já foi marcada como reparada</td><td>0 (não reparada)</td><td>misturar repair completo e incremental sem entender a marca; o completo também pode marcar, dependendo da versão</td></tr>
+      <tr><td>Reaper</td><td class="param"><code>segmentCountPerNode</code></td><td>em quantas subfaixas dividir as faixas de cada nó</td><td>depende da versão</td><td>poucos segmentos: sessões longas e pesadas; segmentos demais: sobrecarga de coordenação</td></tr>
+      <tr><td>Reaper</td><td class="param"><code>repairIntensity</code></td><td>fração do tempo em que o repair trabalha (entre 0 e 1); o resto é pausa entre segmentos</td><td>depende da versão</td><td>intensidade baixa demais: o ciclo não termina dentro do prazo dos tombstones</td></tr>
+      <tr><td>Riak</td><td class="param"><code>anti_entropy</code></td><td><code>active</code> mantém as árvores e compara em segundo plano; <code>passive</code> fica só com read repair</td><td><code>active</code></td><td>desligar para economizar e descobrir depois que chaves frias nunca convergiram</td></tr>
+      <tr><td>Riak</td><td class="param"><code>anti_entropy.tree.build_limit.number</code> · <code>per_timespan</code></td><td>quantas árvores podem ser reconstruídas por período</td><td>1 · 1 h</td><td>limite alto demais: reconstruções simultâneas leem o disco inteiro de vários vnodes</td></tr>
+      <tr><td>Riak</td><td class="param"><code>anti_entropy.tree.expiry</code></td><td>de quanto em quanto tempo uma árvore é descartada e refeita dos dados</td><td>1 semana</td><td>árvores que nunca expiram acumulam qualquer erro de atualização incremental</td></tr>
+      <tr><td>Riak</td><td class="param"><code>anti_entropy.concurrency_limit</code></td><td>quantas trocas de anti-entropia rodam ao mesmo tempo</td><td>2</td><td>subir para acelerar depois de uma falha e saturar a rede entre os nós</td></tr>
+      <tr><td>Scylla Manager</td><td class="param"><code>sctool repair</code> · <code>--intensity</code></td><td>agenda o repair por faixas e controla quantas faixas trabalham em paralelo</td><td>depende da versão</td><td>agendar manualmente com <code>nodetool</code> em cada nó e perder o controle de quem já foi reparado</td></tr>
+      <tr><td>ZFS</td><td class="param"><code>zpool scrub</code></td><td>lê todos os blocos e confere os checksums da árvore; corrige se houver redundância</td><td>sob demanda (muitas distribuições agendam)</td><td>nunca rodar: a corrupção só aparece no dia em que a outra cópia também falha</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>O ciclo tem prazo</h3><p>Toda faixa precisa ser reparada antes do prazo de descarte dos tombstones (<a href="../storage/18-lsm-tree.html">exemplo 18</a>), senão um dado apagado volta. Meça o tempo do ciclo completo, não de uma sessão, e alarme quando ele se aproximar do prazo.</p></div>
+    <div class="note"><h3>Repair em fatias</h3><p>Uma faixa grande de uma vez é uma validation compaction longa que disputa disco com o tráfego. Subfaixas pequenas, com pausas, espalham o custo e deixam uma falha perder só uma fatia.</p></div>
+    <div class="note"><h3>Meça o que foi transmitido</h3><p>Bytes transmitidos por diferença achada é o sinal do overstreaming: no cenário 4, folhas grandes reenviaram 62.080 entradas para corrigir 100 chaves. Se o número é alto, as folhas são grandes demais.</p></div>
+    <div class="note"><h3>Repair depois de uma volta longa</h3><p>Um nó que ficou fora mais tempo que a janela dos hints (<a href="10-quorum-replication.html">exemplo 10</a>) só converge pela anti-entropia. Repare antes de devolvê-lo às leituras com nível baixo de consistência.</p></div>
+    <div class="note"><h3>Quando quase tudo difere, copie</h3><p>No cenário 3, com 50.000 de 100.000 chaves diferentes, a árvore custou 7,8 MB contra 5,8 MB do caminho ingênuo. Para uma réplica nova ou muito atrasada, copiar a faixa inteira (bootstrap, rebuild) é mais barato que comparar.</p></div>
+    <div class="note"><h3>Achar é diferente de decidir</h3><p>A árvore diz onde as réplicas diferem; quem vence é a regra de conflito. Com last-write-wins, um relógio atrasado faz o repair espalhar a versão errada, como no cenário 6. Os relógios lógicos do <a href="28-logical-clocks.html">exemplo 28</a> e os CRDTs do <a href="26-crdts.html">exemplo 26</a> mudam essa decisão.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é uma árvore de Merkle?</summary>
-      <p>Uma árvore em que cada folha é o hash de um bloco de dados e cada nó interno é o hash dos filhos. A raiz resume todos os dados: qualquer mudança muda a raiz. Permite comparar dois conjuntos grandes trocando poucos hashes e provar que um item pertence ao conjunto com log(n) hashes.</p></details>
-    <details><summary>Como duas réplicas descobrem o que difere entre elas?</summary>
-      <p>Cada uma monta uma árvore de Merkle sobre as mesmas faixas de chaves. Comparam as raízes; se diferem, comparam os filhos, e assim por diante, só nos ramos com hashes diferentes. As folhas diferentes dizem quais faixas trocar. O custo é proporcional ao número de diferenças vezes a profundidade, não ao tamanho dos dados.</p></details>
-    <details><summary>Por que não comparar um hash por chave?</summary>
-      <p>Funciona, mas manda N hashes sempre, mesmo com as réplicas iguais: 4 MB para 100 mil chaves no exemplo, contra 32 bytes para descobrir que estão iguais com a árvore. A árvore só perde quando quase tudo difere, e aí copiar tudo é melhor.</p></details>
-    <details><summary>Quais os trade-offs no formato da árvore?</summary>
-      <p>Folhas grandes: árvore pequena, mas cada folha diferente reenvia muitas chaves certas (overstreaming). Folhas pequenas: menos reenvio, mais memória e mais trabalho para montar e transmitir a árvore. Fanout maior: menos níveis, menos idas e voltas, mais hashes por nível.</p></details>
-    <details><summary>Por que o repair do Cassandra é pesado?</summary>
-      <p>A árvore é construída na hora, lendo e hasheando todos os dados da faixa nas réplicas envolvidas. Isso disputa disco e CPU com o tráfego normal. Por isso o repair é agendado por subfaixas, com incremental repair, e precisa rodar dentro do gc_grace_seconds para que tombstones não sejam descartados antes de chegar a todas as réplicas.</p></details>
-    <details><summary>Anti-entropy, read repair e hinted handoff: qual a diferença?</summary>
-      <p>Hinted handoff guarda as escritas destinadas a uma réplica fora e as entrega quando ela volta. Read repair corrige as réplicas desatualizadas de uma chave quando ela é lida. Anti-entropy compara as réplicas inteiras em segundo plano e corrige tudo, inclusive dados que ninguém lê e hints que se perderam.</p></details>
-    <details><summary>A árvore resolve conflitos?</summary>
-      <p>Não: ela só diz onde as réplicas diferem. Qual versão vence é decidido por outra regra: last-write-wins (timestamp), vector clocks (detecta concorrência e mantém as duas) ou CRDTs (combina as versões).</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é uma árvore de Merkle?</summary>
+    <p>Uma árvore em que cada folha é o hash de um bloco de dados e cada nó interno é o hash dos filhos. A raiz resume todos os dados: qualquer mudança muda a raiz. Permite comparar dois conjuntos grandes trocando poucos hashes e provar que um item pertence ao conjunto com log₂(n) hashes.</p>
+    <p class="fu"><b>Follow-up:</b> e se dois conjuntos diferentes tiverem a mesma raiz? Com SHA-256, a chance de colisão é desprezível; com um hash fraco ou truncado, deixa de ser.</p>
+    <p class="pit"><b>Erro comum:</b> confundir a árvore com o índice dos dados. Ela não guarda chaves, só hashes de faixas.</p></details>
+  <details><summary>Como duas réplicas descobrem o que difere entre elas?</summary>
+    <p>Cada uma monta a árvore sobre as mesmas faixas de chaves. Comparam as raízes; se diferem, descem só pelos ramos com hashes diferentes. No cenário 2, 10 escritas perdidas em 100 mil chaves foram achadas com 241 hashes em 16 idas e voltas (7,5 KB), e o reparo inteiro trafegou 10,1 KB, contra 4,1 MB do caminho ingênuo.</p>
+    <p class="fu"><b>Follow-up:</b> por que 16 idas e voltas? Uma por nível da árvore de profundidade 15, mais a raiz. Fanout maior reduz os níveis (cenário 4).</p>
+    <p class="pit"><b>Erro comum:</b> montar as duas árvores com faixas diferentes. Só faz sentido comparar folha com folha da mesma faixa.</p></details>
+  <details><summary>Por que não comparar um hash por chave?</summary>
+    <p>Funciona, mas manda N hashes sempre, mesmo com as réplicas iguais: 4,1 MB para 100 mil chaves no cenário 1, contra 32 bytes para descobrir, pela raiz, que estão iguais. A árvore só perde quando quase tudo difere.</p>
+    <p class="fu"><b>Follow-up:</b> a partir de quanto ela perde? No cenário 3, com 10.000 diferenças ainda ganha por pouco (3,5 MB × 4,4 MB); com 50.000, perde (7,8 MB × 5,8 MB).</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a árvore sempre economiza banda.</p></details>
+  <details><summary>A árvore resolve conflitos?</summary>
+    <p>Não: ela só diz onde as réplicas diferem. Qual versão vence é outra regra: last-write-wins pelo timestamp, vector clocks (detecta concorrência e guarda as duas) ou CRDTs (combina as versões). No cenário 6, o LWW com um relógio 2 s atrasado espalhou "1 livro" para as duas réplicas e perdeu a escrita mais recente.</p>
+    <p class="fu"><b>Follow-up:</b> o que mudaria com vector clocks? As duas versões seriam vistas como concorrentes e mantidas como siblings (<a href="10-quorum-replication.html">exemplo 10</a>).</p>
+    <p class="pit"><b>Erro comum:</b> achar que depois do repair os dados estão "certos". Estão iguais, que é outra coisa.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Quais os trade-offs no formato da árvore?</summary>
+    <p>Folhas grandes: árvore pequena, mas cada folha diferente reenvia muitas chaves certas. No cenário 4, profundidade 8 (16 KB de árvore) reenviou 62.080 entradas para 100 diferenças; profundidade 15 (2 MB), 796; profundidade 18 (16 MB), 248. Fanout maior corta idas e voltas: 5 com fanout 16 contra 16 com fanout 2, para o mesmo número de folhas.</p>
+    <p class="fu"><b>Follow-up:</b> como escolher? Pela taxa esperada de diferenças e pela memória disponível: folhas com poucas chaves quando as diferenças são raras e espalhadas.</p>
+    <p class="pit"><b>Erro comum:</b> otimizar só a memória da árvore e ignorar os bytes de dados reenviados.</p></details>
+  <details><summary>Por que o repair do Cassandra é pesado?</summary>
+    <p>A árvore é montada na hora, lendo e hasheando todos os dados da faixa em cada réplica envolvida (cenário 5: 36,2 MB hasheados para 1 milhão de chaves pequenas; num nó com terabytes, horas). Isso disputa disco e CPU com o tráfego normal, por isso o repair é agendado em subfaixas.</p>
+    <p class="fu"><b>Follow-up:</b> como o Riak evita isso? Mantendo a árvore a cada escrita: 16 hashes por escrita, árvore sempre pronta para comparar.</p>
+    <p class="pit"><b>Erro comum:</b> rodar repair da faixa inteira em todos os nós ao mesmo tempo, no horário de pico.</p></details>
+  <details><summary>Anti-entropia, read repair e hinted handoff: qual a diferença?</summary>
+    <p>Hinted handoff guarda as escritas de uma réplica fora e entrega quando ela volta. Read repair corrige as réplicas de uma chave quando ela é lida. Anti-entropia compara as réplicas inteiras em segundo plano e corrige tudo, inclusive chaves que ninguém lê e hints que expiraram.</p>
+    <p class="fu"><b>Follow-up:</b> dá para viver só com os dois primeiros? Não: uma chave fria cuja escrita se perdeu nunca é lida, então nunca é corrigida.</p>
+    <p class="pit"><b>Erro comum:</b> desligar a anti-entropia porque "o read repair resolve".</p></details>
+  <details><summary>Repair completo ou incremental?</summary>
+    <p>O completo compara todos os dados da faixa toda vez. O incremental marca as SSTables já reparadas e, na rodada seguinte, compara só os dados novos, o que reduz muito a leitura. O custo é manter dois conjuntos separados (reparados e não reparados) e a marca correta em cada réplica.</p>
+    <p class="fu"><b>Follow-up:</b> por que muitos times evitavam o incremental? Antes da 4.0 ele tinha problemas de anticompactação e de dados reparados divergindo; a 4.0 reescreveu o mecanismo.</p>
+    <p class="pit"><b>Erro comum:</b> só rodar incremental para sempre, sem nunca conferir tudo de novo.</p></details>
+  <details><summary>Construir a árvore sob demanda ou mantê-la a cada escrita?</summary>
+    <p>Construir sob demanda não custa nada na escrita, mas cada rodada lê tudo (cenário 5: 5,3 MB hasheados para 100 mil chaves). Manter custa um caminho por escrita (1,1 KB hasheados aqui) e espaço para guardar a árvore, mas comparar fica barato e pode ser contínuo.</p>
+    <p class="fu"><b>Follow-up:</b> e se a árvore mantida ficar errada? Por isso o Riak a descarta e reconstrói de tempos em tempos a partir dos dados.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que a árvore mantida também precisa ser persistida e reconstruída depois de um restart.</p></details>
+  <details><summary>Quando a árvore deixa de valer a pena?</summary>
+    <p>Quando a maior parte das folhas difere: aí ela só acrescenta hashes ao que vai ser copiado de qualquer jeito. No cenário 3, com metade das chaves diferentes, ela custou 7,8 MB contra 5,8 MB. Para uma réplica nova ou muito atrasada, copie a faixa inteira.</p>
+    <p class="fu"><b>Follow-up:</b> como o sistema sabe? Pela fração de folhas diferentes nos primeiros níveis: se quase tudo difere já no topo, pare de descer e copie.</p>
+    <p class="pit"><b>Erro comum:</b> usar repair para popular um nó novo, em vez de bootstrap ou rebuild.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Uma réplica ficou fora 2 semanas. O que acontece quando ela volta?</summary>
+    <p>Os hints já expiraram, então só a anti-entropia a corrige. Pior: se ficou fora mais que o prazo de descarte dos tombstones, as outras réplicas podem ter descartado apagamentos que ela não viu, e o repair traz os dados apagados de volta. O procedimento seguro é tratá-la como nó novo: limpar e reconstruir a partir das outras.</p>
+    <p class="fu"><b>Follow-up:</b> como evitar no futuro? Alarme quando um nó fica fora mais que a janela de hints, e regra operacional de não reintroduzir nó além do prazo dos tombstones (<a href="../storage/18-lsm-tree.html">exemplo 18</a>).</p>
+    <p class="pit"><b>Erro comum:</b> só religar o nó e rodar repair.</p></details>
+  <details><summary>O repair leva 9 dias e o prazo é 10. O que você faz?</summary>
+    <p>Mede onde o tempo vai: validation compaction (leitura) ou transmissão. Divide em subfaixas e paraleliza entre nós, sem paralelizar réplicas da mesma faixa; usa incremental onde for estável; reduz o overstreaming com folhas menores. Se nada basta, o prazo dos tombstones é que precisa subir, com o custo de guardá-los por mais tempo.</p>
+    <p class="fu"><b>Follow-up:</b> e se o cluster cresce? O tempo do ciclo cresce com os dados por nó; mais nós menores encurtam o ciclo.</p>
+    <p class="pit"><b>Erro comum:</b> subir a intensidade até a latência de leitura dos clientes estourar.</p></details>
+  <details><summary>O repair transmitiu 50 GB para corrigir algumas mil linhas. Por quê?</summary>
+    <p>Overstreaming: as folhas cobrem faixas grandes, e uma linha diferente faz a faixa inteira ser reenviada. É a linha "profundidade 8" do cenário 4 em escala: 62.080 entradas para 100 diferenças. Folhas menores, subfaixas menores no repair ou repair por linha (ScyllaDB) reduzem.</p>
+    <p class="fu"><b>Follow-up:</b> qual o custo de folhas menores? Árvore maior na memória (16 MB na profundidade 18 contra 16 KB na 8) e mais hashes por rodada.</p>
+    <p class="pit"><b>Erro comum:</b> achar que 50 GB transmitidos significam 50 GB de dados errados.</p></details>
+  <details><summary>Como você testaria um mecanismo de anti-entropia?</summary>
+    <p>Com réplicas em memória e um relógio simulado, como no demo: injetar diferenças conhecidas (escritas perdidas, chaves só de um lado, apagamentos), rodar o diff e conferir que as raízes ficam iguais e que as diferenças reais chegam a zero, como no cenário 2. Depois, variar o número de diferenças (cenário 3) e o formato da árvore (cenário 4) e medir hashes, idas e voltas e entradas transmitidas.</p>
+    <p class="fu"><b>Follow-up:</b> e conflitos? Um teste como o cenário 6, com relógio atrasado, mostra se a regra de conflito faz o que você espera.</p>
+    <p class="pit"><b>Erro comum:</b> testar só réplicas iguais, onde qualquer implementação passa.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: réplicas em memória com 100 mil chaves (1 milhão na segunda linha do cenário 5), SHA-256 nos nós da árvore, sementes fixas para as escritas e os carimbos de tempo. Hashes, bytes e entradas são contados pelo demo; os tempos de construção e atualização são estimados a partir dos bytes hasheados, com a premissa de 500 MB/s de SHA-256 num núcleo, e não são medição. A saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/merkle/MerkleDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=24</code>.</p>
 </section>
 

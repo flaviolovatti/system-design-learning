@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33–36, 41–42, 50).
-   Agendador ao vivo no topo (3 servidores, 6 jobs, grade de disparos); depois estimativas → três desenhos → fila com workers → jobs longos → misfire → meia-noite → roda e horário de verão → peças → produção → entrevista. */
+   Agendador ao vivo no topo (3 servidores, 6 jobs, grade de disparos); depois estimativas → três desenhos → fila com workers → jobs longos → misfire → meia-noite → roda e horário de verão → peças → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -191,6 +191,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 .events li.warn { color: var(--warn); }
 .events li.ok { color: var(--ok); }
 .split > .table-wrap { align-self: start; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+details p + p { margin-top: 8px; }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre, pre code { font-variant-ligatures: none; }
 </style>
 
 <main>
@@ -198,9 +213,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
     <a href="49-autocomplete.html">49 · Autocomplete</a>
     <a href="50-distributed-scheduler.html" aria-current="page">50 · Agendador distribuído de jobs</a>
     <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 50 · estudos de caso</span>
   <h1>Agendador distribuído de jobs</h1>
@@ -514,36 +544,155 @@ loop.after(x.durationMs, () -&gt;            <span class="c">// marca como feito
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os mesmos problemas dos cenários aparecem, com nomes próprios, nos agendadores que se usam em produção. Os detalhes de lock, fencing, roda de tempo e idempotência estão nas páginas de fundamentos (<a href="../partitioning/12-distributed-lock.html">12</a>, <a href="../messaging/31-timing-wheel.html">31</a>, <a href="../messaging/14-exactly-once.html">14</a>); aqui fica o que cada sistema escolheu.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · livro de SRE</span><h3>Cron distribuído com o estado de cada lançamento</h3>
+      <p><b>Problema:</b> o cron de uma máquina só some com ela, e rodar em várias duplica (cenário 2: 230.000 efeitos duplicados com cron em cada servidor, 10.000 perdidos com cron num só).</p>
+      <p><b>Escolha:</b> o capítulo "Distributed Periodic Scheduling with Cron" descreve um cron replicado por consenso, com um líder que lança os jobs e grava no estado replicado quando um lançamento começou e quando terminou. Um novo líder consulta esse registro para saber o que ficou pela metade.</p>
+      <p><b>Trade-off:</b> o livro discute que, para jobs que não são idempotentes, às vezes é melhor pular um lançamento duvidoso do que rodar duas vezes. É a escolha de política do cenário 5 aplicada à falha do próprio agendador.</p></div>
+    <div class="case"><span class="who">Kubernetes · CronJob</span><h3>Um Job por horário, e a documentação pede idempotência</h3>
+      <p><b>Problema:</b> criar um Job a cada horário sem depender de uma máquina específica.</p>
+      <p><b>Escolha:</b> o controlador do CronJob cria os Jobs; <code>concurrencyPolicy</code> decide se dois podem rodar juntos, <code>startingDeadlineSeconds</code> limita até quando um horário atrasado ainda vale, e <code>timeZone</code> (estável desde a 1.27) fixa o fuso. A documentação avisa que, em casos raros, podem ser criados dois Jobs ou nenhum, então o job deve ser idempotente.</p>
+      <p><b>Trade-off:</b> sem prazo de início, se o controlador ficou fora tempo demais e contar mais de 100 horários perdidos, ele para de criar e registra erro. É o catch-up do cenário 5 com um freio, mas um freio que surpreende.</p></div>
+    <div class="case"><span class="who">Quartz · JDBC JobStore em cluster</span><h3>O banco decide quem dispara</h3>
+      <p><b>Problema:</b> vários nós da aplicação com o mesmo agendador embutido, e cada trigger tem que disparar uma vez.</p>
+      <p><b>Escolha:</b> com <code>isClustered</code>, os nós compartilham as tabelas do Quartz e usam um lock de linha no banco para adquirir triggers; cada nó faz check-in periódico, e os outros recuperam os jobs de um nó que parou. Cada trigger declara a sua instrução de misfire (disparar agora, nada, ou recuperar tudo), como na tabela do cenário 5.</p>
+      <p><b>Trade-off:</b> o lock no banco serializa a aquisição e vira teto de vazão; a documentação também pede relógios sincronizados entre os nós, porque o horário de disparo é comparado com o relógio local (ver <a href="../partitioning/28-logical-clocks.html">28</a>).</p></div>
+    <div class="case"><span class="who">Apache Airflow</span><h3>Intervalos de dados, catch-up e vários schedulers</h3>
+      <p><b>Problema:</b> pipelines por intervalo (o relatório do dia anterior) que precisam ser refeitos se o scheduler parou.</p>
+      <p><b>Escolha:</b> cada execução é ligada a um intervalo de dados guardado no banco de metadados; <code>catchup</code> decide se os intervalos perdidos rodam e <code>max_active_runs</code> limita quantos rodam juntos. Desde a 2.0 dá para ter vários schedulers ativos, coordenados por <code>SELECT … FOR UPDATE SKIP LOCKED</code> no banco, que é o UPDATE condicional do cenário 3.</p>
+      <p><b>Trade-off:</b> ligar o catch-up num DAG antigo dispara de uma vez todos os intervalos desde a data de início: o "180 na volta" do cenário 5, multiplicado por meses.</p></div>
+    <div class="case"><span class="who">AWS · EventBridge Scheduler</span><h3>Agendamento como serviço, com janela flexível</h3>
+      <p><b>Problema:</b> milhões de schedules sem operar um agendador.</p>
+      <p><b>Escolha:</b> cada schedule tem expressão cron ou rate, fuso horário próprio, política de retentativa, fila de dead letter e uma janela flexível que espalha o disparo dentro de alguns minutos. A entrega ao destino é pelo menos uma vez.</p>
+      <p><b>Trade-off:</b> a janela flexível é o jitter do cenário 6 como configuração: sem ela, todos os schedules "0 0 * * *" chegam juntos ao destino. E o "pelo menos uma vez" continua exigindo a chave (job, horário) no efeito.</p></div>
+    <div class="case"><span class="who">Temporal · Schedules</span><h3>Política de sobreposição explícita</h3>
+      <p><b>Problema:</b> o disparo das 10:00 chega e o das 09:00 ainda está rodando.</p>
+      <p><b>Escolha:</b> o schedule do Temporal inicia workflows duráveis e tem uma política de sobreposição (pular, enfileirar um, enfileirar todos, cancelar ou encerrar o anterior, ou permitir), com pular como padrão, além de uma janela de catch-up para horários perdidos com o serviço fora. O workflow em si sobrevive a quedas de worker (ver <a href="../messaging/15-saga.html">15</a>).</p>
+      <p><b>Trade-off:</b> é o <code>concurrencyPolicy</code> do Kubernetes com mais opções, e a mesma pergunta do cenário 4: um job mais longo que o intervalo é um problema de produto, não só de agendador.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa. Lock no banco com <code>SKIP LOCKED</code> está na <a href="42-ticket-booking.html">42</a> e na <a href="../storage/21-mvcc-isolation.html">21</a>; atrasos de fila com <code>DelaySeconds</code> e sorted set, na <a href="../messaging/31-timing-wheel.html">31</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Kubernetes</td><td class="param"><code>concurrencyPolicy</code></td><td>se um horário novo pode começar com o anterior ainda rodando: <code>Allow</code>, <code>Forbid</code> (pula) ou <code>Replace</code> (cancela o anterior)</td><td><code>Allow</code></td><td>deixar <code>Allow</code> num job longo: as execuções se acumulam, como os roubos do cenário 4</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>startingDeadlineSeconds</code></td><td>até quantos segundos depois do horário um disparo atrasado ainda é criado</td><td>sem limite</td><td>sem ele, mais de 100 horários perdidos fazem o controlador parar de criar Jobs para aquele CronJob</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>timeZone</code></td><td>fuso em que o <code>schedule</code> é interpretado</td><td>fuso do controlador</td><td>pôr <code>CRON_TZ=</code> dentro do <code>schedule</code>: não é suportado; use o campo (cenário 8)</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>successfulJobsHistoryLimit</code> · <code>failedJobsHistoryLimit</code></td><td>quantos Jobs terminados ficam guardados</td><td>3 · 1</td><td>achar que o histórico é auditoria; para isso, grave as execuções num lugar durável</td></tr>
+      <tr><td>Quartz</td><td class="param"><code>org.quartz.jobStore.isClustered</code> · <code>clusterCheckinInterval</code></td><td>liga o modo cluster no JDBC JobStore e define de quanto em quanto tempo cada nó faz check-in</td><td>false · 7500 ms</td><td>nós com relógios fora de sincronia: o disparo é comparado com o relógio local</td></tr>
+      <tr><td>Quartz</td><td class="param"><code>org.quartz.jobStore.misfireThreshold</code></td><td>quanto atraso ainda conta como "no horário" antes de virar misfire</td><td>60000 ms</td><td>baixar demais e transformar todo atraso pequeno em misfire</td></tr>
+      <tr><td>Quartz</td><td class="param">instrução de misfire do trigger</td><td>o que fazer com horários perdidos: disparar uma vez agora, não fazer nada, ou recuperar todos (cenário 5)</td><td>smart policy (depende do tipo de trigger)</td><td>não escolher e descobrir na primeira queda qual era o comportamento</td></tr>
+      <tr><td>Quartz</td><td class="param"><code>@DisallowConcurrentExecution</code></td><td>impede duas execuções do mesmo job ao mesmo tempo</td><td>ausente (permite)</td><td>achar que isso torna o job idempotente: um nó que caiu no meio ainda deixa o efeito pela metade</td></tr>
+      <tr><td>Airflow</td><td class="param"><code>catchup</code> · <code>max_active_runs</code></td><td>se os intervalos perdidos rodam, e quantas execuções do DAG rodam juntas</td><td>o padrão de <code>catchup</code> mudou entre versões</td><td>ligar o catch-up num DAG com data de início antiga e disparar meses de execuções</td></tr>
+      <tr><td>Airflow</td><td class="param"><code>[scheduler] use_row_level_locking</code></td><td>usa <code>SELECT … FOR UPDATE</code> para vários schedulers não pegarem o mesmo trabalho</td><td>true</td><td>desligar e rodar mais de um scheduler</td></tr>
+      <tr><td>EventBridge Scheduler</td><td class="param"><code>ScheduleExpressionTimezone</code> · <code>FlexibleTimeWindow</code></td><td>fuso do schedule e janela em minutos para espalhar o disparo</td><td>UTC · <code>OFF</code></td><td>deixar a janela desligada em milhões de schedules do mesmo horário (cenário 6)</td></tr>
+      <tr><td>EventBridge Scheduler</td><td class="param"><code>RetryPolicy</code> · <code>DeadLetterConfig</code></td><td>quantas vezes e por quanto tempo tentar entregar ao destino, e para onde vai o que falhou</td><td>185 tentativas · 24 h · sem DLQ</td><td>sem DLQ, o disparo que esgotou as tentativas some (ver <a href="../messaging/13-dead-letter-queue.html">13</a>)</td></tr>
+      <tr><td>Temporal</td><td class="param">schedule <code>overlap</code> · <code>catchupWindow</code></td><td>o que fazer quando o disparo chega com o anterior rodando, e até quanto tempo atrás recuperar horários perdidos</td><td>pular</td><td>escolher "permitir todos" para jobs que mexem no mesmo dado</td></tr>
+      <tr><td>Jenkins</td><td class="param"><code>H</code> no cron (<code>H 0 * * *</code>)</td><td>o minuto vem do hash do nome do job: espalhado e sempre o mesmo para cada job</td><td>—</td><td>escrever <code>0 0 * * *</code> em centenas de jobs e criar o pico do cenário 6</td></tr>
+      <tr><td>Spring + ShedLock</td><td class="param"><code>@Scheduled(cron, zone)</code> · <code>lockAtMostFor</code> · <code>lockAtLeastFor</code></td><td>o agendador local de cada nó, com um lock compartilhado para só um rodar</td><td>sem padrão fixo para o lock</td><td><code>lockAtMostFor</code> menor que o job mais longo: o lock vence e outro nó roda junto (cenário 4)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Quartz em cluster</h3><p>Os nós compartilham as tabelas do Quartz num banco e usam locks de linha para que só um dispare cada trigger. Cada trigger tem a sua política de misfire.</p></div>
-    <div class="note"><h3>Kubernetes CronJob</h3><p>O controlador cria um Job a cada horário. A própria documentação pede jobs idempotentes, porque em casos raros pode criar dois ou nenhum. <code>concurrencyPolicy</code> decide se dois podem rodar juntos e <code>startingDeadlineSeconds</code>, até quando um atrasado ainda roda.</p></div>
-    <div class="note"><h3>Airflow</h3><p>O scheduler guarda os intervalos no banco de metadados, e o parâmetro <code>catchup</code> de cada DAG decide se os intervalos perdidos rodam.</p></div>
-    <div class="note"><h3>Temporal e EventBridge Scheduler</h3><p>Agendamento como serviço: timers duráveis e schedules no Temporal; no EventBridge Scheduler, entrega pelo menos uma vez, fuso horário por schedule e uma janela flexível, que é o jitter do cenário 6 como opção de configuração.</p></div>
+    <div class="note"><h3>Meça o atraso de disparo</h3><p>A métrica principal é a diferença entre o horário agendado e o início da execução, em p50 e p99, por shard. No cenário 6 ela vai de 0 s para 494 s no p99 sem jitter; nenhum painel de CPU mostra isso.</p></div>
+    <div class="note"><h3>Política de misfire por job, escrita</h3><p>Catch-up, uma vez ou pular é decisão do dono do job, declarada junto com ele. O padrão do framework só aparece no dia da primeira queda longa.</p></div>
+    <div class="note"><h3>A chave é (job, horário agendado)</h3><p>Todo efeito externo carrega o horário agendado original, não o de execução. É o que transforma as 87 execuções em dobro do cenário 3 em 0 efeitos duplicados (ver <a href="../messaging/14-exactly-once.html">14</a>).</p></div>
+    <div class="note"><h3>Jitter por padrão</h3><p>O agendador espalha por hash do id a menos que o job peça horário exato. Quem precisa de 00:00:00 em ponto pede, e paga em capacidade.</p></div>
+    <div class="note"><h3>O agendador só agenda</h3><p>Ele publica o disparo numa fila com retentativas e DLQ e quem executa são os workers. Assim um job lento não atrasa os disparos dos outros (ver <a href="../messaging/13-dead-letter-queue.html">13</a>).</p></div>
+    <div class="note"><h3>Ensaie a queda e a pausa</h3><p>Derrube o líder e congele outro por mais que o lease em ambiente de teste. A queda testa o catch-up; a pausa testa o fencing, que no cenário 2 separa 1.000 duplicados de 0.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
   <div>
-    <details><summary>Como garantir que um job agendado rode exatamente uma vez?</summary>
-      <p>Não dá para garantir que o código rode uma vez: um worker pode cair depois de mandar o e-mail e antes de marcar o disparo como feito. O que se garante é pelo menos uma vez (o lease vence e outro worker pega) mais idempotência no efeito, com a chave (job, horário agendado). O resultado é o efeito uma vez.</p></details>
+    <details><summary>Por onde começar?</summary>
+      <p>Pela conta do cenário 1: 10 milhões de jobs dão 79 milhões de disparos por dia, 914 por segundo em média, o que é pouco. O problema é a concentração: se todos os diários forem "0 0 * * *", são 9 milhões no segundo 00:00:00. Daí saem as três perguntas do desenho: onde guardar o próximo disparo, quem executa cada um, e como espalhar o pico.</p>
+      <p class="fu"><b>Follow-up:</b> quanto ocupa? A tabela de próximos disparos tem cerca de 2,0 GB; o histórico de execuções cresce 7,9 GB por dia e precisa de retenção.</p>
+      <p class="pit"><b>Erro comum:</b> dimensionar pela média de 914/s e ignorar o segundo da meia-noite.</p></details>
     <details><summary>Por que não rodar o cron em todos os servidores, ou num só?</summary>
-      <p>Em todos, cada disparo roda N vezes. Num só, quando ele cai os disparos simplesmente não acontecem, e o crontab não lembra de recuperá-los. A saída é um lugar compartilhado (banco ou coordenador) com o próximo horário de cada job e uma forma de só um executar: líder com lease ou reivindicação por disparo.</p></details>
-    <details><summary>Líder único ou workers reivindicando disparos?</summary>
-      <p>Líder com lease é simples e serve até um nó dar conta de despachar tudo, mas precisa de fencing (o líder antigo, depois de uma pausa, ainda age). Workers que reivindicam disparos numa tabela particionada escalam horizontalmente e isolam falhas: cada disparo tem o seu lease.</p></details>
-    <details><summary>Como lidar com jobs longos?</summary>
-      <p>Com heartbeat: o worker renova o lease enquanto roda, tipicamente a cada um terço do lease. Lease curto sem heartbeat faz jobs longos serem roubados e rodarem em dobro; lease longo sem heartbeat faz o job de um worker morto esperar o lease inteiro.</p></details>
+      <p>Em todos, cada disparo roda N vezes: no cenário 2, 350.000 efeitos para 120.000 esperados. Num só, quando ele cai os disparos não acontecem e o crontab não recupera: 10.000 perdidos em 10 minutos. A saída é um lugar compartilhado com o próximo horário de cada job e uma forma de só um executar: líder com lease ou reivindicação por disparo.</p>
+      <p class="fu"><b>Follow-up:</b> e o líder com lease? Não perde nem duplica na queda (120.000 efeitos, atraso máximo de 9,0 s), mas duplica numa pausa, o que leva à pergunta do fencing.</p>
+      <p class="pit"><b>Erro comum:</b> "ponho um lock no Redis e pronto", sem pensar no que acontece quando o dono do lock congela.</p></details>
+    <details><summary>Como garantir que um job agendado rode exatamente uma vez?</summary>
+      <p>Não dá para garantir que o código rode uma vez: um worker pode cair depois de mandar o e-mail e antes de marcar o disparo como feito. O que se garante é pelo menos uma vez (o lease vence e outro worker pega) mais idempotência no efeito, com a chave (job, horário agendado). No cenário 3, 87 disparos rodam duas vezes e o efeito duplicado cai de 45 para 0.</p>
+      <p class="fu"><b>Follow-up:</b> e se o efeito é numa API externa que não aceita chave? Registre "vou chamar" antes e "chamei" depois, e na dúvida consulte o destino antes de repetir.</p>
+      <p class="pit"><b>Erro comum:</b> usar o horário de execução na chave: a segunda execução tem outro horário e passa.</p></details>
     <details><summary>O que fazer com disparos perdidos durante uma queda?</summary>
-      <p>Depende do job: catch-up (rodar todos), rodar uma vez ou pular. Healthchecks antigos não servem para nada; uma fatura não pode ser pulada. A política é declarada por job, e o horário agendado original vai na chave de idempotência.</p></details>
-    <details><summary>E o pico de jobs à meia-noite?</summary>
-      <p>Espalhar com jitter determinístico (hash do id dentro de uma janela) e dimensionar para a taxa de chegada resultante. Sem isso, um milhão de jobs no mesmo segundo vira uma fila de minutos.</p></details>
-    <details><summary>Como tratar fusos e horário de verão?</summary>
-      <p>Guardar a regra no fuso do usuário e o próximo disparo como instante em UTC, recalculado a cada disparo com a biblioteca de fusos. Decidir o que acontece com horários que não existem (pular para depois do salto) e que existem duas vezes (só na primeira).</p></details>
+      <p>Depende do job: catch-up (rodar todos), rodar uma vez ou pular. No cenário 5, uma queda de 3 h faz um healthcheck de minuto disparar 180 vezes na volta com catch-up, o que não serve para nada; pular a fatura das 03:00 é pior, porque ninguém é cobrado. A política é declarada por job.</p>
+      <p class="fu"><b>Follow-up:</b> e o horário agendado da execução recuperada? É o original (03:00), na chave de idempotência e nos dados que o job processa.</p>
+      <p class="pit"><b>Erro comum:</b> uma política global para todos os jobs.</p></details>
   </div>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>Líder único ou workers reivindicando disparos?</summary>
+      <p>Líder com lease é simples e serve até um nó dar conta de despachar tudo, mas precisa de fencing. Workers que reivindicam disparos numa tabela particionada, com UPDATE condicional e lease por disparo, escalam horizontalmente e isolam falhas: no cenário 3 são 8 shards, 4 workers e 20.087 UPDATEs condicionais para 20.000 disparos.</p>
+      <p class="fu"><b>Follow-up:</b> como particionar? Pelo id do job, para que o mesmo job fique sempre no mesmo shard; pelo horário, cada minuto viraria um shard quente.</p>
+      <p class="pit"><b>Erro comum:</b> particionar pelo horário do próximo disparo e concentrar a meia-noite num shard só.</p></details>
+    <details><summary>Para que serve o fencing token aqui?</summary>
+      <p>Para o líder que congelou e acordou ainda achando que é líder. No cenário 2, uma pausa de 15 s logo depois de ler o lote faz o líder antigo executar os 1.000 jobs que o novo já executou. Com o token, quem grava o efeito recusa o token velho: 1.000 recusados, 0 duplicados (ver <a href="../partitioning/12-distributed-lock.html">12</a>).</p>
+      <p class="fu"><b>Follow-up:</b> e se o efeito é um e-mail, que não confere token? O token vai para a tabela de execuções e o e-mail só sai depois que a gravação com o token passou.</p>
+      <p class="pit"><b>Erro comum:</b> confiar que o lease venceu "então ele parou": o processo pausado não sabe que o tempo passou.</p></details>
+    <details><summary>Como lidar com jobs longos?</summary>
+      <p>Com heartbeat: o worker renova o lease enquanto roda, tipicamente a cada um terço do lease. No cenário 4, lease de 30 s sem heartbeat faz 11.299 jobs serem roubados e rodarem em dobro; com heartbeat a cada 10 s, nenhum. Lease de 10 min sem heartbeat também evita o roubo, mas um worker morto segura os jobs dele por 10 min, contra 0,9 min com heartbeat.</p>
+      <p class="fu"><b>Follow-up:</b> e se o heartbeat para mas o job continua (rede caiu)? O worker tem que parar o trabalho ao perder o lease, e o fencing cobre o resto.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o lease até "caber o job mais longo" e trocar duplicação por disparos presos.</p></details>
+    <details><summary>E o pico de jobs à meia-noite?</summary>
+      <p>Espalhar com jitter determinístico (hash do id dentro de uma janela) e dimensionar para a taxa resultante. No cenário 6, 1 milhão de jobs às 00:00:00 com capacidade de 2.000/s formam uma fila de 998.000 e o p99 de atraso fica em 494 s; espalhando em 15 min, o pico cai para 1.214/s e o atraso some.</p>
+      <p class="fu"><b>Follow-up:</b> por que hash e não aleatório? Com hash, cada job roda sempre no mesmo segundo: previsível para quem depende dele e reproduzível em teste.</p>
+      <p class="pit"><b>Erro comum:</b> resolver com mais máquinas para um pico de um segundo por dia.</p></details>
+    <details><summary>Consultar o banco a cada segundo ou manter os próximos disparos na memória?</summary>
+      <p>No cenário 7, um <code>SELECT … WHERE proximo &lt;= now()</code> a cada 1 s faz 86.400 consultas por dia por shard e tem atraso médio de 499 ms. Carregar os próximos 2 minutos a cada minuto numa timing wheel faz 1.440 consultas e o atraso médio cai para 49 ms (ver <a href="../messaging/31-timing-wheel.html">31</a>).</p>
+      <p class="fu"><b>Follow-up:</b> e um disparo criado para daqui a 30 s? Tem que entrar também na roda do dono do shard, não só no banco; se a roda se perde num restart, ela é recarregada do banco.</p>
+      <p class="pit"><b>Erro comum:</b> tratar a roda como fonte da verdade e perder os disparos num restart.</p></details>
+    <details><summary>Como tratar fusos e horário de verão?</summary>
+      <p>Guardar a regra no fuso do usuário e o próximo disparo como instante em UTC, recalculado a cada disparo com a biblioteca de fusos. No cenário 8, um checador ingênuo "a hora local é 02:30?" dispara 0 vezes no dia em que 02:30 não existe e 2 vezes no dia em que 01:30 acontece duas vezes.</p>
+      <p class="fu"><b>Follow-up:</b> o que decidir? No buraco, rodar no primeiro horário depois do salto (03:30); na sobreposição, só na primeira ocorrência.</p>
+      <p class="pit"><b>Erro comum:</b> agendar tudo em UTC e ver o relatório das 9h passar a sair às 8h ou às 10h duas vezes por ano.</p></details>
+  </div>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>Os usuários criam e cancelam milhões de jobs por dia. O que muda?</summary>
+      <p>A tabela de próximos disparos vira um índice muito escrito. Particione pelo id do job, mantenha um índice por (shard, próximo disparo) e trate o cancelamento como gravação de estado, não como remoção da roda: o worker confere o estado antes de executar.</p>
+      <p class="fu"><b>Follow-up:</b> e se o cancelamento chega depois do disparo ter sido reivindicado? Defina que o que já começou termina, ou passe um sinal de cancelamento ao worker; o importante é que a regra seja uma só.</p>
+      <p class="pit"><b>Erro comum:</b> apagar a linha e deixar o disparo já carregado na memória rodar mesmo assim.</p></details>
+    <details><summary>O relatório das 9h às vezes sai 9h08. Por onde investigar?</summary>
+      <p>Pelo atraso de disparo, separado em duas partes: do horário até a reivindicação (fila e pico, como no cenário 6) e da reivindicação até o fim (o job). Se a primeira parte cresce nas horas cheias, é concentração de horários; se é a segunda, é o job ou o destino.</p>
+      <p class="fu"><b>Follow-up:</b> e a solução? Jitter para quem não precisa da hora exata e prioridade, ou capacidade reservada, para quem precisa.</p>
+      <p class="pit"><b>Erro comum:</b> olhar só a duração do job e não o tempo que ele esperou para começar.</p></details>
+    <details><summary>O job chama um sistema externo que não é idempotente. E agora?</summary>
+      <p>Grave o estado do lançamento antes e depois da chamada, como o cron do livro de SRE. Na recuperação, um lançamento "começou e não terminou" é consultado no destino antes de repetir, ou pulado se repetir for pior do que perder. É o mesmo raciocínio do pagamento com resposta ambígua (ver <a href="41-payment-system.html">41</a>).</p>
+      <p class="fu"><b>Follow-up:</b> e se o destino não tem consulta? Então a política é escolher entre o risco de duplicar e o de perder, por job, e deixar isso escrito.</p>
+      <p class="pit"><b>Erro comum:</b> prometer exatamente uma vez sem controlar o destino.</p></details>
+    <details><summary>Como testar um agendador?</summary>
+      <p>Com relógio injetado e simulação, como este demo: avançar o tempo, derrubar o líder, congelar um processo por mais que o lease, e conferir que o conjunto de efeitos é exatamente o esperado (cada (job, horário) uma vez). Datas fixas de horário de verão entram como casos de teste.</p>
+      <p class="fu"><b>Follow-up:</b> e em produção? Um job sintético que roda a cada minuto e grava o atraso de disparo é o alarme mais barato.</p>
+      <p class="pit"><b>Erro comum:</b> testar com o relógio real e esperar o horário de verão de março para descobrir o bug.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado com relógio de mentira e sementes fixas. Cenário 1: 10 milhões de jobs (6 milhões diários, 3 milhões de hora em hora, 1 milhão únicos), ~200 B por linha e ~100 B por execução. Cenário 2: 3 servidores, 1.000 jobs por minuto por 2 h, queda de 10 min e pausa de 15 s. Cenário 3: 8 shards, 4 workers, lease de 30 s com heartbeat, 20 mil jobs de 2 a 20 s. Cenário 4: 2 mil jobs com média de 20 s e máximo de 5 min. Cenário 6: capacidade de 2.000 execuções por segundo. Cenário 7: 100 mil disparos por dia por shard e tick de 100 ms. Cenário 8: America/New_York em 2026. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/scheduler/SchedulerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=50</code>.</p>
 </section>
 

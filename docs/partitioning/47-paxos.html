@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
-   Rede ao vivo no topo (2 proposers, 5 acceptors, learner); depois as duas fases → a regra-chave → duelo → falhas → Multi-Paxos → buracos no log → Paxos × Raft → caos → produção → entrevista. */
+   Rede ao vivo no topo (2 proposers, 5 acceptors, learner); depois as duas fases → a regra-chave → duelo → falhas → Multi-Paxos → buracos no log → Paxos × Raft → caos → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -178,6 +178,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -185,9 +198,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
     <a href="29-sharding.html">29 · Sharding e resharding</a>
     <a href="47-paxos.html" aria-current="page">47 · Paxos</a>
     <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 47 · particionamento e replicação</span>
   <h1>Paxos</h1>
@@ -494,35 +519,146 @@ A1{prometeu 100.1, aceitou nada}</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Paxos aparece pouco como código escrito do zero e muito como a base de sistemas que precisam de uma decisão única entre réplicas: lock, eleição de líder, log replicado, compare-and-set. Os casos mostram onde ele está, que variação cada um escolheu e o que custou.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Lamport · 1998 e 2001</span><h3>Do parlamento grego ao "Paxos Made Simple"</h3>
+      <p><b>Problema:</b> réplicas que podem cair e mensagens que podem atrasar ou se perder precisam concordar num valor, sem nunca escolher dois.</p>
+      <p><b>Escolha:</b> "The Part-Time Parliament" (publicado em 1998) descreve o protocolo como a história de um parlamento numa ilha grega; "Paxos Made Simple" (2001) reescreve o mesmo algoritmo em poucas páginas. São as duas fases e a regra-chave dos cenários 1 e 2.</p>
+      <p><b>Trade-off:</b> o artigo especifica uma decisão só. Log, líder, membros e snapshots ficaram como "detalhes", e cada implementação resolveu do seu jeito. É a lacuna que o Raft (<a href="11-raft-consensus.html">exemplo 11</a>) fechou.</p></div>
+    <div class="case"><span class="who">Google Chubby · "Paxos Made Live" (PODC 2007)</span><h3>O que o artigo não conta</h3>
+      <p><b>Problema:</b> o serviço de lock do Google (<a href="12-distributed-lock.html">exemplo 12</a>) precisava de Multi-Paxos de verdade, rodando anos sem parar.</p>
+      <p><b>Escolha:</b> um líder com lease para servir leituras sem consultar a maioria, checksums para detectar disco corrompido (a réplica com disco ruim volta sem votar até se atualizar), snapshots para o log não crescer sem limite e testes com falhas injetadas de forma aleatória e reproduzível.</p>
+      <p><b>Trade-off:</b> o texto relata que a distância entre o algoritmo e um sistema de produção foi grande, e que a maior parte do esforço foi nessas partes. O acceptor que "esquece" do cenário 7 (42 violações em 1.000) é o tipo de falha que eles tiveram de tratar.</p></div>
+    <div class="case"><span class="who">Google Spanner (OSDI 2012)</span><h3>Um grupo Paxos por fatia de dados</h3>
+      <p><b>Problema:</b> um banco global com escrita consistente, sem um único grupo de consenso virar gargalo.</p>
+      <p><b>Escolha:</b> os dados são divididos em fatias, e cada fatia tem o seu grupo Multi-Paxos, com líder de vida longa por lease (o artigo cita 10 s por padrão). Uma escrita custa uma ida e volta do líder à maioria, como no cenário 5. Transações entre fatias usam <a href="../messaging/20-two-phase-commit.html">2PC</a> por cima dos grupos.</p>
+      <p><b>Trade-off:</b> réplicas em várias regiões tornam cada escrita tão lenta quanto a ida e volta até a maioria mais próxima do líder. A escala vem de ter muitos grupos pequenos, não de um grupo grande (o mesmo raciocínio do <a href="29-sharding.html">exemplo 29</a>).</p></div>
+    <div class="case"><span class="who">Google Megastore (CIDR 2011)</span><h3>Paxos entre datacenters, por grupo de entidades</h3>
+      <p><b>Problema:</b> replicação síncrona entre datacenters para aplicações como e-mail e calendário, com transações ACID dentro de um conjunto de dados relacionados.</p>
+      <p><b>Escolha:</b> um log Paxos por grupo de entidades (por exemplo, os dados de um usuário), replicado de forma síncrona em vários datacenters, com otimizações para ler localmente.</p>
+      <p><b>Trade-off:</b> cada grupo aceita poucas escritas por segundo, porque cada uma passa por Paxos entre regiões, e escritas concorrentes no mesmo grupo disputam a mesma posição do log, como o duelo do cenário 3. O Spanner veio, em parte, para tirar esse limite.</p></div>
+    <div class="case"><span class="who">Cassandra · lightweight transactions</span><h3>Paxos por partição, só quando pedido</h3>
+      <p><b>Problema:</b> um banco sem líder (<a href="10-quorum-replication.html">exemplo 10</a>) precisa de compare-and-set para casos como "criar o usuário se o nome estiver livre".</p>
+      <p><b>Escolha:</b> <code>INSERT … IF NOT EXISTS</code> e <code>UPDATE … IF</code> rodam Paxos sobre as réplicas da partição: preparar, ler o valor atual, propor e confirmar, quatro idas e voltas no protocolo original. A partir da 4.1 existe uma variante nova, ativada por configuração, com menos idas e voltas.</p>
+      <p><b>Trade-off:</b> não há líder estável: cada operação é um Paxos de uma decisão, como a primeira linha do cenário 5 (20 mensagens por comando, o dobro do líder estável). Muitas operações na mesma partição viram o duelo do cenário 3 e estouram o timeout de disputa.</p></div>
+    <div class="case"><span class="who">Flexible Paxos (2016) · EPaxos (SOSP 2013)</span><h3>Quóruns diferentes e Paxos sem líder</h3>
+      <p><b>Problema:</b> a maioria em toda fase custa caro em grupos grandes e em várias regiões, e o líder único concentra a carga e a latência.</p>
+      <p><b>Escolha:</b> Howard, Malkhi e Spiegelman mostraram que só o quórum da fase 1 precisa cruzar com o da fase 2 (Q1 + Q2 &gt; N): com 10 réplicas, a fase 2 do dia a dia pode usar 3 e a eleição, 8. O EPaxos deixa qualquer réplica propor e decide em uma ida e volta quando os comandos não conflitam.</p>
+      <p><b>Trade-off:</b> no Flexible Paxos, o quórum pequeno da fase 2 torna a troca de líder mais cara e mais sujeita a ficar sem quórum. No EPaxos, comandos que conflitam pagam uma rodada extra, e a recuperação é bem mais complexa que a do Multi-Paxos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Quase ninguém configura um Paxos diretamente; o que se ajusta são os sistemas construídos sobre ele e as decisões de projeto que o artigo deixa abertas. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. Os parâmetros de Raft (etcd, Consul, TiKV) estão no <a href="11-raft-consensus.html">exemplo 11</a> e os do ZooKeeper no <a href="48-coordination-service.html">48</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Qualquer Paxos</td><td class="param">número de acceptors</td><td>com 2f + 1, aguenta f fora (cenário 4)</td><td>3 ou 5 na prática</td><td>número par: 4 aguenta só 1 fora, como 3, e cada escrita espera uma resposta a mais</td></tr>
+      <tr><td>Qualquer Paxos</td><td class="param">número de proposta (rodada, id)</td><td>ordena as propostas e as torna únicas</td><td>—</td><td>dois proposers com o mesmo id geram o mesmo número e a regra das promessas deixa de separar as propostas</td></tr>
+      <tr><td>Qualquer Paxos</td><td class="param">fsync antes de responder</td><td>promessa e aceito sobrevivem ao crash (cenário 7)</td><td>—</td><td>disco ou cache de escrita que confirma sem gravar: o acceptor volta "esquecido" e pode escolher dois valores</td></tr>
+      <tr><td>Qualquer Paxos</td><td class="param">espera aleatória ao ser recusado</td><td>encerra o duelo de proposers (cenário 3: 2,3 rodadas contra 4,4)</td><td>—</td><td>retentar na hora com o mesmo intervalo em todos: os proposers continuam se atropelando</td></tr>
+      <tr><td>Multi-Paxos</td><td class="param">lease do líder</td><td>o líder responde leituras sem consultar a maioria</td><td>no Spanner, 10 s pelo artigo</td><td>lease depende de relógios com desvio limitado; sem isso, dois "líderes" respondem (<a href="28-logical-clocks.html">exemplo 28</a>)</td></tr>
+      <tr><td>Multi-Paxos</td><td class="param">pipeline (comandos em voo)</td><td>vazão sem depender da latência (cenário 5: 167 ms contra 3.104 ms)</td><td>—</td><td>aplicar no estado fora de ordem: o comando só pode ser aplicado quando todos os slots anteriores estão escolhidos</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>INSERT … IF NOT EXISTS</code> · <code>UPDATE … IF</code></td><td>compare-and-set com Paxos na partição</td><td>—</td><td>misturar escritas com e sem <code>IF</code> na mesma linha: a escrita comum não passa pelo Paxos e a garantia se perde</td></tr>
+      <tr><td>Cassandra</td><td class="param">consistência serial: <code>SERIAL</code> × <code>LOCAL_SERIAL</code></td><td>quórum da fase Paxos: todas as réplicas ou só as do datacenter local</td><td><code>SERIAL</code></td><td><code>LOCAL_SERIAL</code> com dois datacenters escrevendo na mesma partição: cada um decide sozinho e a garantia vale só dentro de cada um</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>cas_contention_timeout</code></td><td>quanto tempo uma LWT disputa a partição antes de desistir</td><td>1000 ms</td><td>timeout com tipo CAS não diz se a escrita entrou: é preciso reler com consistência serial antes de repetir</td></tr>
+      <tr><td>Cassandra 4.1+</td><td class="param"><code>paxos_variant</code></td><td>escolhe o protocolo original ou a variante nova, com menos idas e voltas</td><td><code>v1</code></td><td>trocar sem ler as instruções de migração da versão</td></tr>
+      <tr><td>Cassandra 4.1+</td><td class="param"><code>paxos_state_purging</code></td><td>quando o estado antigo do Paxos pode ser apagado</td><td>depende da versão</td><td>escolher a opção ligada ao repair sem o repair de Paxos rodando de fato</td></tr>
+      <tr><td>Spanner</td><td class="param">configuração da instância: réplicas read-write, read-only e witness</td><td>quem vota, quem guarda dados e quem só serve leitura</td><td>—</td><td>contar réplicas read-only como parte do quórum: elas não votam, então não ajudam a escrita a sobreviver a falhas</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Chubby e Spanner (Google)</h3><p>O Chubby, serviço de lock e eleição de líder, usa Multi-Paxos entre réplicas. No Spanner, cada fatia de dados é um grupo Paxos, e transações entre grupos usam o <a href="../messaging/20-two-phase-commit.html">2PC</a> por cima deles.</p></div>
-    <div class="note"><h3>Cassandra LWT</h3><p>As transações leves (<code>INSERT … IF NOT EXISTS</code>, <code>UPDATE … IF</code>) usam Paxos por partição: quatro idas e voltas em vez de uma escrita comum, por isso são caras.</p></div>
-    <div class="note"><h3>ZooKeeper (Zab) e os Raft</h3><p>O ZooKeeper usa Zab, um protocolo de broadcast atômico da mesma família. etcd, Consul, CockroachDB e TiKV usam Raft. Todos dependem das mesmas maiorias que se cruzam.</p></div>
+    <div class="note"><h3>Use pronto</h3><p>O relato do Chubby mostra quanto trabalho existe fora do algoritmo. Prefira um serviço de coordenação (<a href="48-coordination-service.html">exemplo 48</a>) ou uma biblioteca de Raft madura (<a href="11-raft-consensus.html">exemplo 11</a>) a implementar Paxos para um produto.</p></div>
+    <div class="note"><h3>Disco é parte do protocolo</h3><p>Promessa e aceito gravados com fsync antes de responder, e checksum para notar corrupção. Uma réplica com disco suspeito volta sem votar até se atualizar. No cenário 7, esquecer o estado escolheu dois valores em 42 de 1.000 execuções.</p></div>
+    <div class="note"><h3>Um líder no caminho comum</h3><p>Disputa entre proposers não quebra nada, mas para tudo. Com um líder estável o cenário 3 decide em 1 rodada; sem ele, até 16. Espera aleatória fica como reserva para a troca de líder.</p></div>
+    <div class="note"><h3>Leitura tem custo</h3><p>Ler de uma réplica qualquer pode devolver um valor antigo. As opções são passar a leitura pela maioria ou servir pelo líder com lease, aceitando a dependência de relógio (<a href="28-logical-clocks.html">exemplo 28</a>).</p></div>
+    <div class="note"><h3>Grupos pequenos, muitos</h3><p>Cada escrita espera a maioria. Cinco réplicas por grupo e mais grupos (um por fatia, como no Spanner) escalam melhor que um grupo grande, e falhas ficam contidas.</p></div>
+    <div class="note"><h3>Teste com caos e verificador</h3><p>Perda, atraso, crash e retorno de acceptors, com um verificador que procura dois valores escolhidos, como o cenário 7. Um teste que só roda o caminho feliz não encontra o bug que importa.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Explique o Paxos em poucas frases.</summary>
-      <p>Um proposer escolhe um número de proposta único e maior que os que já viu e manda prepare a todos. Cada acceptor promete ignorar números menores e conta o que já aceitou. Com promessas de uma maioria, o proposer manda accept com o valor aceito de maior número que apareceu nas promessas (ou o seu, se nenhum apareceu). Quando uma maioria aceita a mesma proposta, o valor está escolhido.</p></details>
-    <details><summary>Por que um valor escolhido nunca muda?</summary>
-      <p>Porque duas maiorias sempre se cruzam. Qualquer proposta posterior passa, na fase 1, por um acceptor que aceitou o valor escolhido, e a regra obriga o proposer a adotar esse valor. Sem a regra, a demo escolhe dois valores; com ela, nunca.</p></details>
-    <details><summary>Paxos sempre termina?</summary>
-      <p>Não. Dois proposers podem invalidar o accept um do outro indefinidamente (livelock). O FLP mostra que nenhum protocolo determinístico garante terminar numa rede assíncrona com falhas. Na prática, usa-se um líder único e espera aleatória ao disputar.</p></details>
-    <details><summary>Quantos nós para tolerar f falhas?</summary>
-      <p>2f + 1 acceptors, porque uma maioria (f + 1) precisa estar de pé. Com 5, aguenta 2 fora; com 3 fora, para de decidir, mas não decide nada errado.</p></details>
-    <details><summary>O que é Multi-Paxos?</summary>
-      <p>Uma instância de Paxos por posição do log, com um líder estável que faz a fase 1 uma vez para todos os slots seguintes. Cada comando passa a custar uma ida e volta (só a fase 2). Na troca de líder, o novo líder descobre o que pode ter sido escolhido em cada slot e preenche buracos com no-op.</p></details>
-    <details><summary>Paxos ou Raft?</summary>
-      <p>Têm o mesmo desempenho no caminho comum e as mesmas garantias. O Raft especifica tudo (eleição com restrição de log, log sem buracos, mudança de membros), por isso é mais fácil de implementar certo. Paxos é mais geral (qualquer um pode propor) e aparece em sistemas antigos e em variações acadêmicas.</p></details>
-    <details><summary>O que o acceptor precisa gravar em disco?</summary>
-      <p>A maior promessa e a última proposta aceita (número e valor), antes de responder. Se esquecer depois de um crash, pode aceitar uma proposta antiga e quebrar a segurança; na demo, isso escolheu dois valores em 42 de 1.000 execuções.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Explique o Paxos em poucas frases.</summary>
+    <p>Um proposer escolhe um número de proposta único e maior que os que já viu e manda prepare. Cada acceptor promete ignorar números menores e conta o que já aceitou. Com promessas de uma maioria, o proposer manda accept com o valor aceito de maior número que apareceu, ou o seu, se nenhum apareceu. Quando uma maioria aceita a mesma proposta, o valor está escolhido. No cenário 1, isso levou 29,0 ms e 25 mensagens.</p>
+    <p class="fu"><b>Follow-up:</b> quem fica sabendo que o valor foi escolhido? Os learners, pelos aceites; o próprio acceptor não sabe, porque só vê a sua parte.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o valor está escolhido quando o proposer recebe as promessas. As promessas só reservam o número; a escolha acontece na fase 2.</p></details>
+  <details><summary>Por que um valor escolhido nunca muda?</summary>
+    <p>Porque duas maiorias sempre se cruzam. Uma proposta posterior passa, na fase 1, por pelo menos um acceptor que aceitou o valor escolhido, e a regra obriga o proposer a adotá-lo. No cenário 2, o A3 é esse acceptor: com a regra, o log fica com "A"; sem ela, "A" e "B" são escolhidos.</p>
+    <p class="fu"><b>Follow-up:</b> e se o proposer não souber se o valor foi escolhido? Não importa: ele adota o aceito de maior número de qualquer forma. É conservador, e é o que garante a segurança.</p>
+    <p class="pit"><b>Erro comum:</b> adotar o valor mais frequente nas promessas, ou o primeiro que chegou. A regra é o de maior número de proposta.</p></details>
+  <details><summary>Quantos nós para tolerar f falhas?</summary>
+    <p>2f + 1 acceptors, porque uma maioria de f + 1 precisa estar de pé. No cenário 4, com 5, 2 fora ainda decidem em 34 ms; com 3 fora, nada é decidido até um voltar (1.079 ms e 15 rodadas), e nada errado é decidido.</p>
+    <p class="fu"><b>Follow-up:</b> e 4 nós? Aguentam só 1 fora, como 3, e cada escrita espera mais uma resposta. Por isso o número é ímpar.</p>
+    <p class="pit"><b>Erro comum:</b> achar que mais réplicas sempre deixam o sistema mais disponível. Mais réplicas também significam uma maioria maior para esperar.</p></details>
+  <details><summary>O que o acceptor precisa gravar em disco?</summary>
+    <p>A maior promessa e a última proposta aceita, número e valor, antes de responder. Se esquecer depois de um crash, pode aceitar uma proposta antiga e desfazer uma escolha: no cenário 7, 42 de 1.000 execuções escolheram dois valores.</p>
+    <p class="fu"><b>Follow-up:</b> e se o disco se corromper? Checksum para detectar, e a réplica volta sem votar até reconstruir o estado com as outras, como no relato do Chubby.</p>
+    <p class="pit"><b>Erro comum:</b> gravar de forma assíncrona para ganhar latência. A resposta não pode sair antes do fsync.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Paxos sempre termina?</summary>
+    <p>Não. Dois proposers podem invalidar o accept um do outro indefinidamente; no pior caso do cenário 3, 50 rodadas sem escolher nada. O resultado FLP mostra que nenhum protocolo determinístico garante terminar numa rede assíncrona com falhas. Na rede simulada, retentar na hora levou até 16 rodadas; espera aleatória, até 4; um líder único, 1.</p>
+    <p class="fu"><b>Follow-up:</b> então o Paxos é inseguro? Não: ele perde vivacidade, não segurança. Nunca escolhe dois valores.</p>
+    <p class="pit"><b>Erro comum:</b> resolver o livelock aumentando o timeout igual para todos. Sem aleatoriedade ou líder, eles continuam batendo.</p></details>
+  <details><summary>O que é Multi-Paxos e o que ele economiza?</summary>
+    <p>Uma instância por posição do log, com um líder estável que faz a fase 1 uma vez para todos os slots seguintes. No cenário 5, 200 comandos caem de 20,0 para 10,1 mensagens por comando e de 6.187 ms para 3.104 ms; com 20 em voo, para 167 ms.</p>
+    <p class="fu"><b>Follow-up:</b> o pipeline melhora a latência de cada comando? Não, continua uma ida e volta (15,2 ms); melhora a vazão.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o líder do Multi-Paxos é necessário para a segurança. É uma otimização; qualquer um pode propor sem quebrar nada.</p></details>
+  <details><summary>O que acontece com os buracos no log na troca de líder?</summary>
+    <p>O novo líder faz a fase 1 para os slots abertos. Onde alguém do quórum aceitou algo, repropõe o de maior número; onde ninguém aceitou, preenche com no-op. No cenário 6, o slot 5, que estava escolhido, aparece nos dois quóruns; o 3 vira cmd-3 ou no-op, conforme o quórum.</p>
+    <p class="fu"><b>Follow-up:</b> por que o no-op não quebra nada? Porque aquele slot não estava escolhido; o cliente que mandou o comando não recebeu confirmação e vai repetir.</p>
+    <p class="pit"><b>Erro comum:</b> pular o slot vazio e aplicar os seguintes. O estado só avança quando todos os slots anteriores estão decididos.</p></details>
+  <details><summary>Por que o número de proposta precisa ser único?</summary>
+    <p>Porque a fase 1 separa as propostas pelo número. Se dois proposers usarem o mesmo número, ambos recebem promessas e podem propor valores diferentes com ele. O formato rodada.id do proposer, como 1.1 e 1.2 na demo, resolve sem coordenação.</p>
+    <p class="fu"><b>Follow-up:</b> e se um proposer reiniciar? A rodada precisa ser gravada, ou derivada da maior que ele já viu, para não reutilizar um número.</p>
+    <p class="pit"><b>Erro comum:</b> usar o relógio como número de proposta. Dois relógios iguais, ou um que volta, repetem números.</p></details>
+  <details><summary>Os quóruns das duas fases precisam ser maiorias?</summary>
+    <p>Não. O Flexible Paxos mostrou que basta o quórum da fase 1 cruzar com o da fase 2: Q1 + Q2 &gt; N. Com 10 réplicas, a fase 2 pode usar 3 e a eleição 8, deixando o caminho comum mais rápido.</p>
+    <p class="fu"><b>Follow-up:</b> qual o preço? A eleição precisa de muito mais réplicas vivas, e o sistema fica mais tempo sem líder quando muitas caem.</p>
+    <p class="pit"><b>Erro comum:</b> encolher os dois quóruns ao mesmo tempo. Sem o cruzamento, um líder novo pode não ver um valor escolhido.</p></details>
+  <details><summary>Por que uma LWT do Cassandra é tão mais cara que uma escrita comum?</summary>
+    <p>Porque cada uma é um Paxos de uma decisão sem líder estável: preparar, ler, propor e confirmar, quatro idas e voltas no protocolo original, contra uma da escrita comum. É a primeira linha do cenário 5 (20 mensagens por comando). Muitas LWT na mesma partição disputam como no cenário 3.</p>
+    <p class="fu"><b>Follow-up:</b> quando usar? Para o compare-and-set raro, como reservar um nome; não para o caminho principal de escrita.</p>
+    <p class="pit"><b>Erro comum:</b> misturar escritas com e sem <code>IF</code> na mesma linha. A comum passa por fora do Paxos e a garantia some.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Paxos ou Raft para um sistema novo?</summary>
+    <p>Raft, quase sempre. Têm o mesmo custo no caminho comum e as mesmas garantias, mas o Raft especifica eleição, log sem buracos e mudança de membros, e há bibliotecas maduras. Paxos aparece em sistemas antigos, em variações como Flexible Paxos e EPaxos, e como a forma de raciocinar sobre o problema.</p>
+    <p class="fu"><b>Follow-up:</b> o que o Raft proíbe que o Paxos permite? Buracos no log: no Raft só vira líder quem já tem tudo que foi commitado (cenário 6).</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o Raft é mais rápido. No caminho comum, os dois fazem uma ida e volta do líder à maioria.</p></details>
+  <details><summary>Como fazer leitura linearizável sem pagar uma rodada de Paxos?</summary>
+    <p>Com lease do líder: enquanto ele vale, nenhum outro pode ser eleito, e o líder responde da memória. O Chubby e o Spanner fazem assim. A alternativa sem relógio é confirmar com a maioria que ainda é líder antes de responder.</p>
+    <p class="fu"><b>Follow-up:</b> o que pode dar errado? Desvio de relógio maior que o previsto: o antigo líder acha que o lease vale e o novo já está aceitando escritas.</p>
+    <p class="pit"><b>Erro comum:</b> ler de qualquer réplica e chamar de forte. Uma réplica atrasada devolve um valor antigo.</p></details>
+  <details><summary>Réplicas em 3 continentes: onde fica o líder e quanto custa cada escrita?</summary>
+    <p>Cada escrita custa a ida e volta do líder até a réplica que completa a maioria. Com 5 réplicas, coloque o líder perto dos clientes que mais escrevem e 2 réplicas próximas a ele, para a maioria fechar sem atravessar o oceano. O EPaxos troca o líder fixo por uma decisão rápida sem conflito.</p>
+    <p class="fu"><b>Follow-up:</b> e se a região do líder cair? Um líder novo noutra região, e toda escrita fica mais lenta até ele voltar. É a mesma conta do <a href="62-multi-region.html">exemplo 62</a>.</p>
+    <p class="pit"><b>Erro comum:</b> espalhar as 5 réplicas uma por região "para ser mais seguro" sem olhar a latência da maioria.</p></details>
+  <details><summary>Como você testaria uma implementação de Paxos?</summary>
+    <p>Simulação determinística com semente: rede que perde, atrasa e reordena; acceptors que caem e voltam; vários proposers. Um verificador olha todos os aceites e procura dois valores escolhidos. No cenário 7, a versão correta teve 0 violações em 1.000 execuções; tirar a regra deu 953, e esquecer o disco, 42.</p>
+    <p class="fu"><b>Follow-up:</b> e no sistema real? Injeção de falhas, como o Chubby fez, e testes do tipo Jepsen (<a href="11-raft-consensus.html">exemplo 11</a>).</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz. O bug aparece quando o líder cai no meio da fase 2.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo em memória, com rede simulada e sementes fixas, e a saída é a mesma em toda execução. 5 acceptors; rede de 5 ms mais um atraso aleatório de até cerca de 3 ms (cenário 1) ou 1 ms com timeout de 40 ms (cenário 3); 200 execuções por linha nos cenários 3 e 4; log de 200 comandos no cenário 5; no cenário 7, 1.000 execuções por versão, com 3 proposers, até 30% de perda, crashes aleatórios de acceptors e 3 s simulados. São números do modelo, não de um sistema real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/paxos/PaxosDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=47</code>.</p>
 </section>
 

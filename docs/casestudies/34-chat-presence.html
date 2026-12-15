@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 34).
-   Chat ao vivo no topo (Ana ↔ Bia, perda, dedup, ordem, offline, presença); depois estimativas → transporte → roteamento → entrega → offline e grupos → presença → reconexão em massa → peças → produção → entrevista.
+   Chat ao vivo no topo (Ana ↔ Bia, perda, dedup, ordem, offline, presença); depois estimativas → transporte → roteamento → entrega → offline e grupos → presença → reconexão em massa → peças → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo.
    Acento validado com o validador do dataviz: contraste e croma nas duas superfícies. */
 :root {
   --bg: #F5F2EE;
@@ -191,6 +191,19 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 .trace li { overflow-wrap: anywhere; }
 .trace li.lost { color: var(--bad); }
 .trace li.info { color: var(--muted); }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -198,9 +211,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
     <a href="33-news-feed.html">33 · Feed de notícias</a>
     <a href="34-chat-presence.html" aria-current="page">34 · Chat e presença online</a>
     <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 34 · estudo de caso</span>
   <h1>Chat e presença online</h1>
@@ -458,36 +486,145 @@ ao reconectar (agora no servidor 0):
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de blogs de engenharia, palestras e documentação pública. Números e versões mudam; o desenho por trás é o deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">WhatsApp · Erlang e FreeBSD</span><h3>Milhões de conexões por máquina</h3>
+      <p><b>Problema:</b> o gargalo não é a vazão de mensagens, é manter conexões abertas. No cenário 1, 50 milhões de usuários por dia já dão 10 milhões de conexões no pico contra 69.444 mensagens por segundo.</p>
+      <p><b>Escolha:</b> Erlang sobre FreeBSD, com um processo leve por conexão; o time relatou em 2012 cerca de 2 milhões de conexões num único servidor. As mensagens ficam no servidor só até serem entregues. O Phoenix, em Elixir, mostrou número parecido de WebSockets num servidor em 2015.</p>
+      <p><b>Trade-off:</b> servidores grandes significam muitos clientes reconectando juntos quando um cai (cenário 8). A densidade exige um plano de reconexão com jitter e folga no resto do cluster.</p></div>
+    <div class="case"><span class="who">Discord · Elixir e Cassandra/ScyllaDB</span><h3>Um processo por servidor, mensagens por canal</h3>
+      <p><b>Problema:</b> servidores (guilds) com centenas de milhares de membros, e um histórico de mensagens que cresce sem parar.</p>
+      <p><b>Escolha:</b> nos gateways em Elixir, cada guild é um processo que faz o fan-out para as sessões conectadas, o "uma vez por servidor" do cenário 6. As mensagens saíram do MongoDB para o Cassandra (blog de 2017) e depois para o ScyllaDB (2023), particionadas por canal e janela de tempo, com ids Snowflake que já ordenam (<a href="25-url-shortener.html">exemplo 25</a>).</p>
+      <p><b>Trade-off:</b> canais muito ativos viram partições quentes, e a presença em guilds enormes é cara; eles citam os dois como os problemas de escala mais difíceis (<a href="../caching/78-cache-cluster.html">78</a>).</p></div>
+    <div class="case"><span class="who">Slack · gateway e channel servers</span><h3>Quem guarda o canal não guarda a conexão</h3>
+      <p><b>Problema:</b> entregar cada mensagem de canal a todos os membros conectados, em qualquer gateway, sem cada gateway assinar tudo.</p>
+      <p><b>Escolha:</b> o cliente mantém um WebSocket com um gateway; servidores de canal, escolhidos por hashing consistente (<a href="../partitioning/04-consistent-hashing.html">04</a>), guardam o estado de cada canal e repassam a mensagem aos gateways com membros inscritos, como descrito no blog de engenharia sobre mensagens em tempo real (2023). Presença tem servidores próprios.</p>
+      <p><b>Trade-off:</b> são duas camadas com estado, e o gateway precisa refazer as inscrições quando o cliente reconecta. É o registro do cenário 3 levado a canais: 0,95 mensagem entre servidores por envio contra 19,00 sem registro.</p></div>
+    <div class="case"><span class="who">Facebook Messenger · Iris (2014)</span><h3>Uma fila ordenada de atualizações por usuário</h3>
+      <p><b>Problema:</b> celulares com rede instável perdendo mensagens e mostrando estados diferentes entre aparelhos.</p>
+      <p><b>Escolha:</b> o Iris guarda, por usuário, uma fila ordenada de atualizações (mensagens, leituras, mudanças de conversa). Cada aparelho lembra a posição até onde aplicou e pede só o que veio depois, o mesmo "tudo depois da 5" do cenário 5 aplicado a tudo, não só a mensagens.</p>
+      <p><b>Trade-off:</b> a fila por usuário multiplica a escrita em grupos; em troca, a sincronização fica incremental e igual para todos os aparelhos.</p></div>
+    <div class="case"><span class="who">Signal · criptografia ponta a ponta</span><h3>O servidor roteia o que não consegue ler</h3>
+      <p><b>Problema:</b> entregar e sincronizar sem que o servidor conheça o conteúdo.</p>
+      <p><b>Escolha:</b> com o protocolo Signal, o servidor só guarda e encaminha texto cifrado até a entrega. Com vários aparelhos, a mensagem é cifrada uma vez para cada aparelho do destinatário e do próprio remetente.</p>
+      <p><b>Trade-off:</b> o servidor não pode indexar, buscar ou montar prévias; a busca e o histórico ficam no aparelho, e o fan-out de grupo cresce com o número de aparelhos, não só de membros (cenário 6).</p></div>
+    <div class="case"><span class="who">APNs e FCM · offline</span><h3>O push acorda, a sincronização entrega</h3>
+      <p><b>Problema:</b> o sistema operacional mata conexões de apps em segundo plano; não dá para manter o WebSocket aberto o tempo todo.</p>
+      <p><b>Escolha:</b> o servidor manda um push pelo serviço da Apple ou do Google, e o app acorda e sincroniza pela sequência. No cenário 5, são 30 pushes e 0 entregas enquanto a Bia está fora; ao voltar, ela pede o que falta e recebe as 30 mensagens em ordem.</p>
+      <p><b>Trade-off:</b> push não tem garantia de entrega nem de ordem, e os serviços colapsam ou atrasam notificações. Tratar o push como canal de mensagem é perder mensagem; ele é só um aviso (<a href="68-notification-system.html">68</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>nginx</td><td class="param"><code>proxy_http_version 1.1</code> + <code>Upgrade</code>/<code>Connection</code></td><td>deixa o proxy repassar o pedido de upgrade para WebSocket</td><td>1.0, sem repassar <code>Upgrade</code></td><td>esquecer os cabeçalhos: o handshake falha e o cliente cai para long polling sem ninguém perceber</td></tr>
+      <tr><td>nginx</td><td class="param"><code>proxy_read_timeout</code></td><td>fecha a conexão se nada chegar do backend nesse prazo</td><td>60 s</td><td>ping maior que o timeout: o proxy derruba conexões ociosas e todo mundo reconecta (cenário 8)</td></tr>
+      <tr><td>AWS ALB</td><td class="param"><code>idle_timeout.timeout_seconds</code></td><td>tempo máximo sem tráfego numa conexão</td><td>60 s</td><td>subir o timeout sem subir o heartbeat: o NAT da operadora pode fechar antes</td></tr>
+      <tr><td>WebSocket (RFC 6455)</td><td class="param">frames de ping/pong</td><td>mantém a conexão viva e detecta quem sumiu sem fechar</td><td>o protocolo não fixa intervalo</td><td>ping só do cliente: o servidor não descobre a conexão morta e segura o registro e a presença</td></tr>
+      <tr><td>Socket.IO 4</td><td class="param"><code>pingInterval</code> · <code>pingTimeout</code></td><td>heartbeat da biblioteca e prazo para considerar a conexão perdida</td><td>25 s · 20 s</td><td>somar os dois e esquecer: um aparelho que sumiu só é notado depois de ~45 s</td></tr>
+      <tr><td>Linux</td><td class="param"><code>ulimit -n</code> · <code>net.ipv4.ip_local_port_range</code></td><td>uma conexão é um descritor de arquivo; portas locais limitam as conexões de saída por destino</td><td>32768–60999 portas locais</td><td>proxy na frente dos servidores de conexão esgotando portas para o mesmo backend (<a href="../traffic/69-connection-pooling.html">69</a>)</td></tr>
+      <tr><td>Redis</td><td class="param"><code>SET presence:{u} {servidor} EX 90</code></td><td>presença e registro de sessão que expiram sozinhos se o heartbeat parar</td><td>sem TTL até você pôr</td><td>registro sem TTL: um servidor que cai deixa milhares de usuários "online" apontando para ele</td></tr>
+      <tr><td>Redis</td><td class="param"><code>notify-keyspace-events</code></td><td>avisa quando uma chave expira, para anunciar o "offline"</td><td>desligado (vazio)</td><td>contar com o aviso no segundo exato: a expiração é notificada quando o Redis remove a chave, que pode ser depois do TTL</td></tr>
+      <tr><td>Redis</td><td class="param"><code>client-output-buffer-limit pubsub</code></td><td>limite do buffer de saída de um assinante de pub/sub</td><td>32 MB · 8 MB por 60 s</td><td>um servidor de conexão lento é desconectado do canal e para de receber mensagens sem erro visível (<a href="../messaging/80-pubsub.html">80</a>)</td></tr>
+      <tr><td>APNs</td><td class="param"><code>apns-priority</code></td><td>10 entrega na hora; 5 deixa o sistema escolher o momento para poupar bateria</td><td>10</td><td>usar 10 em push silencioso (só <code>content-available</code>), que precisa ser 5</td></tr>
+      <tr><td>APNs</td><td class="param"><code>apns-collapse-id</code> · <code>apns-expiration</code></td><td>substitui a notificação anterior com o mesmo id; prazo para desistir de entregar</td><td>sem colapso</td><td>uma notificação por mensagem num grupo ativo: o aparelho enche de avisos iguais</td></tr>
+      <tr><td>FCM</td><td class="param"><code>android.priority</code></td><td><code>high</code> acorda o aparelho; <code>normal</code> pode esperar a próxima janela</td><td><code>normal</code> para mensagens de dados</td><td>mandar tudo como <code>high</code>: mensagens que não mostram nada ao usuário podem ser rebaixadas</td></tr>
+      <tr><td>FCM</td><td class="param"><code>collapse_key</code> · <code>ttl</code></td><td>guarda só a última de cada chave enquanto o aparelho está fora; prazo de validade</td><td>TTL de 4 semanas</td><td>mais de 4 chaves de colapso diferentes por aparelho ao mesmo tempo: o FCM não garante quais ficam</td></tr>
+      <tr><td>Banco</td><td class="param"><code>UNIQUE (conversa, seq)</code> e id gerado no cliente</td><td>sequência por conversa para ordem; id do cliente para deduplicar o reenvio</td><td>—</td><td>usar o horário do aparelho como ordem: relógios diferentes embaralham a conversa (<a href="../partitioning/28-logical-clocks.html">28</a>, <a href="../messaging/14-exactly-once.html">14</a>)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>WhatsApp</h3><p>Construído em Erlang, com um processo leve por conexão; o time relatou em 2012 cerca de 2 milhões de conexões num único servidor. Mensagens ficam no servidor só até serem entregues.</p></div>
-    <div class="note"><h3>Discord</h3><p>Elixir (sobre a máquina virtual do Erlang) nos gateways: um processo por servidor (guild) faz o fan-out para as sessões conectadas. Presença e fan-out em servidores enormes são dos problemas de escala mais citados por eles.</p></div>
-    <div class="note"><h3>Slack</h3><p>Clientes mantêm uma conexão WebSocket com gateways; servidores de canal guardam o estado de cada canal e fazem o fan-out para os gateways onde há membros conectados, o "por servidor" do cenário 6.</p></div>
-    <div class="note"><h3>Phoenix Channels</h3><p>O framework Elixir mostrou num teste de 2015 cerca de 2 milhões de WebSockets num servidor, com pub/sub entre nós e um módulo de presença (Phoenix.Presence) que replica o estado sem coordenador central.</p></div>
+    <div class="note"><h3>A sincronização é a fonte da verdade</h3><p>Socket e push só aceleram. Toda mensagem gravada tem sequência, e o cliente sempre pode pedir "tudo depois de N". Se a entrega depende do socket estar vivo, cada queda vira perda.</p></div>
+    <div class="note"><h3>Deploy sem reconexão em massa</h3><p>Conexão é estado. Antes de trocar um servidor, pare de aceitar conexões novas e peça aos clientes que reconectem aos poucos, com jitter. Derrubar 50 mil de uma vez é o cenário 8: 1,2 milhão de tentativas recusadas.</p></div>
+    <div class="note"><h3>Folga para perder um servidor</h3><p>No cenário 1, 100 servidores de 100 mil conexões cabem 10 milhões no pico, sem folga. Dimensione para que o resto absorva um servidor inteiro, e limite a taxa de reconexão aceita para não derrubar o próximo (<a href="../resilience/32-backpressure-load-shedding.html">32</a>).</p></div>
+    <div class="note"><h3>Meça a entrega ponta a ponta</h3><p>O número que importa é o tempo entre o envio e o "entregue", no p99, e não a latência do servidor. Some a ele as reconexões por minuto e a idade da mensagem mais velha sem ack.</p></div>
+    <div class="note"><h3>Presença com orçamento</h3><p>Presença gera mais tráfego que mensagem: no cenário 7, mandar toda mudança a todos os contatos dá 710 atualizações por usuário por hora. Inscrição só para quem está olhando, carência para o "offline" e lotes levam isso a 7.</p></div>
+    <div class="note"><h3>Leitura por aparelho, "lido" por usuário</h3><p>Com vários aparelhos, cada um guarda sua posição de sincronização, mas o recibo de leitura é do usuário: ler no computador tem que apagar o aviso do celular. Isso também é uma atualização a sincronizar.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Polling, long polling ou WebSocket?</summary>
-      <p>Para chat, conexão persistente (WebSocket ou TCP próprio): o servidor empurra na hora e o custo por mensagem é um frame pequeno. Polling desperdiça requisições ou atrasa a mensagem; long polling entrega rápido mas paga cabeçalhos HTTP a cada mensagem e a cada timeout. Long polling continua útil como reserva quando proxies bloqueiam WebSocket.</p></details>
-    <details><summary>Como a mensagem chega ao servidor certo?</summary>
-      <p>Um registro de sessões (usuário → servidor de conexão), atualizado a cada conexão e desconexão, e um pub/sub com um canal por servidor. O servidor de origem grava a mensagem, consulta o registro e publica só no canal do servidor do destinatário. Sem registro, seria preciso avisar todos os servidores.</p></details>
-    <details><summary>Como garantir que a mensagem chega exatamente uma vez e em ordem?</summary>
-      <p>Pelo menos uma vez na rede (reenvio até o ack) e deduplicação pelo id no cliente. Para ordem, uma sequência por conversa atribuída por quem grava; o cliente mostra em ordem e pede o que falta. Ordem global entre conversas não é necessária e seria cara.</p></details>
-    <details><summary>E quando o destinatário está offline?</summary>
-      <p>A mensagem já está gravada. O servidor manda um push para acordar o app; ao reconectar, o cliente pede, por conversa, tudo depois da última sequência que tem. O push não carrega a garantia de entrega: a sincronização carrega.</p></details>
-    <details><summary>Como fazer fan-out em grupos grandes?</summary>
-      <p>Gravar a mensagem uma vez por conversa e guardar, por membro, só até onde ele leu. Publicar uma vez por servidor que tem membros conectados, não uma vez por membro. Para grupos enormes (canais com milhões), muda para leitura sob demanda: o cliente busca o canal quando abre, como no feed de notícias.</p></details>
-    <details><summary>Como escalar a presença?</summary>
-      <p>Mandar mudanças só a quem está olhando (inscrição enquanto a tela está aberta), atrasar o "offline" para absorver piscadas, agrupar atualizações e aceitar que a presença é aproximada. Heartbeats com timeout detectam aparelhos que somem sem fechar a conexão.</p></details>
-    <details><summary>O que acontece quando um servidor de conexão cai?</summary>
-      <p>Todos os seus clientes reconectam ao mesmo tempo nos outros. Sem jitter, as tentativas chegam em ondas que o cluster recusa; com backoff exponencial e jitter total, elas se espalham. O cluster precisa de folga para absorver um servidor inteiro, e a reconexão precisa ser barata (retomada de sessão TLS, sincronização incremental).</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por onde começar?</summary>
+    <p>Pelos números: usuários ativos, quantos ficam online ao mesmo tempo e mensagens por dia. No cenário 1, 50 milhões de usuários e 2 bilhões de mensagens por dia dão 69.444 mensagens por segundo no pico, mas 10 milhões de conexões abertas. O desenho gira em torno das conexões.</p>
+    <p class="fu"><b>Follow-up:</b> e o armazenamento? 400 GB por dia com mensagens de 200 bytes, 146 TB por ano. Pergunte se o servidor guarda o histórico ou só até entregar, como no WhatsApp.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar pela vazão de mensagens e esquecer a memória e os descritores de 10 milhões de conexões.</p></details>
+  <details><summary>Polling, long polling ou WebSocket?</summary>
+    <p>Conexão persistente (WebSocket ou TCP próprio): o servidor empurra na hora e o custo é um frame pequeno. No cenário 2, polling a cada 5 s deixa 95,9% das requisições vazias e atrasa 2,5 s em média; long polling entrega na hora, mas gasta 98,7 KB/h por usuário em cabeçalhos, contra 7,4 KB/h do WebSocket.</p>
+    <p class="fu"><b>Follow-up:</b> e quando um proxy corporativo bloqueia WebSocket? Long polling como reserva, que bibliotecas como Socket.IO fazem automaticamente.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o WebSocket dispensa heartbeat. Sem ping, proxies e NAT fecham a conexão ociosa e ninguém percebe (tabela acima).</p></details>
+  <details><summary>Como a mensagem chega ao servidor certo?</summary>
+    <p>Um registro de sessões (usuário → servidor de conexão), atualizado a cada conexão e desconexão, e um pub/sub com um canal por servidor. No cenário 3, avisar todos os servidores custa 19,00 mensagens internas por envio; com o registro, 0,95.</p>
+    <p class="fu"><b>Follow-up:</b> e se o registro estiver errado porque o servidor caiu? O registro tem TTL renovado pelo heartbeat; a mensagem já está gravada, então quem reconectar sincroniza pela sequência.</p>
+    <p class="pit"><b>Erro comum:</b> registro sem TTL, que deixa usuários apontando para um servidor morto.</p></details>
+  <details><summary>E quando o destinatário está offline?</summary>
+    <p>A mensagem já está gravada. O servidor manda um push para acordar o app; ao reconectar, o cliente pede, por conversa, tudo depois da última sequência. No cenário 5, são 30 pushes e 0 entregas enquanto a Bia está fora, e ela recebe as 30 em ordem ao voltar, em outro servidor.</p>
+    <p class="fu"><b>Follow-up:</b> 200 mensagens num grupo ativo: 200 pushes? Não: colapso (<code>apns-collapse-id</code>, <code>collapse_key</code>) e agrupamento, e o conteúdo vem pela sincronização (<a href="68-notification-system.html">68</a>).</p>
+    <p class="pit"><b>Erro comum:</b> pôr a mensagem dentro do push e considerar entregue. O push pode atrasar, colapsar ou não chegar.</p></details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como garantir que a mensagem chega uma vez e em ordem?</summary>
+    <p>Pelo menos uma vez na rede (reenvio até o ack), deduplicação pelo id e sequência por conversa. No cenário 4, com 20% de perda, são 292 envios para 200 mensagens: sem dedup, 52 duplicatas na tela e 105 fora de ordem; com dedup e sequência, 0 e 0.</p>
+    <p class="fu"><b>Follow-up:</b> qual o custo da ordem? O p50 sobe de 102 ms para 1.082 ms, porque a mensagem seguinte espera o buraco ser reenviado. O p99 fica em 2.134 ms nos três.</p>
+    <p class="pit"><b>Erro comum:</b> pedir ordem global entre conversas. Basta ordem por conversa, e a global seria um gargalo.</p></details>
+  <details><summary>Como fazer fan-out em grupos grandes?</summary>
+    <p>Gravar a mensagem uma vez por conversa e guardar, por membro, só até onde leu. Publicar uma vez por servidor com membros conectados: no cenário 6, um grupo de 10.000 membros custa 9.783 publicações por membro e 49 por servidor.</p>
+    <p class="fu"><b>Follow-up:</b> e um canal com 1 milhão de membros? Muda para leitura sob demanda: o cliente busca o canal quando abre, como no feed (<a href="33-news-feed.html">33</a>).</p>
+    <p class="pit"><b>Erro comum:</b> copiar a mensagem para a caixa de cada membro: 9.999 cópias de cada mensagem num grupo de 10 mil.</p></details>
+  <details><summary>Como escalar a presença?</summary>
+    <p>Mandar mudanças só a quem está olhando, atrasar o "offline" para absorver piscadas e agrupar. No cenário 7, isso leva de 7.099.793 para 69.008 atualizações por hora, 103× menos.</p>
+    <p class="fu"><b>Follow-up:</b> quanto demora para notar um celular que sumiu sem fechar? Com heartbeat de 30 s e timeout de 90 s, entre 60 e 90 s, mediana de 75 s.</p>
+    <p class="pit"><b>Erro comum:</b> tratar presença como dado forte. Ela é aproximada por natureza: quem sai aparece online por mais 30 s, e tudo bem.</p></details>
+  <details><summary>O que acontece quando um servidor de conexão cai?</summary>
+    <p>Todos os seus clientes reconectam ao mesmo tempo. No cenário 8, com 50 mil conexões e um cluster que aceita 5 mil reconexões por segundo, tentar de novo a cada 1 s dá 1.275.066 tentativas e 99% de volta em 49,1 s; exponencial sem jitter, 2.643,1 s; com jitter total, 199.979 tentativas e 99% em 18,9 s (<a href="../resilience/08-retry-backoff.html">08</a>).</p>
+    <p class="fu"><b>Follow-up:</b> por que o exponencial sem jitter é o pior? Todos os clientes esperam o mesmo tempo e chegam juntos a cada onda, que o cluster recusa de novo.</p>
+    <p class="pit"><b>Erro comum:</b> pôr o backoff só no servidor. A decisão de quando tentar de novo é do cliente.</p></details>
+  <details><summary>Como funcionam "entregue" e "lido"?</summary>
+    <p>São atualizações que voltam pelo mesmo caminho: o aparelho da Bia confirma a entrega ao receber e manda "lido até a seq N" ao abrir a conversa. Um único número por conversa basta, porque a leitura é contígua. No cenário 4, a Ana vê as 200 como enviadas, entregues e lidas.</p>
+    <p class="fu"><b>Follow-up:</b> e num grupo de 500? Não mande 500 recibos para cada mensagem: guarde "lido até N" por membro e mostre agregado, sob demanda.</p>
+    <p class="pit"><b>Erro comum:</b> um recibo por mensagem, que multiplica o tráfego pelo tamanho da conversa.</p></details>
+  <details><summary>E vários aparelhos do mesmo usuário?</summary>
+    <p>Cada aparelho é uma sessão no registro e guarda sua posição de sincronização. A mensagem vai a todas as sessões conectadas do destinatário e às outras sessões do remetente. Com criptografia ponta a ponta, ela é cifrada uma vez por aparelho.</p>
+    <p class="fu"><b>Follow-up:</b> como o "lido" no computador apaga o aviso do celular? O "lido até N" é uma atualização do usuário, sincronizada para todos os aparelhos, como a fila do Iris.</p>
+    <p class="pit"><b>Erro comum:</b> registro com um servidor por usuário, que entrega só no último aparelho que conectou.</p></details>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Um deploy derrubou 10 milhões de conexões. Como evitar?</summary>
+    <p>Trocar os servidores aos poucos e drenar: parar de aceitar conexões novas, avisar os clientes para reconectarem com jitter e esperar esvaziar. O cluster precisa de folga para um servidor inteiro, e a reconexão precisa ser barata: retomada de TLS e sincronização incremental.</p>
+    <p class="fu"><b>Follow-up:</b> e se todos os clientes voltarem e sincronizarem o histórico inteiro? Sincronização pela sequência: cada um pede só o que falta, não o histórico.</p>
+    <p class="pit"><b>Erro comum:</b> deploy em todos os servidores de conexão ao mesmo tempo, como se fossem sem estado.</p></details>
+  <details><summary>Alguns usuários veem mensagens repetidas ou fora de ordem. O que olhar?</summary>
+    <p>Se a deduplicação usa o id gerado no cliente e se a ordem vem da sequência do servidor ou do relógio do aparelho. Repetição costuma ser um reenvio depois de ack perdido sem dedup; fora de ordem, ordenar pela hora de chegada ou do aparelho.</p>
+    <p class="fu"><b>Follow-up:</b> e quando duas pessoas mandam ao mesmo tempo? Quem grava atribui a sequência; os dois aparelhos mostram a mesma ordem, a do servidor (<a href="../partitioning/28-logical-clocks.html">28</a>).</p>
+    <p class="pit"><b>Erro comum:</b> deduplicar pelo conteúdo, que esconde mensagens repetidas de propósito ("ok", "ok").</p></details>
+  <details><summary>Como mostrar quem está online numa lista de 5.000 contatos?</summary>
+    <p>Inscrever-se só nos contatos visíveis na tela e pedir o estado dos outros sob demanda. No cenário 7, inscrição só para quem está olhando já reduz de 710 para 73 atualizações por usuário por hora.</p>
+    <p class="fu"><b>Follow-up:</b> e no grupo de 100 mil membros? Mostrar um número aproximado de online, não a bolinha de cada um.</p>
+    <p class="pit"><b>Erro comum:</b> mandar a lista inteira de presença a cada mudança.</p></details>
+  <details><summary>Como testar?</summary>
+    <p>Com rede simulada: perda de mensagens e de acks, atraso, queda do servidor e do cliente, e conferir que, no fim, cada conversa tem tudo, uma vez, em ordem. É o que o demo faz no cenário 4, com 20% de perda e 200 de 200 na tela. Some um teste de carga de reconexão em massa como no cenário 8.</p>
+    <p class="fu"><b>Follow-up:</b> e a presença? Teste o pior caso: conexões que piscam a cada poucos segundos e aparelhos que somem sem fechar.</p>
+    <p class="pit"><b>Erro comum:</b> testar só com rede perfeita, em que reenvio, dedup e ordem nunca são exercitados.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: 50 milhões de usuários ativos por dia, 40 mensagens de 200 bytes por usuário, 20% online no pico e pico de 3× a média (cenário 1); 10 mil usuários com 30 mensagens por hora (cenário 2); 2.000 usuários em 20 servidores (cenário 3); 20% de perda de mensagens e de acks, com reenvio após 1 s (cenário 4); 10 mil usuários com 100 contatos e conexões que piscam (cenário 7); 50 mil conexões e um cluster que aceita 5 mil reconexões por segundo (cenário 8). Tempo e rede são simulados com semente fixa, e a saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/chat/ChatDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=34</code>.</p>
 </section>
 

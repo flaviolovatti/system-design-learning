@@ -209,22 +209,24 @@ public class ErasureCodingDemo {
 
     /** CPU: GF(256) é barato, mas não é de graça. */
     static void scenario8_cpu() {
-        title("Cenário 8 — CPU: codificar e reconstruir 64 MB com RS(10,4) (medido nesta máquina, varia)");
-        ErasureCode rs = ErasureCode.reedSolomon(10, 4);
+        title("Cenário 8 — CPU: codificar e reconstruir 64 MB com RS(10,4) (trabalho contado, não cronometrado)");
+        int k = 10, m = 4, lost = 4;
+        ErasureCode rs = ErasureCode.reedSolomon(k, m);
         byte[] file = new byte[64 << 20];
         new Random(44).nextBytes(file);
-        for (int warm = 0; warm < 2; warm++) rs.encode(Arrays.copyOf(file, 4 << 20));
-        long t0 = System.nanoTime();
         byte[][] s = rs.encode(file);
-        long t1 = System.nanoTime();
         byte[][] d = s.clone();
         d[0] = null; d[3] = null; d[7] = null; d[9] = null;
-        long t2 = System.nanoTime();
         ErasureCode.Rebuild r = rs.reconstruct(d);
-        long t3 = System.nanoTime();
         boolean same = Arrays.equals(rs.join(r.shards(), file.length), file);
-        System.out.printf("  codificar: %.0f MB/s · reconstruir 4 fragmentos perdidos: %.0f MB/s · resultado %s%n",
-                64 / ((t1 - t0) / 1e9), 64 / ((t3 - t2) / 1e9), same ? "idêntico" : "ERRO");
+        long shardLen = s[0].length;
+        long encMul = (long) m * k * shardLen;          // cada byte de paridade: k multiplicações em GF(256)
+        long recMul = (long) lost * k * shardLen;       // cada byte perdido: k multiplicações sobre os k sobreviventes lidos
+        System.out.printf("  fragmento: %,d bytes · codificar: %,d multiplicações GF(256) (%.1f por byte do arquivo)%n",
+                shardLen, encMul, encMul / (double) file.length);
+        System.out.printf("  reconstruir 4 fragmentos perdidos: lê %d fragmentos, %,d multiplicações (%.1f por byte do arquivo) · resultado %s%n",
+                k, recMul, recMul / (double) file.length, same ? "idêntico" : "ERRO");
+        System.out.println("  » O custo cresce com m (codificar) e com o número de perdidos (reconstruir); replicação faria 0 multiplicações.");
         System.out.println("  » Java puro com tabela de multiplicação. Bibliotecas reais (ISA-L, klauspost/reedsolomon) usam SIMD e passam de GB/s.");
         System.out.println("  » Replicação não gasta CPU: é só copiar.");
     }

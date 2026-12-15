@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
-/* Layout: mesma série dos exemplos 01 e 02. Simulador meter × fila no topo; depois as duas formas → o que o backend vê → fluxo → equivalência → sobrecarga → produção → entrevista. */
+/* Layout: mesma série dos exemplos 01 e 02. Simulador meter × fila no topo; depois as duas formas → o que o backend vê → fluxo → equivalência → sobrecarga → escolha → onde aparece (nginx, GCRA no Redis) → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F7;
   --surface: #FFFFFF;
@@ -178,6 +178,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -189,6 +203,7 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="01-rate-limiter-token-bucket.html">01 · Token bucket</a>
     <a href="02-rate-limiter-sliding-window.html">02 · Sliding window</a>
     <a href="03-rate-limiter-leaky-bucket.html" aria-current="page">03 · Leaky bucket</a>
+    <a href="79-distributed-rate-limiting.html">79 · Rate limiting distribuído</a>
   </nav>
   <span class="eyebrow">System design · exemplo 03 · rate limiting</span>
   <h1>Leaky Bucket Rate Limiter</h1>
@@ -505,14 +520,15 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 
   <h3>Cenário 4: threads reais</h3>
 <pre>Respostas: 11 × 200, 1 × 429           <span class="c">← 12 simultâneas, fila de 10 (+1 sai direto)</span>
-Chegadas no backend:
-      6 ms
-    207 ms  (+201 ms)
-    409 ms  (+201 ms)
-    607 ms  (+198 ms)                    <span class="c">← 1 / 5 req/s = 200 ms</span>
+chamadas que chegaram ao backend: 11
+Saída planejada (ms depois da rajada):
+      0 ms
+    200 ms  (+200 ms)
+    400 ms  (+200 ms)
+    600 ms  (+200 ms)                    <span class="c">← 1 / 5 req/s = 200 ms</span>
     ...
-   2009 ms  (+201 ms)</pre>
-  <p class="hint">Este cenário usa o <code>ShapingGateway</code> com relógio real, um <code>ScheduledExecutorService</code> e 12 threads clientes largando juntas. Os intervalos variam alguns milissegundos por causa do agendador do sistema operacional.</p>
+   2000 ms  (+200 ms)</pre>
+  <p class="hint">Este cenário usa o <code>ShapingGateway</code> com um <code>ScheduledExecutorService</code> de verdade e 12 threads clientes largando juntas, o que testa a sincronização do <code>offer</code>. O relógio da fila fica parado em t=0 (todas chegam no mesmo instante) e a saída impressa é o horário planejado de cada uma, lido do cabeçalho <code>X-Queued-Ms</code>, por isso é a mesma em toda execução. Numa execução real, o agendador do sistema operacional acrescenta alguns milissegundos de variação a cada saída.</p>
 </section>
 
 <section aria-labelledby="cmp-h">
@@ -531,9 +547,9 @@ Chegadas no backend:
   <p>Use a <strong>fila</strong> quando o que precisa ser protegido não tolera picos de jeito nenhum: um banco legado, uma API de terceiro que cobra ou bloqueia por pico, um job de envio de e-mails. Use o <strong>meter</strong> ou o token bucket quando o cliente prefere uma resposta rápida, mesmo que seja 429, a esperar.</p>
 </section>
 
-<section aria-labelledby="prod-h">
+<section aria-labelledby="where-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Leaky bucket em produção</h2>
+  <h2 id="where-h">Onde aparece: nginx e Redis</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">NGINX · limit_req é um leaky bucket</span>
@@ -570,9 +586,84 @@ redis.call(<span class="k">"SET"</span>, KEYS[1], departure + interval,
     </div>
   </div>
   <div class="notes">
-    <div class="note"><h3>Shopify</h3><p>A REST Admin API usa leaky bucket explicitamente: um balde de 40 requisições que vaza 2 por segundo, com o nível devolvido no header <code>X-Shopify-Shop-Api-Call-Limit: 32/40</code>.</p></div>
-    <div class="note"><h3>GCRA</h3><p>O agendamento virtual pode ser reduzido a um único timestamp (TAT), já que as saídas são igualmente espaçadas. É o Generic Cell Rate Algorithm, criado para redes ATM e usado por bibliotecas como o módulo <code>redis-cell</code>.</p></div>
     <div class="note"><h3>A espera fica no gateway</h3><p>No modelo distribuído, o Redis só diz quanto esperar. Quem segura a requisição e encaminha depois é a instância que a recebeu, então o tamanho da fila também limita a memória e as conexões de cada instância.</p></div>
+    <div class="note"><h3>Um timestamp por chave</h3><p>O script guarda só o próximo horário livre (o TAT do GCRA). As saídas são igualmente espaçadas, então não é preciso guardar a fila: a posição de cada um sai da conta <code>departure − now</code>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Casos reais</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <div class="cases">
+    <div class="case"><span class="who">nginx · limit_req</span><h3>A fila que segura a conexão</h3>
+      <p><b>Problema:</b> proteger um backend de rajadas sem devolver erro a quem só chegou junto com outros.</p>
+      <p><b>Escolha:</b> a documentação do <code>ngx_http_limit_req_module</code> diz que ele usa o método leaky bucket. Sem <code>nodelay</code>, as excedentes até <code>burst</code> ficam esperando e saem no ritmo de <code>rate</code>, como a leaky queue do cenário 1; acima de <code>burst</code>, o erro sai na hora.</p>
+      <p><b>Por quê:</b> o backend recebe vazão constante e o cliente recebe a resposta, só que mais tarde.</p>
+      <p><b>Trade-off:</b> cada requisição esperando é uma conexão aberta e um worker ocupado com ela. Com <code>burst</code> grande e <code>rate</code> baixo, a espera passa do timeout do cliente (no cenário 3, a fila de 5 a 2 req/s já espera 2,5 s).</p></div>
+    <div class="case"><span class="who">ATM · GCRA · redis-cell</span><h3>A fila inteira num número</h3>
+      <p><b>Problema:</b> nas redes ATM, cada conexão tinha um contrato de taxa de células, e cada switch precisava verificar milhões de conexões em tempo real.</p>
+      <p><b>Escolha:</b> o Generic Cell Rate Algorithm guarda só o horário teórico da próxima chegada (TAT). O módulo <code>redis-cell</code> e bibliotecas como a <code>throttled</code>, em Go, trouxeram a mesma ideia para APIs.</p>
+      <p><b>Por quê:</b> um único timestamp por chave, uma conta por requisição e nenhum timer. Decide igual ao meter, que decide igual ao token bucket (0 decisões diferentes em 500 no cenário 2).</p>
+      <p><b>Trade-off:</b> como regra de admissão, o GCRA é um meter: rejeita. Para virar fila, alguém precisa segurar a requisição pelo tempo que ele calcula, como o gateway do cenário 4.</p></div>
+    <div class="case"><span class="who">Shopify · Admin API</span><h3>O balde exposto no cabeçalho</h3>
+      <p><b>Problema:</b> milhares de apps de terceiros chamando a API de cada loja, com tráfego em rajadas de sincronização.</p>
+      <p><b>Escolha:</b> a API REST documenta um leaky bucket por app e loja: capacidade de 40 requisições, vazando 2 por segundo no plano padrão, com o nível em <code>X-Shopify-Shop-Api-Call-Limit: 32/40</code>. A API GraphQL usa a mesma ideia com custo calculado por consulta em vez de 1 por requisição.</p>
+      <p><b>Por quê:</b> o app vê o nível do balde e pode se moldar sozinho: rajada curta quando o balde está vazio, ritmo de 2/s quando está cheio.</p>
+      <p><b>Trade-off:</b> do lado da Shopify é um meter (quem passa do balde recebe 429). A fila, se existir, fica no cliente.</p></div>
+    <div class="case"><span class="who">Redes · policing × shaping</span><h3>Descartar ou atrasar pacotes</h3>
+      <p><b>Problema:</b> um link contratado a uma taxa menor que a da porta física.</p>
+      <p><b>Escolha:</b> roteadores oferecem as duas formas desta página. Policing (<code>police</code> no Cisco, a ação <code>police</code> do <code>tc</code> no Linux) é o meter: o pacote fora do contrato é descartado ou remarcado. Shaping (<code>shape average</code>, uma qdisc no <code>tc</code>) é a queue: o pacote espera num buffer.</p>
+      <p><b>Por quê:</b> descartar não acrescenta atraso, mas o TCP reage à perda com retransmissão e queda de janela. Atrasar suaviza a saída e evita a perda, ao custo de latência e buffer.</p>
+      <p><b>Trade-off:</b> só dá para moldar o que sai. No tráfego que chega, o Linux faz policing no ingress, ou redireciona para uma interface intermediária (IFB) para moldar ali.</p></div>
+    <div class="case"><span class="who">Kafka · cotas de cliente</span><h3>Atrasar a resposta em vez de recusar</h3>
+      <p><b>Problema:</b> um produtor ou consumidor guloso pode tomar a rede e a CPU de um broker compartilhado.</p>
+      <p><b>Escolha:</b> as cotas (<code>producer_byte_rate</code>, <code>consumer_byte_rate</code>, <code>request_percentage</code>) não devolvem erro: o broker calcula quanto o cliente passou da cota e segura a resposta por esse tempo, informando o atraso em <code>throttle_time_ms</code>.</p>
+      <p><b>Por quê:</b> o cliente desacelera sem lógica de retry, e o broker não gasta trabalho com requisições recusadas que voltariam em seguida.</p>
+      <p><b>Trade-off:</b> é shaping pelo lado do servidor: a latência do cliente sobe em vez de aparecer erro, então quem só monitora erros não percebe que está sendo limitado.</p></div>
+    <div class="case"><span class="who">E-mail e SMS · provedores</span><h3>A fila fica do seu lado</h3>
+      <p><b>Problema:</b> provedores de envio limitam a vazão por conta ou por número remetente. O Amazon SES, por exemplo, tem uma taxa máxima de envio por segundo e devolve erro de throttling acima dela.</p>
+      <p><b>Escolha:</b> o padrão comum é uma fila durável na aplicação e um consumidor que envia na vazão contratada, com folga: uma leaky queue do tamanho que o negócio aguenta esperar.</p>
+      <p><b>Por quê:</b> uma campanha de 1 milhão de e-mails não pode derrubar o código de login que precisa sair agora. Fila por prioridade e vazão fixa resolvem os dois (veja o <a href="../casestudies/68-notification-system.html">sistema de notificações</a>).</p>
+      <p><b>Trade-off:</b> com N instâncias consumindo, a taxa de cada uma precisa ser total ÷ N, ou um limitador central (<a href="79-distributed-rate-limiting.html">exemplo 79</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem se o excesso espera ou é recusado, quanto espera e quem guarda o estado. Os básicos do nginx (<code>rate</code>, <code>burst</code>, <code>nodelay</code>, <code>limit_req_status</code>) e o <code>tbf</code> do Linux já estão na <a href="01-rate-limiter-token-bucket.html">página 01</a>. Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>nginx</td><td class="param"><code>limit_req … burst=N delay=M</code></td><td>meio-termo entre fila e medidor: as M primeiras excedentes passam na hora, as seguintes até N esperam</td><td>sem <code>delay</code>, todas as excedentes esperam</td><td>usar <code>nodelay</code> achando que a fila continua suavizando: ele transforma o shaper num meter, e o backend volta a ver o pico do cenário 1</td></tr>
+      <tr><td>nginx</td><td class="param"><code>limit_req_zone … rate=10r/s</code></td><td>o furo é contado em milissegundos: 10r/s quer dizer 1 a cada 100 ms</td><td>—</td><td>esperar 10 requisições juntas com <code>burst=0</code>: a segunda dentro dos mesmos 100 ms já é recusada</td></tr>
+      <tr><td>nginx</td><td class="param"><code>limit_req_zone … zone=nome:10m</code></td><td>memória compartilhada com um estado por chave; a documentação fala em cerca de 16 mil estados de 64 bytes por megabyte</td><td>—</td><td>zona pequena para muitos IPs: quando enche, o nginx descarta os estados mais antigos e, se ainda faltar espaço, responde com erro</td></tr>
+      <tr><td>nginx</td><td class="param"><code>limit_req_dry_run</code></td><td>conta e registra no log sem limitar de fato (modo sombra)</td><td><code>off</code></td><td>pôr um limite novo direto em produção sem medir antes quantas requisições ele pegaria</td></tr>
+      <tr><td>nginx</td><td class="param"><code>limit_req_log_level</code></td><td>nível de log das recusas; as atrasadas saem um nível abaixo</td><td><code>error</code></td><td>log de erro inundado em dia de pico, escondendo erros reais</td></tr>
+      <tr><td>redis-cell</td><td class="param"><code>CL.THROTTLE chave max_burst qtd período [custo]</code></td><td>GCRA atômico no Redis; devolve se foi limitado, o limite, o restante, quando tentar de novo e quando o balde esvazia</td><td>custo 1</td><td>o limite efetivo é <code>max_burst + 1</code>; e o retorno é só a decisão: esperar, se quiser fila, é com o gateway</td></tr>
+      <tr><td>Linux tc</td><td class="param">ação <code>police rate … burst … conform-exceed drop</code></td><td>policing: descarta (ou deixa passar marcado) o que sai do contrato, sem fila</td><td>—</td><td>aplicar policing em tráfego TCP e esperar a taxa exata: as perdas derrubam a janela do TCP e a vazão fica abaixo do contratado</td></tr>
+      <tr><td>Linux</td><td class="param">qdisc <code>fq</code> · <code>maxrate</code></td><td>pacing por fluxo: espaça os pacotes de cada conexão na saída</td><td>sem limite</td><td>achar que ele limita o total da interface: o teto é por fluxo</td></tr>
+      <tr><td>Cisco IOS</td><td class="param"><code>police cir … bc …</code> × <code>shape average …</code></td><td>o mesmo contrato como meter (descarta ou remarca) ou como queue (buffer e atraso)</td><td>—</td><td>moldar com buffer grande: a fila absorve o excesso e vira latência para todo o tráfego do link</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>producer_byte_rate</code> · <code>consumer_byte_rate</code> · <code>request_percentage</code></td><td>cotas por usuário ou client id; o broker atrasa a resposta em vez de recusar</td><td>sem cota</td><td>olhar só erros: o cliente limitado aparece como latência e <code>throttle_time_ms</code> alto, nunca como falha</td></tr>
+      <tr><td>Kafka</td><td class="param"><code>quota.window.num</code> · <code>quota.window.size.seconds</code></td><td>quantas janelas e de que tamanho o broker usa para medir a taxa do cliente</td><td>11 · 1 s</td><td>rajadas curtas passam acima da cota antes de a média alcançar; o atraso vem depois, de uma vez</td></tr>
+      <tr><td>Shopify</td><td class="param"><code>X-Shopify-Shop-Api-Call-Limit</code> · <code>Retry-After</code></td><td>nível do balde em cada resposta (<code>32/40</code>) e espera sugerida no 429</td><td>40 · vaza 2/s (REST, plano padrão)</td><td>ignorar o cabeçalho e só reagir ao 429: o app fica alternando entre rajada e bloqueio</td></tr>
+      <tr><td>Amazon SES</td><td class="param">taxa máxima de envio · cota de 24 h</td><td>quantos e-mails por segundo e por dia a conta pode enviar</td><td>por conta e região</td><td>disparar a campanha em paralelo sem fila: a maioria volta com throttling e o retry ainda compete com os envios urgentes</td></tr>
+      <tr><td>Bucket4j</td><td class="param"><code>bucket.asBlocking().consume(n)</code></td><td>em vez de recusar, a thread dorme até haver tokens: shaping dentro do processo</td><td>—</td><td>bloquear threads de um pool de requisições: com fila longa, o pool inteiro fica dormindo esperando o balde</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Fila mais curta que a paciência do cliente</h3><p>A espera máxima é tamanho da fila ÷ vazão (2,5 s no cenário 3). Ela precisa ficar abaixo do timeout de quem chama, senão a requisição espera, vence no cliente e ainda é encaminhada ao backend depois.</p></div>
+    <div class="note"><h3>Meça a espera, não só o 429</h3><p>Uma fila esconde a sobrecarga: o erro não aparece, a latência sobe. Acompanhe o p99 da espera e a taxa de transbordo; espera perto do máximo o tempo todo quer dizer que a vazão contratada é pequena para a demanda.</p></div>
+    <div class="note"><h3>Uma fila por cliente</h3><p>Com uma fila global, um cliente em rajada ocupa todas as vagas e os outros passam a esperar ou levar 429. Fila e vazão por chave (como o <code>LeakyBucketQueue</code>) isolam um cliente do outro.</p></div>
+    <div class="note"><h3>Tire da fila quem desistiu</h3><p>Se o cliente fechou a conexão, encaminhar a requisição dele depois é trabalho desperdiçado e ainda ocupa a vaga de outro no ritmo do furo. Cancele no fechamento da conexão.</p></div>
+    <div class="note"><h3>Fila em memória some no restart</h3><p>O que está esperando no gateway se perde num deploy. Para trabalho que não pode sumir, use uma fila durável com consumidor de vazão fixa, e uma DLQ para o que falha (<a href="../messaging/13-dead-letter-queue.html">exemplo 13</a>).</p></div>
+    <div class="note"><h3>Folga no limite do parceiro</h3><p>Moldar a saída para um terceiro exatamente no limite dele deixa sem margem para relógios diferentes e retries. Mire abaixo, por exemplo em 80% a 90%, e divida pelo número de instâncias ou use um limitador central (<a href="79-distributed-rate-limiting.html">exemplo 79</a>).</p></div>
   </div>
 </section>
 
@@ -580,19 +671,75 @@ redis.call(<span class="k">"SET"</span>, KEYS[1], departure + interval,
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Qual a diferença entre token bucket e leaky bucket?</summary>
-      <p>Depende de qual leaky bucket. Como medidor, ele é matematicamente o mesmo algoritmo (tokens = capacidade − nível). Como fila, ele é diferente: o excesso espera em vez de ser rejeitado, e a saída tem vazão constante, enquanto o token bucket deixa rajadas passarem. Uma boa resposta diz isso explicitamente.</p></details>
+      <p>Depende de qual leaky bucket. Como medidor, ele é o mesmo algoritmo (tokens = capacidade − nível): no cenário 2, 500 requisições aleatórias deram 0 decisões diferentes. Como fila, ele é outro: o excesso espera em vez de ser rejeitado, e a saída tem vazão constante. Na rajada de 8 do cenário 1, o token bucket solta 5 juntas no backend; a fila entrega 1 a cada 0,5 s.</p>
+      <p class="fu"><b>Follow-up:</b> "Então por que os dois nomes?" Porque nasceram em contextos diferentes (redes e telecom) e a literatura usa leaky bucket para as duas formas. Diga qual você quer dizer antes de comparar.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que o leaky bucket "não permite rajadas" sem distinguir medidor e fila. O medidor permite exatamente as mesmas rajadas do token bucket.</p></details>
     <details><summary>Quando você usaria a fila em vez de rejeitar?</summary>
-      <p>Quando o recurso protegido não tolera picos e o cliente tolera latência: chamadas para um parceiro com limite rígido, gravações num banco frágil, jobs assíncronos. Para APIs interativas, rejeitar rápido com <code>Retry-After</code> costuma ser melhor que segurar a conexão.</p></details>
+      <p>Quando o recurso protegido não tolera picos e o cliente tolera latência: chamadas para um parceiro com limite rígido, gravações num banco frágil, envio de e-mails e jobs assíncronos. Para APIs interativas, rejeitar rápido com <code>Retry-After</code> costuma ser melhor que segurar a conexão.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o cliente for outro serviço seu?" Aí a fila pode ficar no cliente: ele mesmo molda o ritmo (Guava <code>acquire</code>, <code>asBlocking</code> do Bucket4j) e o servidor só mede.</p>
+      <p class="pit"><b>Erro comum:</b> pôr fila numa API de usuário com a ideia de "não dar erro". O usuário recebe espera, desiste, e a requisição ainda é processada depois.</p></details>
     <details><summary>Como dimensionar a fila?</summary>
-      <p>Pela latência máxima aceitável: espera máxima = tamanho da fila ÷ vazão. Se o cliente tem timeout de 2 s e a vazão é 10 req/s, a fila não deve passar de ~20, senão as últimas expiram no cliente depois de ocupar recursos à toa.</p></details>
+      <p>Pela latência máxima aceitável: espera máxima = tamanho da fila ÷ vazão. No cenário 3, fila de 5 a 2 req/s espera até 2,5 s. Se o cliente tem timeout de 2 s e a vazão é 10 req/s, a fila não deve passar de ~20.</p>
+      <p class="fu"><b>Follow-up:</b> "E a vazão, como escolhe?" Pelo que o recurso protegido aguenta, medido em teste de carga, menos uma folga; nunca pela demanda.</p>
+      <p class="pit"><b>Erro comum:</b> dimensionar pela memória ("cabe 1 milhão na fila"). O limite é o tempo, não o espaço.</p></details>
+    <details><summary>O que é policing e o que é shaping?</summary>
+      <p>São os dois leaky buckets em redes. Policing é o medidor: o pacote fora do contrato é descartado ou remarcado, sem atraso. Shaping é a fila: o pacote espera num buffer e sai no ritmo contratado. O nginx sem <code>nodelay</code> faz shaping; com <code>nodelay</code>, policing.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual é melhor para TCP?" Shaping: descartes fazem o TCP retransmitir e reduzir a janela, e a vazão real cai abaixo do contratado. O preço é latência e buffer.</p>
+      <p class="pit"><b>Erro comum:</b> achar que dá para moldar o tráfego que chega. Só se molda o que sai; na entrada sobra policing (ou redirecionar para uma interface intermediária e moldar a saída dela).</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Se a fila não rejeita, ela aumenta a vazão?</summary>
+      <p>Não. Sob sobrecarga contínua (cenário 3: 4 req/s num furo de 2 req/s), medidor e fila estabilizam nos mesmos 2 ok/s. A fila só absorve o começo da rajada (no segundo [2 s, 3 s), 3 ok contra 2 do medidor) e depois troca 429 imediatos por espera de até 2,5 s.</p>
+      <p class="fu"><b>Follow-up:</b> "Então para que serve?" Para picos curtos: uma rajada que cabe na fila sai inteira, sem erro, e o backend vê vazão constante.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar a fila para "resolver" 429 em sobrecarga contínua. A vazão não muda; só a espera cresce.</p></details>
     <details><summary>O que acontece com requisições na fila se a instância cair?</summary>
-      <p>Perdem-se, porque a fila do exemplo está na memória. Para trabalho que não pode ser perdido, a fila precisa ser durável (Kafka, SQS, RabbitMQ) e o consumidor processa na vazão desejada. É o mesmo padrão em outra escala: produtor rápido, buffer, consumidor com vazão fixa.</p></details>
+      <p>Perdem-se, porque a fila do exemplo está na memória. Para trabalho que não pode ser perdido, a fila precisa ser durável (Kafka, SQS, RabbitMQ) e o consumidor processa na vazão desejada. É o mesmo padrão em outra escala: produtor rápido, buffer, consumidor com vazão fixa.</p>
+      <p class="fu"><b>Follow-up:</b> "E num deploy?" Pare de aceitar novas, deixe a fila escoar até o tempo máximo de espera e só então encerre; o que sobrar recebe erro e o cliente tenta de novo em outra instância.</p>
+      <p class="pit"><b>Erro comum:</b> responder 200 "aceito" ao cliente antes de a requisição sair da fila em memória. Num restart, o trabalho some e ninguém fica sabendo.</p></details>
     <details><summary>Por que não usar uma thread por cliente esvaziando a fila?</summary>
-      <p>Com milhões de clientes isso significa milhões de threads ou timers. O agendamento virtual calcula o horário de saída na chegada e usa um único agendador compartilhado. No limite, o estado inteiro de um cliente vira um timestamp (GCRA).</p></details>
-    <details><summary>O que o <code>burst</code> e o <code>nodelay</code> do NGINX significam?</summary>
-      <p><code>rate</code> é a vazão do furo. <code>burst</code> é o tamanho da fila: até esse número de requisições excedentes esperam em vez de receber erro. <code>nodelay</code> encaminha essas excedentes na hora, mas ainda conta a vaga delas, o que transforma o shaper num meter. O parâmetro <code>delay=N</code> é um meio-termo: as N primeiras passam na hora e as seguintes esperam.</p></details>
+      <p>Com milhões de clientes isso significa milhões de threads ou timers. O agendamento virtual calcula o horário de saída na chegada e usa um único agendador compartilhado. No limite, o estado inteiro de um cliente vira um timestamp (GCRA).</p>
+      <p class="fu"><b>Follow-up:</b> "E se o agendador atrasar?" Os horários são calculados a partir do anterior, não do momento em que o agendador acordou, então um atraso numa saída não empurra todas as seguintes.</p>
+      <p class="pit"><b>Erro comum:</b> um <code>sleep</code> por requisição dentro da thread que atende. Funciona no teste e esgota o pool de threads em produção.</p></details>
+    <details><summary>Como funciona o GCRA?</summary>
+      <p>Guarda por chave o horário teórico da próxima chegada (TAT). Na chegada: se <code>TAT − agora</code> passa da tolerância (o tamanho da rajada × intervalo), recusa; senão aceita e faz <code>TAT = max(TAT, agora) + intervalo</code>. É o script do Redis desta página, e o motivo de o <code>LeakyBucketQueue</code> só precisar de <code>lastDepartureNanos</code> para decidir.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual a vantagem sobre o token bucket?" Um número em vez de dois e nenhum recálculo de tokens; a decisão é a mesma.</p>
+      <p class="pit"><b>Erro comum:</b> guardar o TAT sem TTL. Cliente que nunca volta deixa a chave para sempre; o TTL certo é <code>TAT − agora</code>.</p></details>
+    <details><summary>O que o <code>burst</code>, o <code>nodelay</code> e o <code>delay</code> do nginx significam?</summary>
+      <p><code>rate</code> é a vazão do furo. <code>burst</code> é o tamanho da fila: até esse número de requisições excedentes esperam em vez de receber erro. <code>nodelay</code> encaminha essas excedentes na hora, mas ainda conta a vaga delas, o que transforma o shaper num meter. <code>delay=N</code> é o meio-termo: as N primeiras excedentes passam na hora e as seguintes esperam.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual você usaria numa API?" Normalmente <code>burst</code> com <code>nodelay</code> (resposta rápida, sem segurar conexão) ou com <code>delay</code> pequeno; fila pura só na frente de um backend frágil.</p>
+      <p class="pit"><b>Erro comum:</b> ler <code>rate=10r/s</code> como "10 de uma vez". O nginx conta em milissegundos: é 1 a cada 100 ms.</p></details>
+    <details><summary>Com 12 threads chegando juntas, como garantir o espaçamento?</summary>
+      <p>Serializando a decisão por chave: o <code>offer</code> do <code>LeakyBucketQueue</code> faz <code>synchronized</code> no estado do cliente, lê o último horário de saída e reserva o próximo. No cenário 4, 12 chamadas simultâneas resultam em 11 aceitas com saídas planejadas a exatamente 200 ms uma da outra e 1 recusada (fila de 10 cheia).</p>
+      <p class="fu"><b>Follow-up:</b> "E entre instâncias?" O mesmo, mas a reserva vira um script atômico no Redis (o GCRA acima), e cada instância segura as suas requisições pelo tempo devolvido.</p>
+      <p class="pit"><b>Erro comum:</b> ler o horário, calcular e gravar em passos separados sem lock. Duas threads reservam o mesmo horário e o backend recebe duas juntas.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Um parceiro aceita 100 req/s e você tem 20 instâncias. Como molda as chamadas?</summary>
+      <p>Uma leaky queue de saída em cada instância a 100 ÷ 20 = 5 req/s, com folga (4,5 req/s, por exemplo), ou um limitador central que devolve a cada instância quanto esperar. A primeira é simples e desperdiça capacidade quando a carga está desigual entre instâncias; a segunda divide melhor e depende do Redis (<a href="79-distributed-rate-limiting.html">exemplo 79</a>).</p>
+      <p class="fu"><b>Follow-up:</b> "E se o número de instâncias mudar com autoscaling?" A taxa local precisa ser recalculada a cada mudança, o que é um argumento a favor do limitador central.</p>
+      <p class="pit"><b>Erro comum:</b> configurar 100 req/s em cada instância. São 2.000 req/s chegando no parceiro.</p></details>
+    <details><summary>O cliente fechou a conexão enquanto a requisição estava na fila. E agora?</summary>
+      <p>Tire da fila. Encaminhar depois é trabalho jogado fora e, numa fila de vazão fixa, ocupa o horário de saída de outro cliente que ainda está esperando. No modelo de agendamento virtual, cancelar o timer da saída e liberar a vaga resolve.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a requisição já saiu para o backend?" Aí o cancelamento precisa ir junto (deadline propagado), ou o backend termina um trabalho que ninguém vai ler.</p>
+      <p class="pit"><b>Erro comum:</b> só perceber a desistência na hora de escrever a resposta, depois de o backend já ter feito o trabalho.</p></details>
+    <details><summary>Fila de envio de e-mails: o código de login fica preso atrás de uma campanha. Como resolve?</summary>
+      <p>Filas separadas por prioridade, com vazão reservada para a urgente, ou uma fila com prioridade em que a urgente sempre sai primeiro. A vazão total continua a contratada com o provedor; o que muda é quem usa cada horário de saída (<a href="../casestudies/68-notification-system.html">sistema de notificações</a>).</p>
+      <p class="fu"><b>Follow-up:</b> "E se só chegarem urgentes?" Limite também a fila urgente, senão uma enxurrada de "urgentes" mata de fome a campanha para sempre.</p>
+      <p class="pit"><b>Erro comum:</b> uma fila FIFO única para tudo. A espera do código de login passa a ser o tamanho da campanha ÷ vazão.</p></details>
+    <details><summary>Como você testa um shaper sem esperar segundos de verdade?</summary>
+      <p>Com relógio falso. A decisão (aceita, quanto espera) depende só do relógio, então os cenários 1 a 3 rodam com <code>FakeClock</code> e comparam horários exatos. O cenário 4 usa threads e agendador reais, mas com o relógio da fila parado, e confere os horários planejados (0, 200, …, 2.000 ms), que saem iguais em toda execução.</p>
+      <p class="fu"><b>Follow-up:</b> "E o agendador real?" Um teste separado, com tolerância (cada saída dentro de alguns ms do planejado), e poucos casos.</p>
+      <p class="pit"><b>Erro comum:</b> testes com <code>Thread.sleep</code> e asserções sobre milissegundos medidos: lentos e instáveis na integração contínua.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado com <code>FakeClock</code> nos cenários 1 a 3 e relógio parado em t=0 no cenário 4 (a saída do demo é a mesma em toda execução), um balde por cliente em memória, capacidade 5 e vazão 2 req/s nos cenários 1 e 3, capacidade 10 e vazão 3 req/s com 500 chegadas de semente fixa no cenário 2, e fila de 10 com vazão 5 req/s e 12 threads no cenário 4.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/ratelimiting/leakybucket/LeakyBucketDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=03</code>. <code>Clock</code>, <code>FakeClock</code> e <code>ApiGateway</code> ficam em <code>src/main/java/systemdesign/ratelimiting/common/</code>, compartilhados com os outros exemplos de rate limiting.</p>
 </section>
 
 </main>

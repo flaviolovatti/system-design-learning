@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
-   Diagrama espaço-tempo ao vivo no topo (3 nós, quatro carimbos, comparação de dois eventos); depois relógios físicos → happened-before → Lamport → vector → HLC → LWW → incerteza → comparação → produção → entrevista. */
+   Diagrama espaço-tempo ao vivo no topo (3 nós, quatro carimbos, comparação de dois eventos); depois relógios físicos → happened-before → Lamport → vector → HLC → LWW → incerteza → comparação → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -168,6 +168,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -176,9 +189,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
     <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
     <a href="28-logical-clocks.html" aria-current="page">28 · Relógios lógicos</a>
     <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 28 · particionamento e replicação</span>
   <h1>Relógios lógicos: Lamport, vector e HLC</h1>
@@ -430,35 +455,147 @@ c = (l == old) ? c + 1 : 0;
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Todo banco distribuído escolhe um relógio para versionar e ordenar escritas, e a escolha aparece nas garantias que ele oferece. Os casos abaixo cobrem as três famílias da página: contadores lógicos, vetores por chave e relógios híbridos com erro limitado.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Lamport (1978) · Fidge e Mattern (1988)</span><h3>Causalidade sem relógio</h3>
+      <p><b>Problema:</b> processos sem memória compartilhada e sem relógio comum precisam concordar sobre a ordem dos eventos.</p>
+      <p><b>Escolha:</b> o artigo "Time, Clocks, and the Ordering of Events in a Distributed System" define happened-before e o contador que a respeita; dez anos depois, Fidge e Mattern publicam de forma independente o vector clock, que também detecta a concorrência.</p>
+      <p><b>Trade-off:</b> é a diferença entre os cenários 2 e 3. O contador cabe em 8 bytes, mas ordena pares sem relação (91,3% dos eventos próximos são concorrentes); o vetor separa os concorrentes, mas cresce com o número de nós.</p></div>
+    <div class="case"><span class="who">Amazon Dynamo (SOSP 2007)</span><h3>Vector clock por objeto, com truncamento</h3>
+      <p><b>Problema:</b> o carrinho aceita escritas em qualquer réplica, inclusive durante partições, e não pode perder um item.</p>
+      <p><b>Escolha:</b> cada versão leva um vector clock com um par (nó, contador) por coordenador que a escreveu. Versões concorrentes voltam juntas para o cliente mesclar. Para o vetor não crescer sem limite, o artigo descreve apagar o par mais antigo quando a lista passa de um tamanho fixo.</p>
+      <p><b>Trade-off:</b> truncar pode transformar uma versão descendente em "concorrente" e gerar um conflito falso, que o cliente resolve. O Riak trocou esse esquema por dotted version vectors (<a href="10-quorum-replication.html">exemplo 10</a> e <a href="26-crdts.html">26</a>).</p></div>
+    <div class="case"><span class="who">CockroachDB · HLC</span><h3>Relógio híbrido com incerteza máxima</h3>
+      <p><b>Problema:</b> versionar as linhas do MVCC (<a href="../storage/21-mvcc-isolation.html">exemplo 21</a>) com carimbos perto da hora real, sem relógio atômico.</p>
+      <p><b>Escolha:</b> HLC em todos os nós e um limite de desvio entre relógios (<code>--max-offset</code>, 500 ms por padrão). A leitura que encontra um valor dentro da janela de incerteza reinicia num carimbo acima. Um nó que percebe o próprio relógio longe demais dos outros se desliga em vez de quebrar a garantia.</p>
+      <p><b>Trade-off:</b> é a linha "janela de incerteza" do cenário 6: nenhuma leitura velha, ao custo de 3.362 reinícios, dos quais boa parte seria desnecessária se a hora fosse exata.</p></div>
+    <div class="case"><span class="who">MongoDB · cluster time</span><h3>O relógio viaja em cada mensagem</h3>
+      <p><b>Problema:</b> um cliente escreve no primário e lê numa réplica secundária; precisa ver a própria escrita.</p>
+      <p><b>Escolha:</b> um relógio lógico híbrido, o cluster time, vai em cada resposta e em cada pedido entre drivers e nós. Numa sessão causalmente consistente, o driver manda o maior tempo de operação que já viu (<code>afterClusterTime</code>), e o nó só responde depois de chegar lá.</p>
+      <p><b>Trade-off:</b> é o mecanismo do cenário 4 com a causalidade carregada pelo cliente. Funciona porque a sessão passa pelo mesmo driver; se o usuário troca de aparelho, a causalidade "passa por fora", como no cenário 6.</p></div>
+    <div class="case"><span class="who">Spanner TrueTime (OSDI 2012) · AWS ClockBound</span><h3>Intervalo em vez de instante</h3>
+      <p><b>Problema:</b> dar carimbos que respeitem o tempo real mesmo quando a causalidade não passa por mensagens.</p>
+      <p><b>Escolha:</b> o TrueTime devolve um intervalo [mais cedo, mais tarde], com erro de poucos milissegundos graças a relógios atômicos e GPS, e o escritor espera o intervalo passar antes de confirmar (commit wait). O ClockBound da AWS expõe o mesmo tipo de intervalo a partir do serviço de hora das instâncias. O commit atômico entre grupos está no <a href="../messaging/20-two-phase-commit.html">exemplo 20</a>.</p>
+      <p><b>Trade-off:</b> no cenário 6, com 250 ms de incerteza, a espera custa +250 ms por escrita; o investimento em relógio serve para encolher esse número, já que a espera é proporcional ao erro.</p></div>
+    <div class="case"><span class="who">Leap second · Google e Cloudflare</span><h3>O segundo que se repete</h3>
+      <p><b>Problema:</b> no segundo intercalado, o relógio de parede repete um segundo ou salta, e código que subtrai dois horários vê uma duração negativa.</p>
+      <p><b>Escolha:</b> o Google espalha o segundo extra ao longo de horas (leap smear) nos seus servidores de NTP. Na virada de 2016 para 2017, a Cloudflare teve uma falha no DNS porque um cálculo com <code>time.Now()</code> deu negativo e o valor foi passado a uma função que não aceitava negativos; o Go passou a guardar uma leitura monotônica dentro de <code>time.Time</code> na versão 1.9.</p>
+      <p><b>Trade-off:</b> é o "C fica com relógio menor que o de um evento anterior" do cenário 1. Duração se mede com relógio monotônico; e servidores com e sem smear não podem ser misturados, ou os nós discordam em até um segundo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros que limitam o erro dos relógios físicos e as APIs que separam "que horas são" de "quanto tempo passou". Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. Versões concorrentes por chave e LWW por célula estão nos exemplos <a href="10-quorum-replication.html">10</a> e <a href="26-crdts.html">26</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>CockroachDB</td><td class="param"><code>--max-offset</code></td><td>tamanho da janela de incerteza das leituras e desvio máximo tolerado entre relógios (cenário 6)</td><td>500 ms</td><td>valores diferentes entre nós; e baixar o limite sem NTP bom faz nós se desligarem</td></tr>
+      <tr><td>CockroachDB</td><td class="param"><code>AS OF SYSTEM TIME</code> · <code>follower_read_timestamp()</code></td><td>lê num carimbo do passado, já fora da janela de incerteza, e pode ser servido por réplicas</td><td>leitura no presente</td><td>usar em leituras que precisam ver a escrita que o próprio usuário acabou de fazer</td></tr>
+      <tr><td>MongoDB</td><td class="param"><code>startSession({ causalConsistency: true })</code> · <code>afterClusterTime</code></td><td>sessão em que cada leitura espera o nó alcançar o maior cluster time já visto (cenário 4)</td><td>ligado em sessões explícitas</td><td>usar com leitura e escrita sem <code>majority</code>: a ordem vale, mas um rollback ainda pode apagar o que foi lido</td></tr>
+      <tr><td>chrony</td><td class="param"><code>makestep</code></td><td>permite corrigir o relógio de uma vez (salto) em vez de acelerar ou frear aos poucos</td><td>sem salto; configurações de distribuição costumam trazer <code>makestep 1.0 3</code></td><td>liberar salto a qualquer momento: é o tempo voltando 80 ms do cenário 1, no meio da carga</td></tr>
+      <tr><td>chrony</td><td class="param"><code>maxslewrate</code></td><td>quão rápido o relógio pode ser acelerado ou freado para convergir sem salto</td><td>—</td><td>um desvio grande sem salto leva muito tempo para ser corrigido, e o nó fica fora do limite do banco nesse período</td></tr>
+      <tr><td>chrony</td><td class="param"><code>leapsecmode</code> · <code>smoothtime</code></td><td>o que fazer no segundo intercalado: deixar o kernel tratar, saltar, espalhar (smear) ou ignorar</td><td><code>system</code></td><td>misturar servidores com e sem smear: os nós discordam em até 1 s durante horas</td></tr>
+      <tr><td>chrony</td><td class="param"><code>chronyc tracking</code> · <code>chronyc sources</code></td><td>mostram o desvio estimado do relógio local e a qualidade de cada fonte</td><td>—</td><td>monitorar só se o daemon está de pé, e não o desvio em si</td></tr>
+      <tr><td>AWS</td><td class="param">Time Sync Service (<code>169.254.169.123</code>) · ClockBound</td><td>fonte de hora local da instância; o ClockBound devolve a hora com limite de erro</td><td>—</td><td>apontar instâncias para servidores públicos diferentes e perder a fonte comum</td></tr>
+      <tr><td>Linux</td><td class="param"><code>CLOCK_REALTIME</code> × <code>CLOCK_MONOTONIC</code> × <code>CLOCK_BOOTTIME</code></td><td>hora de parede (pode saltar) × tempo que só avança (para intervalos) × monotônico que conta a suspensão</td><td>—</td><td>calcular timeout ou lease com <code>CLOCK_REALTIME</code>: um salto do NTP estica ou encurta o prazo</td></tr>
+      <tr><td>Java</td><td class="param"><code>System.nanoTime()</code> × <code>System.currentTimeMillis()</code> / <code>Instant.now()</code></td><td>intervalo monotônico dentro de um processo × hora de parede</td><td>—</td><td>comparar <code>nanoTime</code> entre processos ou máquinas: o valor de origem é arbitrário</td></tr>
+      <tr><td>Java</td><td class="param"><code>java.time.Clock</code></td><td>relógio injetável: o código pede a hora a um objeto, e o teste troca por um relógio fixo ou deslocado</td><td><code>Clock.systemUTC()</code></td><td>chamar <code>Instant.now()</code> direto e não conseguir testar desvio, salto e leap second</td></tr>
+      <tr><td>Go</td><td class="param"><code>time.Now()</code> (leitura monotônica) · <code>t.Round(0)</code></td><td>desde a 1.9, <code>time.Time</code> guarda também uma leitura monotônica, usada em <code>Sub</code> e <code>Since</code></td><td>com leitura monotônica</td><td>serializar o horário e esperar que a parte monotônica sobreviva: ela só vale dentro do processo</td></tr>
+      <tr><td>HLC</td><td class="param">codificação 48 + 16 bits</td><td>milissegundos físicos no alto e contador lógico no baixo de um <code>long</code>: compara como número (cenário 4)</td><td>—</td><td>aceitar carimbos de clientes sem limite: um relógio muito adiantado puxa o HLC de todos os nós para o futuro</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>CockroachDB e YugabyteDB</h3><p>HLC para versionar as linhas (o MVCC do <a href="../storage/21-mvcc-isolation.html">exemplo 21</a>) e uma incerteza máxima entre relógios (<code>--max-offset</code>, 500 ms por padrão no CockroachDB). Um nó cujo relógio se afasta demais dos outros se desliga, para não quebrar a garantia.</p></div>
-    <div class="note"><h3>Spanner</h3><p>TrueTime devolve um intervalo [mais cedo, mais tarde] com erro de poucos milissegundos. Toda escrita espera o intervalo passar (commit wait) antes de confirmar; em troca, os carimbos respeitam o tempo real, e leituras em qualquer lugar são consistentes.</p></div>
-    <div class="note"><h3>MongoDB</h3><p>O cluster time é um relógio lógico híbrido que viaja em cada mensagem entre nós e drivers, e dá suporte às sessões causalmente consistentes ("ler o que eu escrevi" em réplicas).</p></div>
-    <div class="note"><h3>Cassandra</h3><p>LWW por célula com o timestamp do cliente ou do coordenador, em microssegundos. Com relógios desalinhados, a escrita mais nova pode perder, exatamente como no cenário 5; por isso a recomendação de NTP bem configurado, ou de LWT (Paxos) quando a ordem importa.</p></div>
+    <div class="note"><h3>Alarme no desvio, não no daemon</h3><p>Exporte o desvio estimado de cada nó e alerte bem antes do limite do banco (os 500 ms do CockroachDB, a incerteza que você configurou). O NTP "rodando" com uma fonte ruim é o cenário 1 com o processo verde no painel.</p></div>
+    <div class="note"><h3>Monotônico para durar, de parede para mostrar</h3><p>Timeouts, leases (<a href="12-distributed-lock.html">exemplo 12</a>), backoff e métricas de latência com relógio monotônico. Horário de parede só para gravar quando algo aconteceu e mostrar a pessoas.</p></div>
+    <div class="note"><h3>Uma política de leap second para a frota</h3><p>Todos os nós com smear ou todos sem, a partir da mesma fonte. Misturar dá até um segundo de diferença durante horas, mais que qualquer janela de incerteza razoável.</p></div>
+    <div class="note"><h3>LWW só com relógio que respeita causalidade</h3><p>Com relógio físico, o cenário 5 perde 645 de 1.000 incrementos. Se a regra é "último vence", o carimbo vem de um HLC ou de um contador por chave; se nenhuma escrita pode sumir, use versões concorrentes ou CRDTs (<a href="26-crdts.html">exemplo 26</a>).</p></div>
+    <div class="note"><h3>Carimbo vem do servidor</h3><p>Aceitar o timestamp do cliente põe o relógio de cada celular na ordem das suas escritas. Quando o cliente precisa informar a hora, guarde-a como dado e versione com o relógio do servidor.</p></div>
+    <div class="note"><h3>Teste com relógio injetado</h3><p>Desvio, salto para trás, segundo repetido e pausas só aparecem em teste se o código recebe o relógio de fora, como o <code>FakeClock</code> dos exemplos. Rode a suíte com deslocamentos diferentes por nó.</p></div>
   </div>
-  <p>Relógios também aparecem no <a href="12-distributed-lock.html">lock distribuído</a> (exemplo 12): um lease baseado em horário falha com pausas e relógios errados, e o fencing token é, no fundo, um contador lógico.</p>
+  <p>Relógios também aparecem no <a href="12-distributed-lock.html">lock distribuído</a> (exemplo 12): um lease baseado em horário falha com pausas e relógios errados, e o fencing token é, no fundo, um contador lógico. Os modelos de consistência que esses relógios sustentam estão no <a href="54-consistency-models.html">exemplo 54</a>, e o efeito da distância entre regiões no <a href="62-multi-region.html">exemplo 62</a>.</p>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que não usar o horário da máquina para ordenar eventos?</summary>
-      <p>Porque cada máquina tem deslocamento e deriva em relação às outras, e o NTP pode fazer o relógio saltar para trás. Eventos causalmente ordenados ficam com horários invertidos sempre que a mensagem vai para um relógio mais atrasado do que a latência; no cenário 1, metade das mensagens.</p></details>
-    <details><summary>O que é a relação happened-before?</summary>
-      <p>a → b se a e b estão no mesmo processo e a veio primeiro, se a é o envio e b o recebimento da mesma mensagem, ou por transitividade. Se não há caminho em nenhum sentido, são concorrentes. É uma ordem parcial definida sem relógio nenhum.</p></details>
-    <details><summary>Como funciona o relógio de Lamport e qual a limitação?</summary>
-      <p>Um contador que cresce a cada evento e, ao receber, vira max(local, mensagem) + 1. Garante que a → b implica L(a) &lt; L(b) e, com desempate por id, dá uma ordem total. Mas L(a) &lt; L(b) não implica a → b: ele não detecta concorrência.</p></details>
-    <details><summary>Vector clock ou Lamport?</summary>
-      <p>Vector clock quando é preciso saber se duas versões conflitam (guardar as duas, mesclar). Custa um contador por nó em cada carimbo, então serve para poucos escritores por chave. Lamport (ou HLC) quando só é preciso uma ordem coerente.</p></details>
-    <details><summary>O que é um Hybrid Logical Clock?</summary>
-      <p>Um par (parte física, contador). A parte física acompanha o maior relógio físico já visto; o contador desempata eventos no mesmo milissegundo. Respeita a causalidade como o Lamport, fica perto da hora real (erro limitado pelo NTP) e cabe em 64 bits. CockroachDB, YugabyteDB e MongoDB usam.</p></details>
-    <details><summary>Como o CockroachDB garante leituras consistentes sem relógio atômico?</summary>
-      <p>Com uma incerteza máxima entre relógios. Uma leitura num carimbo T que encontra um valor com carimbo entre T e T + incerteza não sabe se ele veio antes no tempo real, então reinicia num carimbo acima. O Spanner faz o inverso: o escritor espera a incerteza (commit wait), que é pequena graças ao TrueTime.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que não usar o horário da máquina para ordenar eventos?</summary>
+    <p>Porque cada máquina tem deslocamento e deriva em relação às outras, e o NTP pode fazer o relógio saltar para trás. Eventos causalmente ordenados ficam com horários invertidos sempre que a mensagem vai para um relógio mais atrasado do que a latência: no cenário 1, 2.483 de 4.962 mensagens (50,0%) "chegam antes de sair", uma delas 56 ms antes.</p>
+    <p class="fu"><b>Follow-up:</b> e com NTP bem configurado? O erro cai para milissegundos, mas não some; qualquer par de eventos mais próximo que o erro continua sem ordem confiável.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o problema é só entre máquinas. No cenário 1, depois do salto do NTP, 42 eventos de C ficam com horário menor que um evento anterior do próprio C.</p></details>
+  <details><summary>O que é a relação happened-before?</summary>
+    <p>a → b se a e b estão no mesmo processo e a veio primeiro, se a é o envio e b o recebimento da mesma mensagem, ou por transitividade. Se não há caminho em nenhum sentido, são concorrentes. É uma ordem parcial definida sem relógio nenhum.</p>
+    <p class="fu"><b>Follow-up:</b> concorrente quer dizer "ao mesmo tempo"? Não: quer dizer que nenhum soube do outro. Dois eventos com 1 s de diferença podem ser concorrentes se nenhuma mensagem os ligou.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer os canais que o sistema não vê: um usuário que lê numa tela e clica em outra também cria causalidade (cenário 6).</p></details>
+  <details><summary>Como funciona o relógio de Lamport e qual a limitação?</summary>
+    <p>Um contador que cresce a cada evento e, ao receber, vira max(local, mensagem) + 1. Garante que a → b implica L(a) &lt; L(b) e, com desempate por id, dá uma ordem total. Mas L(a) &lt; L(b) não implica a → b: no cenário 2, entre eventos a até 5 ms um do outro, 91,3% são concorrentes e o Lamport ordena todos mesmo assim.</p>
+    <p class="fu"><b>Follow-up:</b> para que serve, então? Para uma ordem coerente com a causalidade, como a ordem de um log replicado ou a fila do mutex do artigo original.</p>
+    <p class="pit"><b>Erro comum:</b> usar o maior Lamport para decidir quem "ganha" um conflito: você descarta uma escrita que não tinha relação nenhuma com a outra.</p></details>
+  <details><summary>Qual a diferença entre relógio monotônico e relógio de parede?</summary>
+    <p>O de parede diz que horas são e pode ser ajustado, inclusive para trás. O monotônico só avança e serve para medir intervalos dentro de um processo, mas o valor em si não tem significado fora dele. Em Java, <code>System.nanoTime()</code> × <code>currentTimeMillis()</code>.</p>
+    <p class="fu"><b>Follow-up:</b> qual usar num timeout de 5 s? O monotônico; com o de parede, um salto do NTP faz o timeout disparar cedo ou nunca.</p>
+    <p class="pit"><b>Erro comum:</b> mandar o valor de <code>nanoTime</code> para outra máquina e comparar com o dela.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Vector clock ou Lamport?</summary>
+    <p>Vector clock quando é preciso saber se duas versões conflitam (guardar as duas, mesclar). Custa um contador por nó em cada carimbo: 24 B com 3 nós, 800 B com 100 e 8.000 B com 1.000 (cenário 3). Por isso ele vai por chave, com poucos escritores. Lamport, ou HLC, quando basta uma ordem coerente.</p>
+    <p class="fu"><b>Follow-up:</b> quem são os "nós" do vetor? As réplicas que coordenam escritas daquela chave, não os clientes; com clientes, o vetor explode.</p>
+    <p class="pit"><b>Erro comum:</b> propor um vector clock para o cluster inteiro como relógio global.</p></details>
+  <details><summary>O que é um Hybrid Logical Clock?</summary>
+    <p>Um par (parte física, contador). A parte física acompanha o maior relógio físico já visto; o contador desempata eventos no mesmo milissegundo. No cenário 4, o HLC fica a no máximo 26 ms da hora real (o relógio físico chega a 41 ms), o contador não passa de 20 no ritmo normal nem de 54 numa rajada, e tudo cabe em 64 bits (48 + 16).</p>
+    <p class="fu"><b>Follow-up:</b> o HLC detecta concorrência? Não; como o Lamport, só garante que a causa tem carimbo menor.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o HLC corrige o erro do NTP. Ele herda o relógio mais adiantado que viu: no cenário 4, fica até 64 ms à frente do relógio do próprio nó.</p></details>
+  <details><summary>O vector clock cresce sem limite. Como o Dynamo lidava com isso?</summary>
+    <p>Cada versão guarda pares (nó, contador) só dos coordenadores que a escreveram, que normalmente são poucos. Quando a lista passa de um tamanho fixo, o artigo descreve apagar o par mais antigo.</p>
+    <p class="fu"><b>Follow-up:</b> o que se perde? A certeza: duas versões em que uma descendia da outra podem parecer concorrentes, e o cliente recebe um conflito que não existia. Dotted version vectors resolvem isso de outro jeito (<a href="26-crdts.html">exemplo 26</a>).</p>
+    <p class="pit"><b>Erro comum:</b> usar o id do cliente como entrada do vetor, o que faz o carimbo crescer com o número de usuários.</p></details>
+  <details><summary>Como o CockroachDB garante leituras consistentes sem relógio atômico?</summary>
+    <p>Com uma incerteza máxima entre relógios. Uma leitura num carimbo T que encontra um valor com carimbo entre T e T + incerteza não sabe se ele veio antes no tempo real, então reinicia num carimbo acima. No cenário 6, isso zera as 3.362 leituras velhas (33,6%) com 3.362 reinícios.</p>
+    <p class="fu"><b>Follow-up:</b> e se um relógio passar do limite? A garantia cai, por isso o nó que se percebe longe demais dos outros se desliga.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar <code>--max-offset</code> para "evitar erros": mais incerteza é mais reinício em toda leitura disputada.</p></details>
+  <details><summary>Reiniciar a leitura ou esperar na escrita?</summary>
+    <p>Com incerteza ε, o leitor reinicia quando encontra algo dentro da janela (CockroachDB) ou o escritor espera ε antes de confirmar (Spanner). No cenário 6, com 250 ms, a espera custa +250 ms em toda escrita; o reinício só custa quando há disputa, mas 6.683 dos reinícios possíveis seriam por escritas que começaram depois da leitura.</p>
+    <p class="fu"><b>Follow-up:</b> por que o Spanner escolhe esperar? Porque o TrueTime deixa ε em poucos milissegundos; a espera fica barata e as leituras nunca reiniciam.</p>
+    <p class="pit"><b>Erro comum:</b> esperar com um ε grande vindo de NTP comum: cada escrita fica centenas de milissegundos mais lenta.</p></details>
+  <details><summary>O que acontece no leap second?</summary>
+    <p>O relógio de parede repete um segundo ou salta, e subtrair dois horários pode dar negativo. As defesas: espalhar o segundo ao longo de horas (smear), como faz o Google, e medir durações com relógio monotônico, que o Go passou a embutir em <code>time.Time</code> na 1.9.</p>
+    <p class="fu"><b>Follow-up:</b> qual o risco do smear? Durante horas a hora do nó difere da UTC oficial em até um segundo; todos os nós precisam usar a mesma política.</p>
+    <p class="pit"><b>Erro comum:</b> tratar como evento raro sem teste. É o mesmo bug do salto do NTP do cenário 1, só que em todos os servidores ao mesmo tempo.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Um contador replicado com last-write-wins está perdendo incrementos. Por quê?</summary>
+    <p>Porque a escrita feita num nó atrasado, depois de ler um valor escrito num nó adiantado, recebe um carimbo menor que o do valor antigo, e o LWW descarta justamente a mais nova. No cenário 5, 645 de 1.000 incrementos somem (valor final 355); com HLC, nenhum.</p>
+    <p class="fu"><b>Follow-up:</b> e se dois nós incrementarem ao mesmo tempo, sem um ler o do outro? Aí nem o HLC salva: são concorrentes, e o LWW fica com um. Contador é caso de CRDT (<a href="26-crdts.html">exemplo 26</a>).</p>
+    <p class="pit"><b>Erro comum:</b> "corrigir" pondo NTP mais preciso: o erro diminui, mas a regra continua perdendo escritas próximas.</p></details>
+  <details><summary>O usuário salva, recarrega e outra réplica mostra o valor antigo. O que fazer?</summary>
+    <p>A causalidade passou pelo usuário, fora das mensagens do sistema, e nenhum relógio lógico enxerga isso: no cenário 6, 33,6% das leituras mostram o valor velho. Opções: o cliente leva o carimbo da escrita e a leitura espera chegar nele (sessão causal, como no MongoDB), ler do líder por um tempo, ou limitar o erro do relógio com incerteza ou commit wait.</p>
+    <p class="fu"><b>Follow-up:</b> e se ele trocar de aparelho? O carimbo da sessão não vai junto; só a incerteza limitada ou ler do líder cobrem esse caso.</p>
+    <p class="pit"><b>Erro comum:</b> responder "use vector clock": ele detecta conflito entre escritas, não resolve leitura velha.</p></details>
+  <details><summary>O NTP corrigiu um relógio 80 ms para trás em produção. O que pode ter quebrado?</summary>
+    <p>Tudo que usa horário de parede para durar ou ordenar: timeouts e leases ficaram 80 ms mais longos, logs ficaram fora de ordem e um LWW por carimbo físico pode ter descartado escritas novas. No cenário 1, 42 eventos ficam com horário menor que um evento anterior do mesmo nó. Um HLC não volta, porque guarda o maior valor já visto.</p>
+    <p class="fu"><b>Follow-up:</b> como evitar o salto? Permitir salto só na partida (<code>makestep</code> limitado) e corrigir o resto aos poucos.</p>
+    <p class="pit"><b>Erro comum:</b> procurar o problema no banco e não no código que chama <code>currentTimeMillis()</code> para medir intervalo.</p></details>
+  <details><summary>Como testar código que depende de relógio?</summary>
+    <p>Injetando o relógio (<code>java.time.Clock</code> ou um <code>FakeClock</code>, como neste exemplo) e rodando cenários com desvio diferente por nó, salto para trás, segundo repetido e pausas. A saída precisa ser determinística para comparar execuções.</p>
+    <p class="fu"><b>Follow-up:</b> e em teste de integração? Ferramentas de injeção de falha conseguem deslocar o relógio de um nó; o teste confere que nenhuma escrita confirmada some.</p>
+    <p class="pit"><b>Erro comum:</b> testar só com relógios iguais: todos os bugs desta página somem quando o desvio é zero.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: rede e relógios simulados, com A certo, B 40 ms atrasado e C 25 ms adiantado (cenários 1, 2, 4 e 5); no cenário 1, C passa a 80 ms adiantado e o NTP o corrige de uma vez em t = 5 s; eventos a cada 1 a 5 ms por nó no ritmo normal e a cada 0,02 a 0,1 ms na rajada do cenário 4; 1.000 incrementos passando de nó em nó no cenário 5; 5 nós com deslocamentos de até ±125 ms e escrita até 50 ms antes da leitura no cenário 6. As sementes são fixas, e a saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/clocks/ClocksDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=28</code>.</p>
 </section>
 

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30, 39).
-   Mini buscador ao vivo no topo; depois texto → índice → varredura × índice → análise → AND/OR/frase → ranking → compressão → segmentos → sharding → produção → entrevista. */
+   Mini buscador ao vivo no topo; depois texto → índice → varredura × índice → análise → AND/OR/frase → ranking → compressão → segmentos → sharding → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -171,6 +171,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -178,9 +191,16 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
     <a href="30-btree.html">30 · B+tree</a>
     <a href="39-inverted-index.html" aria-current="page">39 · Índice invertido</a>
-    <a href="40-erasure-coding.html">40 · Erasure coding</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 39 · armazenamento</span>
   <h1>Índice invertido e busca full-text</h1>
@@ -300,16 +320,16 @@ Map&lt;String, List&lt;Integer&gt;&gt; pos = <span class="k">new</span> HashMap&
   <h2 id="scan-h">Varredura × índice</h2>
   <div class="table-wrap">
     <table class="num">
-      <thead><tr><th>20 mil documentos, 1,16 milhão de termos</th><th>Docs que casam</th><th>Varredura: termos lidos</th><th>Índice: postings lidas</th><th>Varredura</th><th>Índice</th></tr></thead>
+      <thead><tr><th>20 mil documentos, 1,16 milhão de termos</th><th>Docs que casam</th><th>Varredura: termos lidos</th><th>Índice: postings lidas</th><th>Varredura ÷ índice</th></tr></thead>
       <tbody>
-        <tr><td>museu</td><td>1.986</td><td>1.075.065</td><td>1.986</td><td>10.346 µs</td><td>9,4 µs</td></tr>
-        <tr><td>ônibus</td><td>3.959</td><td>972.014</td><td>3.959</td><td>8.034 µs</td><td>6,9 µs</td></tr>
-        <tr><td>juros</td><td>4.319</td><td>958.731</td><td>4.319</td><td>6.442 µs</td><td>2,4 µs</td></tr>
-        <tr class="us"><td>banco</td><td>9.444</td><td>707.507</td><td>9.444</td><td>5.312 µs</td><td>6,3 µs</td></tr>
+        <tr><td>museu</td><td>1.986</td><td>1.075.065</td><td>1.986</td><td>541×</td></tr>
+        <tr><td>ônibus</td><td>3.959</td><td>972.014</td><td>3.959</td><td>246×</td></tr>
+        <tr><td>juros</td><td>4.319</td><td>958.731</td><td>4.319</td><td>222×</td></tr>
+        <tr class="us"><td>banco</td><td>9.444</td><td>707.507</td><td>9.444</td><td>75×</td></tr>
       </tbody>
     </table>
   </div>
-  <p>A varredura lê quase todo o texto qualquer que seja a consulta (ela para no primeiro acerto de cada documento, por isso lê menos quando o termo é comum). O índice lê só a lista do termo: o custo depende de quantos documentos casam, não do tamanho do acervo. O corpus sintético tem 13.066 termos distintos: cerca de 100 palavras comuns por assunto e uma cauda longa de palavras raras, como num acervo real. Os tempos foram medidos nesta máquina e variam; as contagens não.</p>
+  <p>A varredura lê quase todo o texto qualquer que seja a consulta (ela para no primeiro acerto de cada documento, por isso lê menos quando o termo é comum). O índice lê só a lista do termo: o custo depende de quantos documentos casam, não do tamanho do acervo. O corpus sintético tem 13.066 termos distintos: cerca de 100 palavras comuns por assunto e uma cauda longa de palavras raras, como num acervo real. O trabalho é contado em itens lidos, não em tempo, então a saída é a mesma em qualquer máquina: para "museu", a varredura lê 541 vezes mais itens que o índice.</p>
 </section>
 
 <section aria-labelledby="an-h">
@@ -521,36 +541,148 @@ force merge → 1 segmento
   <p>Quase todo motor de busca usa sharding por documento: cada documento é indexado num shard só, toda consulta vai a todos em paralelo e o coordenador junta os top-k (o scatter-gather do <a href="../partitioning/29-sharding.html">exemplo 29</a>, em que o shard mais lento define a latência). Por termo economiza requisições, mas move listas grandes pela rede e cria shards quentes.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Apache Lucene</span><h3>A biblioteca por trás de quase tudo</h3>
+      <p><b>Problema:</b> indexar e buscar texto em disco com pouca memória e sem travar as leituras durante as escritas.</p>
+      <p><b>Escolha:</b> segmentos imutáveis, cada um com seu dicionário de termos guardado como FST (um autômato que compartilha prefixos e sufixos) e postings comprimidas em blocos de inteiros empacotados. Documentos apagados viram um bitmap; uma política de merge junta segmentos em segundo plano.</p>
+      <p><b>Trade-off:</b> é o cenário 6 (8,2 MB viram 2,1 MB) e o 7: escrever é barato porque nada é reescrito na hora, mas cada documento acaba gravado mais de uma vez (2,0 vezes no demo) e o merge disputa disco com as buscas.</p></div>
+    <div class="case"><span class="who">Elasticsearch · OpenSearch · Solr</span><h3>Lucene distribuído em shards por documento</h3>
+      <p><b>Problema:</b> passar de uma máquina, com réplicas e busca quase em tempo real.</p>
+      <p><b>Escolha:</b> cada shard é um índice Lucene; o documento vai para um shard pelo hash do id; a consulta vai a todos e o coordenador junta os top-k. O refresh abre um segmento novo a cada segundo por padrão, e um log de transações (translog) garante a durabilidade entre um commit do Lucene e outro. O OpenSearch nasceu em 2021 como fork do Elasticsearch 7.10 e mantém o mesmo desenho.</p>
+      <p><b>Trade-off:</b> cada shard calcula IDF com os seus documentos. No cenário 8, com 64 shards, só 1 dos 10 primeiros bate com o ranking global; o modo <code>dfs_query_then_fetch</code> busca as estatísticas globais antes, ao custo de uma ida a mais.</p></div>
+    <div class="case"><span class="who">Lucene 6 · Elasticsearch 5.0</span><h3>BM25 vira o ranking padrão</h3>
+      <p><b>Problema:</b> com TF-IDF clássico, repetir uma palavra ou escrever um texto longo puxava o documento para o topo.</p>
+      <p><b>Escolha:</b> o Lucene trocou a similaridade padrão para BM25, e o Elasticsearch 5.0 adotou junto, com k1 = 1,2 e b = 0,75, os mesmos valores do demo. Os parâmetros podem ser ajustados por campo.</p>
+      <p><b>Trade-off:</b> é o cenário 5: o documento que repete "juros" 61 vezes sai do 1º lugar no TF-IDF para o 3.443º no BM25. Mas BM25 só olha palavras; sinais como popularidade, frescor e cliques entram por fora, em reforços ou num re-ranking.</p></div>
+    <div class="case"><span class="who">PostgreSQL full-text</span><h3>Índice invertido dentro do banco</h3>
+      <p><b>Problema:</b> busca por palavras sem manter um segundo sistema sincronizado.</p>
+      <p><b>Escolha:</b> <code>to_tsvector('portuguese', texto)</code> aplica o analisador; um índice GIN sobre o <code>tsvector</code> é um índice invertido de verdade. Para não pagar a atualização das postings a cada insert, o GIN acumula as entradas novas numa lista pendente e só as funde no índice principal quando ela enche ou no vacuum, a mesma ideia do buffer e do refresh do cenário 7.</p>
+      <p><b>Trade-off:</b> resolve muitos produtos com uma consulta SQL, mas o ranking (<code>ts_rank</code>) é simples, não há BM25 nativo, e acentos precisam da extensão <code>unaccent</code> no analisador (cenário 3: tirar acentos sobe o recall de "país", mas junta com "pais").</p></div>
+    <div class="case"><span class="who">Twitter Earlybird (ICDE 2012)</span><h3>Busca em tempo real sobre um fluxo</h3>
+      <p><b>Problema:</b> um tweet precisa aparecer na busca segundos depois de publicado, com milhares de escritas por segundo.</p>
+      <p><b>Escolha:</b> índices em memória, divididos em segmentos de tamanho fixo; o segmento atual recebe escritas só por acréscimo e é lido ao mesmo tempo, e segmentos cheios ficam imutáveis. Como os documentos chegam em ordem de tempo, os mais recentes são os mais buscados.</p>
+      <p><b>Trade-off:</b> é o cenário 7 levado ao extremo: em vez de refresh a cada segundo, o documento fica visível quase na hora, porque o desenho foi feito para um só tipo de dado e de ordem.</p></div>
+    <div class="case"><span class="who">Google (Brin e Page, 1998) · buscadores web</span><h3>De faixas de termos a fatias de documentos</h3>
+      <p><b>Problema:</b> indexar a web inteira em várias máquinas.</p>
+      <p><b>Escolha:</b> o artigo original descreve um índice direto e um invertido divididos em "barrels" por faixas de ids de palavra, isto é, uma divisão por termo. Apresentações posteriores de engenheiros do Google descrevem índices divididos por documento, com réplicas de cada fatia.</p>
+      <p><b>Trade-off:</b> é o cenário 8: por termo, "banco AND dados" consulta 2 shards mas leva a lista inteira de um para o outro, e "novo" (em 15.256 de 20.000 docs) esquenta um shard só; por documento, a consulta vai a todos, mas cada um devolve só o seu top-10.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.refresh_interval</code></td><td>de quanto em quanto tempo o buffer vira um segmento pesquisável (cenário 7)</td><td>1 s</td><td>em carga em massa, deixar 1 s gera milhares de segmentos minúsculos; use <code>-1</code> durante a carga e volte depois. Shards sem buscas por um tempo deixam de fazer refresh sozinhos, e a primeira busca espera</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.number_of_shards</code></td><td>em quantos índices Lucene o índice é dividido (cenário 8)</td><td>1 (desde a 7.0)</td><td>é fixo na criação; mudar exige <code>_split</code>, <code>_shrink</code> ou reindexar. Muitos shards pequenos distorcem o IDF e custam memória</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.number_of_replicas</code></td><td>cópias de cada shard, para leitura e para sobreviver a falhas</td><td>1</td><td>réplica escala leitura, não volume; durante a carga inicial, 0 réplicas e depois subir é mais barato que replicar cada segmento</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>search_type=dfs_query_then_fetch</code></td><td>pede df e totais a todos os shards antes de pontuar</td><td><code>query_then_fetch</code></td><td>com shards pequenos ou desbalanceados, sem ele os placares não são comparáveis (cenário 8: 3/10, 1/10, 0/10)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.merge.policy.segments_per_tier</code> · <code>max_merged_segment</code></td><td>quantos segmentos de tamanho parecido convivem antes de um merge, e o tamanho máximo de um segmento produzido por merge</td><td>10 · 5 GB</td><td>ajustar sem medir; menos segmentos por nível aceleram a busca e multiplicam a reescrita (cenário 7: merge de 10 em 10, 2,0× de escrita)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.merge.policy.deletes_pct_allowed</code></td><td>porcentagem de documentos apagados tolerada antes de forçar merges para limpá-los</td><td>33%</td><td>índice com muitas atualizações carrega postings mortas: no cenário 7, 1.271 das 4.319 postings lidas eram de apagados</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>_forcemerge?max_num_segments=1</code></td><td>junta tudo num segmento e descarta os apagados</td><td>—</td><td>rodar em índice que ainda recebe escrita: o segmento gigante deixa de ser escolhido pelos merges normais e os apagados voltam a se acumular. Use em índices que só são lidos (por exemplo, de dias passados)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>analyzer</code> · <code>search_analyzer</code></td><td>analisador da indexação e da consulta (cenário 3)</td><td><code>standard</code></td><td>trocar o analisador de um campo existente não reprocessa o que já está indexado; precisa reindexar. Para português, o analisador <code>portuguese</code> ou um próprio com <code>asciifolding</code></td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>text</code> × <code>keyword</code></td><td>campo analisado para busca × valor exato para filtro, ordenação e agregação</td><td>mapeamento dinâmico cria os dois (<code>.keyword</code> até 256 caracteres)</td><td>filtrar ou ordenar por um campo <code>text</code>; o certo é o subcampo <code>keyword</code></td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>similarity</code> BM25 <code>k1</code> · <code>b</code></td><td>saturação do tf e peso do tamanho do documento (cenário 5)</td><td>1,2 · 0,75</td><td>mexer nos dois sem um conjunto de consultas julgadas para comparar; para títulos curtos, <code>b</code> menor costuma fazer mais sentido</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.max_result_window</code> · <code>track_total_hits</code></td><td>até onde <code>from + size</code> pode ir; até quanto o total de resultados é contado exato</td><td>10.000 · 10.000</td><td>paginar fundo com <code>from</code>: cada shard precisa ordenar <code>from + size</code> resultados. Use <code>search_after</code></td></tr>
+      <tr><td>Solr</td><td class="param"><code>autoSoftCommit</code> · <code>autoCommit</code></td><td>soft commit torna visível (o refresh); hard commit grava em disco</td><td>conforme o <code>solrconfig.xml</code></td><td>usar hard commit com <code>openSearcher=true</code> para ter visibilidade: cada um abre um buscador novo e esvazia caches</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>to_tsvector</code> · <code>websearch_to_tsquery</code> · índice GIN</td><td>análise, consulta no estilo de buscador (11+) e índice invertido</td><td><code>default_text_search_config</code> definido no initdb</td><td>criar o índice sobre <code>to_tsvector(texto)</code> e consultar com outra configuração: o índice não é usado. Fixe a configuração nos dois lados, ou guarde o <code>tsvector</code> numa coluna gerada</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>fastupdate</code> · <code>gin_pending_list_limit</code></td><td>lista pendente que adia a fusão das entradas novas no GIN</td><td>on · 4 MB</td><td>a busca lê a lista pendente inteira, e o insert que a enche paga a fusão: picos de latência em escrita intensa. Ajuste o limite ou dispare a limpeza com vacuum</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Lucene, Elasticsearch, OpenSearch, Solr</h3><p>O Lucene é a biblioteca: segmentos imutáveis, postings comprimidas em blocos, skip lists, BM25, analisadores por idioma. Elasticsearch, OpenSearch e Solr distribuem índices Lucene em shards com réplicas, refresh e merge em segundo plano.</p></div>
-    <div class="note"><h3>PostgreSQL</h3><p><code>to_tsvector('portuguese', texto)</code> aplica o analisador; um índice GIN sobre o tsvector é um índice invertido. <code>ts_rank</code> faz um ranking simples. Para muitos produtos, é suficiente e evita manter outro sistema sincronizado.</p></div>
-    <div class="note"><h3>Sincronizar com o banco</h3><p>O índice de busca costuma ser uma cópia derivada do banco principal. Alimentá-lo por um log de mudanças (CDC ou a outbox do <a href="../messaging/14-exactly-once.html">exemplo 14</a>) evita escrita dupla e permite reindexar do zero quando o analisador muda.</p></div>
-    <div class="note"><h3>Além das palavras</h3><p>Buscadores modernos combinam o índice invertido com busca vetorial (embeddings, índices como HNSW) e um re-ranking final. O índice invertido continua fazendo a parte rápida e precisa: filtrar milhões de documentos para alguns milhares.</p></div>
+    <div class="note"><h3>Sincronizar com o banco</h3><p>O índice de busca costuma ser uma cópia derivada do banco principal. Alimentá-lo por um log de mudanças (<a href="../dataprocessing/38-change-data-capture.html">CDC</a> ou a outbox do <a href="../messaging/14-exactly-once.html">exemplo 14</a>) evita escrita dupla e permite reindexar do zero quando o analisador muda.</p></div>
+    <div class="note"><h3>Reindexar atrás de um alias</h3><p>A aplicação consulta um nome (alias), não o índice. Para trocar analisador ou número de shards, cria-se um índice novo, carrega-se tudo, compara-se, e o alias é trocado de uma vez. O índice antigo fica para voltar atrás.</p></div>
+    <div class="note"><h3>Carga em massa é outro modo</h3><p>Refresh desligado, 0 réplicas e lotes grandes durante a carga; depois, refresh de volta, réplicas e um force merge se o índice não vai mais mudar. Fazer a carga com a configuração de busca gera segmentos demais e replica trabalho à toa.</p></div>
+    <div class="note"><h3>Meça o atraso até ficar pesquisável</h3><p>"Gravei e não achei" é o chamado mais comum. Meça o tempo entre a mudança no banco e o documento aparecer na busca (fila do CDC + indexação + refresh), e alerte por ele.</p></div>
+    <div class="note"><h3>Relevância se mede, não se acha</h3><p>Mantenha um conjunto de consultas com resultados julgados e compare cada mudança de analisador, de reforço ou de BM25 contra ele antes de publicar, além de acompanhar cliques e buscas sem resultado em produção.</p></div>
+    <div class="note"><h3>Shards do tamanho certo</h3><p>Poucos shards grandes demoram a se recuperar e mover; muitos pequenos custam memória, distorcem o IDF (cenário 8) e aumentam o scatter-gather. Dimensione pelo volume esperado, e lembre que o shard mais lento define a latência (<a href="../traffic/53-tail-latency.html">exemplo 53</a>).</p></div>
+    <div class="note"><h3>Além das palavras</h3><p>Buscadores modernos combinam o índice invertido com <a href="64-vector-search.html">busca vetorial</a> e um re-ranking final. O índice invertido continua fazendo a parte rápida e precisa: filtrar milhões de documentos para alguns milhares.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é um índice invertido?</summary>
-      <p>Um mapa de termo para a lista de documentos que contêm o termo (postings), ordenada por id, com frequência e posições. Buscar um termo é ler uma lista; o custo depende de quantos documentos casam, não do tamanho do acervo.</p></details>
-    <details><summary>Como funciona uma consulta AND? E uma de frase?</summary>
-      <p>AND é a interseção das listas ordenadas: começa pela mais curta e avança na outra (merge, galope ou skip lists). Frase é um AND seguido da checagem das posições: cada termo tem de estar no deslocamento certo em relação ao primeiro.</p></details>
-    <details><summary>Por que a análise de texto importa tanto?</summary>
-      <p>Porque define o que conta como "a mesma palavra". Minúsculas, acentos e stemming aumentam o recall, mas podem juntar palavras diferentes ("país" e "pais") e derrubar a precisão. Indexação e consulta precisam usar o mesmo analisador; mudar o analisador exige reindexar.</p></details>
-    <details><summary>TF-IDF ou BM25?</summary>
-      <p>BM25. Os dois premiam termos raros (IDF), mas o BM25 satura a frequência do termo e normaliza pelo tamanho do documento, então repetir a palavra ou escrever um texto longo não compra o topo. É o padrão do Lucene e do Elasticsearch.</p></details>
-    <details><summary>Como o índice é atualizado sem parar as buscas?</summary>
-      <p>Com segmentos imutáveis: documentos novos vão para um buffer e, no refresh, viram um segmento pesquisável. Deletes marcam um bitmap; merges em segundo plano juntam segmentos e descartam os apagados. É a mesma ideia da LSM tree.</p></details>
-    <details><summary>Como escalar a busca para bilhões de documentos?</summary>
-      <p>Sharding por documento, com réplicas: cada consulta vai a todos os shards em paralelo e o coordenador junta os top-k. Cuidados: a latência de cauda do shard mais lento, estatísticas de ranking locais (df por shard) e o tamanho dos shards. Réplicas escalam leituras; mais shards escalam o volume.</p></details>
-    <details><summary>Projete a busca de produtos de uma loja</summary>
-      <p>Banco principal como fonte da verdade; mudanças vão por CDC/outbox para um indexador; Elasticsearch com analisador em português (campo analisado e campo exato), BM25 com reforço por campo (título vale mais que descrição) e por popularidade; filtros (categoria, preço) como consultas sem pontuação; autocomplete com prefixos; reindexação completa a partir do banco quando o analisador mudar.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um índice invertido?</summary>
+    <p>Um mapa de termo para a lista de documentos que contêm o termo (postings), ordenada por id, com frequência e posições. Buscar um termo é ler uma lista: no cenário 2, "museu" lê 1.986 postings, enquanto varrer o texto lê 1.075.065 termos, 541 vezes mais. O custo depende de quantos documentos casam, não do tamanho do acervo.</p>
+    <p class="fu"><b>Follow-up:</b> "E o dicionário de termos, como acha a lista?" Uma estrutura ordenada ou um autômato (o FST do Lucene) que fica em memória e aponta para a posição da lista no arquivo.</p>
+    <p class="pit"><b>Erro comum:</b> descrever só "palavra → documentos" e esquecer as posições, sem as quais não há busca por frase.</p></details>
+  <details><summary>Como funciona uma consulta AND? E uma de frase?</summary>
+    <p>AND é a interseção das listas ordenadas: começa pela mais curta e avança na outra (merge, galope ou skip lists). Frase é um AND seguido da checagem das posições: cada termo tem de estar no deslocamento certo em relação ao primeiro. No cenário 4, "banco AND dados" acha 4.513 documentos e a frase "banco de dados", 3.475.</p>
+    <p class="fu"><b>Follow-up:</b> "E OR?" União das listas, com a pontuação somada; motores reais evitam pontuar tudo, pulando documentos que não têm chance de entrar no top-k.</p>
+    <p class="pit"><b>Erro comum:</b> tratar a frase como AND simples: "dados de banco" (2.403) é outra coisa que "banco de dados".</p></details>
+  <details><summary>Por que a análise de texto importa tanto?</summary>
+    <p>Porque define o que conta como "a mesma palavra". No cenário 3, buscar "Cartões" pelo texto exato tem recall de 15,9%; com minúsculas, sem acento e stemming chega a 100%. Mas a mesma etapa junta palavras diferentes: sem acento, "país" vira "pais" e a precisão cai para 80,8%; com stemming, para 66,1%.</p>
+    <p class="fu"><b>Follow-up:</b> "Como resolver 'país' × 'pais'?" Guardar dois campos (um com acento, um sem) e dar mais peso a quem casa no campo exato.</p>
+    <p class="pit"><b>Erro comum:</b> usar analisadores diferentes na indexação e na consulta, ou trocar o analisador sem reindexar.</p></details>
+  <details><summary>TF-IDF ou BM25?</summary>
+    <p>BM25. Os dois premiam termos raros (IDF), mas o BM25 satura a frequência do termo e normaliza pelo tamanho do documento. No cenário 5, o documento que repete "juros" 61 vezes é o 1º no TF-IDF e o 3.443º no BM25. É o padrão do Lucene e do Elasticsearch, com k1 = 1,2 e b = 0,75.</p>
+    <p class="fu"><b>Follow-up:</b> "E popularidade, preço, frescor?" Entram como reforços na consulta ou num re-ranking dos primeiros resultados, não no BM25.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o ranking é só a fórmula; em produto, a maior parte do ganho vem de campos, reforços e de avaliar com consultas julgadas.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como o índice é atualizado sem parar as buscas?</summary>
+    <p>Com segmentos imutáveis: documentos novos vão para um buffer e, no refresh, viram um segmento pesquisável. Deletes marcam um bitmap; merges em segundo plano juntam segmentos e descartam os apagados. No cenário 7, o documento novo só aparece depois do refresh, e 20.000 documentos indexados geram 40.000 gravados por causa dos merges. É a mesma ideia da <a href="18-lsm-tree.html">LSM tree</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a máquina cair entre um refresh e outro?" O segmento novo ainda pode estar só em memória; um log de transações (o translog do Elasticsearch) é regravado na volta.</p>
+    <p class="pit"><b>Erro comum:</b> achar que refresh e durabilidade são a mesma coisa: refresh torna visível; o commit e o log tornam durável.</p></details>
+  <details><summary>Por que comprimir as postings, e como?</summary>
+    <p>Porque as listas são o que se lê do disco e da memória. Com ids ordenados, guarda-se a diferença entre ids vizinhos, que é pequena, em poucos bytes (varint) ou em blocos de bits fixos. No cenário 6, o total cai de 8,2 MB para 2,1 MB (3,9×), e um termo comum gasta 1,00 byte por docId contra 2,00 de um termo raro.</p>
+    <p class="fu"><b>Follow-up:</b> "Como pular sem descomprimir tudo?" Skip lists ou blocos com o último id de cada bloco no cabeçalho: a interseção pula blocos inteiros.</p>
+    <p class="pit"><b>Erro comum:</b> comprimir ids sem ordenar; o delta só é pequeno porque a lista é crescente.</p></details>
+  <details><summary>Interseção: merge ou galope?</summary>
+    <p>Depende do tamanho das listas. No cenário 4, "calica AND banco" (20 × 9.444) custa 9.267 comparações no merge e 338 no galope; com listas parecidas, "banco AND dados" custa 10.359 no merge e 15.514 no galope. Motores reais escolhem por par e usam skip lists para avançar a lista longa.</p>
+    <p class="fu"><b>Follow-up:</b> "E com cinco termos?" Ordena pelas listas mais curtas e intersecta em cascata, ou avança todas em paralelo até o próximo id comum.</p>
+    <p class="pit"><b>Erro comum:</b> afirmar que um dos dois é sempre melhor.</p></details>
+  <details><summary>Como escalar a busca para bilhões de documentos?</summary>
+    <p>Sharding por documento, com réplicas: cada consulta vai a todos os shards em paralelo e o coordenador junta os top-k (<a href="../partitioning/29-sharding.html">exemplo 29</a>). Réplicas escalam leituras; mais shards escalam o volume. Por termo economiza requisições, mas move listas grandes e cria shards quentes (cenário 8: "novo" está em 15.256 de 20.000 docs).</p>
+    <p class="fu"><b>Follow-up:</b> "E a latência?" O shard mais lento define a resposta; réplicas permitem mandar a mesma consulta a outra cópia quando uma demora (<a href="../traffic/53-tail-latency.html">exemplo 53</a>).</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que cada shard pontua com estatísticas locais.</p></details>
+  <details><summary>Por que o mesmo documento tem placar diferente em cada shard?</summary>
+    <p>Porque o IDF usa quantos documentos do shard têm o termo. Com shards pequenos, um termo parece mais raro num do que no outro. No cenário 8, o top-10 inteiro cabe em 3,1% do placar, então pequenas distorções trocam a ordem: com 64 shards, só 1 dos 10 primeiros bate com o global; com estatísticas globais, 10 de 10.</p>
+    <p class="fu"><b>Follow-up:</b> "Vale sempre pedir as estatísticas globais?" Custa uma ida a mais a todos os shards; com shards grandes e bem distribuídos, a diferença costuma ser pequena.</p>
+    <p class="pit"><b>Erro comum:</b> culpar o BM25 por um ranking instável quando o problema é a distribuição dos documentos entre shards.</p></details>
+  <details><summary>Apagar documentos libera espaço na hora?</summary>
+    <p>Não. Apagar marca o documento num bitmap; as postings continuam lá até um merge reescrever o segmento. No cenário 7, depois de apagar 30%, a busca por "juros" ainda lê 4.319 postings, 1.271 delas de apagados; depois do force merge, lê 3.048 e devolve os mesmos 3.048 resultados.</p>
+    <p class="fu"><b>Follow-up:</b> "E atualizar?" Atualizar é apagar e reinserir: um índice com muitas atualizações acumula apagados mais rápido.</p>
+    <p class="pit"><b>Erro comum:</b> rodar force merge num índice que ainda recebe escrita.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Projete a busca de produtos de uma loja</summary>
+    <p>Banco principal como fonte da verdade; mudanças vão por CDC ou outbox para um indexador; índice com analisador em português, um campo analisado e um exato; BM25 com reforço por campo (título vale mais que descrição) e por popularidade; filtros (categoria, preço) como consultas sem pontuação; autocomplete por prefixos (<a href="../casestudies/49-autocomplete.html">exemplo 49</a>); reindexação atrás de um alias quando o analisador mudar.</p>
+    <p class="fu"><b>Follow-up:</b> "E o estoque, que muda a toda hora?" Não reindexe o documento inteiro a cada venda: consulte o estoque na hora de exibir, ou atualize só um campo pequeno com refresh menos frequente.</p>
+    <p class="pit"><b>Erro comum:</b> escrever no banco e no índice na mesma requisição, sem log entre os dois: uma falha deixa os dois divergentes.</p></details>
+  <details><summary>"Gravei o produto e ele não aparece na busca"</summary>
+    <p>Siga o caminho: a mudança saiu do banco? Chegou ao indexador (atraso da fila do CDC)? Foi indexada sem erro de mapeamento? Já houve refresh (até 1 s por padrão, mais se o shard estava ocioso)? No cenário 7, antes do refresh a busca acha 0, depois acha 1.</p>
+    <p class="fu"><b>Follow-up:</b> "O usuário quer ver o próprio produto na hora." Leia do banco na tela de confirmação, ou peça um refresh só nessa escrita, sabendo que refresh frequente cria segmentos pequenos.</p>
+    <p class="pit"><b>Erro comum:</b> baixar o <code>refresh_interval</code> do índice inteiro para resolver um caso de uma tela.</p></details>
+  <details><summary>Precisamos trocar o analisador. Como fazer sem parar?</summary>
+    <p>Crie um índice novo com o analisador novo, carregue tudo a partir do banco ou do log de mudanças, mantenha-o atualizado em paralelo, compare a relevância com as consultas julgadas e troque o alias. O antigo fica para voltar atrás.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o índice tem 2 TB?" A carga leva horas: faça com refresh desligado e 0 réplicas, e reaplique as mudanças que chegaram durante a carga pelo log.</p>
+    <p class="pit"><b>Erro comum:</b> mudar o analisador no mapeamento atual e esperar que os documentos antigos passem a casar.</p></details>
+  <details><summary>O cliente quer ir para a página 500 dos resultados</summary>
+    <p>Com <code>from</code> e <code>size</code>, cada shard precisa ordenar <code>from + size</code> resultados e mandar para o coordenador, que ordena tudo de novo; por isso existe o limite de 10.000. Para percorrer muito, use <code>search_after</code> com uma ordenação estável, ou um ponto no tempo para exportar.</p>
+    <p class="fu"><b>Follow-up:</b> "E o total de resultados?" Contar exato custa; por padrão o total é exato até 10.000 e depois aparece como "mais de".</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o <code>max_result_window</code> para um valor enorme.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: corpus sintético de 20 mil documentos gerado com semente fixa (cerca de 1,16 milhão de termos, 13.066 distintos), analisador próprio com minúsculas, remoção de acentos e de stopwords e um stemmer leve de português, BM25 com k1 = 1,2 e b = 0,75, refresh a cada 500 documentos e merge de 10 em 10 no cenário 7, e 8, 64 e 512 shards no cenário 8. Nada é medido em tempo: o trabalho é contado em termos, postings e comparações, e a saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/invertedindex/InvertedIndexDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=39</code>.</p>
 </section>
 

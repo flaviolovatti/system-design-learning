@@ -10,7 +10,8 @@
 <style>
 /* Layout: família do exemplo 04/10–12/19/24 (acento verde-azulado, tema particionamento e replicação).
    3 réplicas ao vivo no topo (contador, registrador, conjunto, cada um com a versão ingênua ao lado); depois o problema → G-Counter →
-   propriedades → invariantes → registradores → conjuntos → carrinho → custo → variantes → produção → entrevista. */
+   propriedades → invariantes → registradores → conjuntos → carrinho → custo → variantes → como o mercado usa →
+   tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -164,6 +165,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -171,9 +185,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
     <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
     <a href="26-crdts.html" aria-current="page">26 · CRDTs</a>
     <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 26 · particionamento e replicação</span>
   <h1>CRDTs</h1>
@@ -424,36 +450,146 @@ B remove "pão" enquanto A adiciona "pão" de novo:
   </div>
 </section>
 
-<section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Em produção</h2>
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Quem usa CRDT em produção resolve o problema dos cenários 1 e 5: aceitar escrita em vários lugares sem esperar os outros. A diferença entre eles está em quanto da teoria levam a sério: alguns usam CRDTs puros, outros pegam só a ideia e põem um servidor para ordenar.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Shapiro et al. · 2011</span><h3>De onde vem o nome</h3>
+      <p><b>Problema:</b> replicação otimista convergia "na maioria das vezes", com resolução de conflito escrita à mão e cheia de casos de borda.</p>
+      <p><b>Escolha:</b> o artigo "Conflict-free Replicated Data Types" define convergência forte eventual e mostra que basta um merge comutativo, associativo e idempotente (estado) ou operações comutativas com entrega causal (operação). É a base dos tipos do cenário 6.</p>
+      <p><b>Trade-off:</b> a garantia é só de convergência. O artigo não promete que o estado final respeita regras do domínio, o que o cenário 2 mostra com o estoque em −1.</p></div>
+    <div class="case"><span class="who">Riak · data types (2.0+)</span><h3>O banco faz o merge</h3>
+      <p><b>Problema:</b> com siblings (<a href="10-quorum-replication.html">exemplo 10</a>), cada aplicação tinha de escrever a própria função de merge, e muitas escreviam errado, como a união do carrinho no cenário 5.</p>
+      <p><b>Escolha:</b> tipos nativos (counter, set, map, flag, register) declarados no bucket type. O set é um OR-Set sem tombstones por elemento (ORSWOT), e o map aninha os outros tipos.</p>
+      <p><b>Trade-off:</b> o tipo é fixo por bucket type, e conjuntos muito grandes ficam lentos, porque cada atualização lê e grava o objeto inteiro, com seus metadados (cenário 7).</p></div>
+    <div class="case"><span class="who">Redis Enterprise · Active-Active</span><h3>Uma região, uma réplica que escreve</h3>
+      <p><b>Problema:</b> escrever perto do usuário em várias regiões, com a latência de uma escrita local.</p>
+      <p><b>Escolha:</b> cada região aceita escrita e as regiões trocam o estado em segundo plano. A semântica depende do tipo: contadores somam as contribuições de cada região, como o G-Counter do cenário 1, e strings gravadas com <code>SET</code> ficam com a última escrita.</p>
+      <p><b>Trade-off:</b> a mesma chave se comporta diferente conforme o comando que você usa nela. Quem grava um contador com <code>SET</code> volta ao LWW do cenário 1 e perde incrementos.</p></div>
+    <div class="case"><span class="who">Automerge e Yjs · local-first</span><h3>O documento é a réplica</h3>
+      <p><b>Problema:</b> aplicações que funcionam offline e juntam as edições depois, o tema do texto "Local-first software" (Ink &amp; Switch, 2019).</p>
+      <p><b>Escolha:</b> bibliotecas de CRDT para documentos JSON e texto. O Yjs troca só o que o outro lado ainda não tem, a partir de um vetor de estado: é o delta-state do cenário 7, aplicado a documentos.</p>
+      <p><b>Trade-off:</b> o histórico guarda cada inserção e remoção, então o documento cresce com o uso, não só com o conteúdo. Texto é um caso à parte, tratado no <a href="../casestudies/52-collaborative-editing.html">exemplo 52</a>.</p></div>
+    <div class="case"><span class="who">Figma · multiplayer (blog de 2019)</span><h3>Inspirado em CRDT, com um servidor no meio</h3>
+      <p><b>Problema:</b> várias pessoas mexendo no mesmo arquivo de design ao mesmo tempo, com resposta imediata na tela.</p>
+      <p><b>Escolha:</b> cada propriedade de cada objeto é um registrador de última escrita, como o LWW do cenário 3. Um servidor central decide a ordem, então não depende de relógios nem precisa ser um CRDT completo.</p>
+      <p><b>Trade-off:</b> funciona porque existe um servidor por documento. Sem ele, voltam o relógio torto do cenário 3 e a necessidade de causalidade.</p></div>
+    <div class="case"><span class="who">SoundCloud · Roshi (2014)</span><h3>Timeline como conjunto LWW sobre Redis</h3>
+      <p><b>Problema:</b> guardar o stream de eventos de cada usuário em vários clusters de Redis, tolerando cópias que discordam.</p>
+      <p><b>Escolha:</b> um LWW-element-set: cada elemento tem um carimbo de tempo de inserção ou remoção, guardado em sorted sets, e a leitura junta as cópias. Adicionar e remover o mesmo item é decidido pelo carimbo, não pela causalidade do OR-Set do cenário 4.</p>
+      <p><b>Trade-off:</b> simples e rápido, mas herda o problema do LWW: o carimbo vem do cliente, e um relógio adiantado decide os conflitos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros que decidem qual semântica de conflito você ganha, quanto metadado acumula e quando uma escrita está segura. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. Siblings e <code>allow_mult</code> do Riak estão no <a href="10-quorum-replication.html">exemplo 10</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Riak</td><td class="param"><code>riak-admin bucket-type create</code> com <code>"datatype"</code></td><td>declara o tipo do bucket: <code>counter</code>, <code>set</code> ou <code>map</code></td><td>sem tipo: valor opaco com siblings</td><td>o tipo é fixo depois de criado e ativado; trocar exige outro bucket type e migrar os dados</td></tr>
+      <tr><td>Riak</td><td class="param">campos do map (<code>_counter</code>, <code>_set</code>, <code>_register</code>, <code>_flag</code>, <code>_map</code>)</td><td>cada campo do map é um CRDT do tipo indicado pelo sufixo do nome</td><td>—</td><td>guardar um JSON inteiro num register: volta ao LWW do documento todo, como o carrinho do cenário 5</td></tr>
+      <tr><td>Riak</td><td class="param"><code>context</code> nas atualizações</td><td>diz ao servidor quais versões o cliente viu; é o que permite remover só o observado, como no OR-Set do cenário 4</td><td>exigido para remoções</td><td>remover sem ler antes: sem o contexto, o servidor não sabe quais tags apagar</td></tr>
+      <tr><td>Akka Distributed Data</td><td class="param"><code>GCounter</code>, <code>PNCounter</code>, <code>ORSet</code>, <code>ORMap</code>, <code>LWWRegister</code>, <code>Flag</code></td><td>CRDTs replicados entre os nós do cluster por gossip (<a href="19-gossip.html">exemplo 19</a>)</td><td>—</td><td>usar para dados grandes: o projeto recomenda conjuntos de tamanho moderado, porque o estado inteiro trafega</td></tr>
+      <tr><td>Akka Distributed Data</td><td class="param"><code>WriteLocal</code> × <code>WriteMajority</code> · <code>ReadLocal</code> × <code>ReadMajority</code></td><td>quantos nós confirmam antes de responder</td><td>escolhido a cada chamada</td><td>escrever com <code>WriteLocal</code> e o nó cair antes do gossip: a atualização some sem erro</td></tr>
+      <tr><td>Akka Distributed Data</td><td class="param"><code>akka.cluster.distributed-data.gossip-interval</code></td><td>de quanto em quanto tempo os nós trocam estado</td><td>2 s</td><td>esperar que uma leitura local veja uma escrita de outro nó no mesmo segundo</td></tr>
+      <tr><td>Akka Distributed Data</td><td class="param"><code>durable.keys</code></td><td>chaves gravadas em disco além da memória</td><td>nenhuma</td><td>reiniciar todos os nós ao mesmo tempo apaga tudo o que não estava em <code>durable.keys</code></td></tr>
+      <tr><td>Yjs</td><td class="param"><code>new Y.Doc({ gc })</code></td><td>coleta o conteúdo apagado do documento</td><td><code>gc: true</code></td><td>querer histórico de versões ou snapshots com <code>gc</code> ligado: o conteúdo antigo já foi descartado</td></tr>
+      <tr><td>Yjs</td><td class="param"><code>encodeStateVector</code> + <code>encodeStateAsUpdate</code></td><td>sincroniza mandando só o que o outro lado ainda não tem</td><td>—</td><td>mandar o documento inteiro a cada mudança: o mesmo desperdício do estado inteiro no cenário 7</td></tr>
+      <tr><td>Automerge</td><td class="param"><code>save</code> · <code>load</code> · <code>merge</code></td><td>serializa o documento com o histórico, carrega e junta duas cópias</td><td>—</td><td>tratar o arquivo salvo como só o conteúdo: ele carrega o histórico de mudanças, e cresce com ele</td></tr>
+      <tr><td>Redis Enterprise</td><td class="param">comando usado na chave (<code>INCRBY</code> × <code>SET</code>)</td><td>define a semântica do conflito entre regiões: soma das contribuições × última escrita</td><td>—</td><td>misturar os dois na mesma chave, ou ler um contador, somar no cliente e gravar com <code>SET</code></td></tr>
+      <tr><td>qualquer LWW</td><td class="param">origem do carimbo de tempo</td><td>decide quem vence no LWW-Register e no LWW-element-set</td><td>relógio de parede</td><td>relógio atrasado faz a escrita nova perder em silêncio (cenário 3); use relógio híbrido (<a href="28-logical-clocks.html">exemplo 28</a>) e desempate pela réplica</td></tr>
+      <tr><td>qualquer OR-Set</td><td class="param">coleta de tags e tombstones</td><td>apaga metadados que todas as réplicas já viram</td><td>depende da implementação</td><td>uma réplica que sumiu para sempre e nunca saiu do grupo trava a coleta, e o estado cresce como no cenário 7</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Riak</h3><p>Data types nativos: counters, sets, maps, flags e registers, implementados como CRDTs (o set é um ORSWOT). O banco resolve os conflitos sozinho, sem siblings para a aplicação.</p></div>
-    <div class="note"><h3>Redis Enterprise (Active-Active)</h3><p>Bancos geo-distribuídos em que cada região aceita escritas: contadores, conjuntos e strings viram CRDTs por baixo, e as regiões convergem.</p></div>
-    <div class="note"><h3>Automerge e Yjs</h3><p>Bibliotecas de CRDT para aplicações local-first e edição colaborativa: o documento funciona offline e se junta com as outras cópias depois.</p></div>
-    <div class="note"><h3>Figma, Akka</h3><p>O Figma usa ideias de CRDT (propriedades com last-writer-wins por objeto, com um servidor ordenando). O Akka Distributed Data oferece GCounter, PNCounter, ORSet, ORMap e LWWRegister replicados por gossip.</p></div>
+    <div class="note"><h3>Escolha a semântica antes do tipo</h3><p>Num conflito add × remove, quem deve vencer? O OR-Set escolhe add, o 2P-Set escolhe remove (cenário 4). Essa é uma decisão de produto: um carrinho prefere não perder item; uma lista de bloqueio prefere que o remove não seja desfeito.</p></div>
+    <div class="note"><h3>Invariante fica fora do CRDT</h3><p>"Nunca abaixo de zero" não sai de nenhum merge (cenário 2). Ou a operação passa por coordenação (<a href="11-raft-consensus.html">exemplo 11</a>), ou cada réplica recebe uma cota e só gasta a sua, como nos contadores com limite.</p></div>
+    <div class="note"><h3>Poucos atores</h3><p>Cada réplica que escreve vira uma entrada no estado. Com 100 réplicas, um número de 8 bytes vira 1,5 KB (cenário 7). Use uma entrada por região ou por servidor estável, nunca por cliente ou por processo efêmero.</p></div>
+    <div class="note"><h3>Plano para os metadados</h3><p>No cenário 7, um conjunto com 42 itens carrega 1,1 MB de tags e tombstones depois de 100 mil operações. Meça o tamanho dos objetos, e saiba como sua ferramenta coleta o que todas as réplicas já viram.</p></div>
+    <div class="note"><h3>Relógio confiável no LWW</h3><p>Se algum tipo depende de carimbo de tempo, monitore o desvio dos relógios e prefira relógio híbrido (<a href="28-logical-clocks.html">exemplo 28</a>). Um relógio 5 s atrasado decide os conflitos do cenário 3.</p></div>
+    <div class="note"><h3>Teste com rede ruim</h3><p>Gere estados e operações aleatórios e confira as três propriedades, como no cenário 6. Depois rode com perda, duplicação e reordenação de mensagens, como no cenário 1: é aí que o "manda +n" erra por 100.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é um CRDT?</summary>
-      <p>Uma estrutura de dados replicada em que cada réplica aceita escritas sem coordenação e o merge de estados é comutativo, associativo e idempotente. Com isso, qualquer réplica que receba todas as atualizações, em qualquer ordem e com duplicatas, chega ao mesmo estado (convergência forte eventual).</p></details>
-    <details><summary>Como funciona um G-Counter? Por que não basta somar?</summary>
-      <p>Cada réplica tem uma entrada só dela e só incrementa a sua. O valor é a soma das entradas, e o merge é o máximo de cada entrada. Somar estados no merge conta duas vezes o que já tinha sido trocado (não é idempotente); o máximo ignora o que já foi visto.</p></details>
-    <details><summary>LWW-Register é um CRDT? Qual o problema?</summary>
-      <p>É: ficar com o maior (timestamp, réplica) é comutativo, associativo e idempotente. O problema é semântico: o vencedor é decidido pelo relógio, então com relógios tortos uma escrita mais nova pode perder em silêncio. O MV-Register usa version vectors e guarda escritas concorrentes como irmãos.</p></details>
-    <details><summary>Como remover de um conjunto replicado?</summary>
-      <p>Com tombstones. No 2P-Set, removido é para sempre. No OR-Set, cada add ganha uma tag única e o remove apaga só as tags observadas, então um add concorrente sobrevive (add vence) e re-adicionar funciona. O custo é guardar tags e tombstones.</p></details>
-    <details><summary>CRDTs resolvem qualquer conflito?</summary>
-      <p>Resolvem a convergência, não as regras de negócio. Duas réplicas podem vender o último item cada uma e convergir para estoque −1. Invariantes globais precisam de coordenação (consenso, locks, cotas por réplica).</p></details>
-    <details><summary>State-based ou op-based?</summary>
-      <p>State-based manda o estado inteiro e tolera qualquer rede, com mensagens grandes. Op-based manda operações pequenas, mas exige entrega exatamente uma vez e em ordem causal. Delta-state é o meio-termo: manda só o pedaço de estado que mudou, com o mesmo merge.</p></details>
-    <details><summary>Projete um contador de curtidas global, com escrita em várias regiões</summary>
-      <p>Um PN-Counter por post, com uma entrada por região: cada região incrementa a sua localmente, sem latência entre regiões, e as regiões trocam estados (ou deltas) em segundo plano. A leitura soma as entradas e pode estar alguns segundos atrasada. Para muitos nós, use deltas e agregue por região, não por servidor, para o estado não crescer com o número de máquinas.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um CRDT?</summary>
+    <p>Uma estrutura de dados replicada em que cada réplica aceita escritas sem coordenação e o merge de estados é comutativo, associativo e idempotente. Com isso, qualquer réplica que receba todas as atualizações, em qualquer ordem e com duplicatas, chega ao mesmo estado (convergência forte eventual). No cenário 6, os seis tipos passam nas três propriedades em 100% dos 10.000 trios.</p>
+    <p class="fu"><b>Follow-up:</b> qual a diferença para "consistência eventual" comum? Na eventual comum, as réplicas convergem depois que um processo de resolução escolhe um valor; no CRDT, convergem só por terem recebido as mesmas atualizações, sem rodada extra.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que CRDT é um banco ou um protocolo. É um tipo de dado com um merge com essas propriedades.</p></details>
+  <details><summary>Como funciona um G-Counter? Por que não basta somar?</summary>
+    <p>Cada réplica tem uma entrada só dela e só incrementa a sua. O valor é a soma das entradas, e o merge é o máximo de cada entrada. Somar estados no merge conta duas vezes o que já tinha sido trocado. No cenário 1, com 3.046 curtidas e uma rede que perde 5% e duplica 10%, o G-Counter fica exato nas 3 réplicas; o LWW fica em 1.040 e o máximo do total em 1.506.</p>
+    <p class="fu"><b>Follow-up:</b> e para decrementar? O PN-Counter: dois G-Counters, um de incrementos (P) e outro de decrementos (N), e o valor é P − N.</p>
+    <p class="pit"><b>Erro comum:</b> decrementar a entrada do próprio G-Counter. O merge por máximo ignora a diminuição, e o decremento some.</p></details>
+  <details><summary>LWW-Register é um CRDT? Qual o problema?</summary>
+    <p>É: ficar com o maior (carimbo, réplica) é comutativo, associativo e idempotente. O problema é semântico: o vencedor é decidido pelo relógio. No cenário 3, B tinha visto a escrita de A e gravou depois, mas o relógio de B estava 5 s atrasado: a escrita mais nova perdeu (−1000 &lt; 1000). O MV-Register usa version vectors e só descarta o que foi de fato sobrescrito.</p>
+    <p class="fu"><b>Follow-up:</b> e quando as escritas são realmente concorrentes? O MV-Register guarda as duas e entrega a decisão à aplicação; o LWW escolhe uma e a outra some sem aviso.</p>
+    <p class="pit"><b>Erro comum:</b> achar que sincronizar relógio com NTP resolve. Reduz o desvio, mas não o zera, e não diz se uma escrita viu a outra.</p></details>
+  <details><summary>Como remover de um conjunto replicado?</summary>
+    <p>Com tombstones. No 2P-Set, removido é para sempre: adicionar leite de novo não funciona (cenário 4). No OR-Set, cada add ganha uma tag única e o remove apaga só as tags observadas, então um add concorrente sobrevive (add vence) e readicionar funciona.</p>
+    <p class="fu"><b>Follow-up:</b> e se o produto precisar que o remove vença? Use um tipo com essa semântica, como o 2P-Set ou um OR-Set com remove vence; a escolha é de projeto.</p>
+    <p class="pit"><b>Erro comum:</b> remover apagando o elemento do estado local. No próximo merge, ele volta pela outra réplica.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>CRDTs resolvem qualquer conflito?</summary>
+    <p>Resolvem a convergência, não as regras de negócio. No cenário 2, duas réplicas partidas vendem o último item cada uma e convergem para estoque −1. Invariantes globais precisam de coordenação: consenso, lock ou cotas por réplica.</p>
+    <p class="fu"><b>Follow-up:</b> como seria com cotas? Cada réplica recebe uma parte do estoque e só vende o que é seu; quando acaba, pede mais a outra réplica, e essa transferência sim exige coordenação.</p>
+    <p class="pit"><b>Erro comum:</b> usar um PN-Counter para saldo bancário ou estoque e confiar que "converge".</p></details>
+  <details><summary>State-based, op-based ou delta?</summary>
+    <p>State-based manda o estado inteiro e tolera qualquer rede, com mensagens grandes. Op-based manda operações pequenas, mas exige entrega exatamente uma vez e em ordem causal: no cenário 1, mandar "+n" errou por +100 em A. Delta-state manda só o pedaço de estado que mudou, com o mesmo merge: no cenário 7, 213 B por mensagem em vez de 1,5 KB, 7,3× menos no total.</p>
+    <p class="fu"><b>Follow-up:</b> se um delta se perder? Como o delta é um pedaço de estado, o próximo delta ou um estado inteiro ocasional cobre o que faltou; o demo manda o estado inteiro a cada 10 rodadas.</p>
+    <p class="pit"><b>Erro comum:</b> escolher op-based sobre uma fila "pelo menos uma vez" (<a href="../messaging/14-exactly-once.html">exemplo 14</a>) sem deduplicar.</p></details>
+  <details><summary>Por que o merge precisa ser idempotente?</summary>
+    <p>Porque redes e gossip repetem mensagens. No cenário 6, somar estados é comutativo e associativo em 100% dos casos, mas idempotente em só 1%: receber o mesmo estado duas vezes conta em dobro. Com merge idempotente, duplicatas não fazem mal e não é preciso deduplicar.</p>
+    <p class="fu"><b>Follow-up:</b> e a associatividade, para que serve? Para que a ordem de agrupamento dos merges não importe, como no gossip, em que cada nó junta estados de vizinhos diferentes.</p>
+    <p class="pit"><b>Erro comum:</b> testar o merge só com duas réplicas e sem duplicatas, onde a soma parece certa.</p></details>
+  <details><summary>Por que o estado cresce, e como limpar?</summary>
+    <p>O OR-Set lembra cada tag e cada tombstone. No cenário 7, depois de 100 mil operações, um conjunto com 42 itens carrega 50.092 tags e 50.010 tombstones: 1,1 MB contra 290 B de um conjunto simples. Dá para coletar o que todas as réplicas já viram, o que exige saber quem viu o quê, ou trocar tags soltas por version vectors, como o ORSWOT do Riak.</p>
+    <p class="fu"><b>Follow-up:</b> o que impede a coleta? Uma réplica que parou de responder e não saiu do grupo: sem a confirmação dela, nada pode ser apagado.</p>
+    <p class="pit"><b>Erro comum:</b> apagar tombstones por tempo, sem confirmar que todas as réplicas os viram. Uma réplica atrasada faz o item apagado voltar.</p></details>
+  <details><summary>Por que o carrinho do Dynamo ressuscitava itens?</summary>
+    <p>O merge era a união das versões concorrentes: uma réplica removeu a caneta, a outra ainda tinha, e a união manteve. No cenário 5, a união dá [caderno, caneta, livro, mochila], com caneta e livro de volta; o LWW perde a mochila. O OR-Set guarda quais adds cada remove viu e chega a [caderno, mochila], o esperado.</p>
+    <p class="fu"><b>Follow-up:</b> por que o Dynamo aceitou isso? Para um carrinho, um item a mais incomoda menos que um item perdido; o próprio artigo admite os itens que reaparecem.</p>
+    <p class="pit"><b>Erro comum:</b> achar que a união é uma resolução neutra. Ela sempre escolhe "add vence", mesmo quando o remove era mais novo.</p></details>
+  <details><summary>MV-Register ou LWW: quando cada um?</summary>
+    <p>LWW quando perder uma escrita concorrente é aceitável e o dado é simples, como a última posição de um cursor. MV-Register quando a perda silenciosa não é aceitável e alguém pode decidir: endereço de entrega, configuração. No cenário 3, na partição, o LWW escolhe "Rua Nova, 1" e o MV guarda as duas ruas.</p>
+    <p class="fu"><b>Follow-up:</b> quem decide quando o MV devolve dois valores? A aplicação: pergunta ao usuário, aplica uma regra do domínio ou junta os dois, e grava o resultado, que domina os dois anteriores.</p>
+    <p class="pit"><b>Erro comum:</b> usar MV-Register e escolher sempre o primeiro valor da lista. Fica pior que o LWW, porque é arbitrário.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Projete um contador de curtidas global, com escrita em várias regiões</summary>
+    <p>Um PN-Counter por post, com uma entrada por região: cada região incrementa a sua localmente, sem latência entre regiões, e as regiões trocam estados ou deltas em segundo plano (<a href="62-multi-region.html">exemplo 62</a>). A leitura soma as entradas e pode estar alguns segundos atrasada.</p>
+    <p class="fu"><b>Follow-up:</b> e se forem mil servidores por região? Agregue por região antes de replicar: com uma entrada por servidor, o estado de cada post teria mil entradas (cenário 7).</p>
+    <p class="pit"><b>Erro comum:</b> uma entrada por usuário ou por cliente. O estado cresce sem limite.</p></details>
+  <details><summary>E um estoque em várias regiões sem vender a mais?</summary>
+    <p>Um PN-Counter sozinho vende a mais (cenário 2: −1). Divida o estoque em cotas por região: cada uma vende do que é seu sem coordenação, e só a transferência de cota entre regiões precisa de acordo. Quando o estoque está grande, quase tudo é local; perto de zero, as vendas passam a depender de coordenação.</p>
+    <p class="fu"><b>Follow-up:</b> e se uma região ficar sem cota e isolada? Ela recusa a venda até reconectar. É a troca entre disponibilidade e a regra de negócio (<a href="54-consistency-models.html">exemplo 54</a>).</p>
+    <p class="pit"><b>Erro comum:</b> aceitar a venda e "resolver depois" sem um plano para o item vendido duas vezes.</p></details>
+  <details><summary>Editor colaborativo que funciona offline: CRDT ou OT?</summary>
+    <p>Offline e sem servidor central favorece CRDT de sequência, como Yjs ou Automerge: cada cópia junta as outras quando reconecta. Com um servidor sempre no meio, OT também funciona e foi a escolha clássica dos editores online. O <a href="../casestudies/52-collaborative-editing.html">exemplo 52</a> compara os dois.</p>
+    <p class="fu"><b>Follow-up:</b> qual o custo do CRDT aqui? Metadados por caractere e histórico que cresce com as edições; as bibliotecas compactam, mas o documento salvo carrega mais que o texto.</p>
+    <p class="pit"><b>Erro comum:</b> usar um LWW-Register para o texto inteiro: duas pessoas editando parágrafos diferentes, e uma perde tudo.</p></details>
+  <details><summary>Como você testaria um CRDT novo?</summary>
+    <p>Teste de propriedades: gere trios de estados aleatórios e confira que o merge é comutativo, associativo e idempotente, como os 10.000 trios do cenário 6. Depois, simule réplicas com uma rede que perde, duplica e reordena mensagens e confira que todas chegam ao mesmo estado, como as 500 rodadas por tipo.</p>
+    <p class="fu"><b>Follow-up:</b> e a semântica? Escreva casos específicos para o conflito que importa, como o add × remove concorrente do cenário 4, e confira quem vence.</p>
+    <p class="pit"><b>Erro comum:</b> testar só a convergência. Um merge que sempre devolve vazio converge, e está errado.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: réplicas em memória, rede simulada que perde 5% e duplica 10% das mensagens no cenário 1, relógio de B 5 s atrasado no cenário 3, 10.000 trios aleatórios e 500 rodadas por tipo no cenário 6, e 100 réplicas com 100.000 sincronizações na segunda parte do cenário 7. Todas as sementes são fixas, e a saída é a mesma em toda execução. Os tamanhos em bytes são estimativas do próprio demo para o estado serializado.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/crdt/CrdtDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=26</code>.</p>
 </section>
 

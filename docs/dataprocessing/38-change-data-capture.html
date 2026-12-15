@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento slate do grupo processamento de dados (exemplos 37–38).
-   Banco + três cópias ao vivo no topo; depois o problema → dupla escrita → polling → CDC → snapshot → partições e idempotência → slot → outbox → comparação → schema → produção → entrevista. */
+   Banco + três cópias ao vivo no topo; depois o problema → dupla escrita → polling → CDC → snapshot → partições e idempotência → slot → outbox → comparação → schema → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -176,6 +176,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 </style>
 
 <main>
@@ -183,9 +197,11 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
-    <a href="37-stream-windows-watermarks.html">37 · Stream processing</a>
+    <a href="37-stream-windows-watermarks.html">37 · Janelas e watermarks</a>
     <a href="38-change-data-capture.html" aria-current="page">38 · Change data capture</a>
     <a href="43-mapreduce.html">43 · MapReduce</a>
+    <a href="44-columnar-storage.html">44 · Armazenamento colunar</a>
+    <a href="65-lakehouse-table-format.html">65 · Lakehouse e formato de tabela</a>
   </nav>
   <span class="eyebrow">System design · exemplo 38 · processamento de dados</span>
   <h1>Change Data Capture</h1>
@@ -476,36 +492,149 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O outbox com o roteador de eventos do Debezium está no <a href="../messaging/14-exactly-once.html">exemplo 14</a>, e o CDC usado para invalidar cache (mcsqueal, Canal) com os parâmetros de log do banco (<code>wal_level</code>, <code>binlog_row_image</code>, limite do slot) no <a href="../caching/77-cache-invalidation.html">exemplo 77</a>. Aqui fica o CDC como integração de dados: começar uma cópia, mantê-la em ordem e operar o conector. Bancos gerenciados também oferecem o fluxo pronto, como o DynamoDB Streams (retenção de 24 h) e os change streams do MongoDB, com as mesmas perguntas de snapshot, ordem e atraso.</p>
+  <div class="cases">
+    <div class="case"><span class="who">LinkedIn · Databus</span><h3>Um barramento de mudanças com bootstrap</h3>
+      <p><b>Problema:</b> vários sistemas derivados (índices de busca, caches, grafo social) precisavam acompanhar as mudanças dos bancos de origem sem dupla escrita na aplicação.</p>
+      <p><b>Escolha:</b> o Databus (artigo no SoCC 2012) lê o log de mudanças do banco em <em>relays</em> que guardam uma janela recente em memória. Um consumidor muito atrasado, ou novo, não lê o log desde o começo: pede a um serviço de <em>bootstrap</em> uma foto consistente e depois continua pelos relays.</p>
+      <p><b>Trade-off:</b> é a terceira linha do cenário 4 (foto consistente + log desde a posição dela, 0 divergentes) transformada em serviço, ao custo de manter mais uma cópia dos dados só para quem chega tarde.</p></div>
+    <div class="case"><span class="who">Netflix · DBLog</span><h3>Snapshot em blocos, intercalado com o log</h3>
+      <p><b>Problema:</b> copiar uma tabela grande numa foto consistente segura recursos do banco por horas, e não dá para repetir sempre que um consumidor novo aparece ou um índice precisa ser refeito.</p>
+      <p><b>Escolha:</b> o DBLog (blog de 2019 e artigo de 2020) copia a tabela em blocos por chave primária enquanto o streaming continua. Antes e depois de ler cada bloco, grava uma marca (<em>watermark</em>) numa tabela própria; quando as marcas aparecem no log, as linhas do bloco que mudaram nesse intervalo são descartadas, porque o evento do log é mais novo. Não há lock de tabela, e o processo pode ser pausado e retomado.</p>
+      <p><b>Trade-off:</b> resolve o "voltaram no tempo" do cenário 4 sem foto global, mas o bloco precisa de uma chave ordenável e a tabela de marcas tem que estar na captura.</p></div>
+    <div class="case"><span class="who">Debezium · snapshot incremental</span><h3>O DBLog dentro do conector</h3>
+      <p><b>Problema:</b> uma tabela nova entrou no <code>table.include.list</code>, ou um consumidor perdeu dados, e é preciso reemitir a tabela sem parar o streaming das outras.</p>
+      <p><b>Escolha:</b> o Debezium implementa a mesma ideia: um registro <code>execute-snapshot</code> na tabela de sinais (<code>signal.data.collection</code>) dispara a cópia em blocos. Cada evento tem o mesmo envelope: <code>before</code>, <code>after</code>, <code>op</code> (<code>c</code>, <code>u</code>, <code>d</code> e <code>r</code> para leitura de snapshot) e <code>source</code>, com a posição no log e o horário do commit, como o evento do cenário 3.</p>
+      <p><b>Trade-off:</b> eventos <code>r</code> e eventos do log da mesma linha chegam misturados; o consumidor tem que aceitar os dois e decidir pela posição, como no cenário 5.</p></div>
+    <div class="case"><span class="who">PostgreSQL · logical decoding</span><h3>Publicação, slot e replica identity</h3>
+      <p><b>Problema:</b> ler o WAL físico exige entender o formato interno de páginas; consumidores querem linhas.</p>
+      <p><b>Escolha:</b> desde o Postgres 10, o plugin nativo <code>pgoutput</code> decodifica o WAL em mudanças de linha para as tabelas de uma <code>PUBLICATION</code>. O slot lembra até onde o consumidor confirmou. O antes de um UPDATE ou DELETE traz só a chave primária, a menos que a tabela tenha <code>REPLICA IDENTITY FULL</code>.</p>
+      <p><b>Trade-off:</b> o slot é o cenário 6: um consumidor parado por 24 h segura 33,0 GB de WAL. E até o Postgres 16 os slots lógicos não iam para a réplica: depois de um failover, o conector recomeçava com snapshot. O 17 passou a sincronizar slots marcados para failover.</p></div>
+    <div class="case"><span class="who">MySQL · binlog com GTID</span><h3>O conector como mais uma réplica</h3>
+      <p><b>Problema:</b> ler o binlog de um primário que pode trocar de máquina sem perder a posição.</p>
+      <p><b>Escolha:</b> o conector do Debezium se conecta como uma réplica, com um <code>database.server.id</code> único, e lê o binlog em formato ROW. Com GTID ligado, a posição é um conjunto de transações, não um arquivo e um deslocamento, e o conector continua de outra réplica depois de um failover. O DDL vai para um tópico de histórico de schema, para que eventos antigos sejam lidos com o formato da época.</p>
+      <p><b>Trade-off:</b> se o binlog expirar antes de o conector ler (retenção curta, conector parado), não há como continuar: só um snapshot novo, como o slot invalidado do cenário 6.</p></div>
+    <div class="case"><span class="who">AWS · Database Migration Service</span><h3>Carga completa e replicação contínua</h3>
+      <p><b>Problema:</b> migrar um banco para outro motor ou outra conta com a origem em uso, sem uma janela de parada longa.</p>
+      <p><b>Escolha:</b> uma tarefa de DMS faz a carga completa e depois aplica as mudanças capturadas do log da origem (<em>full load + CDC</em>), até o destino alcançar e o tráfego ser virado.</p>
+      <p><b>Trade-off:</b> é o mesmo problema do cenário 4: o que mudou durante a carga precisa ser aplicado depois sem lacuna. Serviço gerenciado tira o conector das suas mãos, mas a validação de que origem e destino batem continua sendo sua.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa. <code>wal_level</code>, <code>max_slot_wal_keep_size</code>, <code>binlog_format</code>/<code>binlog_row_image</code>, <code>heartbeat.interval.ms</code> e <code>snapshot.mode</code> estão no <a href="../caching/77-cache-invalidation.html">exemplo 77</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Debezium</td><td class="param"><code>topic.prefix</code></td><td>nome lógico do conector; os tópicos ficam <code>prefixo.schema.tabela</code></td><td>obrigatório</td><td>trocar depois: o conector passa a escrever em tópicos novos e os consumidores param de receber sem erro</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>table.include.list</code> · <code>column.exclude.list</code></td><td>quais tabelas e colunas entram no fluxo</td><td>todas as tabelas</td><td>capturar CPF, senha ou token para um log que muitos times leem; filtre na origem, não no consumidor</td></tr>
+      <tr><td>Debezium (Postgres)</td><td class="param"><code>plugin.name</code></td><td>decodificador do WAL; <code>pgoutput</code> vem com o Postgres 10+</td><td>depende da versão do conector</td><td>usar um plugin que não está instalado no banco gerenciado</td></tr>
+      <tr><td>Debezium (Postgres)</td><td class="param"><code>slot.name</code></td><td>nome do slot de replicação lógico do conector</td><td><code>debezium</code></td><td>dois conectores com o mesmo nome de slot disputam a mesma posição</td></tr>
+      <tr><td>Debezium (Postgres)</td><td class="param"><code>publication.autocreate.mode</code></td><td>se o conector cria a publicação e com quais tabelas</td><td><code>all_tables</code></td><td>publicar o banco inteiro sem querer; com <code>filtered</code>, só o que está na lista</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>signal.data.collection</code> · <code>incremental.snapshot.chunk.size</code></td><td>tabela de sinais para disparar o snapshot incremental, e o tamanho do bloco (cenário 4)</td><td>sem tabela · 1024</td><td>a tabela de sinais não estar na captura: o sinal é gravado e nada acontece</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>tombstones.on.delete</code></td><td>depois do evento de DELETE, publica uma mensagem com valor nulo para a compactação do tópico apagar a chave</td><td><code>true</code></td><td>consumidor que não trata valor nulo quebra no primeiro delete</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>decimal.handling.mode</code></td><td>como colunas DECIMAL/NUMERIC viram campo do evento</td><td><code>precise</code></td><td>consumidor em JSON vê bytes codificados; <code>double</code> resolve a leitura e perde centavos</td></tr>
+      <tr><td>Debezium</td><td class="param"><code>max.batch.size</code> · <code>max.queue.size</code></td><td>tamanho do lote e da fila interna entre a leitura do log e o Kafka</td><td>2048 · 8192</td><td>aumentar para "ganhar vazão" sem memória no worker</td></tr>
+      <tr><td>Debezium (MySQL)</td><td class="param"><code>database.server.id</code></td><td>identidade do conector como réplica do MySQL</td><td>obrigatório</td><td>repetir o id de outra réplica: o MySQL derruba uma das duas conexões</td></tr>
+      <tr><td>Debezium (MySQL)</td><td class="param"><code>schema.history.internal.kafka.topic</code></td><td>guarda o DDL, para ler cada evento com o schema da época</td><td>obrigatório</td><td>tópico com retenção por tempo: o histórico some e o conector não reinicia; use retenção infinita e 1 partição</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE PUBLICATION … FOR TABLE</code></td><td>define quais tabelas o <code>pgoutput</code> decodifica</td><td>—</td><td>publicar uma tabela sem chave primária: UPDATE e DELETE nela passam a falhar até ela ter replica identity</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>REPLICA IDENTITY</code></td><td>o que o evento traz como "antes" num UPDATE ou DELETE</td><td><code>DEFAULT</code> (chave primária)</td><td><code>FULL</code> para ter a linha inteira aumenta o WAL de toda escrita naquela tabela</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pg_replication_slots</code> (<code>active</code>, <code>confirmed_flush_lsn</code>)</td><td>quanto cada slot está atrasado e se tem alguém lendo</td><td>—</td><td>monitorar só o conector; o slot inativo é o que enche o disco (cenário 6)</td></tr>
+      <tr><td>PostgreSQL 17</td><td class="param">slot com <code>failover</code> · <code>sync_replication_slots</code></td><td>sincroniza o slot lógico para a réplica, que continua o CDC depois de um failover</td><td><code>off</code></td><td>versões anteriores: depois do failover, o slot não existe no novo primário e é preciso snapshot novo</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Debezium</h3><p>Conectores de CDC para Postgres, MySQL, MongoDB, SQL Server e Oracle, rodando no Kafka Connect: snapshot inicial, streaming, um tópico por tabela particionado pela chave primária, roteador de outbox.</p></div>
-    <div class="note"><h3>Postgres</h3><p>Logical decoding com o plugin <code>pgoutput</code> e publicações; o slot de replicação guarda o WAL até a confirmação. Por padrão, o evento traz só a chave primária da linha antiga; com <code>REPLICA IDENTITY FULL</code>, traz a linha inteira antes da mudança.</p></div>
-    <div class="note"><h3>MySQL</h3><p>O binlog em formato ROW (com <code>binlog_row_image = FULL</code> para ter a linha inteira antes e depois). Maxwell e o Debezium leem o binlog como se fossem uma réplica.</p></div>
-    <div class="note"><h3>Bancos gerenciados</h3><p>DynamoDB Streams e o change stream do MongoDB entregam as mudanças de cada item, em ordem por chave, por um tempo de retenção limitado (24 h no DynamoDB Streams).</p></div>
+    <div class="note"><h3>Atraso em bytes e em tempo</h3><p>Meça quanto WAL o slot segura e há quanto tempo o último evento foi aplicado no destino. No cenário 6, 24 h de consumidor parado são 33,0 GB, e com 200 GB livres o banco para em 145,4 h. O alarme precisa tocar em minutos, não em dias.</p></div>
+    <div class="note"><h3>Reprocessar sem parar</h3><p>Prepare o snapshot incremental antes de precisar: tabela de sinais criada, capturada e testada. O backfill de uma tabela vira um comando, e o streaming das outras continua.</p></div>
+    <div class="note"><h3>Consumidor idempotente pela posição</h3><p>A entrega é pelo menos uma vez. Guardar a última posição aplicada por chave levou o histórico de 22.930 para os 18.982 esperados no cenário 5. Sem isso, cada queda do consumidor duplica linhas.</p></div>
+    <div class="note"><h3>Schema é contrato</h3><p>Uma coluna renomeada no banco quebra todo consumidor do tópico. Use um registry de schemas com regra de compatibilidade e trate migrações como mudança de API.</p></div>
+    <div class="note"><h3>Ensaie o failover do banco</h3><p>Troque o primário em homologação e veja o que acontece com o conector: continua pela posição (GTID, slot sincronizado) ou exige snapshot? Descobrir isso no dia do incidente custa horas de tabela sendo recopiada (<a href="../partitioning/27-leader-follower-replication.html">exemplo 27</a>).</p></div>
+    <div class="note"><h3>CDC bruto fica dentro de casa</h3><p>Eventos de tabela expõem o modelo interno. Para outros times, publique eventos de negócio pela outbox (cenário 7) e use o CDC bruto para cópias que você mesmo controla, como índices e o warehouse.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é change data capture?</summary>
-      <p>Capturar as mudanças commitadas num banco (inserções, atualizações e remoções, com a linha antes e depois) e publicá-las como um fluxo de eventos, em geral lendo o log de transações (WAL ou binlog). Outros sistemas consomem esse fluxo para manter cópias: índice de busca, cache, warehouse, outros serviços.</p></details>
-    <details><summary>Por que não gravar no banco e no índice pela aplicação?</summary>
-      <p>Porque as duas escritas não são atômicas nem ordenadas. Se a segunda falha, a cópia diverge sem ninguém saber; se duas escritas seguidas chegam invertidas, um valor velho fica por cima de um novo. Retentar ajuda com falhas, mas piora a ordem.</p></details>
-    <details><summary>E consultar o banco por updated_at de tempos em tempos?</summary>
-      <p>Funciona para casos simples, mas perde deletes (não há linha para achar), perde transações longas (o updated_at é anterior ao commit), mostra só o estado final entre duas consultas e coloca carga constante no banco. Soft delete e janela de segurança atenuam, com custos.</p></details>
-    <details><summary>Como começar uma cópia nova sem perder nada?</summary>
-      <p>Fixar uma posição no log (criar o slot e anotar o LSN), copiar a tabela numa foto consistente daquela posição e então ler o log a partir dela. Começar o streaming depois da cópia abre um buraco; sem a foto consistente, a cópia converge mas pode voltar no tempo por um momento.</p></details>
-    <details><summary>Como garantir ordem e evitar duplicatas nos consumidores?</summary>
-      <p>Publicar cada evento numa partição escolhida pela chave primária, para que as mudanças de uma linha fiquem em ordem. A entrega é pelo menos uma vez; o consumidor guarda o último LSN aplicado por chave e ignora o que for menor ou igual.</p></details>
-    <details><summary>Qual é o risco operacional do CDC no Postgres?</summary>
-      <p>O slot de replicação retém o WAL até o consumidor confirmar. Se o consumidor para e ninguém percebe, o WAL cresce até encher o disco e o banco para de aceitar escritas. Monitorar o atraso do slot e limitar com <code>max_slot_wal_keep_size</code> são obrigatórios.</p></details>
-    <details><summary>Como publicar um evento de domínio junto com a escrita?</summary>
-      <p>Com o transactional outbox: na mesma transação do pedido, inserir uma linha numa tabela outbox. O CDC lê essa inserção do log e publica o evento. Ou os dois acontecem, ou nenhum, sem dupla escrita e sem job de polling.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é change data capture?</summary>
+    <p>Capturar as mudanças commitadas num banco (inserções, atualizações e remoções, com a linha antes e depois) e publicá-las como um fluxo de eventos, em geral lendo o log de transações (WAL ou binlog). Outros sistemas consomem esse fluxo para manter cópias: índice de busca, cache, warehouse, outros serviços. No cenário 3, 19.883 eventos lidos do log deixam o índice com 0 linhas divergentes.</p>
+    <p class="fu"><b>Follow-up:</b> "O que o log tem que um SELECT não tem?" Os deletes, a ordem real de commit e o valor antes de cada mudança; rollbacks nem aparecem.</p>
+    <p class="pit"><b>Erro comum:</b> chamar de CDC um job que copia a tabela inteira toda noite. Isso é uma carga em lote, sem as mudanças intermediárias.</p></details>
+  <details><summary>Por que não gravar no banco e no índice pela aplicação?</summary>
+    <p>Porque as duas escritas não são atômicas nem ordenadas. No cenário 1, 1% de falhas no índice deixa 26 linhas divergentes, e um atraso de 1 a 50 ms faz 25 escritas chegarem fora de ordem. Retentar zera a divergência, mas aumenta as chegadas fora de ordem para 42.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a segunda escrita for numa fila com retry?" Continua não atômico: o processo pode cair entre o commit e a publicação (31 eventos perdidos no cenário 7).</p>
+    <p class="pit"><b>Erro comum:</b> achar que a divergência se corrige sozinha. Ela some na próxima escrita da linha; num produto que nunca mais muda, fica para sempre.</p></details>
+  <details><summary>E consultar o banco por updated_at de tempos em tempos?</summary>
+    <p>Perde deletes (124 no cenário 2), perde transações longas (o updated_at é do começo da transação: 121 preços antigos e 20 inserções faltando) e só vê o estado final entre duas consultas. Uma janela de 5 s recupera as transações longas relendo 5,9 vezes mais linhas, e os deletes continuam de fora.</p>
+    <p class="fu"><b>Follow-up:</b> "Soft delete resolve?" Resolve os deletes ao custo de nunca apagar de verdade e de filtrar <code>deleted_at</code> em toda consulta.</p>
+    <p class="pit"><b>Erro comum:</b> usar <code>updated_at &gt; último</code> sem janela e achar que nada se perde porque o teste com uma transação por vez passou.</p></details>
+  <details><summary>CDC por log, por trigger ou por polling?</summary>
+    <p>Por log lê o que o banco já grava para durabilidade: barato para o banco e completo. Por trigger grava cada mudança numa tabela de auditoria dentro da transação: completo também, mas cada escrita fica mais cara e o esquema de triggers precisa acompanhar cada tabela. Polling é o mais simples e o mais incompleto.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando trigger faz sentido?" Quando o banco não expõe o log (alguns gerenciados ou versões antigas) e o volume é baixo.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o trigger roda na transação de quem escreve: um erro nele derruba a escrita da aplicação.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como começar uma cópia nova sem perder nada?</summary>
+    <p>Fixar uma posição no log (criar o slot e anotar o LSN), copiar a tabela numa foto consistente daquela posição e então ler o log a partir dela. No cenário 4, começar o log depois da cópia deixa 2.923 linhas divergentes; anotar o LSN antes e copiar sem foto converge, mas 3.029 linhas voltam no tempo por um momento; foto + log, 0 e 0.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a tabela tem 2 TB?" Snapshot incremental em blocos, intercalado com o log, como o DBLog e o Debezium fazem.</p>
+    <p class="pit"><b>Erro comum:</b> exportar com <code>pg_dump</code> hoje e ligar o conector amanhã "a partir de agora".</p></details>
+  <details><summary>Como copiar uma tabela enorme sem segurar o banco?</summary>
+    <p>Em blocos pela chave primária, com o streaming ligado. Antes e depois de cada bloco, uma marca é gravada no próprio banco; quando ela aparece no log, as linhas do bloco que mudaram entre as marcas são descartadas, porque o evento do log é mais novo. Não há lock nem transação longa, e dá para pausar.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não uma transação REPEATABLE READ única?" Porque ela segura versões antigas (vacuum, undo) por horas, o que tem custo no banco inteiro (<a href="../storage/21-mvcc-isolation.html">exemplo 21</a>).</p>
+    <p class="pit"><b>Erro comum:</b> paginar com <code>OFFSET</code>: fica mais lento a cada página e pula ou repete linhas quando alguém insere no meio.</p></details>
+  <details><summary>Como garantir ordem e evitar duplicatas nos consumidores?</summary>
+    <p>Particionar pela chave primária mantém a ordem de cada linha: no cenário 5, rodízio aplica 4.222 eventos fora de ordem e deixa 249 linhas erradas; hash do id, 0 e 0. A entrega é pelo menos uma vez; ignorar posição ≤ última aplicada da chave leva o histórico de 22.930 para os 18.982 esperados.</p>
+    <p class="fu"><b>Follow-up:</b> "E a ordem entre tabelas, como pedido e itens?" Não vem de graça: ou mesma chave de partição (id do pedido), ou o consumidor junta pela transação.</p>
+    <p class="pit"><b>Erro comum:</b> confiar no commit de offset como exatamente uma vez. Entre aplicar e commitar, uma queda reentrega (4.161 vezes no cenário 5).</p></details>
+  <details><summary>Qual é o risco operacional do CDC no Postgres?</summary>
+    <p>O slot retém o WAL até o consumidor confirmar. Com 2.000 mudanças/s, o cenário 6 retém 33,0 GB em 24 h e 99,0 GB em 3 dias; com 200 GB livres, o banco para em 145,4 h. Limitar o slot (50 GB) invalida o slot em 36,3 h: o banco segue e o consumidor precisa de snapshot novo.</p>
+    <p class="fu"><b>Follow-up:</b> "O que é pior, perder o slot ou o disco?" Perder o disco para o banco de produção; perder o slot custa um snapshot. Por isso o limite existe.</p>
+    <p class="pit"><b>Erro comum:</b> criar um slot de teste e esquecer: ninguém consome, ninguém monitora, e o WAL cresce em silêncio.</p></details>
+  <details><summary>Como publicar um evento de domínio junto com a escrita?</summary>
+    <p>Com o transactional outbox: na mesma transação do pedido, inserir uma linha numa tabela outbox que o CDC lê do log. No cenário 7, publicar depois do commit perde 31 eventos e publicar antes cria 27 fantasmas; a outbox dá 966 pedidos e 966 eventos (<a href="../messaging/14-exactly-once.html">exemplo 14</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "A tabela outbox cresce para sempre?" Não precisa: depois que o evento está no log, a linha pode ser apagada; o CDC já leu a inserção.</p>
+    <p class="pit"><b>Erro comum:</b> publicar o CDC bruto da tabela de pedidos como se fosse o evento de negócio.</p></details>
+  <details><summary>O que fazer com mudanças de schema?</summary>
+    <p>Os eventos carregam o formato da tabela. Coluna opcional nova é segura; renomear ou mudar o tipo quebra consumidores antigos. O usual é registry de schemas com regra de compatibilidade e migração em etapas: adicionar a coluna nova, escrever nas duas, migrar os consumidores, só então remover a antiga.</p>
+    <p class="fu"><b>Follow-up:</b> "Como o conector do MySQL lê um evento antigo depois de um ALTER?" Pelo tópico de histórico de schema, que guarda o DDL na ordem.</p>
+    <p class="pit"><b>Erro comum:</b> deixar o tópico de histórico de schema com retenção por tempo; quando ele expira, o conector não reinicia.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>O conector ficou parado 2 dias. E agora?</summary>
+    <p>Primeiro, o slot ainda existe? Se sim, o conector continua de onde parou e o atraso cai conforme ele alcança, com cerca de 66 GB de WAL a ler no ritmo do cenário 6. Se o slot foi invalidado pelo limite, ou o binlog expirou, é preciso um snapshot novo, de preferência incremental.</p>
+    <p class="fu"><b>Follow-up:</b> "Como evitar?" Alarme no atraso do slot em minutos e limite do slot abaixo do disco livre.</p>
+    <p class="pit"><b>Erro comum:</b> recriar o slot "do zero" e religar o conector sem snapshot: o que mudou nos 2 dias nunca chega.</p></details>
+  <details><summary>O primário do Postgres caiu e a réplica foi promovida. O CDC continua?</summary>
+    <p>Até o Postgres 16, o slot lógico não existia na réplica: o conector tem que recomeçar com snapshot. A partir do 17, um slot marcado para failover é sincronizado para a réplica, e o conector continua do ponto confirmado. No MySQL com GTID, o conector continua de outra réplica.</p>
+    <p class="fu"><b>Follow-up:</b> "E as mudanças confirmadas no primário antigo que não chegaram à réplica?" Somem para o banco e para o CDC; é o risco do failover assíncrono (<a href="../partitioning/27-leader-follower-replication.html">exemplo 27</a>).</p>
+    <p class="pit"><b>Erro comum:</b> descobrir isso no primeiro failover de produção.</p></details>
+  <details><summary>Outro time quer os eventos da sua tabela de pedidos. Você dá o tópico do CDC?</summary>
+    <p>De preferência não. O tópico do CDC é o seu modelo interno: coluna renomeada vira incidente deles. Publique um evento de negócio estável pela outbox, ou um tópico derivado com schema versionado, e guarde o CDC bruto para cópias suas.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eles só precisam de uma cópia para relatório?" Aí o CDC bruto para o warehouse é razoável, com o schema como contrato explícito.</p>
+    <p class="pit"><b>Erro comum:</b> deixar o tópico aberto "porque é fácil" e descobrir dez consumidores depois do primeiro ALTER.</p></details>
+  <details><summary>Como testar um pipeline de CDC?</summary>
+    <p>Com um verificador que compara origem e destino por chave, rodado em cenários de falha: consumidor que cai entre aplicar e commitar, transação longa, delete, snapshot com escrita concorrente, failover do banco. É o que o demo faz em cada cenário: contar linhas divergentes no fim.</p>
+    <p class="fu"><b>Follow-up:</b> "E em produção?" Reconciliação periódica por amostra ou por checksum de faixas de chave (a ideia do <a href="../partitioning/24-merkle-anti-entropy.html">exemplo 24</a>).</p>
+    <p class="pit"><b>Erro comum:</b> testar só o caminho feliz, uma escrita por vez, sem queda nenhuma.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo simulado em tempo virtual, com sementes fixas. 20.000 transações em 10 min sobre 1.000 produtos, com transações de até 3 s; polling a cada 1 s e leitura do log a cada 100 ms; no cenário 4, 100 mil linhas copiadas em 30 s com 200 escritas/s durante a cópia; no cenário 5, 8 partições, commit de offset a cada 500 eventos e queda a cada ~2.000; no cenário 6, 191 bytes de WAL por mudança (tamanho modelado, o real costuma ser maior) e 2.000 mudanças/s; no cenário 7, 1.000 pedidos. São números do modelo, não de um banco real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/cdc/CdcDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=38</code>.</p>
 </section>
 

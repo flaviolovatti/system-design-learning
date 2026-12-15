@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento índigo do tema tráfego (exemplos 05, 45, 46, 53, 67).
-   Simulador do pool no topo; depois por que um pool → tamanho → Little → muitos pools → vazamento → conexões mortas → HOL (simulador 2) → conexões longas → produção → entrevista. */
+   Simulador do pool no topo; depois por que um pool → tamanho → Little → muitos pools → vazamento → conexões mortas → HOL (simulador 2) → conexões longas → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F2F3F8; --surface: #FFFFFF; --fg: #171C2E; --muted: #5B6178; --line: #D6D9E6;
   --accent: #4B55C8; --accent-soft: #E2E4F8; --ok: #1B8656; --ok-soft: #DDF1E6;
@@ -136,6 +136,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -143,6 +156,10 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="05-load-balancer.html">05 · Load balancer</a>
+    <a href="45-cdn-edge-cache.html">45 · CDN e cache na borda</a>
+    <a href="46-service-discovery.html">46 · Service discovery e balanceamento global</a>
+    <a href="53-tail-latency.html">53 · Latência de cauda</a>
     <a href="67-session-vs-jwt.html">67 · Sessão × JWT</a>
     <a href="69-connection-pooling.html" aria-current="page">69 · Connection pooling</a>
   </nav>
@@ -413,34 +430,148 @@ max_connections padrão do Postgres: 100
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Os detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">HikariCP · "About Pool Sizing"</span><h3>O pool pequeno que surpreende</h3>
+      <p><b>Problema:</b> times aumentam o pool quando a latência sobe, achando que mais conexões dão mais vazão.</p>
+      <p><b>Escolha:</b> a wiki do HikariCP parte da fórmula núcleos × 2 + discos efetivos e defende pools pequenos, com as requisições esperando na aplicação em vez de disputando CPU no banco.</p>
+      <p><b>Trade-off:</b> é o cenário 2: com 12 conexões, p99 de 5,09 ms; com 64, o banco fica a 97% de CPU, entrega 2.536 req/s em vez de 3.011 e há 14.226 timeouts. A fórmula (17 no cenário 3) é ponto de partida; a Lei de Little (7,5 ocupadas) e a medição dão o ajuste.</p></div>
+    <div class="case"><span class="who">PostgreSQL · um processo por conexão</span><h3>Conexão ociosa não é de graça</h3>
+      <p><b>Problema:</b> cada conexão no Postgres é um processo do sistema operacional, com memória própria, mesmo parada.</p>
+      <p><b>Escolha:</b> o padrão de <code>max_connections</code> é 100, e subir muito esse número cobra memória e troca de contexto. Por isso quase toda instalação grande coloca um pooler na frente.</p>
+      <p><b>Trade-off:</b> no cenário 4, 20 serviços × 10 réplicas × pool de 20 dão 4.000 conexões, cerca de 39,1 GB na premissa de 10 MB cada, para uma carga que precisa de ~8 conexões ativas.</p></div>
+    <div class="case"><span class="who">PgBouncer · modo transação</span><h3>Milhares de clientes, poucas conexões reais</h3>
+      <p><b>Problema:</b> muitos processos de aplicação, cada um com seu pool, estouram o banco.</p>
+      <p><b>Escolha:</b> o PgBouncer em <code>pool_mode = transaction</code> empresta a conexão real só durante a transação. Os modos <code>session</code> e <code>statement</code> ficam nos extremos: o primeiro não economiza quase nada, o segundo proíbe transações com mais de um comando.</p>
+      <p><b>Trade-off:</b> estado de sessão não atravessa transações: <code>SET</code>, advisory locks de sessão, <code>LISTEN</code> e tabelas temporárias quebram. Prepared statements no nível do protocolo só passaram a ter suporte na versão 1.21. E o pooler também precisa ser pequeno: 12 conexões reais dão p99 de 5,37 ms no cenário 4; 40, 939,22 ms.</p></div>
+    <div class="case"><span class="who">Amazon RDS Proxy · funções serverless</span><h3>Quando cada invocação abre uma conexão</h3>
+      <p><b>Problema:</b> funções como as do AWS Lambda escalam para centenas de instâncias de uma vez, e cada uma abre sua conexão.</p>
+      <p><b>Escolha:</b> um proxy gerenciado mantém o pool do lado do banco e multiplexa as conexões das funções, além de segurar conexões durante um failover.</p>
+      <p><b>Trade-off:</b> assim como no PgBouncer, uma sessão que usa estado próprio (variáveis, locks, prepared statements em certas condições) fica "presa" a uma conexão real e perde o compartilhamento. É o cenário 1 em escala: sem reaproveitar, a CPU do banco vai para abrir conexões.</p></div>
+    <div class="case"><span class="who">Vitess · ProxySQL</span><h3>O mesmo problema no MySQL</h3>
+      <p><b>Problema:</b> frotas grandes de aplicação contra MySQL sofrem com o número de conexões e com conexões de vida longa.</p>
+      <p><b>Escolha:</b> o Vitess coloca um proxy (vtgate e vttablet) que mantém pools pequenos por shard; o ProxySQL faz multiplexação de conexões e roteamento de leitura e escrita na frente do MySQL.</p>
+      <p><b>Trade-off:</b> mais uma camada para operar e mais um salto de rede, em troca de o banco ver um número estável de conexões. O sharding em si está no <a href="../partitioning/29-sharding.html">exemplo 29</a>.</p></div>
+    <div class="case"><span class="who">HTTP/2, HTTP/3 · gRPC</span><h3>Uma conexão, muitos streams</h3>
+      <p><b>Problema:</b> no HTTP/1.1, cada conexão leva uma requisição por vez; navegadores abrem cerca de 6 por origem para paralelizar.</p>
+      <p><b>Escolha:</b> o HTTP/2 multiplexa streams numa conexão TCP, e o gRPC usa um canal (poucas conexões) para muitas chamadas simultâneas. O HTTP/3 roda sobre QUIC, em UDP, com perda tratada por stream.</p>
+      <p><b>Trade-off:</b> cenário 7: com 2% de perda, HTTP/2 dá 194 ms e HTTP/3 188 ms; com 5%, 214 ms contra 189 ms. E conexões longas grudam: no cenário 8, sem idade máxima, o backend novo recebe 0% depois de 5 min.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Limites de bulkhead do HikariCP e do Tomcat estão no <a href="../resilience/07-bulkhead.html">exemplo 07</a>; limites de streams do HTTP/2 e backlog de conexões, no <a href="../resilience/32-backpressure-load-shedding.html">exemplo 32</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>HikariCP</td><td class="param"><code>minimumIdle</code></td><td>quantas conexões ociosas o pool mantém abertas</td><td>igual a <code>maximumPoolSize</code></td><td>esquecer que o padrão mantém o pool sempre cheio: é por isso que o cenário 4 conta as 4.000 conexões abertas mesmo sem uso</td></tr>
+      <tr><td>HikariCP</td><td class="param"><code>idleTimeout</code></td><td>fecha conexões ociosas acima do <code>minimumIdle</code></td><td>10 min</td><td>achar que ele age com <code>minimumIdle</code> igual ao máximo; nesse caso nenhuma conexão ociosa é fechada</td></tr>
+      <tr><td>HikariCP</td><td class="param"><code>maxLifetime</code></td><td>idade máxima de uma conexão; ela é trocada quando não está em uso</td><td>30 min</td><td>deixar maior que o limite de ociosidade de NAT, firewall ou do próprio banco: é o cenário 6, com 110 requisições penduradas</td></tr>
+      <tr><td>HikariCP</td><td class="param"><code>keepaliveTime</code></td><td>testa periodicamente conexões ociosas para mantê-las vivas</td><td>depende da versão</td><td>não ligar quando há NAT ou balanceador que corta conexões paradas</td></tr>
+      <tr><td>HikariCP</td><td class="param"><code>leakDetectionThreshold</code></td><td>registra no log a pilha de quem segurou a conexão por mais tempo que o limite</td><td>0 (desligado)</td><td>deixar desligado em produção e descobrir o vazamento do cenário 5 só quando o pool esgota</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>max_connections</code></td><td>teto de conexões simultâneas no servidor</td><td>100</td><td>subir para milhares em vez de colocar um pooler; cada conexão é um processo</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>idle_in_transaction_session_timeout</code></td><td>derruba sessões paradas no meio de uma transação</td><td>0 (desligado)</td><td>uma conexão esquecida com transação aberta segura locks e impede a limpeza de versões antigas</td></tr>
+      <tr><td>PgBouncer</td><td class="param"><code>pool_mode</code></td><td><code>session</code>, <code>transaction</code> ou <code>statement</code>: quando a conexão real volta ao pool</td><td><code>session</code></td><td>trocar para <code>transaction</code> sem revisar o uso de <code>SET</code>, advisory locks e <code>LISTEN</code></td></tr>
+      <tr><td>PgBouncer</td><td class="param"><code>default_pool_size</code> · <code>max_client_conn</code></td><td>conexões reais por par usuário e banco · conexões de clientes aceitas</td><td>20 · 100</td><td>multiplicar <code>default_pool_size</code> por vários usuários e bancos e voltar a passar do <code>max_connections</code></td></tr>
+      <tr><td>PgBouncer</td><td class="param"><code>max_prepared_statements</code></td><td>suporte a prepared statements do protocolo em modo transação</td><td>existe a partir da 1.21; o padrão mudou entre versões</td><td>usar driver com prepared statements automáticos em versões antigas e receber erros de statement inexistente</td></tr>
+      <tr><td>OkHttp</td><td class="param"><code>ConnectionPool(maxIdle, keepAlive)</code></td><td>conexões HTTP ociosas guardadas por host e por quanto tempo</td><td>5 conexões · 5 min</td><td>criar um <code>OkHttpClient</code> por requisição: cada um tem pool próprio e nada é reaproveitado</td></tr>
+      <tr><td>Apache HttpClient 4</td><td class="param"><code>setMaxTotal</code> · <code>setDefaultMaxPerRoute</code></td><td>conexões no total · por destino</td><td>20 · 2</td><td>chamar um único serviço com o limite de 2 por rota e ver as requisições fazendo fila no cliente</td></tr>
+      <tr><td>Go <code>net/http</code></td><td class="param"><code>Transport.MaxIdleConnsPerHost</code></td><td>conexões ociosas guardadas por host</td><td>2</td><td>muitas requisições paralelas a um host abrem e fecham conexões o tempo todo; também é preciso ler o corpo até o fim para a conexão voltar ao pool</td></tr>
+      <tr><td>Servidor gRPC</td><td class="param"><code>MAX_CONNECTION_AGE</code> · <code>MAX_CONNECTION_AGE_GRACE</code></td><td>fecha a conexão depois de uma idade, com tempo para terminar as chamadas em curso</td><td>sem limite</td><td>sem idade máxima, o backend novo do cenário 8 fica com 0%; com 60 s, chega perto dos 20% ideais</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>HikariCP</h3><p>O pool padrão do Spring Boot. <code>maximumPoolSize</code> (10 por padrão), <code>connectionTimeout</code> (30 s), <code>maxLifetime</code> (30 min), <code>keepaliveTime</code> e <code>leakDetectionThreshold</code>. A wiki do projeto defende pools pequenos e a fórmula núcleos × 2 + discos como ponto de partida.</p></div>
-    <div class="note"><h3>PgBouncer e RDS Proxy</h3><p>Poolers entre a aplicação e o Postgres. No modo transação, milhares de clientes dividem poucas conexões reais. O Postgres cria um processo por conexão, por isso cada conexão ociosa ainda custa memória.</p></div>
-    <div class="note"><h3>Envoy e gRPC</h3><p>Pools de conexões HTTP/2 por cluster no Envoy, com limites de conexões e de requisições pendentes (o bulkhead do <a href="../resilience/07-bulkhead.html">exemplo 07</a>). No gRPC, <code>MAX_CONNECTION_AGE</code> força a renovação das conexões.</p></div>
-    <div class="note"><h3>HTTP/2 e HTTP/3</h3><p>Navegadores abrem cerca de 6 conexões por origem no HTTP/1.1. O HTTP/2 multiplexa numa conexão; o HTTP/3 roda sobre QUIC (UDP) para tirar o head-of-line blocking do TCP.</p></div>
+    <div class="note"><h3>Some todos os pools</h3><p>O número que importa é réplicas × pool por réplica × serviços, contra o <code>max_connections</code> do banco. Um autoscaling que dobra as réplicas (<a href="../resilience/70-autoscaling.html">exemplo 70</a>) dobra as conexões junto.</p></div>
+    <div class="note"><h3>Meça o pool, não só o banco</h3><p>Conexões ativas, ociosas e esperando, e o tempo de espera para pegar uma. Espera subindo com banco folgado é pool pequeno; espera subindo com banco saturado é pool grande demais.</p></div>
+    <div class="note"><h3>Timeout de aquisição curto</h3><p>No cenário 5, o timeout de 30 s não salva nenhuma requisição a mais que o de 1 s, só deixa 6.133 esperando ao mesmo tempo em vez de 246. Falhe rápido e alerte.</p></div>
+    <div class="note"><h3>Vida da conexão menor que a da rede</h3><p>Descubra o limite de ociosidade de NAT, firewall e balanceador e deixe <code>maxLifetime</code> ou o keepalive abaixo dele. Conexão morta descoberta na hora de usar custa segundos de retransmissão.</p></div>
+    <div class="note"><h3>Um cliente HTTP por processo</h3><p>Clientes HTTP e canais gRPC são feitos para serem compartilhados. Criar um por requisição joga fora o pool e repete o handshake TLS a cada chamada, como o "sem pool" do cenário 1.</p></div>
+    <div class="note"><h3>Pooler perto do banco</h3><p>Com muitos serviços ou funções serverless, um pooler compartilhado (PgBouncer, RDS Proxy, ProxySQL) mantém o número de conexões reais pequeno e estável, e permite trocar o banco por trás num failover.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que usar um connection pool?</summary>
-      <p>Abrir uma conexão custa várias idas e voltas (TCP, TLS, autenticação) e CPU e memória no banco. O pool paga isso uma vez e reaproveita as conexões; sem ele, o banco pode gastar a maior parte da CPU só abrindo conexões.</p></details>
-    <details><summary>Como escolher o tamanho do pool?</summary>
-      <p>Pela capacidade do banco, não pelas threads da aplicação. A Lei de Little dá o mínimo (λ × tempo de uso da conexão) e a folga vem de medir. Pools grandes demais colocam mais consultas simultâneas do que núcleos no banco e pioram a latência de todos.</p></details>
-    <details><summary>O que acontece com 200 réplicas, cada uma com pool de 20?</summary>
-      <p>4.000 conexões abertas no banco, quase todas ociosas, ocupando memória e passando de <code>max_connections</code>. A solução é um pooler compartilhado (PgBouncer, RDS Proxy) com poucas conexões reais, ou pools menores por réplica.</p></details>
-    <details><summary>Como um vazamento de conexão aparece em produção?</summary>
-      <p>O pool vai encolhendo até esgotar; daí em diante toda requisição espera o timeout de aquisição e falha. Timeouts longos escondem o problema e acumulam threads presas. Detecção de vazamento, métricas do pool (ativas, ociosas, esperando) e sempre devolver em <code>finally</code>.</p></details>
-    <details><summary>O que é head-of-line blocking?</summary>
-      <p>Quando o primeiro item de uma fila segura todos os de trás. No HTTP/1.1 com pipelining, uma resposta lenta segura as seguintes. No HTTP/2 isso some na aplicação, mas uma perda de pacote no TCP segura todos os streams da conexão. O HTTP/3 (QUIC) dá ordem independente por stream.</p></details>
-    <details><summary>Por que um backend novo não recebe tráfego de clientes gRPC?</summary>
-      <p>As conexões HTTP/2 são longas e o balanceador L4 só escolhe na abertura. Sem renovar conexões (idade máxima) ou balancear por requisição (L7 ou no cliente), os clientes continuam nos backends antigos.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que usar um connection pool?</summary>
+    <p>Abrir uma conexão custa várias idas e voltas (TCP, TLS, autenticação) e CPU e memória no banco. O pool paga isso uma vez e reaproveita. No cenário 1, a 500 req/s, sem pool o p50 é 7,50 ms e 31% de CPU; com pool, 2,50 ms e 13%. A 1.500 req/s, sem pool o banco satura e recusa 22.346 conexões.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a aplicação faz uma consulta por minuto?" O pool ainda ajuda pouco; nesse caso o cuidado é a conexão ociosa morrer no meio do caminho (cenário 6).</p>
+    <p class="pit"><b>Erro comum:</b> pensar só na latência do handshake e esquecer a CPU que o banco gasta abrindo conexões: é ela que derruba o banco.</p></details>
+  <details><summary>Como escolher o tamanho do pool?</summary>
+    <p>Pela capacidade do banco, não pelas threads da aplicação. A Lei de Little dá o mínimo: 3.000 req/s × 2,5 ms = 7,5 conexões ocupadas; com folga de 60%, 13. A fórmula do HikariCP (núcleos × 2 + discos) dá 17. No cenário 2, entre 12 e 24 o p99 fica entre 5 e 9 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o pool de 13 começar a ter espera?" Olhe a CPU do banco: se ela está folgada, aumente um pouco; se está cheia, mais conexões só pioram.</p>
+    <p class="pit"><b>Erro comum:</b> igualar o pool ao número de threads do servidor web (200) "para ninguém esperar".</p></details>
+  <details><summary>O que acontece com 200 réplicas, cada uma com pool de 20?</summary>
+    <p>4.000 conexões no banco, quase todas ociosas, ocupando memória e passando de <code>max_connections</code>. No cenário 4, cada réplica usa no máximo 2 das suas 20. Solução: pools menores por réplica, ou um pooler com poucas conexões reais (12 dão p99 de 5,37 ms).</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu colocar o pooler com 200 conexões?" Volta a contenção do cenário 2: com 40 conexões reais, o p99 já é 939,22 ms.</p>
+    <p class="pit"><b>Erro comum:</b> resolver subindo <code>max_connections</code> para 5.000.</p></details>
+  <details><summary>O que é head-of-line blocking?</summary>
+    <p>Quando o primeiro item de uma fila segura todos os de trás. No HTTP/1.1 com pipelining, uma resposta lenta segura as seguintes (403 ms no cenário 7, contra 188 ms no HTTP/2). No HTTP/2 isso some na aplicação, mas uma perda de pacote no TCP segura todos os streams. O HTTP/3 (QUIC) dá ordem independente por stream.</p>
+    <p class="fu"><b>Follow-up:</b> "Então HTTP/3 é sempre melhor?" Sem perda, empatam (188 ms). A vantagem aparece em redes com perda, como celular; e há o custo de UDP bloqueado em algumas redes.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o HTTP/2 eliminou todo head-of-line blocking; ele eliminou o da aplicação, não o do TCP.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como um vazamento de conexão aparece em produção?</summary>
+    <p>O pool vai encolhendo até esgotar; daí em diante toda requisição espera o timeout e falha. No cenário 5, 0,2% das requisições vazando esgotam o pool de 10 em 32,5 s, e 17.717 requisições falham em 2 minutos, com qualquer timeout.</p>
+    <p class="fu"><b>Follow-up:</b> "Como achar o código culpado?" <code>leakDetectionThreshold</code> registra a pilha de quem pegou a conexão; a métrica de conexões ativas que só sobe confirma.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o pool para "resolver" o esgotamento; o vazamento só demora mais para aparecer.</p></details>
+  <details><summary>Por que conexões do pool morrem sozinhas?</summary>
+    <p>NAT, firewalls e balanceadores derrubam conexões paradas sem avisar as pontas. Quem pega uma conexão morta fica esperando retransmissões TCP. No cenário 6, 110 requisições penduram com p99 de 14,9 s; com keepalive a cada 60 s ou fechando ociosas antes de 300 s, nenhuma.</p>
+    <p class="fu"><b>Follow-up:</b> "Testar a conexão antes de entregar resolve?" Resolve parte, ao custo de uma ida e volta por empréstimo; keepalive e idade máxima evitam o problema sem esse custo.</p>
+    <p class="pit"><b>Erro comum:</b> culpar o banco pelos picos de 15 s que só acontecem depois de períodos parados.</p></details>
+  <details><summary>Session, transaction ou statement pooling?</summary>
+    <p>Session devolve a conexão real só quando o cliente desconecta: compatível com tudo, quase não economiza. Transaction devolve no fim de cada transação: é o que faz milhares de clientes caberem em poucas conexões. Statement devolve a cada comando e proíbe transações com vários comandos.</p>
+    <p class="fu"><b>Follow-up:</b> "O que quebra no modo transação?" Estado de sessão: <code>SET</code>, advisory locks de sessão, <code>LISTEN</code>, tabelas temporárias e, em versões antigas do PgBouncer, prepared statements do protocolo.</p>
+    <p class="pit"><b>Erro comum:</b> ligar o modo transação e só descobrir em produção que o <code>SET search_path</code> de um cliente vazou para outro.</p></details>
+  <details><summary>Por que um backend novo não recebe tráfego de clientes gRPC?</summary>
+    <p>Conexões HTTP/2 são longas e o balanceador L4 só decide na abertura. No cenário 8, com conexões eternas o backend novo fica com 0% por 5 min; com idade máxima de 300 s chega a 16,8%; com 60 s, ~20% já no 2º minuto.</p>
+    <p class="fu"><b>Follow-up:</b> "E balancear no cliente?" Com a lista de backends e um balanceamento por chamada (<a href="05-load-balancer.html">exemplo 05</a>), cada RPC escolhe; o custo é o cliente precisar de service discovery (<a href="46-service-discovery.html">exemplo 46</a>).</p>
+    <p class="pit"><b>Erro comum:</b> colocar um balanceador L4 na frente de gRPC e esperar distribuição por requisição.</p></details>
+  <details><summary>Quantas conexões HTTP um cliente deve manter com um serviço?</summary>
+    <p>No HTTP/1.1, uma conexão atende uma requisição por vez: o limite é concorrência ÷ 1, e limites baixos por destino criam fila no cliente (no cenário 7, uma conexão dá 867 ms; seis, 202 ms). No HTTP/2, poucas conexões bastam, até o limite de streams simultâneos do servidor.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a fila estiver no cliente e não no servidor?" Meça o tempo de espera por conexão no cliente; muitas bibliotecas têm um limite padrão por destino bem baixo.</p>
+    <p class="pit"><b>Erro comum:</b> ver latência alta e culpar o servidor, quando as requisições estão esperando conexão livre no próprio cliente.</p></details>
+  <details><summary>Funções serverless e banco relacional combinam?</summary>
+    <p>Com cuidado. Cada instância da função abre a sua conexão, e centenas sobem juntas num pico. Um proxy de conexões (RDS Proxy, PgBouncer) ou uma API na frente do banco evita que o pico de funções vire pico de conexões.</p>
+    <p class="fu"><b>Follow-up:</b> "E reaproveitar a conexão entre invocações?" Ajuda dentro da mesma instância, mas não limita quantas instâncias existem ao mesmo tempo.</p>
+    <p class="pit"><b>Erro comum:</b> abrir e fechar a conexão dentro de cada invocação, pagando o custo do cenário 1 em toda chamada.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"A latência subiu, então dobramos o pool e piorou. Por quê?"</summary>
+    <p>Porque o gargalo era o banco. Mais conexões põem mais consultas simultâneas que núcleos, cada uma fica mais lenta e as conexões demoram mais a voltar. No cenário 2, de 32 para 64 conexões o p99 vai de 15,14 ms para 1.026,94 ms e a vazão cai de 3.011 para 2.536 req/s.</p>
+    <p class="fu"><b>Follow-up:</b> "Como provar isso?" CPU do banco perto de 100%, latência das consultas subindo junto com o número de ativas, e espera do pool caindo.</p>
+    <p class="pit"><b>Erro comum:</b> olhar só a espera no pool, que de fato cai, e declarar vitória.</p></details>
+  <details><summary>"Depois de um fim de semana parado, a primeira hora de segunda é lenta."</summary>
+    <p>Conexões ociosas mortas por NAT ou firewall, descobertas uma a uma pelas primeiras requisições (cenário 6), ou cache e pool frios. Keepalive, <code>maxLifetime</code> abaixo do limite da rede e validação ao emprestar resolvem a parte das conexões.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que todas de uma vez?" As conexões do pool ficaram paradas o mesmo tempo e morreram juntas; a rajada seguinte encontra todas mortas.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o timeout de consulta, o que só deixa as requisições penduradas por mais tempo.</p></details>
+  <details><summary>"Temos 50 microsserviços no mesmo Postgres. Como você organizaria as conexões?"</summary>
+    <p>Somar os pools e comparar com o que o banco aguenta; pools pequenos por réplica com <code>minimumIdle</code> baixo; um pooler compartilhado em modo transação, revisando o uso de estado de sessão; e alertas na idade da espera do pool. A longo prazo, separar os bancos por serviço.</p>
+    <p class="fu"><b>Follow-up:</b> "Um serviço guloso pode esgotar o pooler?" Pode; limite por usuário ou por banco no pooler funciona como bulkhead (<a href="../resilience/07-bulkhead.html">exemplo 07</a>).</p>
+    <p class="pit"><b>Erro comum:</b> dar a cada serviço o pool padrão e só descobrir o total quando o banco recusa conexões.</p></details>
+  <details><summary>"Como testar a configuração do pool antes de produção?"</summary>
+    <p>Teste de carga com taxa fixa (não em laço fechado, ver o <a href="53-tail-latency.html">exemplo 53</a>) variando o tamanho do pool, como no cenário 2; teste com a rede cortando conexões ociosas; e teste de vazamento com o detector ligado.</p>
+    <p class="fu"><b>Follow-up:</b> "O que você grava do teste?" Vazão, p99, espera p99, timeouts e CPU do banco por tamanho de pool: a tabela do cenário 2.</p>
+    <p class="pit"><b>Erro comum:</b> testar com uma réplica só e esquecer que em produção são dezenas de pools contra o mesmo banco.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado com sementes fixas, sem rede nem banco de verdade. Banco com 8 núcleos; RTT de 0,5 ms; abrir conexão = 4 RTT + 3 ms de CPU no banco; consulta = 2 ms de CPU + 1 RTT; <code>max_connections</code> = 100; contenção acima de 8 consultas ativas pelo modelo declarado no cenário 2; ~10 MB por conexão no Postgres; 15 s de retransmissão TCP para conexões mortas; RTT de 40 ms e mediana de 300 execuções no head-of-line blocking. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/traffic/connectionpool/ConnectionPoolDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=69</code>.</p>
 </section>
 

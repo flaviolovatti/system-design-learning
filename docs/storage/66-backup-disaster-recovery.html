@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento.
-   Desastre ao vivo no topo (estratégia × desastre × hora → linha do tempo, RPO e RTO); depois RPO × RTO → réplica ≠ backup → PITR → matriz → corrupção silenciosa → tamanho → backup não testado → vários serviços → níveis de DR → produção → entrevista. */
+   Desastre ao vivo no topo (estratégia × desastre × hora → linha do tempo, RPO e RTO); depois RPO × RTO → réplica ≠ backup → PITR → matriz → corrupção silenciosa → tamanho → backup não testado → vários serviços → níveis de DR → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -168,6 +168,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -176,6 +189,14 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
     <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
     <a href="66-backup-disaster-recovery.html" aria-current="page">66 · Backup e recuperação de desastres</a>
   </nav>
@@ -450,36 +471,148 @@ Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.s
   <p>Os custos são proporções supostas do custo de produção, não preços. Backup frio: subir a infraestrutura (2 h), copiar 1 TB de outra região e reaplicar 12 h de log em média. A escolha vem de quanto custa cada hora fora do ar e cada hora de dados perdida, e muitas empresas misturam níveis: ativo-ativo para pagamentos, backup frio para relatórios.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Versões e números mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">GitLab · janeiro de 2017</span><h3>Cinco defesas, nenhuma de pé</h3>
+      <p><b>Problema:</b> com a réplica atrasada por um pico de carga, um engenheiro tentou recriá-la e apagou o diretório de dados do primário por engano.</p>
+      <p><b>O que aconteceu:</b> segundo o postmortem público, o backup diário com <code>pg_dump</code> falhava em silêncio havia tempo, e os avisos de erro não chegavam a ninguém; snapshots de disco não estavam ligados para o banco. O que salvou foi uma cópia feita cerca de 6 h antes para outro ambiente. É o cenário 6: sem teste de restauração, 58,4% dos desastres não acham nenhuma cópia boa.</p>
+      <p><b>Lição:</b> "o job rodou" não é "dá para restaurar". Depois do incidente, a empresa passou a tratar restauração testada como parte do backup.</p></div>
+    <div class="case"><span class="who">OVHcloud · março de 2021</span><h3>O backup estava no prédio ao lado</h3>
+      <p><b>Problema:</b> um incêndio destruiu um dos prédios do campus de Estrasburgo e parou os outros.</p>
+      <p><b>O que aconteceu:</b> clientes cujas cópias ficavam no mesmo campus, às vezes no mesmo prédio, perderam servidor e backup juntos. Quem tinha cópia em outro site restaurou. É o cenário 3: "diário no bucket da própria região" não sobrevive à região inteira fora do ar.</p>
+      <p><b>Lição:</b> uma cópia só protege contra os desastres com que ela não divide nada: prédio, região, conta, credencial.</p></div>
+    <div class="case"><span class="who">AWS · estratégias de DR</span><h3>Quatro degraus de custo</h3>
+      <p><b>Problema:</b> nem todo sistema justifica uma segunda região inteira ligada, e nem todo sistema aguenta horas fora.</p>
+      <p><b>Escolha:</b> o material de recuperação de desastres da AWS organiza o espaço em backup e restauração, pilot light, warm standby e ativo-ativo em várias regiões, cada um com RPO e RTO menores e custo maior. É o cenário 8: de 5 h 01 min de RTO com +5% de custo até 1 min com +100%.</p>
+      <p><b>Trade-off:</b> o degrau certo vem do custo de uma hora fora e de uma hora de dados perdida; é comum misturar degraus por serviço.</p></div>
+    <div class="case"><span class="who">pgBackRest · Barman · WAL-G</span><h3>Cópia de base + log contínuo</h3>
+      <p><b>Problema:</b> restaurar o PostgreSQL para um instante qualquer, não só para a meia-noite.</p>
+      <p><b>Escolha:</b> as três ferramentas combinam cópias físicas (completas, diferenciais ou incrementais) com o arquivamento contínuo do WAL num repositório, muitas vezes um object storage. A restauração pega a cópia mais nova antes do alvo e reaplica o WAL até <code>recovery_target_time</code>. É o cenário 2: de 51.300 escritas perdidas com a cópia diária para 901 com PITR, e 0 pulando só o DELETE.</p>
+      <p><b>Trade-off:</b> o RTO é cópia + log a reaplicar (cenário 5); cópias completas mais frequentes encurtam o log, e incrementais economizam espaço (308.105 contra 394.861 linhas em 7 dias).</p></div>
+    <div class="case"><span class="who">MySQL · XtraBackup + binlog</span><h3>Cópia física quente e replay</h3>
+      <p><b>Problema:</b> copiar um InnoDB grande sem parar as escritas e ainda voltar para um ponto exato.</p>
+      <p><b>Escolha:</b> o Percona XtraBackup copia os arquivos do InnoDB com o banco no ar e guarda o redo log do período; o passo <code>--prepare</code> aplica esse redo e deixa a cópia consistente. Depois, o <code>mysqlbinlog</code> reaplica o binlog até uma posição ou instante, o mesmo PITR do cenário 2.</p>
+      <p><b>Trade-off:</b> o PITR depende de o binlog ser retido por mais tempo que o intervalo entre cópias completas; com retenção curta, há um buraco que nenhuma cópia cobre.</p></div>
+    <div class="case"><span class="who">Velero · Kubernetes</span><h3>Objetos da API + volumes</h3>
+      <p><b>Problema:</b> um cluster tem dois tipos de estado: os objetos da API (deployments, secrets, configurações) e os dados nos volumes.</p>
+      <p><b>Escolha:</b> o Velero guarda os objetos num object storage e tira snapshots ou cópias dos volumes, e restaura namespaces em outro cluster. Hooks antes e depois do backup permitem congelar ou esvaziar a aplicação para o snapshot sair consistente.</p>
+      <p><b>Trade-off:</b> snapshot de volume sem hook é um "cabo puxado": o banco sobe como depois de uma queda. E serviços diferentes copiados em instantes diferentes têm o problema do cenário 7 (901 pagamentos órfãos).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o RPO, o RTO e a retenção estudados nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Versionamento e Object Lock do S3 estão no <a href="58-object-storage.html">exemplo 58</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>archive_mode</code> · <code>archive_command</code> / <code>archive_library</code> (15+)</td><td>liga o arquivamento de cada segmento de WAL fechado: a base do PITR</td><td><code>off</code></td><td>um comando que devolve sucesso sem ter gravado de fato; ou um arquivamento que falha e deixa o <code>pg_wal</code> encher o disco do primário</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>archive_timeout</code></td><td>força a troca de segmento depois de N segundos, mesmo com pouca escrita</td><td>0 (desligado)</td><td>sem ele, num banco calmo, o segmento aberto pode ficar muito tempo sem ir para o arquivo: é o RPO que sobra na queda (os 37 s do cenário 3)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>recovery_target_time</code> · <code>recovery_target_inclusive</code> · <code>recovery_target_action</code></td><td>o instante do PITR, se ele entra ou não, e o que fazer ao chegar</td><td>— · <code>on</code> · <code>pause</code></td><td>usar o horário do alerta em vez do horário do erro, ou esquecer o fuso: restaura-se um ponto que já contém o DELETE</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>recovery_min_apply_delay</code></td><td>réplica que aplica o WAL com atraso de propósito (cenário 1: 100.113 pedidos a salvo)</td><td>0</td><td>usar essa réplica também para failover: ela está, de propósito, uma hora atrás</td></tr>
+      <tr><td>pgBackRest</td><td class="param"><code>--type=full|diff|incr</code></td><td>cópia completa, diferencial (desde a última completa) ou incremental (desde a última cópia)</td><td><code>incr</code> (vira completa se não houver uma)</td><td>uma corrente longa de incrementais: restaurar precisa de todas, e uma quebrada invalida as seguintes</td></tr>
+      <tr><td>pgBackRest</td><td class="param"><code>repo1-retention-full</code></td><td>quantas cópias completas manter; o WAL antigo expira junto</td><td>—</td><td>contar em cópias e não em dias: com completa semanal e valor 2, a janela é de duas semanas, talvez menor que o tempo de perceber a corrupção (cenário 4)</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>binlog_expire_logs_seconds</code></td><td>por quanto tempo o binlog fica no servidor</td><td>2.592.000 (30 dias, 8.0)</td><td>apagar o binlog antes de ele ter sido copiado para fora: o PITR fica com buraco entre cópias</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>sync_binlog</code> · <code>innodb_flush_log_at_trx_commit</code></td><td>se o binlog e o redo vão para o disco a cada commit</td><td>1 · 1</td><td>afrouxar para ganhar vazão e perder transações confirmadas numa queda, antes mesmo de qualquer backup</td></tr>
+      <tr><td>Percona XtraBackup</td><td class="param"><code>--backup</code> · <code>--prepare</code></td><td>cópia física quente e o passo que aplica o redo e torna a cópia consistente</td><td>—</td><td>guardar a cópia sem o <code>--prepare</code> e só descobrir no dia da restauração que ela precisa de mais um passo, com tempo</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>mysqldump --single-transaction</code></td><td>backup lógico consistente de tabelas InnoDB sem travar escritas</td><td>—</td><td>contar com ele para TBs: reimportar um dump lógico reconstrói índices e leva muito mais que copiar arquivos (cenário 5)</td></tr>
+      <tr><td>Amazon RDS</td><td class="param"><code>BackupRetentionPeriod</code></td><td>janela de backups automáticos e de restauração para qualquer segundo dentro dela</td><td>1 a 35 dias; 0 desliga</td><td>a restauração cria uma instância nova, com outro endereço; e apagar a instância sem reter os backups automáticos leva-os junto</td></tr>
+      <tr><td>AWS Backup</td><td class="param">Vault Lock (governance × compliance)</td><td>trava a retenção do cofre: nem um administrador apaga antes do prazo</td><td>desligado</td><td>travar em compliance com a retenção errada: depois do período de carência, não dá mais para mudar</td></tr>
+      <tr><td>Velero</td><td class="param"><code>--ttl</code> · hooks <code>pre</code>/<code>post</code></td><td>por quanto tempo o backup existe e comandos para congelar a aplicação antes do snapshot</td><td>720 h (30 dias) · —</td><td>snapshot de volume de banco sem hook nem cópia própria do banco: restaura como depois de uma queda</td></tr>
+      <tr><td>qualquer um</td><td class="param">chave de criptografia do backup (KMS)</td><td>quem consegue abrir a cópia</td><td>—</td><td>guardar a chave só na região ou na conta que caiu: o backup sobrevive e ninguém consegue ler</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>pgBackRest e WAL-G</h3><p>Ferramentas de backup do Postgres: cópias completas e incrementais mais arquivamento contínuo do WAL num object storage, com restauração até um instante (<code>recovery_target_time</code>).</p></div>
-    <div class="note"><h3>RDS e Aurora</h3><p>Backups automáticos com retenção configurável (até 35 dias) e restauração para qualquer segundo dentro da janela, que cria uma instância nova.</p></div>
-    <div class="note"><h3>S3 Object Lock</h3><p>Objetos em modo WORM com prazo de retenção. No modo compliance, nem a conta raiz apaga antes do prazo: é a cópia que sobrevive a uma credencial roubada.</p></div>
-    <div class="note"><h3>GitLab, 2017</h3><p>Incidente público conhecido: um diretório do banco de produção foi apagado por engano, e várias formas de backup e replicação que deveriam salvar estavam quebradas ou nunca tinham sido testadas. A empresa perdeu cerca de 6 horas de dados.</p></div>
+    <div class="note"><h3>3-2-1, e mais 1-0</h3><p>Três cópias, em dois tipos de mídia, uma fora do site. A variação 3-2-1-1-0, popular entre fornecedores de backup, acrescenta uma cópia imutável ou offline e zero erros no teste de restauração. É o cenário 3 em forma de regra.</p></div>
+    <div class="note"><h3>Outra credencial, outra conta</h3><p>A credencial que escreve o backup não deve conseguir apagá-lo. Cofre em outra conta, com retenção travada (<a href="58-object-storage.html">Object Lock, exemplo 58</a>): é o que sobrevive ao ransomware do cenário 3.</p></div>
+    <div class="note"><h3>Restauração automática todo dia</h3><p>Restaurar numa máquina descartável, conferir contagens e consultas conhecidas, e registrar quanto levou. Esse tempo é o RTO de verdade, não o da planilha (cenário 6: de 61,3% para 0,5% de desastres com a última cópia ruim).</p></div>
+    <div class="note"><h3>Alerte pela idade</h3><p>Idade do último backup restaurado com sucesso e do último segmento de WAL arquivado, não "o job terminou". No caso GitLab, o job existia; o alerta que deveria avisar da falha não chegava.</p></div>
+    <div class="note"><h3>Ensaie o DR inteiro</h3><p>Banco é só uma parte: DNS, segredos, chaves de criptografia, imagens de contêiner e o runbook também precisam existir na outra região. Um ensaio com quem está de plantão mostra o que falta (<a href="../partitioning/62-multi-region.html">multirregião, exemplo 62</a>).</p></div>
+    <div class="note"><h3>Retenção e dados pessoais</h3><p>Retenção maior que o tempo de perceber um erro silencioso (cenário 4), mas backups também guardam dados que um cliente pediu para apagar. Uma saída é cifrar por titular e descartar a chave (<a href="../messaging/16-cqrs-event-sourcing.html">crypto-shredding, exemplo 16</a>).</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que são RPO e RTO?</summary>
-      <p>RPO é quanto dado se pode perder, medido em tempo: o intervalo entre a última cópia recuperável e o desastre. RTO é quanto tempo o sistema pode ficar fora: perceber, decidir, restaurar e voltar. Os dois vêm do negócio e escolhem a estratégia.</p></details>
-    <details><summary>Por que réplica não é backup?</summary>
-      <p>A réplica copia toda escrita, inclusive o DELETE errado, o bug e o ataque, em segundos. Ela protege contra falha de hardware, não contra erro lógico. Backup é uma cópia de um instante passado que não é alterada pelas escritas seguintes.</p></details>
-    <details><summary>Como restaurar para 1 segundo antes de um erro?</summary>
-      <p>Com uma cópia completa e o arquivamento contínuo do log (WAL, binlog): restaura-se a cópia mais nova antes do erro e reaplica-se o log até o instante desejado (point-in-time recovery). O RPO fica no tamanho do segmento de log ainda não arquivado.</p></details>
-    <details><summary>Como proteger os backups de ransomware?</summary>
-      <p>Uma cópia que a credencial de produção não consegue apagar: armazenamento imutável com retenção travada (S3 Object Lock em modo compliance), outra conta com outra credencial, ou mídia offline. Mais o teste de restauração, para saber que essa cópia funciona.</p></details>
-    <details><summary>Quanto tempo de retenção?</summary>
-      <p>Mais do que o tempo que se leva para perceber um problema silencioso, como corrupção de dados por bug, que pode levar dias ou semanas. Retenção curta demais faz todas as cópias já conterem o erro.</p></details>
-    <details><summary>Como saber que o backup funciona?</summary>
-      <p>Restaurando. Periodicamente (idealmente todo dia, automatizado), restaurar numa máquina descartável e validar: contagem de linhas, checksums, consultas conhecidas, tempo que levou. O tempo medido também é a estimativa real do RTO.</p></details>
-    <details><summary>Como fazer backup consistente de vários serviços?</summary>
-      <p>Cada banco tem seu backup, mas de instantes diferentes. A saída é restaurar todos por PITR até o mesmo instante e reconciliar o que ficou em voo (mensagens em fila, relógios), ou desenhar os serviços para tolerar referências quebradas.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que são RPO e RTO?</summary>
+    <p>RPO é quanto dado se pode perder, medido em tempo: o intervalo entre a última cópia recuperável e o desastre. RTO é quanto tempo o sistema pode ficar fora: perceber, decidir, restaurar e voltar. Os dois vêm do negócio e escolhem a estratégia.</p>
+    <p class="fu"><b>Follow-up:</b> "RPO pequeno garante RTO pequeno?" Não: no cenário 3, a estratégia com WAL perde 1 escrita no DELETE, mas leva 3 h 07 min para voltar, porque 1 TB vem de outra região.</p>
+    <p class="pit"><b>Erro comum:</b> declarar RPO e RTO sem nunca ter medido uma restauração de verdade.</p></details>
+  <details><summary>Por que réplica não é backup?</summary>
+    <p>A réplica copia toda escrita, inclusive o DELETE errado, o bug e o ataque, em segundos (cenário 1: 0 pedidos na réplica 1 s depois). Ela protege contra falha de hardware, não contra erro lógico. Backup é uma cópia de um instante passado que as escritas seguintes não alteram.</p>
+    <p class="fu"><b>Follow-up:</b> "E uma réplica atrasada de propósito?" Ajuda: com 1 h de atraso, 100.113 pedidos estavam a salvo. Mas só se alguém perceber o erro dentro da janela.</p>
+    <p class="pit"><b>Erro comum:</b> contar a réplica síncrona em outra zona como "backup" no plano de DR.</p></details>
+  <details><summary>Completo, incremental ou diferencial?</summary>
+    <p>Completo copia tudo; diferencial copia o que mudou desde o último completo; incremental, o que mudou desde a última cópia de qualquer tipo. Incrementais economizam espaço e tempo de cópia (308.105 contra 394.861 linhas em 7 dias no cenário 2), diferenciais simplificam a restauração.</p>
+    <p class="fu"><b>Follow-up:</b> "O que custa restaurar com incrementais?" Restaurar o completo e aplicar cada incremental em ordem; uma peça corrompida no meio invalida as seguintes.</p>
+    <p class="pit"><b>Erro comum:</b> só fazer incrementais por meses, com uma corrente enorme que ninguém nunca restaurou de ponta a ponta.</p></details>
+  <details><summary>Snapshot, backup físico ou backup lógico?</summary>
+    <p>Snapshot de volume é rápido e barato, mas captura o disco como numa queda e mora, em geral, no mesmo provedor. Backup físico copia os arquivos do banco e restaura rápido. Backup lógico (dump) é portátil entre versões, mas reimportar TBs leva muito mais tempo.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual usar?" Físico + log para o RTO e o PITR; lógico de vez em quando para portabilidade e para extrair uma tabela sem restaurar tudo.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o snapshot do volume, guardado na mesma conta e região, cobre ransomware ou a queda da região.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como restaurar para 1 segundo antes de um erro?</summary>
+    <p>Com uma cópia completa e o arquivamento contínuo do log (WAL, binlog): restaura-se a cópia mais nova antes do erro e reaplica-se o log até o instante desejado. No cenário 2, isso leva a perda de 51.300 para 901 escritas; reaplicar o log pulando só o DELETE leva a 0.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que pular o DELETE nem sempre funciona?" Porque escritas posteriores podem depender das linhas apagadas; aí o certo é restaurar ao lado e copiar de volta só o que se perdeu.</p>
+    <p class="pit"><b>Erro comum:</b> restaurar por cima do banco de produção em vez de numa instância nova, e perder a chance de comparar.</p></details>
+  <details><summary>Com WAL arquivado, quanto ainda se perde na queda?</summary>
+    <p>O segmento ainda aberto, que não foi para o arquivo: na queda da região do cenário 3, 37 s. Num banco calmo, esse segmento pode demorar muito para fechar; <code>archive_timeout</code> força a troca. Para chegar perto de zero, só com replicação para fora da região.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não <code>archive_timeout</code> de 1 s?" Cada troca grava um segmento inteiro (16 MB por padrão), mesmo quase vazio: o arquivo cresce sem dado novo.</p>
+    <p class="pit"><b>Erro comum:</b> prometer RPO de segundos tendo só o arquivamento por segmento e nenhum alerta de atraso do arquivamento.</p></details>
+  <details><summary>Como proteger os backups de ransomware?</summary>
+    <p>Uma cópia que a credencial de produção não consegue apagar: armazenamento imutável com retenção travada, outra conta com outra credencial, ou mídia offline. No cenário 3, só "diário + WAL, imutável" sobrevive, com 1 escrita perdida.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o atacante cifrou dados há duas semanas e esperou?" Retenção maior que esse tempo e restauração testada da cópia mais antiga; é a mesma lógica da corrupção silenciosa.</p>
+    <p class="pit"><b>Erro comum:</b> deixar as chaves de criptografia dos backups na mesma conta que o atacante tomou.</p></details>
+  <details><summary>Quanto tempo de retenção?</summary>
+    <p>Mais do que o tempo que se leva para perceber um problema silencioso. No cenário 4, um bug desde o dia 2 notado no dia 7: com 3 ou 5 dias de retenção, todas as cópias já têm o erro; com 7, há uma cópia limpa.</p>
+    <p class="fu"><b>Follow-up:</b> "Volta tudo para o dia 2?" Não: isso apaga 468.000 escritas boas. A cópia antiga serve para consertar só os registros errados (788 voltam, 1.378 ficam para conferência manual).</p>
+    <p class="pit"><b>Erro comum:</b> escolher retenção pelo custo do armazenamento, sem olhar quanto tempo os erros levam para aparecer.</p></details>
+  <details><summary>Como fazer backup consistente de vários serviços?</summary>
+    <p>Cada banco tem seu backup, mas de instantes diferentes (cenário 7: 901 pagamentos órfãos). Restaurar todos por PITR até o mesmo instante resolve quase tudo; o que sobra (relógios, mensagens em voo) pede reconciliação, como no <a href="../casestudies/41-payment-system.html">exemplo 41</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "E o relógio?" Um serviço 1 min atrasado ainda deixa 2 órfãos: o "mesmo instante" depende de NTP ou de uma posição no log.</p>
+    <p class="pit"><b>Erro comum:</b> restaurar só o serviço que quebrou e deixar os outros apontando para dados que não existem mais.</p></details>
+  <details><summary>Backup e restauração, pilot light, warm standby ou ativo-ativo?</summary>
+    <p>São degraus de custo contra RTO: no cenário 8, 5 h 01 min com +5%, 40 min com +15%, 15 min com +50% e 1 min com +100%. A escolha vem de quanto custa cada hora fora do ar e cada hora de dados perdida.</p>
+    <p class="fu"><b>Follow-up:</b> "E dá para misturar?" Deve: ativo-ativo para pagamentos e login, backup frio para relatórios e dados históricos.</p>
+    <p class="pit"><b>Erro comum:</b> pagar warm standby e nunca virar o tráfego para ele num ensaio: no dia, ele não sobe.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Como saber que o backup funciona?</summary>
+    <p>Restaurando. Periodicamente (idealmente todo dia, automatizado), numa máquina descartável, com validação: contagens, checksums, consultas conhecidas e o tempo que levou. No cenário 6, testar todo dia leva os desastres com a última cópia ruim de 61,3% para 0,5%.</p>
+    <p class="fu"><b>Follow-up:</b> "O que medir?" Idade da última restauração com sucesso e duração dela; os dois viram alerta e o segundo é o seu RTO.</p>
+    <p class="pit"><b>Erro comum:</b> confiar no status "sucesso" do job, como no caso GitLab.</p></details>
+  <details><summary>Banco de 50 TB, RTO pedido de 1 h. Dá com backup?</summary>
+    <p>Não só com backup: no cenário 5, copiar 50 TB num fluxo leva 55 h 33 min e com 8 fluxos ainda 6 h 57 min, antes de reaplicar o log. Para 1 h é preciso um standby já carregado (réplica em outra região, pilot light) ou snapshots de volume que restauram sob demanda.</p>
+    <p class="fu"><b>Follow-up:</b> "Então o backup é dispensável?" Não: o standby cobre a queda; o backup cobre o DELETE, o bug e o ataque, que o standby copia.</p>
+    <p class="pit"><b>Erro comum:</b> fazer a conta do RTO só com a banda da rede e esquecer o log a reaplicar e o aquecimento do cache depois.</p></details>
+  <details><summary>A região caiu. O que fazer nos primeiros 30 minutos?</summary>
+    <p>Declarar o incidente e quem decide; confirmar que é a região e não um serviço; congelar escritas que ainda chegam ao lado antigo; seguir o runbook para subir na outra região a partir do standby ou da cópia mais nova; e comunicar o RPO esperado.</p>
+    <p class="fu"><b>Follow-up:</b> "E quando a região voltar?" Não religar o lado antigo como primário: ele tem escritas que o novo não tem. Reconciliar e só depois decidir se volta.</p>
+    <p class="pit"><b>Erro comum:</b> virar o tráfego sem impedir escritas no lado antigo e acabar com dois primários divergindo.</p></details>
+  <details><summary>Um cliente pediu para apagar seus dados. E os backups?</summary>
+    <p>Reescrever backups imutáveis não é possível nem desejável. As saídas comuns são: cifrar os dados de cada titular com uma chave própria e destruir a chave, ou registrar o pedido e reaplicar a exclusão em toda restauração, deixando os backups expirarem pela retenção.</p>
+    <p class="fu"><b>Follow-up:</b> "Isso atende a lei?" Depende da interpretação jurídica e da documentação do processo; a parte técnica é garantir que dado restaurado nunca volte a ser usado.</p>
+    <p class="pit"><b>Erro comum:</b> restaurar um backup antigo e reativar contas que tinham pedido exclusão.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: história sintética de pedidos com semente fixa, uma escrita por segundo de dia; cópias completas às 00:00; banco de 1 TB salvo indicação; restauração a 250 MB/s por fluxo na região e 100 MB/s de outra; WAL igual a 5% do banco por dia, reaplicado a 100 MB/s; custos dos níveis de DR como proporção do custo de produção, não preços. A saída do demo é a mesma em toda execução. O teste de restauração no navegador usa outro gerador aleatório e varia; os números do texto vêm do Java.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/backup/BackupDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=66</code>.</p>
 </section>
 

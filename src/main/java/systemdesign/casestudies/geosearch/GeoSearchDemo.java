@@ -50,12 +50,10 @@ public class GeoSearchDemo {
         title("Cenário 1 — Varredura completa: pontos a até 2 km da Av. Paulista (200 mil pontos)");
         int found = 0;
         for (Geo.Point p : pts) if (Geo.distance(PAULISTA_LAT, PAULISTA_LON, p.lat(), p.lon()) <= 2_000) found++;
-        double ms = timeMs(50, () -> {
-            int c = 0;
-            for (Geo.Point p : pts) if (Geo.distance(PAULISTA_LAT, PAULISTA_LON, p.lat(), p.lon()) <= 2_000) c++;
-            return c;
-        });
-        System.out.printf("  encontrados: %s · examinados: %s (todos) · %.2f ms por consulta%n", fmt(found), fmt(pts.size()), ms);
+        System.out.printf("  encontrados: %s · examinados: %s (todos) · custo modelado %.2f ms por consulta%n", fmt(found), fmt(pts.size()),
+                modeledMs(0, pts.size()));
+        System.out.printf("  (premissa do custo modelado: %.0f ns por candidato examinado e %.0f µs por intervalo varrido no índice)%n",
+                NS_PER_CANDIDATE, US_PER_RANGE);
         System.out.printf("  » A 1.000 consultas por segundo, isso seriam %s cálculos de distância por segundo, e cresce com o número de pontos.%n", fmt(1000L * pts.size()));
         System.out.println("  » Um índice espacial tem um objetivo: examinar só os pontos que PODEM estar perto.");
     }
@@ -78,22 +76,16 @@ public class GeoSearchDemo {
     /** Busca por raio com geohash: célula + 8 vizinhas, ou cobertura com células menores. */
     static void scenario3_geohashRadius(List<Geo.Point> pts, GeohashIndex gh) {
         title("Cenário 3 — Raio de 2 km com geohash (Av. Paulista)");
-        System.out.printf("  %-34s %8s %12s %12s %12s%n", "estratégia", "células", "examinados", "encontrados", "ms/consulta");
+        System.out.printf("  %-34s %8s %12s %12s %12s%n", "estratégia", "células", "examinados", "encontrados", "ms modelado");
         GeohashIndex.Result nine = gh.radiusNineCells(PAULISTA_LAT, PAULISTA_LON, 2_000);
         int p9 = Geohash.precisionFor(2_000, PAULISTA_LAT);
         row("centro + 8 vizinhas, precisão " + p9, nine.cells(), nine.examined(), nine.points().size(),
-                timeMs(200, () -> gh.radiusNineCells(PAULISTA_LAT, PAULISTA_LON, 2_000).points().size()));
+                modeledMs(nine.cells(), nine.examined()));
         for (int p = 6; p <= 7; p++) {
-            int pp = p;
             GeohashIndex.Result c = gh.radiusCover(PAULISTA_LAT, PAULISTA_LON, 2_000, p);
-            row("cobertura com precisão " + p, c.cells(), c.examined(), c.points().size(),
-                    timeMs(200, () -> gh.radiusCover(PAULISTA_LAT, PAULISTA_LON, 2_000, pp).points().size()));
+            row("cobertura com precisão " + p, c.cells(), c.examined(), c.points().size(), modeledMs(c.cells(), c.examined()));
         }
-        row("varredura completa", 1, pts.size(), nine.points().size(), timeMs(20, () -> {
-            int c = 0;
-            for (Geo.Point p : pts) if (Geo.distance(PAULISTA_LAT, PAULISTA_LON, p.lat(), p.lon()) <= 2_000) c++;
-            return c;
-        }));
+        row("varredura completa", 1, pts.size(), nine.points().size(), modeledMs(0, pts.size()));
         System.out.printf("  » As 9 células de precisão %d somam uma área ~%.0fx a do círculo: muito candidato à toa no centro denso.%n", p9,
                 9 * area(Geohash.cellSizeMeters(p9, PAULISTA_LAT)) / (Math.PI * 2_000 * 2_000));
         System.out.println("  » Células menores cobrem o círculo mais justo, ao custo de mais varreduras de intervalo. As três dão o mesmo resultado.");
@@ -194,17 +186,10 @@ public class GeoSearchDemo {
             gh.add(d);
             qt.insert(d);
         }
-        double ghMs = timeMs(5, () -> {
-            for (Geo.Point m : moved) gh.move(m);
-            for (Geo.Point d : drivers) gh.move(d);
-            return 0;
-        }) / 2;
-        double qtMs = timeMs(5, () -> {
-            for (int i = 0; i < drivers.size(); i++) qt.move(drivers.get(i), moved.get(i));
-            for (int i = 0; i < drivers.size(); i++) qt.move(moved.get(i), drivers.get(i));
-            return 0;
-        }) / 2;
-        System.out.printf("  20 mil atualizações (4 s de carga real, 5 mil por segundo): índice por geohash %.1f ms · quadtree %.1f ms%n", ghMs, qtMs);
+        for (Geo.Point m : moved) gh.move(m);
+        for (int i = 0; i < drivers.size(); i++) qt.move(drivers.get(i), moved.get(i));
+        System.out.printf("  20 mil atualizações a cada 4 s: %s escritas por segundo no índice, cada uma um remover + inserir%n",
+                fmt(drivers.size() / 4));
         Map<String, Integer> shards5 = gh.countByPrefix(5);
         int max5 = shards5.values().stream().mapToInt(Integer::intValue).max().orElse(0);
         Map<String, Integer> shards4 = gh.countByPrefix(4);
@@ -249,13 +234,11 @@ public class GeoSearchDemo {
         return pts.stream().mapToDouble(p -> Geo.distance(where[0], where[1], p.lat(), p.lon())).max().orElse(0);
     }
 
-    static double timeMs(int reps, java.util.function.IntSupplier work) {
-        for (int i = 0; i < Math.max(3, reps / 5); i++) work.getAsInt();     // aquece a JIT
-        long t = System.nanoTime();
-        int sink = 0;
-        for (int i = 0; i < reps; i++) sink += work.getAsInt();
-        if (sink == Integer.MIN_VALUE) System.out.print("");
-        return (System.nanoTime() - t) / 1e6 / reps;
+    /** Premissas do custo modelado (não é medição): distância + filtro por candidato e busca de um intervalo no índice ordenado. */
+    static final double NS_PER_CANDIDATE = 20, US_PER_RANGE = 1;
+
+    static double modeledMs(int ranges, long candidates) {
+        return (ranges * US_PER_RANGE * 1_000 + candidates * NS_PER_CANDIDATE) / 1e6;
     }
 
     static void row(String label, int cells, long examined, int found, double ms) {

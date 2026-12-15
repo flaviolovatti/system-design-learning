@@ -21,6 +21,7 @@ public final class NaiveBook implements Book {
         List<Order> opposite = o.side == Order.Side.BUY ? asks : bids;
         while (o.remaining > 0 && !opposite.isEmpty()) {
             Order maker = opposite.get(0);
+            scanned++;
             boolean crosses = o.type == Order.Type.MARKET
                     || (o.side == Order.Side.BUY ? o.price >= maker.price : o.price <= maker.price);
             if (!crosses) break;
@@ -60,6 +61,11 @@ public final class NaiveBook implements Book {
             }
         }
         return false;
+    }
+
+    @Override
+    public long steps() {
+        return scanned;
     }
 
     @Override

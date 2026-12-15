@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21).
-   Duas transações ao vivo no topo (roteiro passo a passo + versões no disco); depois versões → anomalias → lost update → write skew → matriz → vacuum → produção → entrevista. */
+   Duas transações ao vivo no topo (roteiro passo a passo + versões no disco); depois versões → anomalias → lost update → write skew → matriz → vacuum → cada banco → como o mercado usa → tecnologias e configurações → em produção → entrevista (3 grupos) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -171,6 +171,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -179,8 +192,16 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
     <a href="18-lsm-tree.html">18 · LSM tree</a>
     <a href="21-mvcc-isolation.html" aria-current="page">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 21 · armazenamento</span>
   <h1>MVCC e níveis de isolamento</h1>
@@ -450,25 +471,149 @@ READ COMMITTED + FOR UPDATE: 1 de plantão
   <p>O mesmo nome de nível não garante o mesmo comportamento entre bancos. Antes de confiar num nível, procure na documentação do banco quais anomalias ele realmente impede.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">PostgreSQL · versões na tabela</span><h3>xmin, xmax, vacuum e o contador que dá a volta</h3>
+      <p><b>Problema:</b> guardar versões sem uma área separada e decidir visibilidade sem consultar ninguém.</p>
+      <p><b>Escolha:</b> cada UPDATE grava uma tupla nova na própria tabela, marcada com o xid de quem a criou (xmin) e de quem a substituiu (xmax), exatamente como no cenário 1. O autovacuum apaga as tuplas que nenhum snapshot enxerga. Como o xid tem 32 bits, tuplas antigas precisam ser "congeladas" antes que o contador dê a volta; se isso atrasar, o banco para de aceitar escritas para se proteger, e alguns postmortems públicos (como o da Sentry, em 2015) contam essa história.</p>
+      <p><b>Trade-off:</b> leitura e rollback baratos, mas o custo vem depois, em vacuum. É o cenário 7: 10 linhas ocupando o espaço de 10.010 enquanto uma transação velha segura o horizonte.</p></div>
+    <div class="case"><span class="who">PostgreSQL 9.1+ · Ports e Grittner (VLDB 2012)</span><h3>SERIALIZABLE sem travar leituras</h3>
+      <p><b>Problema:</b> o REPEATABLE READ do Postgres é snapshot isolation e deixa passar write skew.</p>
+      <p><b>Escolha:</b> o SERIALIZABLE passou a ser SSI (serializable snapshot isolation, de Cahill, Röhm e Fekete, SIGMOD 2008). Ele continua lendo do snapshot, registra o que cada transação leu com locks de predicado que não bloqueiam ninguém e aborta uma transação quando enxerga a estrutura perigosa de dependências leitura→escrita.</p>
+      <p><b>Trade-off:</b> é o cenário 5: Alice e Bob passam a deixar 1 de plantão, ao preço de um erro <code>40001</code> que a aplicação tem que refazer. Há falsos positivos (aborta transações que seriam seguras), e eles crescem quando os locks de predicado são promovidos de linha para página ou tabela.</p></div>
+    <div class="case"><span class="who">MySQL InnoDB · undo log</span><h3>REPEATABLE READ por padrão, mas com duas leituras</h3>
+      <p><b>Problema:</b> manter a linha atual no lugar (bom para índices clusterizados) e ainda oferecer snapshots.</p>
+      <p><b>Escolha:</b> a versão atual fica na tabela; as antigas são reconstruídas a partir do undo log, que o purge limpa. Um <code>SELECT</code> comum lê do snapshot (consistent read), mas <code>UPDATE</code>, <code>DELETE</code> e <code>SELECT … FOR UPDATE</code> leem a versão mais recente e travam. Contra fantasmas, usa gap locks e next-key locks nos índices.</p>
+      <p><b>Trade-off:</b> o padrão RR não aborta no conflito como o Postgres: o "ler, somar 1, gravar" do cenário 4 pode perder somas também em RR, porque o UPDATE grava por cima da versão nova. As saídas são as mesmas do demo: <code>v = v + 1</code> ou <code>FOR UPDATE</code>. Transação longa aqui aparece como <i>history list length</i> crescendo.</p></div>
+    <div class="case"><span class="who">Oracle · undo segments</span><h3>O "SERIALIZABLE" que é snapshot</h3>
+      <p><b>Problema:</b> oferecer leitura consistente sem bloquear, desde muito antes de o termo MVCC ficar popular.</p>
+      <p><b>Escolha:</b> versões antigas vêm dos segmentos de undo. O nível chamado SERIALIZABLE é, na prática, snapshot isolation: conflitos de escrita dão <code>ORA-08177</code>, mas write skew passa. Consultas longas cujo undo já foi reaproveitado falham com <code>ORA-01555</code> (snapshot too old).</p>
+      <p><b>Trade-off:</b> o mesmo do REPEATABLE READ do cenário 5 (0 de plantão no fim). O nome do nível não diz quais anomalias ele impede: é o ponto da seção "Cada banco, um padrão diferente".</p></div>
+    <div class="case"><span class="who">Berenson et al. (1995) · Hermitage · Jepsen</span><h3>O nome do nível não é a garantia</h3>
+      <p><b>Problema:</b> as definições ANSI dos níveis foram escritas pensando em locks e não descrevem bem bancos com MVCC.</p>
+      <p><b>Escolha:</b> o artigo "A Critique of ANSI SQL Isolation Levels" nomeou snapshot isolation, lost update e write skew. O Hermitage (Martin Kleppmann) testa, banco por banco, quais anomalias cada nível deixa passar, com transações intercaladas como as do cenário 6. O Jepsen faz o mesmo com carga concorrente e já encontrou violações em bancos que anunciavam serializável, inclusive uma no PostgreSQL 12 em 2020, corrigida depois.</p>
+      <p><b>Trade-off:</b> confiar no rótulo é barato; confiar num teste com intercalação controlada é o que dá segurança. A matriz do cenário 6 é a tabela do Postgres, não "do SQL".</p></div>
+    <div class="case"><span class="who">CockroachDB · Spanner</span><h3>Serializável por padrão em banco distribuído</h3>
+      <p><b>Problema:</b> com dados espalhados em vários nós, anomalias de isolamento se somam às de replicação.</p>
+      <p><b>Escolha:</b> o CockroachDB usa MVCC com timestamps e SERIALIZABLE como padrão; o cliente recebe erros de retry (<code>40001</code>) e deve refazer a transação. O Spanner vai além, com consistência externa baseada em relógios com incerteza limitada.</p>
+      <p><b>Trade-off:</b> menos bugs de concorrência no código, mais retries sob disputa, como os 45 do cenário 4. A parte distribuída está em <a href="../partitioning/54-consistency-models.html">modelos de consistência (54)</a> e o commit entre nós em <a href="../messaging/20-two-phase-commit.html">2PC (20)</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. O timeout de transação ociosa do Postgres está no <a href="../traffic/69-connection-pooling.html">exemplo 69</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>default_transaction_isolation</code> · <code>SET TRANSACTION ISOLATION LEVEL</code></td><td>nível de cada transação; pode ser trocado só nos fluxos que precisam</td><td>read committed</td><td>subir o nível global sem ter retry no código: troca dados errados por erros na tela</td></tr>
+      <tr><td>PostgreSQL</td><td class="param">SQLSTATE <code>40001</code> · <code>40P01</code></td><td>falha de serialização e deadlock: a transação foi abortada e pode ser refeita</td><td>—</td><td>refazer só o último comando em vez da transação inteira, ou refazer sem limite nem backoff</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>SERIALIZABLE READ ONLY DEFERRABLE</code></td><td>relatório serializável que espera um snapshot seguro e depois nunca é abortado</td><td>não deferrable</td><td>rodar relatórios longos como SERIALIZABLE comum e vê-los falhar sob escrita</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>max_pred_locks_per_transaction</code></td><td>quantos locks de predicado do SSI cabem antes de promover para página ou tabela</td><td>64</td><td>promoção gera mais falsos positivos: a taxa de <code>40001</code> sobe sem conflito real</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>autovacuum_vacuum_scale_factor</code> · <code>autovacuum_vacuum_threshold</code></td><td>quantas tuplas mortas disparam o vacuum de uma tabela (fração + fixo)</td><td>0,2 · 50</td><td>numa tabela de 100 milhões de linhas, esperar 20 milhões de mortas; ajuste por tabela com <code>ALTER TABLE … SET (…)</code></td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>autovacuum_freeze_max_age</code></td><td>idade de xid que força o vacuum que congela tuplas, contra a volta do contador</td><td>200 milhões</td><td>matar esse vacuum por achar que é "só limpeza": ele volta, e o atraso aproxima o limite de segurança</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>hot_standby_feedback</code> · <code>max_standby_streaming_delay</code></td><td>se consultas na réplica seguram o vacuum do primário; quanto a réplica espera antes de cancelar uma consulta</td><td>off · 30 s</td><td>ligar o feedback e esquecer: um relatório de 6 h na réplica incha as tabelas do primário</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>fillfactor</code> (tabela)</td><td>espaço livre deixado em cada página para UPDATEs "HOT", que não mexem nos índices</td><td>100</td><td>tabela muito atualizada sem folga: cada UPDATE grava também em todos os índices</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>transaction_isolation</code></td><td>nível padrão das sessões</td><td>REPEATABLE-READ</td><td>achar que RR do MySQL evita lost update como o do Postgres (cenário 4)</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_lock_wait_timeout</code> · <code>innodb_rollback_on_timeout</code></td><td>quanto esperar por um lock de linha; se o timeout desfaz a transação inteira</td><td>50 s · OFF</td><td>com OFF, só o comando é desfeito e a transação segue aberta, meio aplicada, se o código não tratar o erro</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_purge_threads</code> · history list length</td><td>threads que limpam o undo; o tamanho do histórico ainda não limpo</td><td>4 · —</td><td>não alertar no history list length: uma transação esquecida faz o undo crescer e as leituras ficarem lentas</td></tr>
+      <tr><td>MySQL · PostgreSQL</td><td class="param"><code>FOR UPDATE</code> · <code>FOR SHARE</code> · <code>NOWAIT</code> · <code>SKIP LOCKED</code></td><td>leitura que trava (e lê a versão atual); não esperar; pular linhas travadas</td><td>espera</td><td>usar <code>FOR UPDATE</code> numa consulta que não acha nenhuma linha: não trava nada, e o write skew volta</td></tr>
+      <tr><td>Oracle</td><td class="param"><code>UNDO_RETENTION</code> · <code>RETENTION GUARANTEE</code></td><td>quanto tempo tentar manter undo para leituras consistentes</td><td>900 s · sem garantia</td><td>tratar a retenção como promessa: sem garantia, undo é reaproveitado e vem <code>ORA-01555</code></td></tr>
+      <tr><td>SQL Server</td><td class="param"><code>READ_COMMITTED_SNAPSHOT</code> · <code>ALLOW_SNAPSHOT_ISOLATION</code></td><td>liga MVCC (versões no tempdb) para READ COMMITTED e para o nível SNAPSHOT</td><td>OFF no SQL Server instalado</td><td>ligar e não dimensionar o tempdb, que passa a guardar as versões</td></tr>
+      <tr><td>CockroachDB</td><td class="param"><code>default_transaction_isolation</code></td><td>nível padrão</td><td>serializable</td><td>não ter laço de retry no cliente: sob disputa, os erros <code>40001</code> chegam ao usuário</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Retry é parte da transação</h3><p>Em REPEATABLE READ ou SERIALIZABLE, refazer não é exceção: é o caminho normal sob disputa (45 retentativas no cenário 4). Refaça o bloco inteiro, com limite e backoff como no <a href="../resilience/08-retry-backoff.html">exemplo 08</a>, e sem efeitos externos dentro dele.</p></div>
+    <div class="note"><h3>Vigie a transação mais velha</h3><p>A idade da transação aberta mais antiga (<code>xact_start</code> no <code>pg_stat_activity</code>, history list length no InnoDB) explica inchaço, vacuum que não limpa e réplica atrasada. Alerte em minutos, não em horas.</p></div>
+    <div class="note"><h3>Inchaço e a volta do contador</h3><p>Acompanhe tuplas mortas por tabela e <code>age(datfrozenxid)</code> por banco. Tabelas quentes merecem autovacuum mais agressivo por tabela, em vez de um ajuste global.</p></div>
+    <div class="note"><h3>Nível por operação</h3><p>A maior parte do sistema fica bem em READ COMMITTED com <code>v = v + 1</code> e <code>FOR UPDATE</code> pontuais. Suba para SERIALIZABLE só nos fluxos com regra de várias linhas (agenda, estoque, plantão) e meça a taxa de <code>40001</code>.</p></div>
+    <div class="note"><h3>Regra no banco quando der</h3><p>Constraints <code>UNIQUE</code>, <code>CHECK</code> e, no Postgres, exclusion constraints para intervalos sobrepostos resolvem muitos write skews sem depender do nível nem do código.</p></div>
+    <div class="note"><h3>Teste com intercalação controlada</h3><p>Bug de isolamento quase nunca aparece em teste comum. Escreva testes que abrem duas transações e intercalam os passos, como o demo e o Hermitage, para cada fluxo crítico.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é MVCC e qual problema ele resolve?</summary>
-      <p>Controle de concorrência por múltiplas versões: um UPDATE cria uma versão nova em vez de sobrescrever, e cada transação lê de um snapshot. Leitores não bloqueiam escritores nem são bloqueados por eles. O custo é guardar versões antigas e limpá-las depois (vacuum, undo log).</p></details>
-    <details><summary>Quais são os níveis de isolamento e o que cada um permite?</summary>
-      <p>READ UNCOMMITTED permite dirty read; READ COMMITTED impede dirty read, mas permite non-repeatable read e fantasma; REPEATABLE READ (snapshot isolation, no Postgres) impede esses, mas permite write skew; SERIALIZABLE equivale a rodar as transações uma de cada vez. Lost update depende do banco: em snapshot isolation vira erro de serialização.</p></details>
-    <details><summary>O que é write skew? Dê um exemplo.</summary>
-      <p>Duas transações leem o mesmo conjunto, cada uma decide com base nele e muda uma linha diferente. Nenhuma escrita conflita, mas o resultado viola uma regra que cada uma verificou. Exemplo: dois médicos de plantão, a regra é ter pelo menos um, os dois saem ao mesmo tempo. Snapshot isolation deixa passar; SERIALIZABLE, FOR UPDATE nas linhas lidas ou uma constraint evitam.</p></details>
-    <details><summary>Como evitar lost update?</summary>
-      <p>Fazer a operação atômica no banco (<code>UPDATE ... SET v = v + 1</code>), travar a linha antes de ler (<code>SELECT ... FOR UPDATE</code>), usar concorrência otimista com versão (<code>UPDATE ... WHERE versao = :lida</code>, como no event store do exemplo 16), ou um nível que detecta e refazer.</p></details>
-    <details><summary>Snapshot isolation é serializável?</summary>
-      <p>Não. Impede as anomalias clássicas, mas permite write skew. O Oracle chama o seu snapshot isolation de SERIALIZABLE, o que já causou muitos bugs. O SSI (Postgres) acrescenta detecção de ciclos de dependências leitura/escrita e aborta uma das transações.</p></details>
-    <details><summary>Por que uma transação longa é um problema num banco MVCC?</summary>
-      <p>O snapshot dela impede o vacuum de apagar qualquer versão criada depois que ela começou. As tabelas e índices incham, as consultas ficam lentas, e no Postgres o horizonte de xid não avança. Por isso se limitam transações ociosas e se separam relatórios longos em réplicas.</p></details>
-    <details><summary>Qual nível usar?</summary>
-      <p>READ COMMITTED com operações atômicas e FOR UPDATE onde há "verificar e agir" cobre a maioria das aplicações. SERIALIZABLE quando as regras de negócio envolvem várias linhas e você prefere errar com retry a errar com dados. Em qualquer nível acima de READ COMMITTED, o código precisa refazer transações que recebem erro de serialização.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é MVCC e qual problema ele resolve?</summary>
+    <p>Controle de concorrência por múltiplas versões: um UPDATE cria uma versão nova em vez de sobrescrever, e cada transação lê de um snapshot. Leitores não bloqueiam escritores nem são bloqueados por eles. No cenário 1, T100 continua vendo 100 enquanto outras gravam 80 e 50. O custo é guardar versões antigas e limpá-las depois (vacuum, purge do undo).</p>
+    <p class="fu"><b>Follow-up:</b> "E duas escritas na mesma linha?" Escritores ainda se bloqueiam entre si: o segundo UPDATE espera o lock do primeiro. MVCC tira leitores da disputa, não escritores.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que MVCC elimina locks. Ele elimina locks de leitura; escrita, <code>FOR UPDATE</code> e DDL continuam travando.</p></details>
+  <details><summary>Quais são os níveis de isolamento e o que cada um permite?</summary>
+    <p>READ UNCOMMITTED permite dirty read; READ COMMITTED impede, mas permite non-repeatable read e fantasma (300 → 120 e 2 → 3 no cenário 3); REPEATABLE READ (snapshot isolation no Postgres) impede esses, mas permite write skew; SERIALIZABLE equivale a rodar uma transação por vez. A matriz do cenário 6 resume o Postgres.</p>
+    <p class="fu"><b>Follow-up:</b> "Isso vale para todo banco?" Não: o MySQL tem outro RR, o Oracle chama snapshot de SERIALIZABLE e o SQL Server só usa versões se a opção estiver ligada.</p>
+    <p class="pit"><b>Erro comum:</b> recitar a tabela ANSI como se descrevesse o banco que você usa. Ela nem menciona lost update e write skew.</p></details>
+  <details><summary>Como evitar lost update?</summary>
+    <p>No cenário 4, 10 clientes somando 1 com "ler e depois gravar" em READ COMMITTED terminam em 101: 9 somas perdidas. As saídas: operação atômica no banco (<code>UPDATE … SET v = v + 1</code>, 110 em 12 rodadas), travar antes de ler (<code>SELECT … FOR UPDATE</code>, 110 em 21 rodadas), concorrência otimista com versão (<code>WHERE versao = :lida</code>, como no <a href="../messaging/16-cqrs-event-sourcing.html">exemplo 16</a>) ou um nível que detecta e refazer (110, com 45 retentativas).</p>
+    <p class="fu"><b>Follow-up:</b> "Qual é a mais barata?" A atômica: uma ida ao banco, sem espera longa e sem retry. Só serve quando o novo valor dá para calcular no próprio SQL.</p>
+    <p class="pit"><b>Erro comum:</b> pôr a lógica no ORM (carrega, muda o campo, salva) e achar que a transação protege. Em READ COMMITTED, não protege.</p></details>
+  <details><summary>Por que uma transação longa é um problema num banco MVCC?</summary>
+    <p>O snapshot dela impede o vacuum de apagar qualquer versão que ela ainda possa enxergar. No cenário 7, com uma transação aberta desde o início, o vacuum remove 0 de 10.010 versões; depois do commit, remove 10.000. Tabelas e índices incham, consultas ficam lentas e, no Postgres, o horizonte de xid não avança.</p>
+    <p class="fu"><b>Follow-up:</b> "E o relatório que precisa de 2 horas?" Rodar numa réplica (sabendo que <code>hot_standby_feedback</code> traz o problema de volta ao primário) ou num snapshot exportado para o data warehouse.</p>
+    <p class="pit"><b>Erro comum:</b> procurar só consultas lentas. Uma sessão <i>idle in transaction</i> não consome CPU nenhuma e mesmo assim trava a limpeza.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que é write skew? Dê um exemplo.</summary>
+    <p>Duas transações leem o mesmo conjunto, cada uma decide com base nele e muda uma linha diferente. Nenhuma escrita conflita, mas o resultado viola uma regra que as duas verificaram. No cenário 5, Alice e Bob contam 2 de plantão, os dois saem, e em REPEATABLE READ sobram 0. SERIALIZABLE, <code>FOR UPDATE</code> nas linhas lidas ou uma constraint evitam.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a regra fosse 'não pode haver reserva sobreposta' e as linhas ainda não existem?" Aí não há linha para travar: precisa de SERIALIZABLE, de uma constraint de exclusão ou de travar uma linha "pai" (a sala).</p>
+    <p class="pit"><b>Erro comum:</b> achar que REPEATABLE READ resolve porque "a leitura é repetível". A leitura é; a regra de negócio não.</p></details>
+  <details><summary>Snapshot isolation é serializável?</summary>
+    <p>Não. Impede as anomalias clássicas e, no Postgres, também o lost update (first-updater-wins), mas permite write skew. O Oracle chama seu snapshot isolation de SERIALIZABLE, o que já causou muitos bugs.</p>
+    <p class="fu"><b>Follow-up:</b> "Então por que tanto banco usa SI?" Porque leitores nunca esperam e quase todas as cargas não têm o padrão "ler várias linhas, decidir, escrever em outra".</p>
+    <p class="pit"><b>Erro comum:</b> confundir "nenhum conflito de escrita" com "nenhuma anomalia". Write skew é justamente a anomalia sem conflito de escrita.</p></details>
+  <details><summary>Como o SSI detecta o problema sem travar leituras?</summary>
+    <p>Cada transação continua lendo do snapshot, mas o banco registra o que ela leu (locks de predicado que não bloqueiam). Quando uma transação escreve algo que outra concorrente leu, nasce uma dependência leitura→escrita. Duas dessas em sequência, entre transações concorrentes, formam a estrutura perigosa, e uma delas é abortada com <code>40001</code>. É o que barra Bob no cenário 5.</p>
+    <p class="fu"><b>Follow-up:</b> "Ele aborta só quando há ciclo de verdade?" Não: é conservador e aborta algumas transações que seriam seguras. A troca é não precisar montar o grafo inteiro.</p>
+    <p class="pit"><b>Erro comum:</b> achar que SERIALIZABLE no Postgres põe locks de leitura que bloqueiam, como um 2PL. Ninguém espera; alguém é abortado.</p></details>
+  <details><summary>Por que no MySQL o REPEATABLE READ ainda pode perder um UPDATE?</summary>
+    <p>Porque o InnoDB tem duas leituras: o <code>SELECT</code> comum lê do snapshot, mas o <code>UPDATE</code> lê a versão mais recente (locking read) e grava por cima. O "ler, somar 1, gravar" do cenário 4 pode perder somas também em RR: não há o erro de serialização que o Postgres levanta.</p>
+    <p class="fu"><b>Follow-up:</b> "E como resolve lá?" Igual ao demo: <code>SET v = v + 1</code>, <code>SELECT … FOR UPDATE</code> ou coluna de versão no <code>WHERE</code>.</p>
+    <p class="pit"><b>Erro comum:</b> levar o mesmo raciocínio entre bancos só porque o nome do nível é igual.</p></details>
+  <details><summary>Como o banco evita fantasmas?</summary>
+    <p>Com MVCC, um snapshot único (REPEATABLE READ no Postgres) já não vê linhas inseridas depois: 2 → 2 no cenário 3. Para leituras que travam, o InnoDB usa gap locks e next-key locks no índice, que impedem inserir no intervalo lido. Sem um índice adequado, o lock cobre muito mais do que o necessário.</p>
+    <p class="fu"><b>Follow-up:</b> "Ver o fantasma é o único problema?" Não: o pior é decidir com base na ausência ("não há reserva nesse horário") e outro inserir ao mesmo tempo. Isso é write skew, e snapshot não resolve.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o índice na coluna do filtro: o next-key lock vira um lock de tabela inteira na prática.</p></details>
+  <details><summary>Como o banco decide se uma versão é visível?</summary>
+    <p>Pelo snapshot: a lista de transações que já tinham feito commit quando ele foi tirado. Uma versão é visível se quem a criou (xmin) está no snapshot e quem a substituiu (xmax) não está, exatamente a tabela do cenário 1. READ COMMITTED tira um snapshot por comando; REPEATABLE READ, um só por transação.</p>
+    <p class="fu"><b>Follow-up:</b> "E as versões criadas pela própria transação?" Ela sempre vê as próprias escritas, mesmo sem commit; ninguém mais vê.</p>
+    <p class="pit"><b>Erro comum:</b> comparar por horário de commit. É por pertencer ou não ao snapshot: uma transação que fez commit um instante depois do snapshot fica invisível para sempre nele.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Qual nível você usaria?</summary>
+    <p>READ COMMITTED com operações atômicas e <code>FOR UPDATE</code> onde há "verificar e agir" cobre a maioria das aplicações. SERIALIZABLE quando a regra envolve várias linhas e você prefere errar com retry a errar com dados. Em qualquer nível acima de READ COMMITTED, o código precisa refazer transações que recebem erro de serialização.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o time não quer pensar nisso?" Banco serializável por padrão (como o CockroachDB) com retry automático na camada de acesso a dados, e medir a taxa de retries.</p>
+    <p class="pit"><b>Erro comum:</b> escolher o nível sem dizer qual anomalia você está evitando nem como trata o erro.</p></details>
+  <details><summary>Como impedir duas reservas da mesma sala no mesmo horário?</summary>
+    <p>É write skew com linhas que ainda não existem. Opções: uma exclusion constraint de intervalo no Postgres (a mais robusta), travar a linha da sala com <code>FOR UPDATE</code> antes de verificar, discretizar em blocos de horário com <code>UNIQUE</code> (sala, bloco), ou SERIALIZABLE com retry.</p>
+    <p class="fu"><b>Follow-up:</b> "E em escala, com muitas salas?" Travar por sala não disputa entre salas diferentes; o lock da sala é a "linha pai" que dá ao banco algo concreto para serializar.</p>
+    <p class="pit"><b>Erro comum:</b> <code>SELECT … FOR UPDATE</code> na tabela de reservas filtrando pelo horário: se não há nenhuma reserva, nada é travado.</p></details>
+  <details><summary>A tabela tem 1 GB de dados e ocupa 10 GB. O que aconteceu?</summary>
+    <p>Inchaço por versões mortas que não foram limpas, como no cenário 7 em escala. Causas típicas: transação ou slot de replicação antigo segurando o horizonte, autovacuum lento demais para a taxa de UPDATE, ou réplica com <code>hot_standby_feedback</code>. Primeiro ache e encerre o que segura o horizonte; depois deixe o vacuum alcançar e só então pense em recompactar a tabela.</p>
+    <p class="fu"><b>Follow-up:</b> "VACUUM FULL resolve?" Devolve o espaço, mas reescreve a tabela com lock exclusivo. Em produção, prefira ferramentas que reorganizam online, e corrija a causa antes.</p>
+    <p class="pit"><b>Erro comum:</b> rodar VACUUM em loop sem encerrar a transação velha: ele não pode remover nada que ela ainda enxerga.</p></details>
+  <details><summary>Depois de ligar SERIALIZABLE, os erros 40001 subiram para 5%. E agora?</summary>
+    <p>Primeiro, confirmar que todo erro é refeito automaticamente; 5% com retry pode ser aceitável. Depois, reduzir a disputa: transações mais curtas, ler só o necessário (menos locks de predicado), índices nas colunas filtradas para evitar promoção a lock de página, relatórios como <code>READ ONLY DEFERRABLE</code> e, para os fluxos simples, voltar a READ COMMITTED com operações atômicas.</p>
+    <p class="fu"><b>Follow-up:</b> "Como saber se são conflitos reais?" Com logs da mensagem de erro e das transações envolvidas; muitos aborts com promoções de lock indicam falsos positivos, não disputa real.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o número de retries sem limite: sob disputa, isso multiplica a carga, como as tempestades de retry do <a href="../resilience/08-retry-backoff.html">exemplo 08</a>.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: um banco MVCC em memória com as regras de visibilidade do Postgres (xmin/xmax e snapshots), transações intercaladas passo a passo numa ordem fixa, 10 clientes somando 1 a um contador que começa em 100 no cenário 4 e 10 linhas com 1.000 UPDATEs cada no cenário 7. Nada é medido em tempo; "rodadas" contam passos da intercalação. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/mvcc/MvccDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=21</code>.</p>
 </section>
 

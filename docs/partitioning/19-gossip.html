@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10–12 (acento verde-azulado, tema particionamento e replicação).
-   Cluster ao vivo no topo (anel + φ por par); depois epidemia → membership → phi → crash → falsos positivos → limiar → partição → SWIM e produção → entrevista.
+   Cluster ao vivo no topo (anel + φ por par); depois epidemia → membership → phi → crash → falsos positivos → limiar → partição → como o mercado usa → tecnologias e configurações → em produção → entrevista (3 grupos) → rodando o exemplo.
    Gráfico de φ: série única (--chart, validada nas duas superfícies) + linha de limiar em --bad. */
 :root {
   --bg: #F1F4F6;
@@ -189,6 +189,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -197,9 +210,21 @@ details .table-wrap { margin-top: 10px; border: none; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
     <a href="12-distributed-lock.html">12 · Lock distribuído</a>
     <a href="19-gossip.html" aria-current="page">19 · Gossip e detecção de falhas</a>
     <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 19 · particionamento e replicação</span>
   <h1>Gossip e detecção de falhas</h1>
@@ -432,36 +457,148 @@ t=91,9 s  ninguém suspeita de ninguém</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Gossip aparece onde não se quer um ponto central para saber quem está no cluster. Cada sistema escolhe de um jeito diferente entre rapidez de detecção, falsos positivos e banda.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Xerox · Demers et al., PODC 1987</span><h3>De onde vem a ideia</h3>
+      <p><b>Problema:</b> manter réplicas de um banco de nomes iguais em centenas de servidores. Mandar cada atualização direto para todos falhava sempre em algum.</p>
+      <p><b>Escolha:</b> dois mecanismos epidêmicos. O <em>rumor mongering</em> espalha a novidade rápido e "perde o interesse" depois de um tempo. A <em>anti-entropia</em> compara réplicas inteiras em segundo plano e pega quem ficou de fora.</p>
+      <p><b>Trade-off:</b> o boato sozinho deixa uma fração sem saber; a anti-entropia sozinha é cara. No cenário 1, push-pull alcança 8.192 nós em 11,4 rodadas, contra 23,1 só com push. A comparação de réplicas com árvores de Merkle é o <a href="24-merkle-anti-entropy.html">exemplo 24</a>.</p></div>
+    <div class="case"><span class="who">Cassandra · ScyllaDB</span><h3>Gossip com heartbeats e phi 8</h3>
+      <p><b>Problema:</b> cada nó precisa saber o anel, a carga e o estado dos outros sem um coordenador.</p>
+      <p><b>Escolha:</b> a cada segundo, troca com um par vivo (às vezes também com um inalcançável ou um seed), em três mensagens (SYN, ACK, ACK2). O estado vai versionado por geração e versão. A detecção é phi accrual com limiar 8. O gossip também carrega os tokens do anel (<a href="04-consistent-hashing.html">exemplo 04</a>) e a versão do schema.</p>
+      <p><b>Trade-off:</b> phi 8 quase não acusa inocentes, mas demora. No cenário 3 os 15 observadores percebem o crash entre 24,6 s e 31,1 s; um timeout de 5 s perceberia em 4,5 a 7,6 s, mas no cenário 4 acusa 418 vezes um nó vivo.</p></div>
+    <div class="case"><span class="who">SWIM · Das, Gupta e Motivala, DSN 2002</span><h3>Sondar em vez de esperar</h3>
+      <p><b>Problema:</b> com heartbeats para todos, a carga e o tempo de detecção crescem com o cluster.</p>
+      <p><b>Escolha:</b> a cada período, cada nó sonda um par. Sem resposta, pede a k outros que sondem por ele (probe indireto). Ainda sem resposta, o par vira <em>suspeito</em>, e só depois de um prazo é declarado morto. As notícias de entrada, suspeita e morte viajam de carona nos próprios pings.</p>
+      <p><b>Trade-off:</b> carga constante por nó e o probe indireto descarta "o meu caminho até ele caiu". O ponto fraco é um nó sobrecarregado: ele responde tarde e acusa os outros, o problema que o caso seguinte trata.</p></div>
+    <div class="case"><span class="who">HashiCorp memberlist · Lifeguard (2017)</span><h3>Quem atrasou pode ser você</h3>
+      <p><b>Problema:</b> em produção, o SWIM puro acusava nós vivos quando o <em>observador</em> estava lento (CPU saturada, pausa, rede local congestionada).</p>
+      <p><b>Escolha:</b> a extensão Lifeguard dá ao nó uma noção da própria saúde. Se ele percebe que perde acks e respostas, alonga os próprios timeouts. O prazo de suspeita também encurta conforme outros nós confirmam a suspeita de forma independente. A memberlist é a base do Serf, do Consul e do Nomad (o catálogo do Consul está no <a href="../traffic/46-service-discovery.html">exemplo 46</a>).</p>
+      <p><b>Trade-off:</b> é o cenário 4 visto do outro lado: o nó 7 congela 8 s e, ao acordar, acusa os 15 com o timeout de 5 s. Com consciência da própria saúde, ele desconfiaria de si antes de acusar os outros.</p></div>
+    <div class="case"><span class="who">Akka Cluster</span><h3>Detectar não é derrubar</h3>
+      <p><b>Problema:</b> um membro "inalcançável" pode voltar; tirá-lo do cluster é outra decisão.</p>
+      <p><b>Escolha:</b> phi accrual com distribuição normal, limiar 8 e uma pausa aceitável de heartbeat. Marcar como inalcançável é automático; remover do cluster (<em>downing</em>) é de uma estratégia separada, como o Split Brain Resolver, que decide qual lado de uma partição continua (por maioria, por exemplo).</p>
+      <p><b>Trade-off:</b> sem uma estratégia de downing o cluster não remove ninguém sozinho. A antiga opção de remover automaticamente depois de um tempo foi retirada porque, numa partição, cada lado removia o outro: o cenário 6, com dois clusters seguindo cada um por si.</p></div>
+    <div class="case"><span class="who">Amazon S3 · julho de 2008</span><h3>Gossip espalha o erro tão rápido quanto a verdade</h3>
+      <p><b>Problema:</b> segundo o relato público da AWS, um único bit corrompido numa mensagem do protocolo que espalhava o estado dos servidores se propagou pelo sistema, e os servidores deixaram de atender requisições.</p>
+      <p><b>Escolha:</b> a recuperação exigiu parar o sistema e limpar esse estado. Depois, a AWS passou a validar as mensagens com checksum e a ter como limpar o estado de gossip sem parar tudo.</p>
+      <p><b>Trade-off:</b> a mesma propriedade do cenário 1, chegar a todos em log N rodadas, vale para um dado errado. Validar o que entra no gossip é tão importante quanto espalhar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros que decidem quanto tempo um nó morto parece vivo, quantos vivos são acusados e quanta banda o gossip gasta. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cassandra</td><td class="param"><code>phi_convict_threshold</code></td><td>limiar do phi accrual para marcar um par como DOWN</td><td>8</td><td>mexer sem medir: com distribuição exponencial, cada ponto a mais são ~2,3 intervalos médios a mais até acusar (cenário 5: 16,1 s com 4, 30,3 s com 8)</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>seed_provider</code> · <code>seeds</code></td><td>quem um nó novo procura para entrar no gossip</td><td>—</td><td>pôr todos os nós como seed, ou só seeds que podem estar fora; um seed não faz bootstrap de dados ao entrar</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>-Dcassandra.ring_delay_ms</code></td><td>quanto um nó escuta o gossip antes de assumir tokens ao entrar</td><td>30 s</td><td>baixar para entrar mais rápido e o nó decidir com uma visão incompleta do anel</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>nodetool gossipinfo</code> · <code>status</code></td><td>mostram o estado versionado e a visão UP/DOWN</td><td>—</td><td>olhar um nó só: é a visão local dele; numa partição, cada lado mostra o outro como DOWN (cenário 6)</td></tr>
+      <tr><td>memberlist</td><td class="param"><code>ProbeInterval</code> · <code>ProbeTimeout</code></td><td>período entre sondagens e quanto esperar o ack direto</td><td>LAN: 1 s · 500 ms; WAN: 5 s · 3 s</td><td>usar o perfil LAN entre regiões: o RTT passa do timeout e os nós remotos viram suspeitos o tempo todo</td></tr>
+      <tr><td>memberlist</td><td class="param"><code>IndirectChecks</code></td><td>quantos nós sondam por você antes de suspeitar</td><td>3</td><td>zerar para economizar: perde-se a separação entre "nó morto" e "meu caminho caiu"</td></tr>
+      <tr><td>memberlist</td><td class="param"><code>GossipInterval</code> · <code>GossipNodes</code></td><td>a cada quanto e para quantos nós se manda o lote de notícias</td><td>LAN: 200 ms · 3; WAN: 500 ms · 4</td><td>subir os dois para "convergir mais rápido": a banda por nó cresce na mesma proporção, e o ganho é logarítmico (cenário 1)</td></tr>
+      <tr><td>memberlist</td><td class="param"><code>SuspicionMult</code></td><td>quanto dura a suspeita antes de declarar morto; cresce com log N e com o período de sondagem</td><td>LAN: 4; WAN: 6</td><td>baixar para detectar mais rápido e tirar do acusado o tempo de se defender</td></tr>
+      <tr><td>memberlist</td><td class="param"><code>RetransmitMult</code></td><td>quantas vezes cada notícia é repassada (também escala com log N)</td><td>4</td><td>baixar demais e parte do cluster nunca ouvir a notícia; a anti-entropia periódica é que cobre o resto</td></tr>
+      <tr><td>memberlist</td><td class="param"><code>AwarenessMaxMultiplier</code></td><td>teto do fator com que a saúde local (Lifeguard) alonga os timeouts</td><td>8</td><td>desligar a consciência local e voltar a ter nós sobrecarregados acusando os outros (cenário 4)</td></tr>
+      <tr><td>memberlist</td><td class="param"><code>UDPBufferSize</code></td><td>tamanho máximo de um pacote de gossip; limita quantas notícias vão de carona</td><td>1400 bytes</td><td>subir acima do MTU do caminho e ter pacotes fragmentados ou descartados</td></tr>
+      <tr><td>Consul · Serf</td><td class="param"><code>encrypt</code> · <code>consul keyring</code></td><td>cifra e autentica as mensagens de gossip com uma chave compartilhada</td><td>sem cifra</td><td>deixar o gossip aberto numa rede compartilhada: qualquer um pode injetar membros ou suspeitas</td></tr>
+      <tr><td>Akka</td><td class="param"><code>akka.cluster.failure-detector.*</code>: <code>threshold</code> · <code>heartbeat-interval</code> · <code>acceptable-heartbeat-pause</code></td><td>limiar do phi, período do heartbeat e a pausa tolerada antes de o phi subir</td><td>8.0 · 1 s · 3 s</td><td>pausas de GC maiores que a pausa aceitável marcam o nó como inalcançável; ajuste o GC antes de alargar a pausa</td></tr>
+      <tr><td>Akka</td><td class="param"><code>akka.cluster.downing-provider-class</code></td><td>quem decide remover um membro inalcançável (por exemplo, o Split Brain Resolver)</td><td>nenhum</td><td>nenhuma estratégia: o inalcançável nunca sai e o cluster não converge; uma estratégia sem quórum: dois clusters numa partição</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Variações em produção</h2>
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Cassandra e ScyllaDB</h3><p>Gossip a cada segundo com um par vivo (e às vezes com um morto ou um seed), em três mensagens (SYN, ACK, ACK2). Phi accrual com <code>phi_convict_threshold = 8</code>. O gossip também carrega o estado do nó: tokens do anel (<a href="04-consistent-hashing.html">exemplo 04</a>), carga, versão do schema.</p></div>
-    <div class="note"><h3>Akka Cluster</h3><p>Phi accrual com distribuição normal (média e desvio padrão), em vez de exponencial: um par com intervalos regulares é acusado mais cedo que um par irregular com a mesma média.</p></div>
-    <div class="note"><h3>SWIM: Consul, Serf, memberlist</h3><p>Em vez de esperar heartbeats, cada nó sonda um par por vez. Sem resposta, pede a k outros que sondem por ele (probe indireto), o que separa "o nó morreu" de "o meu caminho até ele caiu". Suspeitas viajam no próprio gossip, e o acusado pode se defender. A extensão Lifeguard reduz falsos positivos de nós sobrecarregados.</p></div>
-    <div class="note"><h3>Redis Cluster</h3><p>Os nós trocam pings no barramento do cluster. Um nó sem resposta vira PFAIL (suspeito) na visão local; vira FAIL quando a maioria dos masters concorda, e só então começa o failover da réplica.</p></div>
+    <div class="note"><h3>Geração nova a cada reinício</h3><p>O heartbeat só cresce, mas um processo que reinicia recomeça do zero. Por isso o estado leva também uma geração (no Cassandra, o horário do boot): geração maior vence, e um nó reiniciado não parece "atrasado" para sempre.</p></div>
+    <div class="note"><h3>Valide o que entra</h3><p>Checksum nas mensagens, versão do protocolo e limites de tamanho. Uma mensagem corrompida chega a todos tão rápido quanto uma boa, como no S3 em 2008. Tenha também como limpar o estado de gossip sem parar o cluster inteiro.</p></div>
+    <div class="note"><h3>Suspeitar, declarar e agir são três passos</h3><p>Acusar um nó é barato; rebalancear dados ou fazer failover é caro. Dê um atraso entre o DOWN e a ação, e deixe a decisão de quem escreve para o quórum ou o consenso (<a href="10-quorum-replication.html">exemplo 10</a>, <a href="11-raft-consensus.html">exemplo 11</a>).</p></div>
+    <div class="note"><h3>Meça os flaps</h3><p>Alarme em transições UP→DOWN→UP por hora, por par. Um par que oscila é rede ruim ou nó sobrecarregado, não crash. Meça também o tempo de convergência depois de uma entrada e o tamanho do estado de gossip por nó.</p></div>
+    <div class="note"><h3>Banda cresce com o estado</h3><p>A conta de mensagens por nó não depende de N (na memberlist LAN, 3 destinos a cada 200 ms, 15 lotes por segundo), mas o estado de cada membro sim. Em clusters grandes, mande só o que mudou e deixe a troca completa para a anti-entropia periódica.</p></div>
+    <div class="note"><h3>A pausa local acusa os outros</h3><p>No cenário 4, o nó que congelou 8 s acusa os 15 ao acordar. Resolva a causa (GC, CPU, swap), use um detector com noção da própria saúde e trate rajadas de acusações vindas de um único nó como sintoma dele.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é um protocolo de gossip e por que usar?</summary>
-      <p>Cada nó, periodicamente, troca estado com um par aleatório. A informação se espalha como uma epidemia, chegando a todos em O(log N) rodadas, com carga constante por nó e sem ponto central de falha. Serve para membership, detecção de falhas e espalhar metadados (topologia, schema, carga).</p></details>
-    <details><summary>Por que um heartbeat que só cresce, e não um horário?</summary>
-      <p>Porque relógios de máquinas diferentes não são sincronizados. Comparar "o maior contador" funciona com qualquer relógio, e cada nó mede os intervalos com o próprio relógio local, só para calcular o seu φ.</p></details>
-    <details><summary>Por que não basta um timeout fixo?</summary>
-      <p>Um timeout fixo é uma única régua para todos os pares e todas as condições de rede. Curto demais, acusa nós vivos durante pausas de GC e picos de latência; longo demais, demora a detectar. O phi accrual adapta o tempo ao histórico de cada par e expressa o limiar como probabilidade de erro.</p></details>
-    <details><summary>Como funciona o phi accrual?</summary>
-      <p>Para cada par, guarda os intervalos recentes entre notícias. Com a distribuição desses intervalos, calcula φ = −log₁₀ da chance de o próximo heartbeat ainda chegar depois do silêncio atual. Com distribuição exponencial (Cassandra), φ = 0,434 · Δt / média. O nó é acusado quando φ passa do limiar (8 no Cassandra).</p></details>
-    <details><summary>É possível um detector de falhas perfeito?</summary>
-      <p>Não numa rede assíncrona: um nó lento e um nó morto são indistinguíveis por um tempo, e é por isso que o consenso precisa de hipóteses de tempo (FLP). Todo detector escolhe entre completude (detectar todo crash) e precisão (não acusar vivos), e o tempo até detectar é o preço da precisão.</p></details>
-    <details><summary>O que acontece numa partição?</summary>
-      <p>Cada lado passa a ver o outro como morto, e as duas visões são coerentes. O gossip não decide quem está certo: quem aceita escritas precisa de maioria (quórum ou líder eleito). Quando a rede volta, o primeiro gossip que atravessa espalha os heartbeats novos e as suspeitas somem.</p></details>
-    <details><summary>Gossip ou SWIM?</summary>
-      <p>Gossip com heartbeats (Cassandra) é simples e espalha qualquer estado junto. SWIM sonda um par por vez e usa probes indiretos antes de suspeitar, o que dá carga constante por nó e menos falsos positivos por problema de um único caminho de rede. Consul e Serf usam SWIM (via memberlist).</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um protocolo de gossip e por que usar?</summary>
+    <p>Cada nó, periodicamente, troca estado com um par aleatório. A informação se espalha como uma epidemia e chega a todos em O(log N) rodadas, com carga constante por nó e sem ponto central de falha. No cenário 1, de 16 para 8.192 nós (512×), as rodadas com push-pull vão de 4,1 para 11,4. Serve para membership, detecção de falhas e espalhar metadados como topologia, schema e carga.</p>
+    <p class="fu"><b>Follow-up:</b> e a consistência? Gossip é eventual: por um tempo, nós diferentes têm visões diferentes, e nada ali decide conflitos.</p>
+    <p class="pit"><b>Erro comum:</b> usar gossip para algo que precisa de acordo, como quem é o líder ou o próximo id. Isso é consenso (<a href="11-raft-consensus.html">exemplo 11</a>).</p></details>
+  <details><summary>Push, pull ou push-pull?</summary>
+    <p>No push, quem sabe conta; no começo é rápido, mas os últimos que faltam dependem de serem sorteados. No pull, quem não sabe pergunta; no fim é rápido. Push-pull faz os dois numa troca. No cenário 1, com 8.192 nós, push leva 23,1 rodadas, push com 3 destinos 10,4 e push-pull 11,4, com uma troca por nó por rodada.</p>
+    <p class="fu"><b>Follow-up:</b> por que não aumentar o fanout? Diminui as rodadas devagar (log N na base do fanout) e multiplica a banda.</p>
+    <p class="pit"><b>Erro comum:</b> comparar só rodadas, sem contar mensagens por rodada. Push com 3 destinos e push-pull terminam perto, com custos diferentes.</p></details>
+  <details><summary>Por que um heartbeat que só cresce, e não um horário?</summary>
+    <p>Porque relógios de máquinas diferentes não são sincronizados. Comparar "o maior contador" funciona com qualquer relógio, e cada nó mede os intervalos com o próprio relógio local, só para calcular o seu φ.</p>
+    <p class="fu"><b>Follow-up:</b> e quando o nó reinicia e o contador volta a zero? O estado leva uma geração (o horário do boot, no Cassandra), comparada antes do contador.</p>
+    <p class="pit"><b>Erro comum:</b> mandar o horário de parede e comparar entre nós: um relógio adiantado parece vivo para sempre.</p></details>
+  <details><summary>Por que não basta um timeout fixo?</summary>
+    <p>Um timeout fixo é uma única régua para todos os pares e todas as condições de rede. No cenário 4, o timeout de 5 s faz 15 nós acusarem o nó 7 durante uma pausa de GC de 8 s, e acusa 418 vezes o nó 12, que tem 70% de perda. O phi 8 acusa 0 vezes nos dois casos, porque adapta o tempo ao histórico de cada par.</p>
+    <p class="fu"><b>Follow-up:</b> então timeout fixo nunca serve? Serve quando os pares são parecidos: no cenário 5, 10 s detecta em 11,7 s sem acusar ninguém.</p>
+    <p class="pit"><b>Erro comum:</b> escolher o timeout pela média do intervalo. A cauda é que acusa inocentes.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como funciona o phi accrual?</summary>
+    <p>Para cada par, guarda os intervalos recentes entre notícias. Com a distribuição desses intervalos, calcula φ = −log₁₀ da chance de o próximo heartbeat ainda chegar depois do silêncio atual. Com distribuição exponencial (Cassandra), φ = 0,434 · Δt / média. No cenário 3, com média de 1,5 s, o φ do nó 5 passa de 8 em t = 90 s, cerca de 18 médias depois da última notícia.</p>
+    <p class="fu"><b>Follow-up:</b> e com distribuição normal, como no Akka? Um par muito regular é acusado mais cedo que um irregular com a mesma média.</p>
+    <p class="pit"><b>Erro comum:</b> ler φ = 8 como "8 segundos". É uma probabilidade: 10⁻⁸ de o silêncio ser normal.</p></details>
+  <details><summary>É possível um detector de falhas perfeito?</summary>
+    <p>Não numa rede assíncrona: um nó lento e um nó morto são indistinguíveis por um tempo, e é por isso que o consenso precisa de hipóteses de tempo (FLP). Todo detector escolhe entre completude (detectar todo crash) e precisão (não acusar vivos). No cenário 5, nenhum limiar detecta em poucos segundos sem acusar alguém.</p>
+    <p class="fu"><b>Follow-up:</b> então como o Raft elege líder? Usa timeouts e aceita eleições desnecessárias; a segurança não depende do detector, só a disponibilidade.</p>
+    <p class="pit"><b>Erro comum:</b> projetar como se o DOWN fosse verdade. É uma suspeita com probabilidade de erro.</p></details>
+  <details><summary>Como escolher o limiar?</summary>
+    <p>Pelo custo de cada erro. No cenário 5: phi 1 detecta em 4,7 s com 2.427 acusações de vivos; phi 2, em 8,9 s com 7; phi 4, em 16,1 s com 0; phi 8, em 30,3 s com 0. Se acusar um vivo dispara rebalanceamento caro, um limiar alto compensa; se o cliente pode tentar outra réplica, dá para detectar devagar.</p>
+    <p class="fu"><b>Follow-up:</b> e se precisar detectar rápido e acusar pouco? Separe: o cliente desvia de um nó lento na hora (timeout por requisição), e o cluster só remove com phi alto.</p>
+    <p class="pit"><b>Erro comum:</b> copiar o limiar de outro sistema sem medir a própria rede e as pausas de GC.</p></details>
+  <details><summary>Gossip ou SWIM?</summary>
+    <p>Gossip com heartbeats (Cassandra) é simples e espalha qualquer estado junto. SWIM sonda um par por vez e usa probes indiretos antes de suspeitar, o que dá carga constante por nó e menos falsos positivos por problema de um único caminho de rede. Consul, Serf e Nomad usam SWIM via memberlist, com a extensão Lifeguard.</p>
+    <p class="fu"><b>Follow-up:</b> o SWIM ainda usa gossip? Usa para disseminar: entradas, suspeitas e mortes vão de carona nos pings.</p>
+    <p class="pit"><b>Erro comum:</b> tratar os dois como excludentes. Detecção e disseminação são peças separadas, e os sistemas misturam.</p></details>
+  <details><summary>Para que serve o probe indireto?</summary>
+    <p>Para separar "o nó morreu" de "o meu caminho até ele caiu". Sem ack direto, o nó pede a k outros (3 na memberlist) que sondem por ele. Se algum recebe resposta, o par está vivo e o problema era local. Só sem nenhuma resposta ele vira suspeito, e ainda tem um prazo para se defender.</p>
+    <p class="fu"><b>Follow-up:</b> e se o lento for quem sonda? Os probes indiretos voltam, mas tarde; é o caso que o Lifeguard trata alongando os timeouts do próprio observador.</p>
+    <p class="pit"><b>Erro comum:</b> declarar morto na primeira sondagem sem resposta. Uma perda de pacote vira um nó removido.</p></details>
+  <details><summary>Quanto custa o gossip num cluster de 10 mil nós?</summary>
+    <p>O número de mensagens por nó por segundo é fixo: depende do intervalo e do fanout, não de N. O tempo para todos saberem cresce com log N (cenário 1). O que cresce com N é o estado: cada membro ocupa espaço em cada troca, e uma troca completa pode não caber num pacote.</p>
+    <p class="fu"><b>Follow-up:</b> como manter pequeno? Mandar só notícias recentes, limitar as retransmissões (log N vezes) e deixar a troca completa para uma anti-entropia rara.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que gossip é "O(N²) mensagens". Por rodada é O(N) no total e O(1) por nó.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>O que acontece numa partição?</summary>
+    <p>Cada lado passa a ver o outro como morto, e as duas visões são coerentes. No cenário 6, em t = 60 s, 29 dos 30 pares que cruzam a partição já se veem como DOWN, e todos em t = 63 s. O gossip não decide quem está certo: quem aceita escritas precisa de maioria. Quando a rede volta, em 1,9 s ninguém suspeita mais de ninguém.</p>
+    <p class="fu"><b>Follow-up:</b> e quem remove os membros do outro lado? Uma estratégia de downing com quórum, como o Split Brain Resolver do Akka; sem quórum, os dois lados removem um ao outro.</p>
+    <p class="pit"><b>Erro comum:</b> deixar cada lado tirar o outro do cluster automaticamente. Vira dois clusters.</p></details>
+  <details><summary>Um nó novo liga: como todos ficam sabendo?</summary>
+    <p>Ele só precisa conhecer um seed. No cenário 2, o nó 9 liga em t = 10 s conhecendo só o nó 1: em 0,3 s sabe dos 8 membros, e em t = 11,9 s todos sabem dele. Ninguém anunciou nada para todo mundo; a notícia se espalhou como qualquer outra.</p>
+    <p class="fu"><b>Follow-up:</b> e se o seed estiver fora? Liste 2 ou 3 seeds por datacenter, estáveis, e não todos os nós.</p>
+    <p class="pit"><b>Erro comum:</b> tratar o seed como coordenador. Depois da entrada, ele é um nó como os outros.</p></details>
+  <details><summary>Um nó volta de uma pausa de GC e acusa o cluster inteiro. O que fazer?</summary>
+    <p>É o cenário 4: o nó 7 congela 8 s e, com timeout de 5 s, acusa os 15 ao acordar, porque para ele ninguém deu notícia. O problema é dele. Com phi 8 ele acusa 0. Detectores com noção da própria saúde (Lifeguard) alongam os timeouts de quem está perdendo acks, e uma rajada de acusações vinda de um único nó deve ser lida como sintoma desse nó.</p>
+    <p class="fu"><b>Follow-up:</b> e a causa? Pausa de GC, CPU saturada ou swap; ajuste o GC antes de afrouxar o detector.</p>
+    <p class="pit"><b>Erro comum:</b> subir o timeout de todo o cluster por causa de um nó doente.</p></details>
+  <details><summary>Como você testaria um detector de falhas?</summary>
+    <p>Numa simulação determinística: relógio simulado, sementes fixas, perda e latência injetadas por par, pausas e partições programadas. Assim cada número desta página sai igual em toda execução e dá para comparar detectores no mesmo tráfego. Depois, em ambiente real, injete as mesmas falhas com ferramentas de caos.</p>
+    <p class="fu"><b>Follow-up:</b> o que medir? Tempo de detecção por observador (mediana e último), acusações de vivos e tempo de recuperação depois da partição.</p>
+    <p class="pit"><b>Erro comum:</b> testar só o crash limpo. As falhas que acusam inocentes são as parciais: perda alta num par, pausa longa, observador lento.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: relógio simulado (nenhum <code>sleep</code> de verdade) e sementes fixas. Cada nó faz push-pull com um par aleatório a cada 1 s e confere o detector a cada 100 ms. O phi usa uma janela de 100 intervalos, que começa com uma amostra de 2 s. No cenário 1, as rodadas são a média de 50 execuções. Os cenários 3 a 5 usam 16 nós; o 4 e o 5 simulam 10 minutos. A saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/gossip/GossipDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=19</code>.</p>
 </section>
 

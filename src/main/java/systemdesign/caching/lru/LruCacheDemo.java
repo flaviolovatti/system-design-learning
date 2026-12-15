@@ -181,6 +181,9 @@ public class LruCacheDemo {
     }
 
     /** Uma chave quente expira e 100 requisições chegam juntas. */
+    /** Premissas do modelo de tempo do cenário 6 (não é medição): pool de conexões do banco e custo da consulta. */
+    static final int DB_CONNECTIONS = 10, DB_QUERY_MS = 100;
+
     static void scenario6_stampede() throws InterruptedException {
         title("Cenário 6 — Cache stampede: a chave da home expira com 100 requisições simultâneas");
         for (boolean coalesce : new boolean[]{false, true}) {
@@ -188,12 +191,14 @@ public class LruCacheDemo {
             LruCache<String, String> cache = new LruCache<>(10);
             SingleFlight<String, String> flight = new SingleFlight<>();
             CountDownLatch go = new CountDownLatch(1);
-            long start = System.nanoTime();
+            // todas as 100 leem o cache antes de qualquer uma ir ao banco: o pior caso, sempre igual
+            java.util.concurrent.CyclicBarrier allMissed = new java.util.concurrent.CyclicBarrier(100);
             try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
                 for (int i = 0; i < 100; i++) {
                     pool.submit(() -> {
                         go.await();
                         String v = cache.get("home");
+                        allMissed.await();
                         if (v == null) {
                             java.util.concurrent.Callable<String> loadFromDb = () -> {
                                 dbCalls.incrementAndGet();
@@ -208,8 +213,10 @@ public class LruCacheDemo {
                 }
                 go.countDown();
             }
-            System.out.printf("  %-28s consultas ao banco: %3d | tempo total: %d ms%n",
-                    coalesce ? "COM single-flight:" : "SEM proteção:", dbCalls.get(), (System.nanoTime() - start) / 1_000_000);
+            int calls = dbCalls.get();
+            long modeledMs = (long) Math.ceil(calls / (double) DB_CONNECTIONS) * DB_QUERY_MS;
+            System.out.printf("  %-28s consultas ao banco: %3d | última resposta em ~%,d ms (modelo: %d conexões, %d ms por consulta)%n",
+                    coalesce ? "COM single-flight:" : "SEM proteção:", calls, modeledMs, DB_CONNECTIONS, DB_QUERY_MS);
         }
         System.out.print("""
                 » Sem proteção, todas as 100 dão miss juntas e fazem a mesma consulta: o banco recebe 100× a carga
@@ -223,23 +230,30 @@ public class LruCacheDemo {
     /** 8 threads martelando o mesmo LruCache: a estrutura continua consistente? */
     static void scenario7_concurrency() throws InterruptedException {
         title("Cenário 7 — Concorrência: 8 threads × 200 mil operações num LRU de 1.000 itens");
+        // 1) números de hit ratio e despejos: as 8 sequências intercaladas uma operação por vez, sempre na mesma ordem
+        int[][] streams = new int[8][];
+        for (int t = 0; t < 8; t++) streams[t] = Policies.zipf(5_000, 1.0, 200_000, 100 + t);
+        LruCache<Integer, Integer> det = new LruCache<>(1000);
+        for (int i = 0; i < 200_000; i++)
+            for (int t = 0; t < 8; t++) { int k = streams[t][i]; if (det.get(k) == null) det.put(k, k); }
+        System.out.printf("  intercalado (determinístico): 1,6 milhão de operações | hit ratio %.1f%% | despejos %,d%n",
+                100 * det.hitRatio(), det.evictions());
+        // 2) as mesmas sequências em 8 threads de verdade: a ordem muda a cada execução, a estrutura não pode quebrar
         LruCache<Integer, Integer> c = new LruCache<>(1000);
         CountDownLatch go = new CountDownLatch(1);
-        long start = System.nanoTime();
         try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
             for (int t = 0; t < 8; t++) {
                 int seed = t;
                 pool.submit(() -> {
                     go.await();
-                    int[] keys = Policies.zipf(5_000, 1.0, 200_000, 100 + seed);
-                    for (int k : keys) if (c.get(k) == null) c.put(k, k);
+                    for (int k : streams[seed]) if (c.get(k) == null) c.put(k, k);
                     return null;
                 });
             }
             go.countDown();
         }
-        System.out.printf("  1,6 milhão de operações em %d ms | hit ratio %.1f%% | despejos %,d | estrutura consistente: %s%n",
-                (System.nanoTime() - start) / 1_000_000, 100 * c.hitRatio(), c.evictions(), c.checkInvariants() ? "sim" : "NÃO");
+        System.out.printf("  8 threads de verdade: 1,6 milhão de operações | estrutura consistente (lista e mapa de acordo): %s%n",
+                c.checkInvariants() ? "sim" : "NÃO");
         System.out.println("  » Um lock exclusivo mantém lista e mapa sempre de acordo. Com muitas threads ele vira gargalo:");
         System.out.println("    é aí que entram caches com buffers de acesso (Caffeine) ou particionados em segmentos.");
     }

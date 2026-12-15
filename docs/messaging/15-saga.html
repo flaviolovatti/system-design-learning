@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13 e 14).
-   Saga passo a passo no topo; depois por que não 2PC → orquestração → falhas → quedas e idempotência → coreografia → isolamento → pivô → produção → entrevista. */
+   Saga passo a passo no topo; depois por que não 2PC → orquestração → falhas → quedas e idempotência → coreografia → isolamento → pivô → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups). */
 :root {
   --bg: #F3F4EF;
   --surface: #FFFFFF;
@@ -164,6 +164,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -172,8 +186,14 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
     <a href="14-exactly-once.html">14 · Exactly-once</a>
     <a href="15-saga.html" aria-current="page">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
   </nav>
   <span class="eyebrow">System design · exemplo 15 · mensageria</span>
   <h1>Saga Pattern</h1>
@@ -464,6 +484,84 @@ resultado: A CANCELADO, B APROVADO, estoque 0</pre>
   <p>Uma saga bem desenhada tem três partes, nesta ordem: passos <strong>compensáveis</strong> (podem falhar e ser desfeitos), a <strong>transação pivô</strong> (o ponto sem volta; se ela dá certo, a saga vai até o fim) e passos <strong>retentáveis</strong> (não podem ser desfeitos, mas sempre acabam dando certo se repetidos). Enviar mercadoria, mandar um e-mail ou chamar um parceiro sem estorno não têm compensação: tudo que pode falhar de verdade precisa vir antes deles. Na ordem errada, cada um dos 47 cartões recusados virou mercadoria entregue sem pagamento.</p>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Casos públicos e bem conhecidos, descritos em blogs de engenharia, livros e na documentação dos próprios projetos. O foco é a escolha de desenho e o motivo; detalhes de produto mudam com o tempo, então confira a documentação da versão que você usa.</p>
+  <div class="cases">
+    <article class="case">
+      <span class="who">Uber · Cadence, depois Temporal</span>
+      <h3>O log do orquestrador vira o próprio código</h3>
+      <p><b>Problema:</b> fluxos longos (viagens, pagamentos a motoristas, onboarding) espalhados em filas, cron jobs e tabelas de estado feitas à mão; cada time reinventava retomada depois de queda.</p>
+      <p><b>Escolha:</b> o Cadence, criado na Uber e aberto como open source, grava cada passo do workflow num histórico de eventos durável e, depois de uma queda, reexecuta o código do workflow contra esse histórico até chegar onde parou. O Temporal é o fork criado pelos autores do Cadence.</p>
+      <p><b>Trade-off:</b> é o log do cenário 3 feito pela plataforma: a saga não fica pela metade. Em troca, o código do workflow precisa ser determinístico (nada de relógio, aleatório ou rede direto nele), e mudar um workflow com execuções em andamento exige versionamento.</p>
+    </article>
+    <article class="case">
+      <span class="who">AWS · Step Functions</span>
+      <h3>Saga como máquina de estados declarada</h3>
+      <p><b>Problema:</b> encadear Lambdas e chamadas a serviços com retry e compensação sem manter um orquestrador próprio no ar.</p>
+      <p><b>Escolha:</b> uma máquina de estados em JSON (Amazon States Language). Cada estado de tarefa tem <code>Retry</code> para falhas transitórias e <code>Catch</code>, que desvia para os estados de compensação em ordem inversa. A AWS publica a "saga de reserva de viagem" (voo, hotel, carro) como exemplo de referência.</p>
+      <p><b>Trade-off:</b> o fluxo fica visível num diagrama, como a coluna "orquestração" do cenário 4, e a AWS guarda o estado. A lógica fica num formato declarativo menos expressivo que código, e cada transição tem custo; fluxos curtos de alto volume usam o tipo Express, com garantias diferentes do Standard.</p>
+    </article>
+    <article class="case">
+      <span class="who">Netflix · Conductor</span>
+      <h3>Da coreografia para a orquestração</h3>
+      <p><b>Problema:</b> fluxos de processamento de conteúdo montados por eventos entre muitos serviços ficaram difíceis de entender, rastrear e mudar: ninguém via o fluxo inteiro.</p>
+      <p><b>Escolha:</b> o Conductor, um orquestrador aberto pela Netflix. O fluxo é definido em JSON, workers de cada serviço buscam tarefas por polling, e um workflow de falha pode ser disparado para compensar.</p>
+      <p><b>Trade-off:</b> exatamente a migração descrita no cenário 4: o fluxo volta a ficar num lugar só, mas o orquestrador vira infraestrutura crítica que precisa de alta disponibilidade e de um banco próprio.</p>
+    </article>
+    <article class="case">
+      <span class="who">Camunda · BPMN e Zeebe</span>
+      <h3>O fluxo como diagrama de negócio</h3>
+      <p><b>Problema:</b> processos de bancos, seguradoras e governo envolvem pessoas, prazos de dias e regras que a área de negócio quer ler e aprovar.</p>
+      <p><b>Escolha:</b> modelos BPMN executáveis. O BPMN tem atividades de compensação e eventos de compensação próprios, além de eventos de timer na borda de uma tarefa para encerrar quem não responde. O Zeebe é o motor distribuído do Camunda 8.</p>
+      <p><b>Trade-off:</b> o diagrama é o contrato com o negócio e mostra onde está cada instância. Em troca, há uma ferramenta e uma notação a mais para o time de engenharia; para fluxos simples entre dois ou três serviços, costuma ser peso demais.</p>
+    </article>
+    <article class="case">
+      <span class="who">Garcia-Molina e Salem (1987) · Richardson (2018)</span>
+      <h3>De onde vêm os termos desta página</h3>
+      <p><b>Problema:</b> transações longas (long-lived transactions) seguravam locks por muito tempo num banco único.</p>
+      <p><b>Escolha:</b> o artigo "Sagas" propôs quebrá-las em transações curtas, cada uma com uma compensação. Décadas depois, o livro <i>Microservices Patterns</i>, de Chris Richardson, levou a ideia para microsserviços e popularizou os termos usados nos cenários 5 e 6: transação compensável, pivô e retentável, semantic lock e atualizações comutativas. O framework Eventuate Tram Sagas, do mesmo autor, implementa isso com outbox.</p>
+      <p><b>Trade-off:</b> o artigo original pressupunha um banco só, com isolamento local; entre serviços, a falta de isolamento do cenário 5 é o preço que fica.</p>
+    </article>
+    <article class="case">
+      <span class="who">Axon Framework · Java</span>
+      <h3>Saga reativa a eventos, com estado associado</h3>
+      <p><b>Problema:</b> em sistemas com CQRS e event sourcing (<a href="16-cqrs-event-sourcing.html">exemplo 16</a>), coordenar um processo que reage a eventos de vários agregados.</p>
+      <p><b>Escolha:</b> uma classe de saga anotada, iniciada por um evento, que recebe os eventos seguintes associados por uma propriedade (como o id do pedido), envia comandos e termina explicitamente. O estado da saga é serializado e guardado entre eventos.</p>
+      <p><b>Trade-off:</b> é um meio-termo: cada saga é um orquestrador pequeno, mas guiado por eventos como na coreografia. Errar a associação faz o evento simplesmente não chegar à saga, e ela fica parada esperando.</p>
+    </article>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento das sagas estudado nesta página: prazos, retentativas e como a compensação roda. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Temporal</td><td class="param"><code>StartToCloseTimeout</code></td><td>prazo de uma tentativa de atividade (um passo da saga); vencido, conta como falha e entra no retry</td><td>sem padrão: é preciso definir este ou <code>ScheduleToCloseTimeout</code></td><td>prazo maior que o pior caso real faz um worker morto segurar o passo por muito tempo; menor que o normal gera reexecuções, por isso a idempotência do cenário 3</td></tr>
+      <tr><td>Temporal</td><td class="param"><code>ScheduleToCloseTimeout</code></td><td>prazo total do passo, somando todas as tentativas</td><td>ilimitado</td><td>sem ele (e com tentativas ilimitadas), um serviço fora do ar deixa a saga esperando para sempre em vez de compensar</td></tr>
+      <tr><td>Temporal</td><td class="param"><code>HeartbeatTimeout</code></td><td>atividades longas mandam heartbeat; sem heartbeat dentro do prazo, a tentativa é dada como perdida</td><td>desligado</td><td>o pedido de cancelamento só chega à atividade pelo heartbeat: sem ele, compensar enquanto um passo longo roda fica lento</td></tr>
+      <tr><td>Temporal</td><td class="param"><code>RetryOptions</code> (<code>setMaximumAttempts</code>, <code>setDoNotRetry</code>)</td><td>retentativas da atividade com backoff exponencial</td><td>1 s inicial, coeficiente 2, teto de 100× o inicial, tentativas ilimitadas</td><td>erro de negócio ("cartão recusado") precisa ser não retentável, senão a saga repete a cobrança até o prazo em vez de compensar</td></tr>
+      <tr><td>Temporal</td><td class="param"><code>Saga.Options</code> (<code>setParallelCompensation</code>, <code>setContinueWithError</code>)</td><td>se as compensações rodam em paralelo e se continuam quando uma delas falha</td><td>sequencial e parar no primeiro erro</td><td>paralelo só quando as compensações não dependem umas das outras; continuar com erro sem alertar esconde a compensação que falhou</td></tr>
+      <tr><td>Temporal</td><td class="param"><code>Workflow.getVersion</code></td><td>marca um ponto de mudança no código para que execuções antigas reproduzam o caminho antigo</td><td>—</td><td>mudar a ordem dos passos sem versionar quebra o replay das sagas em andamento (erro de não determinismo)</td></tr>
+      <tr><td>Step Functions</td><td class="param"><code>Retry</code> (<code>IntervalSeconds</code>, <code>MaxAttempts</code>, <code>BackoffRate</code>)</td><td>retentativas de um estado para os erros listados em <code>ErrorEquals</code></td><td>1 s, 3 tentativas, 2,0</td><td>repetir <code>States.ALL</code> retenta também erros de negócio; liste os transitórios</td></tr>
+      <tr><td>Step Functions</td><td class="param"><code>Catch</code> (<code>ErrorEquals</code>, <code>Next</code>, <code>ResultPath</code>)</td><td>desvia para o estado de compensação quando o erro persiste</td><td>sem <code>ResultPath</code>, a saída do erro substitui a entrada</td><td>perder a entrada apaga o id do pedido de que as compensações precisam; use algo como <code>"ResultPath": "$.erro"</code></td></tr>
+      <tr><td>Step Functions</td><td class="param"><code>TimeoutSeconds</code>, <code>HeartbeatSeconds</code></td><td>prazo de um estado de tarefa e de sinal de vida dela</td><td>sem prazo por estado</td><td>uma tarefa que espera um callback que nunca chega prende a execução até o limite total; defina o prazo e trate <code>States.Timeout</code> no <code>Catch</code></td></tr>
+      <tr><td>Step Functions</td><td class="param">tipo <code>STANDARD</code> × <code>EXPRESS</code></td><td>Standard guarda o histórico e dura até 1 ano; Express é para fluxos de até 5 minutos e alto volume</td><td><code>STANDARD</code></td><td>Express não tem a mesma garantia de execução de cada estado; passos não idempotentes ficam expostos a repetição</td></tr>
+      <tr><td>Camunda (BPMN)</td><td class="param"><code>isForCompensation="true"</code> + evento de compensação</td><td>liga uma atividade de compensação à atividade original; o evento de compensação dispara as dos passos já concluídos</td><td>—</td><td>a compensação só roda para atividades que terminaram, como no cenário 1; o passo que falhou precisa limpar o próprio efeito parcial</td></tr>
+      <tr><td>Camunda (BPMN)</td><td class="param">timer na borda da tarefa (<code>PT10M</code>, ISO 8601)</td><td>encerra a espera por um serviço e desvia o fluxo</td><td>—</td><td>timer que interrompe sem consultar o serviço pode compensar algo que deu certo e só respondeu tarde</td></tr>
+      <tr><td>Conductor</td><td class="param"><code>timeoutSeconds</code>, <code>responseTimeoutSeconds</code>, <code>timeoutPolicy</code></td><td>prazo total da tarefa, prazo para o worker dar sinal de vida e o que fazer ao vencer (<code>RETRY</code>, <code>TIME_OUT_WF</code>, <code>ALERT_ONLY</code>)</td><td>—</td><td><code>ALERT_ONLY</code> deixa o workflow parado esperando ação humana; use só com alguém olhando o alerta</td></tr>
+      <tr><td>Conductor</td><td class="param"><code>failureWorkflow</code></td><td>workflow disparado quando o principal falha; é onde se coloca a compensação</td><td>nenhum</td><td>o workflow de falha recebe o estado do principal e precisa descobrir até onde ele foi; compensar um passo que não rodou tem de ser inofensivo</td></tr>
+      <tr><td>Axon Framework</td><td class="param"><code>@StartSaga</code>, <code>@SagaEventHandler(associationProperty = …)</code>, <code>SagaLifecycle.end()</code></td><td>início da saga, roteamento dos eventos pela propriedade associada e encerramento</td><td>—</td><td>esquecer de encerrar deixa sagas vivas para sempre no repositório; associar pela propriedade errada faz eventos não chegarem</td></tr>
+      <tr><td>PostgreSQL (feito em casa)</td><td class="param"><code>SELECT … FOR UPDATE SKIP LOCKED</code></td><td>vários workers retomam sagas pendentes da tabela sem pegar a mesma linha</td><td>—</td><td>sem isso, dois workers retomam a mesma saga ao mesmo tempo e repetem passos; com isso, ainda é preciso idempotência para a queda do cenário 3</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
   <h2 id="prod-h">Sagas em produção</h2>
@@ -493,6 +591,9 @@ resultado: A CANCELADO, B APROVADO, estoque 0</pre>
       <div class="note"><h3>Orquestradores prontos</h3><p>Temporal e Cadence, AWS Step Functions (estados com <code>Catch</code> que apontam para os estados de compensação), Camunda e Netflix Conductor. Todos guardam o estado da saga de forma durável e reentregam passos depois de falhas.</p></div>
       <div class="note"><h3>Feito em casa</h3><p>Uma tabela <code>sagas</code> com o estado de cada uma, comandos enviados por outbox (<a href="14-exactly-once.html">exemplo 14</a>) e respostas consumidas por um consumidor idempotente. Funciona, mas é o tipo de infraestrutura que costuma valer a pena comprar pronta.</p></div>
       <div class="note"><h3>Timeouts</h3><p>Um serviço que nunca responde também precisa encerrar a saga. Cada passo tem um prazo; vencido, o orquestrador trata como falha e compensa, ou consulta o serviço para saber o que aconteceu.</p></div>
+      <div class="note"><h3>Alerte sagas paradas pela idade</h3><p>Conte as sagas por estado e alerte pela mais antiga num estado não terminal (PENDENTE, COMPENSANDO). Uma saga que compensa há horas é dinheiro ou estoque preso, e não aparece como erro em lugar nenhum.</p></div>
+      <div class="note"><h3>Guarde o motivo</h3><p>Grave no estado da saga qual passo falhou e por quê. Suporte e auditoria precisam responder "por que meu pedido foi cancelado?" sem juntar logs de quatro serviços.</p></div>
+      <div class="note"><h3>Estado para o cliente</h3><p>A saga termina depois que a requisição HTTP já respondeu. Devolva o pedido como PENDENTE e informe o resultado por consulta, webhook ou notificação; nunca segure a conexão esperando a saga inteira.</p></div>
     </div>
   </div>
 </section>
@@ -500,20 +601,85 @@ resultado: A CANCELADO, B APROVADO, estoque 0</pre>
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é uma saga?</summary>
-      <p>Uma sequência de transações locais, uma por serviço, em que cada passo tem uma compensação. Se um passo falha, as compensações dos passos anteriores são executadas em ordem inversa. O resultado é consistência eventual sem transação distribuída: ou tudo acontece, ou tudo é desfeito semanticamente.</p></details>
-    <details><summary>Por que não usar 2PC entre microsserviços?</summary>
-      <p>O 2PC prende locks em todos os participantes até o fim e bloqueia se o coordenador cair entre as fases. Também exige que todos os bancos e serviços falem o protocolo. Em microsserviços, isso acopla disponibilidade e latência de todos; a saga troca isolamento por independência.</p></details>
-    <details><summary>Orquestração ou coreografia?</summary>
-      <p>Coreografia para fluxos curtos, com poucos serviços: menos acoplamento e nenhum ponto central. Orquestração quando o fluxo é longo ou tem regras: o fluxo fica explícito num lugar, é mais fácil de entender, mudar e monitorar. Muitas empresas começam com coreografia e migram para orquestração quando o fluxo cresce.</p></details>
-    <details><summary>O que acontece se o orquestrador cair no meio?</summary>
-      <p>Ele grava o estado de cada saga num log durável a cada passo; ao voltar, retoma as sagas não terminadas, para frente ou compensando. Como pode repetir o último passo, os serviços precisam ser idempotentes (chave saga + passo). No Cenário 3, sem idempotência, houve 27 cobranças em dobro.</p></details>
-    <details><summary>Quais anomalias uma saga permite, e como mitigar?</summary>
-      <p>Falta de isolamento: outras sagas veem estados intermediários (leitura suja), podem tomar decisões com base em algo que será desfeito, ou ter atualizações perdidas. Mitigações: semantic lock (estado pendente), atualizações comutativas, reordenar os passos e reler o valor antes de decidir.</p></details>
-    <details><summary>O que é a transação pivô?</summary>
-      <p>O primeiro passo que não pode ser compensado. Tudo que pode falhar precisa vir antes dela; depois dela, só passos que sempre acabam dando certo se repetidos. Colocar um passo irreversível (enviar, notificar) antes de um que pode falhar (cobrar) cria situações sem saída.</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é uma saga?</summary>
+    <p>Uma sequência de transações locais, uma por serviço, em que cada passo tem uma compensação. Se um passo falha, as compensações dos passos que já deram certo rodam em ordem inversa (cenário 1: cartão recusado desfaz a reserva e cancela o pedido). O resultado é consistência eventual sem transação distribuída: ou tudo acontece, ou tudo é desfeito semanticamente.</p>
+    <p class="fu"><b>Follow-up:</b> "então a saga é atômica?" Em efeito final, sim; em isolamento, não. Durante a execução, outros veem os passos intermediários (cenário 5).</p>
+    <p class="pit"><b>Erro comum:</b> descrever saga como "rollback distribuído". Não há rollback: cada passo já commitou, e a compensação é uma nova transação.</p>
+  </details>
+  <details><summary>Por que não usar 2PC entre microsserviços?</summary>
+    <p>O 2PC prende locks em todos os participantes até o fim e bloqueia se o coordenador cair entre as fases (<a href="20-two-phase-commit.html">exemplo 20</a>). Também exige que todos os bancos e serviços falem o protocolo, e muitos (APIs de parceiros, brokers, SaaS) não falam. A saga troca isolamento por independência: cada serviço commita sozinho e segue disponível.</p>
+    <p class="fu"><b>Follow-up:</b> "existe caso em que 2PC é a escolha certa?" Dentro de um sistema que já o oferece (bancos distribuídos, transações XA entre dois recursos sob o mesmo controle), com poucos participantes e latência baixa.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que 2PC "não escala" sem explicar o motivo concreto: locks retidos durante a rede e bloqueio quando o coordenador cai.</p>
+  </details>
+  <details><summary>Orquestração ou coreografia?</summary>
+    <p>Coreografia para fluxos curtos, de 2 a 4 serviços: menos acoplamento e nenhum ponto central. Orquestração quando o fluxo é longo ou tem regras: ele fica explícito num lugar, é mais fácil de entender, mudar e monitorar (tabela do cenário 4). Muitas empresas começam com coreografia e migram para orquestração quando o fluxo cresce, como no caso do Conductor.</p>
+    <p class="fu"><b>Follow-up:</b> "o orquestrador não vira um monólito?" Só se ele tiver regra de negócio dos serviços. Ele deve decidir a ordem e as compensações; quem sabe cobrar ou reservar continua sendo cada serviço.</p>
+    <p class="pit"><b>Erro comum:</b> escolher coreografia por "ser mais desacoplada" e não dizer como alguém descobre em que passo está o pedido 42.</p>
+  </details>
+  <details><summary>Compensar é o mesmo que desfazer?</summary>
+    <p>Não. Uma cobrança aconteceu e aparece no extrato; a compensação é um estorno, que anula o efeito. Um e-mail enviado não volta; a compensação, se houver, é outro e-mail. Por isso cada compensação é desenhada junto com o passo, e alguns passos simplesmente não têm compensação, o que define a ordem da saga (cenário 6).</p>
+    <p class="fu"><b>Follow-up:</b> "e se a reserva de estoque expirasse sozinha?" Uma reserva com prazo é uma compensação automática: útil como rede de segurança quando a saga trava, mas não substitui liberar na hora quando a saga falha.</p>
+    <p class="pit"><b>Erro comum:</b> listar "deletar o registro" como compensação. Apagar perde a história de que a operação aconteceu; marque como cancelado ou estornado.</p>
+  </details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece se o orquestrador cair no meio?</summary>
+    <p>Ele grava o estado de cada saga num log durável a cada passo; ao voltar, retoma as sagas não terminadas, para frente ou compensando. Como a queda pode vir depois do passo e antes do log, o último passo pode rodar de novo, então os serviços precisam ser idempotentes, com chave saga + passo. No cenário 3, com 301 quedas em 1.000 sagas e serviços não idempotentes, houve 27 cobranças e 35 envios em dobro e o estoque terminou em 0 em vez de 28; com idempotência, nenhum.</p>
+    <p class="fu"><b>Follow-up:</b> "o Temporal resolve isso?" Ele resolve o log e a retomada; a atividade ainda pode rodar duas vezes, então a idempotência continua sendo sua.</p>
+    <p class="pit"><b>Erro comum:</b> achar que gravar o log antes do passo resolve. Aí a queda entre o log e o passo faz o orquestrador achar que algo aconteceu sem ter acontecido; o caminho é registrar a intenção, executar com chave idempotente e registrar o resultado.</p>
+  </details>
+  <details><summary>Quais anomalias uma saga permite, e como mitigar?</summary>
+    <p>Falta de isolamento: outras sagas veem estados intermediários (leitura suja), tomam decisões com base em algo que será desfeito ou perdem atualizações. No cenário 5, B perde uma venda possível por ver o estoque zerado por uma reserva condenada. Mitigações: semantic lock (estado pendente), atualizações comutativas, reordenar os passos e reler o valor antes de decidir.</p>
+    <p class="fu"><b>Follow-up:</b> "o semantic lock não vira um lock distribuído?" Parecido, mas é um estado de negócio visível, com prazo e regra de quem espera; quem encontra PENDENTE pode esperar, tentar de novo ou recusar.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a saga "é ACID por serviço, então está tudo isolado". Cada passo é isolado; a saga inteira não é.</p>
+  </details>
+  <details><summary>O que é a transação pivô?</summary>
+    <p>O ponto sem volta: se ela dá certo, a saga vai até o fim. Antes dela, só passos compensáveis; depois, só passos retentáveis, que sempre acabam dando certo se repetidos. No cenário 6, enviar antes de cobrar gerou 47 pedidos enviados sem pagamento em 1.000; com a ordem certa, nenhum.</p>
+    <p class="fu"><b>Follow-up:</b> "e se nenhum passo for naturalmente retentável?" Transforme em retentável: troque "enviar agora" por "colocar o envio numa fila durável", que sempre aceita, e trate o envio de fato depois.</p>
+    <p class="pit"><b>Erro comum:</b> ordenar os passos pela ordem do processo no mundo real (reservar, enviar, cobrar) em vez de pela capacidade de compensar.</p>
+  </details>
+  <details><summary>E se a compensação falhar?</summary>
+    <p>Repete, com backoff, porque compensar é obrigatório: uma saga não pode terminar pela metade. Por isso as compensações precisam ser idempotentes e quase sempre aceitas (estornar o que foi cobrado, liberar o que foi reservado). Se mesmo assim ela falha de vez, a saga vai para um estado de erro que exige intervenção humana, com alerta e uma fila parecida com a DLQ do <a href="13-dead-letter-queue.html">exemplo 13</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "o estorno pode ser recusado pelo adquirente?" Pode; aí a compensação vira um processo de negócio (crédito em conta, contato com o cliente), registrado na saga.</p>
+    <p class="pit"><b>Erro comum:</b> desenhar compensações que dependem de validações que podem falhar ("só estorna se o pedido estiver aprovado"); a compensação deve ser o caminho mais simples e permissivo do serviço.</p>
+  </details>
+  <details><summary>Um serviço não responde. Você compensa?</summary>
+    <p>Depois do prazo, o orquestrador não sabe se o passo aconteceu. Compensar às cegas pode desfazer algo que deu certo e só respondeu tarde; esperar para sempre prende a saga. O caminho comum: prazo por passo, depois consultar o serviço pelo id da operação (ou repetir com a mesma chave idempotente, que devolve o resultado original) e só então decidir.</p>
+    <p class="fu"><b>Follow-up:</b> "e se a resposta 'deu certo' chegar depois de você compensar?" A compensação precisa vencer: o serviço registra o cancelamento pela chave e trata a execução tardia como já compensada, ou a saga compensa de novo ao receber a resposta.</p>
+    <p class="pit"><b>Erro comum:</b> tratar timeout como falha definitiva. Timeout é "não sei"; é o mesmo problema da confirmação perdida do <a href="14-exactly-once.html">exemplo 14</a>.</p>
+  </details>
+  <details><summary>Como o cliente fica sabendo do resultado?</summary>
+    <p>A requisição que cria o pedido responde logo, com o pedido em PENDENTE e um id. O resultado chega depois: o cliente consulta o status, recebe um webhook ou uma notificação. A interface mostra "processando" em vez de prometer o resultado na hora.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o produto exigir resposta síncrona?" Espere um tempo curto pelo fim da saga e, se não der, devolva PENDENTE; o contrato precisa prever os dois.</p>
+    <p class="pit"><b>Erro comum:</b> segurar a conexão HTTP até a saga terminar; uma saga com retries pode durar minutos.</p>
+  </details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"Desenhe a reserva de uma viagem: voo, hotel e carro."</summary>
+    <p>Orquestração, porque há três parceiros externos e regras. Ordem pela compensação: primeiro as reservas com cancelamento grátis (hotel, carro), depois o voo, que costuma ser o mais restritivo, como pivô; por último, retentáveis (e-mail de confirmação, pontos de fidelidade). Cada chamada com chave idempotente, prazo e consulta de status, e o estado da saga visível ao cliente.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o hotel só puder ser cancelado com multa?" A multa entra como custo de negócio da compensação; às vezes vale reordenar para reservar o hotel por último, ou usar pré-reserva com prazo.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que os parceiros não falam o seu protocolo: sem idempotência do lado deles, a sua chave não adianta, e é preciso consultar antes de repetir.</p>
+  </details>
+  <details><summary>"O fluxo mudou, e há sagas em andamento. Como você publica?"</summary>
+    <p>Sagas antigas terminam no fluxo antigo; novas começam no novo. Num orquestrador de código como o Temporal, isso se faz marcando a mudança com <code>Workflow.getVersion</code>; numa máquina de estados, publicando uma nova versão e mantendo a antiga viva até esvaziar. Mudanças compatíveis (um passo opcional no fim) são mais simples do que trocar a ordem.</p>
+    <p class="fu"><b>Follow-up:</b> "quanto tempo manter a versão antiga?" Até a última saga antiga terminar, e é por isso que sagas sem prazo máximo são um problema operacional.</p>
+    <p class="pit"><b>Erro comum:</b> publicar o código novo por cima e deixar as sagas em andamento reexecutarem um fluxo diferente do que gravaram.</p>
+  </details>
+  <details><summary>"Como você monitora isso em produção?"</summary>
+    <p>Contagem de sagas por estado, taxa de compensação por passo (um pico depois de um deploy aponta o culpado), idade da saga mais antiga em estado não terminal e a fila de sagas que precisam de intervenção humana. Rastreio distribuído com o id da saga em cada comando e evento, para reconstruir a história de um pedido.</p>
+    <p class="fu"><b>Follow-up:</b> "qual alerta acorda alguém de madrugada?" Compensação que falhou de vez e sagas paradas além do prazo máximo; aumento da taxa de compensação vai para o painel, não para o pager.</p>
+    <p class="pit"><b>Erro comum:</b> monitorar só erros HTTP dos serviços; uma saga parada não gera erro nenhum.</p>
+  </details>
+  <details><summary>"Dá para rodar passos em paralelo?"</summary>
+    <p>Sim, quando não dependem um do outro: reservar hotel e carro ao mesmo tempo encurta a saga. O custo é a compensação: se um falha, o outro pode ainda estar em andamento, e a saga precisa esperar ele terminar (ou cancelar) antes de compensar. As compensações também podem rodar em paralelo se forem independentes.</p>
+    <p class="fu"><b>Follow-up:</b> "e na coreografia?" Dois serviços reagem ao mesmo evento; o passo seguinte precisa juntar os dois resultados, o que já é um pedaço de orquestração.</p>
+    <p class="pit"><b>Erro comum:</b> paralelizar o passo pivô com um compensável; o ponto sem volta deixa de ser um ponto.</p>
+  </details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/saga/SagaDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=15</code>.</p>
 </section>
 

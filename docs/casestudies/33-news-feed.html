@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33…).
-   Rede ao vivo no topo (publicar e abrir feeds com push, pull ou híbrido); depois a conta → a rede → push × pull × híbrido → limiar → tamanho da timeline → inativos → cursor e remoção → arquitetura → peças do caderno → produção → entrevista. */
+   Rede ao vivo no topo (publicar e abrir feeds com push, pull ou híbrido); depois a conta → a rede → push × pull × híbrido → limiar → tamanho da timeline → inativos → cursor e remoção → arquitetura → peças do caderno → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -180,6 +180,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -190,6 +203,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="25-url-shortener.html">25 · Encurtador de URL</a>
     <a href="33-news-feed.html" aria-current="page">33 · Feed de notícias</a>
     <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 33 · estudo de caso</span>
   <h1>Feed de notícias</h1>
@@ -490,35 +518,140 @@ mostrado 0 vezes: a hidratação filtra</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de palestras, blogs de engenharia e documentação pública. Detalhes de versão e de números mudam; o desenho por trás é o mesmo deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Twitter · "Timelines at Scale"</span><h3>Push para quase todos, pull para os gigantes</h3>
+      <p><b>Problema:</b> a leitura da home é muito mais frequente que a publicação, e algumas contas têm dezenas de milhões de seguidores.</p>
+      <p><b>Escolha:</b> nas palestras de 2012–2013 sobre timelines, cada timeline era uma lista de ids em clusters Redis, limitada a cerca de 800 itens e preenchida por fan-out na escrita. As contas com muitos seguidores ficavam fora do fan-out e eram mescladas na leitura. É o híbrido do cenário 3: o maior fan-out cai de 28.927 para 1.962 escritas.</p>
+      <p><b>Trade-off:</b> a leitura passa a juntar duas fontes (timeline pronta + posts das celebridades seguidas), e o limiar vira um parâmetro a ajustar (cenário 4).</p></div>
+    <div class="case"><span class="who">Facebook · Multifeed</span><h3>Montar o feed na leitura</h3>
+      <p><b>Problema:</b> o feed é ranqueado, não cronológico, e mistura amigos, páginas e grupos; pré-computar uma lista por usuário perderia o sentido a cada novo sinal de relevância.</p>
+      <p><b>Escolha:</b> fan-out na leitura. Servidores "folha" guardam em memória as ações recentes de cada usuário, e um agregador consulta as folhas, junta os candidatos e aplica o ranking. O grafo de amizades vem do TAO (<a href="../caching/77-cache-invalidation.html">exemplo 77</a>).</p>
+      <p><b>Trade-off:</b> é o pull do cenário 3 em escala: escrita barata, leitura cara (45,7 buscas em média, 215 no p99 no demo), paga com muita memória e consultas em paralelo.</p></div>
+    <div class="case"><span class="who">Mastodon</span><h3>Fan-out na escrita, e só para quem usa</h3>
+      <p><b>Problema:</b> servidores pequenos, mantidos por voluntários, com muitos usuários que se cadastram e somem.</p>
+      <p><b>Escolha:</b> a home de cada usuário fica no Redis, preenchida por fan-out na escrita e limitada a algumas centenas de itens. Quem fica muito tempo sem entrar deixa de receber o fan-out; ao voltar, vê um aviso de que a home está sendo preparada enquanto ela é reconstruída a partir das contas seguidas.</p>
+      <p><b>Trade-off:</b> é o cenário 6: as escritas caem pela metade (22,8 → 11,1 milhões), e quem volta paga uma reconstrução por pull, com p99 de 42 buscas naquela leitura.</p></div>
+    <div class="case"><span class="who">Facebook EdgeRank · Instagram (2016)</span><h3>Do cronológico ao ranqueado</h3>
+      <p><b>Problema:</b> com o feed cronológico, a maior parte dos posts publicados nunca era vista, porque o usuário não rolava até eles.</p>
+      <p><b>Escolha:</b> ranquear. O Facebook descreveu publicamente o EdgeRank (afinidade × peso da interação × decaimento no tempo), depois substituído por modelos de aprendizado de máquina. O Instagram trocou o feed cronológico por um ranqueado em 2016. O fan-out continua existindo, mas gera <em>candidatos</em>; o ranking escolhe a ordem.</p>
+      <p><b>Trade-off:</b> o cursor por id do cenário 7 deixa de bastar: a ordem não é mais por tempo, e a paginação precisa de um token que guarde o ranking da sessão.</p></div>
+    <div class="case"><span class="who">APIs públicas · cursores</span><h3>Paginar um feed que muda</h3>
+      <p><b>Problema:</b> posts novos chegam no topo enquanto o cliente pagina.</p>
+      <p><b>Escolha:</b> a API v1.1 do Twitter usava <code>since_id</code> e <code>max_id</code> (ids crescentes no tempo, como os do Snowflake da <a href="25-url-shortener.html">25</a>); a Graph API do Facebook usa cursores opacos <code>before</code>/<code>after</code>; o GitHub devolve o link da próxima página no cabeçalho <code>Link</code>.</p>
+      <p><b>Trade-off:</b> é o cenário 7: por offset, 5 itens se repetem na página 2; por cursor, 0. Em troca, o cliente não consegue pular direto para a página 50.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; confira a documentação da versão que você usa. O fan-out em si é um pub/sub (<a href="../messaging/80-pubsub.html">exemplo 80</a>), a fila que o carrega é um log particionado (<a href="../messaging/22-partitioned-log.html">22</a>), e as chaves quentes dos posts virais estão no <a href="../caching/78-cache-cluster.html">78</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Redis</td><td class="param"><code>LPUSH</code> + <code>LTRIM key 0 799</code></td><td>timeline como lista de ids, presa aos N mais recentes (cenário 5)</td><td>lista sem limite</td><td>esquecer o <code>LTRIM</code>: a lista cresce para sempre e a memória do cluster acompanha (800 ids × 8 bytes × 200 milhões = 1,28 TB já no limite)</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZADD</code> + <code>ZREVRANGEBYSCORE key (cursor -inf LIMIT 0 20</code></td><td>timeline como sorted set com score = id ou tempo; a página seguinte é "menor que o cursor"</td><td>—</td><td>usar o cursor inclusivo e repetir o último item da página anterior; o <code>(</code> torna o limite exclusivo</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZREMRANGEBYRANK key 0 -801</code></td><td>apara o sorted set para os 800 de maior score</td><td>—</td><td>aparar a cada escrita custa; aparar só de vez em quando deixa a timeline passar do limite por um tempo, o que costuma ser aceitável</td></tr>
+      <tr><td>Redis</td><td class="param">pipeline ou <code>MULTI</code> no fan-out</td><td>agrupa as escritas de um post em poucas idas e voltas</td><td>uma ida e volta por comando</td><td>gravar seguidor a seguidor: um post com 1.962 seguidores vira 1.962 viagens de rede</td></tr>
+      <tr><td>Redis</td><td class="param"><code>EXPIRE</code> na timeline</td><td>tira da memória a timeline de quem não abre o app (cenário 6)</td><td>sem expiração</td><td>expirar sem ter o caminho de reconstrução por pull pronto: quem volta vê a home vazia</td></tr>
+      <tr><td>Redis</td><td class="param"><code>UNLINK</code> × <code>DEL</code></td><td>apagar chaves grandes sem travar o servidor (4.0+)</td><td>—</td><td>usar <code>DEL</code> numa limpeza em massa de timelines e bloquear o Redis enquanto ele libera a memória</td></tr>
+      <tr><td>Aplicação</td><td class="param">limiar de seguidores para sair do push</td><td>quem passa do limiar só é lido no pull (cenário 4)</td><td>—</td><td>fixar o limiar e nunca revisar: a distribuição de seguidores muda, e uma conta que viraliza num dia passa a custar milhares de escritas por post</td></tr>
+      <tr><td>Aplicação</td><td class="param">tamanho da timeline guardada</td><td>quantas páginas saem sem pull (cenário 5: 100 ids atendem 97,9% das páginas)</td><td>—</td><td>guardar muito "por garantia": de 200 para 800 ids a memória quadruplica e as páginas atendidas continuam 100%</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>WHERE (created_at, id) &lt; ($1, $2) ORDER BY created_at DESC, id DESC LIMIT 20</code></td><td>paginação por chave (keyset) na tabela de posts, usada no pull e na reconstrução</td><td>—</td><td>ordenar só por <code>created_at</code>: dois posts no mesmo instante fazem itens sumirem ou repetirem entre páginas; precisa do índice composto</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>OFFSET</code></td><td>pula N linhas</td><td>—</td><td>o banco lê e descarta as N linhas, então a página 500 custa 500 páginas; e repete itens quando chegam posts novos (cenário 7)</td></tr>
+      <tr><td>API do Twitter (v1.1)</td><td class="param"><code>since_id</code> · <code>max_id</code></td><td>novos depois de um id × anteriores a um id</td><td>—</td><td><code>max_id</code> é inclusivo: pedir a próxima página com o mesmo id repete o último item; usa-se o id menos 1</td></tr>
+      <tr><td>Graph API do Facebook</td><td class="param"><code>after</code> · <code>before</code> · <code>limit</code></td><td>cursores opacos devolvidos em <code>paging.cursors</code></td><td>—</td><td>montar o cursor no cliente em vez de usar o devolvido; ele não tem formato garantido</td></tr>
+      <tr><td>HTTP</td><td class="param">cabeçalho <code>Link: &lt;…&gt;; rel="next"</code> (RFC 8288)</td><td>o servidor entrega a URL da próxima página pronta</td><td>—</td><td>o cliente construir a URL da próxima página por conta própria e quebrar quando o formato do cursor mudar</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Em produção (pelo que foi apresentado publicamente)</h2>
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Twitter / X</h3><p>Nas apresentações sobre timelines em escala, as timelines ficavam em clusters Redis, com ~800 ids por usuário, montadas por fan-out na escrita; contas com muitos seguidores eram tratadas à parte e mescladas na leitura. É o híbrido deste exemplo.</p></div>
-    <div class="note"><h3>Facebook</h3><p>O feed é montado na leitura: o serviço de agregação busca ações recentes dos amigos e páginas (no grafo social servido pelo TAO) e um ranking escolhe o que mostrar. Pull com muito cache e muita computação na leitura.</p></div>
-    <div class="note"><h3>Instagram</h3><p>Começou com feed cronológico pré-computado e passou a ranqueado: o fan-out gera candidatos e um modelo ordena por relevância, com paginação por token.</p></div>
+    <div class="note"><h3>Ids na timeline, conteúdo na hidratação</h3><p>A timeline guarda só ids; texto, autor e contadores vêm de um cache de posts. Apagar, editar ou bloquear vira um filtro na hidratação (cenário 7: o post apagado segue em 1.474 timelines e aparece 0 vezes), não uma varredura em milhares de listas.</p></div>
+    <div class="note"><h3>Fan-out assíncrono e idempotente</h3><p>O post responde "publicado" depois de gravado no banco; o fan-out roda numa fila (<a href="../messaging/22-partitioned-log.html">exemplo 22</a>). Um reprocessamento não pode duplicar o id na timeline: inserir num conjunto ou num sorted set resolve (<a href="../messaging/14-exactly-once.html">exemplo 14</a>).</p></div>
+    <div class="note"><h3>Meça o atraso do fan-out</h3><p>Tempo entre publicar e o post aparecer para o seguidor, no p99, separado por faixa de seguidores. No cenário 3, o push puro leva 2,9 s para entregar o post da maior conta; o híbrido, 0,2 s.</p></div>
+    <div class="note"><h3>Reconstrução com freio</h3><p>Se o cache de timelines cair, todo mundo vira pull ao mesmo tempo. Reconstrua sob demanda, com limite de concorrência e prioridade para quem está abrindo o app agora (<a href="../resilience/32-backpressure-load-shedding.html">exemplo 32</a>).</p></div>
+    <div class="note"><h3>A celebridade é uma chave quente</h3><p>No híbrido, o post de uma conta grande é lido por milhões no pull. Ele precisa de cache local e réplicas (<a href="../caching/78-cache-cluster.html">exemplo 78</a>), e os contadores de curtidas, de contagem sem coordenação (<a href="../partitioning/26-crdts.html">exemplo 26</a>).</p></div>
+    <div class="note"><h3>Teste a equivalência</h3><p>Push, pull e híbrido têm que devolver o mesmo feed. O cenário 3 confere isso em 300.000 leituras (diferenças: 0); rode a mesma comparação antes de mudar o limiar ou o tamanho da timeline.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
-  <h2 id="iv-h">Como conduzir a entrevista</h2>
-  <div>
-    <details><summary>Por onde começar?</summary>
-      <p>Pelos números: usuários ativos, aberturas do feed por dia, posts por dia, distribuição de seguidores. A conta mostra 100 leituras por post (vale pagar na escrita) e uma cauda longa de seguidores (não vale para todo autor). Pergunte também se o feed é cronológico ou ranqueado e qual a latência aceitável.</p></details>
-    <details><summary>Fan-out na escrita ou na leitura?</summary>
-      <p>Push deixa a leitura em uma busca, mas um post de quem tem milhões de seguidores vira milhões de escritas e demora para chegar a todos. Pull não gasta nada na escrita, mas cada leitura consulta cada conta seguida. Híbrido: push para a maioria e pull para as poucas contas grandes; o limiar é um botão entre o custo de escrita e o de leitura.</p></details>
-    <details><summary>O que guardar na timeline e quanto?</summary>
-      <p>Só ids, ordenados por tempo, e só os mais recentes (centenas). Quase ninguém rola fundo; o que passar do guardado cai no pull. Ids pequenos tornam o cache viável (800 ids × 8 bytes × 200 milhões ≈ 1,3 TB) e apagar ou editar não exige mexer nas timelines.</p></details>
-    <details><summary>Como evitar trabalho para quem não usa o app?</summary>
-      <p>Não fazer push para inativos. Quando um deles volta, a timeline é reconstruída por pull uma vez. Na simulação, isso cortou metade das escritas.</p></details>
-    <details><summary>Como paginar?</summary>
-      <p>Por cursor (o último id visto), nunca por offset: posts novos chegando no topo fazem o offset repetir itens. Com ranking, um token de paginação guarda o ranking da sessão.</p></details>
-    <details><summary>O que acontece quando uma celebridade posta?</summary>
-      <p>No híbrido, nada de fan-out: o post fica na tabela de posts dela e é buscado na leitura por quem a segue. Se o post viraliza, os contadores (curtidas, visualizações) viram o gargalo e pedem contadores distribuídos ou aproximados.</p></details>
-    <details><summary>E se o cache de timelines cair?</summary>
-      <p>Nenhum dado se perde: os posts estão no banco. As timelines são reconstruídas por pull sob demanda, com custo maior na leitura enquanto isso. Réplicas do cache e reconstrução gradual evitam a avalanche de pulls.</p></details>
-  </div>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por onde começar?</summary>
+    <p>Pelos números: usuários ativos, aberturas do feed por dia, posts por dia e a distribuição de seguidores. A conta do cenário 1 dá 69.444 aberturas por segundo no pico contra 231 posts por segundo: 100 leituras por post, o que justifica pagar na escrita. Pergunte também se o feed é cronológico ou ranqueado e qual a latência aceitável.</p>
+    <p class="fu"><b>Follow-up:</b> e a média de seguidores basta? Não: com 200 seguidores em média são 46.296 escritas por segundo, mas um único post de quem tem 100 milhões de seguidores são 100 milhões de escritas. A cauda manda.</p>
+    <p class="pit"><b>Erro comum:</b> desenhar a tabela de posts e a consulta antes de saber a razão leitura/escrita e a cauda de seguidores.</p></details>
+  <details><summary>Fan-out na escrita ou na leitura?</summary>
+    <p>Push deixa a leitura em 1 busca, mas um post da maior conta vira 28.927 escritas e leva 2,9 s para chegar a todos (cenário 3). Pull não escreve nada, mas cada leitura faz 45,7 buscas em média e 215 no p99. O híbrido faz push para a maioria e pull para as 42 maiores contas: 5,7 buscas por leitura e maior fan-out de 1.962.</p>
+    <p class="fu"><b>Follow-up:</b> o feed muda conforme a estratégia? Não deveria. No demo, os três devolvem o mesmo feed em 300.000 de 300.000 leituras; a estratégia muda o custo, não o resultado.</p>
+    <p class="pit"><b>Erro comum:</b> escolher push "porque a leitura é rápida" sem falar do que acontece quando uma celebridade publica.</p></details>
+  <details><summary>O que guardar na timeline e quanto?</summary>
+    <p>Só ids, ordenados por tempo, e só os mais recentes. No cenário 5, guardar 100 ids já serve 97,9% das páginas e 200 serve todas; passar para 800 quadruplica a memória (0,32 → 1,28 TB para 200 milhões de usuários) sem atender mais páginas. O que passar do guardado cai no pull.</p>
+    <p class="fu"><b>Follow-up:</b> por que não guardar o post inteiro? Porque editar, apagar ou trocar a foto do autor obrigaria mexer em milhares de timelines, e a memória multiplicaria pelo tamanho do post.</p>
+    <p class="pit"><b>Erro comum:</b> guardar a timeline sem limite "para o usuário rolar até o começo", quando quase ninguém passa da terceira página.</p></details>
+  <details><summary>Como paginar?</summary>
+    <p>Por cursor: "os anteriores a este id". No cenário 7, chegam 5 posts enquanto o usuário lê a página 1; por offset, a página 2 repete 5 itens; por cursor, 0 repetidos e nenhum pulado.</p>
+    <p class="fu"><b>Follow-up:</b> e no banco? Paginação por chave composta, <code>(created_at, id)</code>, com índice; <code>OFFSET</code> lê e descarta as linhas puladas e piora a cada página.</p>
+    <p class="pit"><b>Erro comum:</b> usar só o tempo como cursor: dois posts no mesmo milissegundo fazem um deles sumir entre páginas.</p></details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece quando uma celebridade posta?</summary>
+    <p>No híbrido, nada de fan-out: o post fica na tabela dela e é lido no pull por quem a segue. O custo vai para a leitura e para a chave quente do post: cache local e réplicas (<a href="../caching/78-cache-cluster.html">exemplo 78</a>) e contadores sem coordenação para curtidas (<a href="../partitioning/26-crdts.html">exemplo 26</a>).</p>
+    <p class="fu"><b>Follow-up:</b> e se a pessoa segue 30 celebridades? A leitura faz 30 buscas a mais. É por isso que o limiar não pode ser baixo demais: com 200, a média vai a 11,2 buscas por leitura (cenário 4).</p>
+    <p class="pit"><b>Erro comum:</b> tirar a celebridade do push e esquecer que o post dela agora é a chave mais lida do sistema.</p></details>
+  <details><summary>Como escolher o limiar de "celebridade"?</summary>
+    <p>É um botão entre escrita e leitura (cenário 4). Com 2.000 seguidores, saem do push só 42 contas (0,08%) e as escritas caem 43%; com 200, caem 88%, mas a leitura passa de 5,7 para 11,2 buscas em média e de 18 para 46 no p99. Escolha pelo SLO de leitura e pelo custo de escrita que o cluster aguenta.</p>
+    <p class="fu"><b>Follow-up:</b> o limiar é fixo? Não precisa ser: dá para revisar periodicamente com a distribuição real, e uma conta que cruza o limiar passa de um modo para outro sem mudar o feed de ninguém.</p>
+    <p class="pit"><b>Erro comum:</b> escolher o limiar pelo número de seguidores médio, que não diz nada sobre a cauda.</p></details>
+  <details><summary>Como evitar trabalho para quem não usa o app?</summary>
+    <p>Não fazer push para inativos (cenário 6). Com 40% dos usuários ativos, as escritas caem de 22,8 para 11,1 milhões; com o híbrido junto, para 6,4 milhões. Quem volta paga uma reconstrução por pull, uma vez.</p>
+    <p class="fu"><b>Follow-up:</b> quanto custa quem volta? No demo, 7.775 reconstruções e 354.258 buscas, com p99 de 42 buscas naquela leitura. São 3% das leituras, então o p99 geral sobe pouco.</p>
+    <p class="pit"><b>Erro comum:</b> definir "inativo" sem pensar em quem abre o app uma vez por semana e passa a pagar reconstrução toda vez.</p></details>
+  <details><summary>Feed ranqueado muda o quê?</summary>
+    <p>O fan-out passa a gerar candidatos, e um modelo escolhe a ordem na leitura. A timeline em cache continua útil como fonte de candidatos, mas a página deixa de ser "os 20 mais recentes".</p>
+    <p class="fu"><b>Follow-up:</b> e a paginação? O cursor por id não basta, porque a ordem não é mais por tempo. Guarda-se o ranking da sessão (ou os ids já mostrados) e a próxima página continua dali, com um token opaco.</p>
+    <p class="pit"><b>Erro comum:</b> recalcular o ranking a cada página e mostrar o mesmo post duas vezes, ou pular outros.</p></details>
+  <details><summary>Como apagar, editar ou bloquear?</summary>
+    <p>Na hidratação. A timeline guarda só ids; ao montar a página, o serviço busca os posts e descarta os apagados, os de contas bloqueadas e os que o usuário não pode ver. No cenário 7, o post apagado continua em 1.474 timelines e é mostrado 0 vezes.</p>
+    <p class="fu"><b>Follow-up:</b> e se a página vier com menos itens? Busca-se mais ids até completar. Por isso a timeline guarda um pouco além de uma página.</p>
+    <p class="pit"><b>Erro comum:</b> varrer todas as timelines para remover o id: milhares de escritas por um delete, e a corrida com o fan-out ainda em andamento.</p></details>
+  <details><summary>E se o cache de timelines cair?</summary>
+    <p>Nenhum dado se perde: os posts estão no banco, e as timelines são reconstruídas por pull sob demanda. O problema é a avalanche: todo mundo vira pull ao mesmo tempo.</p>
+    <p class="fu"><b>Follow-up:</b> como amortecer? Réplicas do cache, reconstrução com limite de concorrência e prioridade para quem está abrindo o app, e servir o feed parcial (só push recente) enquanto o resto chega (<a href="../resilience/32-backpressure-load-shedding.html">exemplo 32</a>).</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o cache "não pode cair" em vez de planejar a reconstrução.</p></details>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Um usuário segue 5.000 contas. O que muda?</summary>
+    <p>No push, nada para a leitura dele: a timeline já vem pronta. No pull e no híbrido, ele é o pior caso: cada abertura consulta muitas contas. Limite o número de contas lidas no pull (as mais ativas ou as mais próximas) e conte com a timeline pronta para o resto.</p>
+    <p class="fu"><b>Follow-up:</b> e quem tem muitos seguidores e segue muita gente? São problemas separados: quem tem muitos seguidores pesa na escrita, quem segue muitos pesa na leitura. O híbrido trata o primeiro; o segundo pede limite no pull.</p>
+    <p class="pit"><b>Erro comum:</b> tratar seguidores e seguidos como o mesmo número.</p></details>
+  <details><summary>Durante a final da Copa, os posts por segundo multiplicam por 20.</summary>
+    <p>O fan-out vira fila: o post é gravado e confirmado na hora, e as escritas nas timelines atrasam. Meça o atraso do fan-out e escale os workers da fila (<a href="../resilience/70-autoscaling.html">exemplo 70</a>); se o atraso passar do aceitável, aumente temporariamente o número de contas que ficam no pull.</p>
+    <p class="fu"><b>Follow-up:</b> e a leitura? Ela também sobe, e os posts mais lidos viram chaves quentes. Cache local dos posts e degradar recursos caros (contagens exatas, ranking completo) antes de recusar leituras.</p>
+    <p class="pit"><b>Erro comum:</b> fazer o fan-out dentro da requisição de publicar: no pico, publicar fica lento para todo mundo.</p></details>
+  <details><summary>A pessoa acabou de seguir alguém. O feed mostra os posts antigos dele?</summary>
+    <p>Só se você fizer um backfill: ao seguir, buscar os posts recentes da conta e inseri-los na timeline, como uma pequena reconstrução. Sem isso, os posts dela só aparecem a partir do próximo.</p>
+    <p class="fu"><b>Follow-up:</b> e ao deixar de seguir? Os ids continuam na timeline; a hidratação filtra pelo grafo atual, ou um job remove depois.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o caso e o usuário achar que seguir "não funcionou".</p></details>
+  <details><summary>Como testar?</summary>
+    <p>Com uma rede sintética de cauda longa e semente fixa (cenário 2: mediana de 32 seguidores, maior conta com 58% da rede), comparando as três estratégias leitura a leitura. O critério é o do cenário 3: mesmo feed nas três, diferenças 0, e o custo medido em escritas e buscas.</p>
+    <p class="fu"><b>Follow-up:</b> e a paginação? Insira posts entre uma página e outra e confira que não há repetidos nem pulados (cenário 7).</p>
+    <p class="pit"><b>Erro comum:</b> testar com seguidores uniformes, em que push e pull parecem equivalentes e o problema da celebridade não aparece.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: 200 milhões de usuários ativos por dia, 10 aberturas do feed por usuário, 10% publicando 1 post por dia e pico de 3× a média (cenário 1); rede sintética de 50.000 usuários com cauda longa de seguidores, 100.000 posts e 300.000 aberturas do feed (cenários 2 a 6); latência de modelo com 32 buscas em paralelo por rodada, ~1 ms cada, mais 1 ms para hidratar, e fan-out a 10.000 escritas por segundo. Os geradores aleatórios têm semente fixa, e a saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/newsfeed/NewsFeedDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=33</code>.</p>
 </section>
 

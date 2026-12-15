@@ -110,7 +110,7 @@ public class ConsistencyDemo {
     /** O preço de verificar: a busca explode com a concorrência, e a memoização segura a explosão. */
     static void scenario5_checkerCost() {
         title("Cenário 5 — Custo do verificador (24 operações; 20 históricos sintéticos de cada tipo)");
-        System.out.printf("  %-9s %-13s %-9s %14s %20s %20s %13s%n", "clientes", "concorrência", "tipo", "nós com memo", "nós sem memo (med.)", "nós sem memo (máx.)", "tempo (memo)");
+        System.out.printf("  %-9s %-13s %-9s %14s %20s %20s%n", "clientes", "concorrência", "tipo", "nós com memo", "nós sem memo (med.)", "nós sem memo (máx.)");
         Random rnd = new Random(5);
         long limit = 5_000_000L;
         for (int clients : new int[]{2, 4, 8, 12}) {
@@ -118,13 +118,11 @@ public class ConsistencyDemo {
                 long memoNodes = 0;
                 List<Long> plain = new ArrayList<>();
                 int gaveUp = 0;
-                double conc = 0, nanos = 0;
+                double conc = 0;
                 for (int i = 0; i < 20; i++) {
                     List<Op> h = synthetic(rnd, clients, 24 / clients, 8, broken);
                     conc += Op.concurrency(h);
-                    long t0 = System.nanoTime();
                     Checkers.Linearization m = Checkers.linearizable(h, true, 50_000_000L);
-                    nanos += System.nanoTime() - t0;
                     Checkers.Linearization p = Checkers.linearizable(h, false, limit);
                     memoNodes += m.nodes();
                     plain.add(p.nodes());
@@ -133,11 +131,11 @@ public class ConsistencyDemo {
                 }
                 plain.sort(null);
                 String max = gaveUp > 0 ? String.format("> %,d (%d de 20)", limit, gaveUp) : String.format("%,d", plain.get(19));
-                System.out.printf("  %-9d %-13s %-9s %14s %20s %20s %10.2f ms%n", clients, String.format("%.1f", conc / 20), broken ? "quebrado" : "ok",
-                        String.format("%,d", memoNodes / 20), plain.get(10) > limit ? String.format("> %,d", limit) : String.format("%,d", plain.get(10)), max, nanos / 20 / 1e6);
+                System.out.printf("  %-9d %-13s %-9s %14s %20s %20s%n", clients, String.format("%.1f", conc / 20), broken ? "quebrado" : "ok",
+                        String.format("%,d", memoNodes / 20), plain.get(10) > limit ? String.format("> %,d", limit) : String.format("%,d", plain.get(10)), max);
             }
         }
-        System.out.println("  (nós = estados da busca visitados por histórico; sem memo, a busca para em 5 milhões; tempo medido nesta máquina, varia)");
+        System.out.println("  (nós = estados da busca visitados por histórico; sem memo, a busca para em 5 milhões; o custo é contado em nós, não em tempo)");
         System.out.println("  » Um histórico quebrado é o caro: para provar que NÃO existe ordem, a busca precisa esgotar as possibilidades.");
         System.out.println("  » Verificar linearizabilidade é NP-completo no caso geral; por isso o Jepsen verifica uma chave por vez (linearizabilidade é local).");
     }

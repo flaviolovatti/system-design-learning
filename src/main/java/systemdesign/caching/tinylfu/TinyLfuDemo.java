@@ -205,21 +205,25 @@ public final class TinyLfuDemo {
     }
 
     // 8 ----------------------------------------------------------------------------------------------
+    /**
+     * Trabalho por acesso, contado e não medido: tempo em ns muda a cada execução e de máquina para máquina.
+     * Aqui contam-se as operações que o W-TinyLFU acrescenta ao LRU: hashes do sketch e do doorkeeper,
+     * comparações de admissão (candidata × vítima) e envelhecimentos.
+     */
     static void custo() {
-        title("8. Custo por acesso (ns, cap 10.000, Zipf 1 milhão; varia com a máquina)");
+        title("8. Trabalho extra por acesso (cap 10.000, Zipf 1 milhão; contado, não medido)");
         long[] t = Traces.zipf(100_000, 0.9, 1_000_000, 42);
+        System.out.printf("%-17s %8s %14s %14s %10s%n", "", "hit rate", "hashes/acesso", "admissões/ac.", "aging");
         for (IntFunction<Policies.Cache> f : politicas()) {
-            for (int w = 0; w < 3; w++) run(f.apply(10_000), t);
-            long best = Long.MAX_VALUE;
-            String n = "";
-            for (int r = 0; r < 5; r++) {
-                Policies.Cache c = f.apply(10_000);
-                n = c.name();
-                long s = System.nanoTime();
-                run(c, t);
-                best = Math.min(best, System.nanoTime() - s);
+            Policies.Cache c = f.apply(10_000);
+            double hr = run(c, t);
+            if (c instanceof WTinyLfu w) {
+                System.out.printf("%-17s %8s %14.2f %14.3f %10d%n", c.name(), pct(hr),
+                        (double) w.sketch.hashes / t.length, (double) (w.admitted + w.rejected) / t.length, w.sketch.resets);
+            } else {
+                System.out.printf("%-17s %8s %14s %14s %10s%n", c.name(), pct(hr), "0", "-", "-");
             }
-            System.out.printf("%-17s %6.0f ns/acesso%n", n, (double) best / t.length);
         }
+        System.out.println("LRU, LFU e 2Q não têm sketch: o trabalho deles é o dos mapas e listas, que o W-TinyLFU também faz, mais o da tabela.");
     }
 }

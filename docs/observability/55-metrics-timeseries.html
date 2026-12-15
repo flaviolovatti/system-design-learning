@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento verde-floresta do tema observabilidade (exemplos 55–56).
-   Simulador no topo (compressão Gorilla, downsampling, cardinalidade); depois agregação → Gorilla → head/WAL/blocos → downsampling → cardinalidade → rate → alertas → pull × push → produção → entrevista.
+   Simulador no topo (compressão Gorilla, downsampling, cardinalidade); depois agregação → Gorilla → head/WAL/blocos → downsampling → cardinalidade → rate → alertas → pull × push → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo.
    Gráfico: séries com o par azul/laranja validado da página 17 (o acento não é cor de série). */
 :root {
   --bg: #F1F4F8;
@@ -179,6 +179,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -189,6 +202,7 @@ details .table-wrap { margin-top: 10px; border: none; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="55-metrics-timeseries.html" aria-current="page">55 · Métricas e séries temporais</a>
     <a href="56-distributed-tracing.html">56 · Tracing distribuído</a>
+    <a href="72-log-pipeline.html">72 · Pipeline de logs</a>
   </nav>
   <span class="eyebrow">System design · exemplo 55 · observabilidade</span>
   <h1>Métricas e séries temporais</h1>
@@ -502,34 +516,150 @@ rate(sum(...)): 6.860,8 req/s  (verdade: 100,2)</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de artigos, blogs de engenharia e da documentação pública dos projetos. Detalhes de versão e de limites mudam; o desenho por trás é o mesmo deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Facebook · Gorilla (VLDB 2015)</span><h3>As últimas horas na memória, comprimidas</h3>
+      <p><b>Problema:</b> consultas de monitoramento lendo um banco em disco eram lentas demais para depurar incidentes, e quase todas olhavam só para as horas mais recentes.</p>
+      <p><b>Escolha:</b> um banco em memória para as últimas horas, com delta do delta nos timestamps e XOR nos valores. O artigo relata cerca de 1,37 byte por ponto em média, contra 16 bytes crus; o histórico mais antigo fica em outro armazenamento.</p>
+      <p><b>Trade-off:</b> a compressão depende dos dados. No cenário 2, uma série constante custa 0,25 byte por amostra e um counter inteiro 2,30, mas um double com ruído (uso de CPU) fica em 7,13: o XOR só ganha quando os bits mudam pouco.</p></div>
+    <div class="case"><span class="who">Prometheus · inspirado no Borgmon do Google</span><h3>Pull, labels e um TSDB no formato LSM</h3>
+      <p><b>Problema:</b> monitorar muitos serviços que nascem e morrem o tempo todo, sem configurar cada um à mão.</p>
+      <p><b>Escolha:</b> o servidor busca as métricas (pull), descobre os alvos pelo service discovery e marca <code>up = 0</code> quando o scrape falha. O armazenamento é um head em memória com WAL, chunks comprimidos no estilo Gorilla e blocos imutáveis de 2 h, compactados depois em blocos maiores.</p>
+      <p><b>Trade-off:</b> um servidor só guarda o que cabe num nó. No cenário 3, 3 dias de 200 séries viram 37 blocos (2,35 bytes por amostra); um crash perde o head, e o WAL reaplica as 24.000 amostras da última meia hora. Escala e retenção longa ficam para outros projetos (abaixo).</p></div>
+    <div class="case"><span class="who">Google · Monarch (VLDB 2020)</span><h3>Métricas em escala de planeta, em memória</h3>
+      <p><b>Problema:</b> o Borgmon era configurado e operado por time, um por cluster, e não respondia bem a consultas globais.</p>
+      <p><b>Escolha:</b> um serviço multi-inquilino, com dados particionados por região e mantidos em memória, recebidos por push, e consultas que juntam as regiões. Latência é guardada como distribuição (histograma), não como percentil pronto.</p>
+      <p><b>Trade-off:</b> guardar a distribuição custa mais séries, mas é o que permite agregar. No cenário 1, os histogramas somados dão p99 de 395 ms contra 387 ms de verdade; a média dos p99 dos servidores daria 492 ms, e o maior p99, 3.450 ms.</p></div>
+    <div class="case"><span class="who">Thanos · Cortex · Grafana Mimir</span><h3>Blocos no object storage, por anos</h3>
+      <p><b>Problema:</b> manter meses ou anos de métricas e consultar vários Prometheus ao mesmo tempo, sem um disco enorme por servidor.</p>
+      <p><b>Escolha:</b> os blocos imutáveis de 2 h sobem para um object store (<a href="../storage/58-object-storage.html">exemplo 58</a>), um compactador junta blocos e, no Thanos, cria versões de 5 min e de 1 h que guardam contagem, soma, mínimo e máximo de cada intervalo. Cortex e Mimir distribuem a ingestão por shards de séries.</p>
+      <p><b>Trade-off:</b> é exatamente o cenário 4: guardar só a média de 5 min transforma o pico de 100% em 40,6%; guardando também o máximo, o pico sobrevive. Um ano em 5 min ocupa 2,9 MB por série, contra 14,5 MB cru.</p></div>
+    <div class="case"><span class="who">Etsy · StatsD (2011)</span><h3>Push por UDP e agregação num daemon</h3>
+      <p><b>Problema:</b> fazer os times medirem "tudo" sem que a aplicação pague por isso: qualquer linha de código podia emitir um contador.</p>
+      <p><b>Escolha:</b> a aplicação envia cada evento por UDP (sem esperar resposta) a um daemon que agrega por intervalo de flush e repassa ao Graphite. Para timers, o próprio daemon calcula média e percentis.</p>
+      <p><b>Trade-off:</b> perder pacotes UDP perde amostras sem aviso, e percentis calculados em cada daemon não se combinam: é a linha "média dos 10 p99" do cenário 1 (492 ms contra 387 ms). Com vários daemons, quem precisa de percentil global precisa de histograma.</p></div>
+    <div class="case"><span class="who">Datadog · DDSketch (VLDB 2019) · OpenTelemetry</span><h3>Histogramas com erro relativo garantido</h3>
+      <p><b>Problema:</b> faixas fixas exigem saber de antemão onde está a latência; uma faixa larga demais esconde a cauda.</p>
+      <p><b>Escolha:</b> faixas em escala logarítmica, que dão erro relativo limitado em qualquer percentil e continuam somáveis entre servidores. O OpenTelemetry adotou a mesma ideia nos histogramas exponenciais, que ajustam a escala sozinhos.</p>
+      <p><b>Trade-off:</b> mais faixas, mais bytes por série. Com as 12 faixas fixas do cenário 1, o p50 sai 41,9 ms contra 40,4 ms porque cai na faixa de 25 a 50 ms; uma escala logarítmica estreitaria essa faixa sem pedir que alguém a escolha.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa. Os histogramas no cliente (Micrometer, HdrHistogram) e o <code>histogram_quantile</code> estão no <a href="../traffic/53-tail-latency.html">exemplo 53</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Prometheus</td><td class="param"><code>scrape_interval</code> · <code>scrape_timeout</code></td><td>de quanto em quanto tempo cada alvo é lido e quanto o scrape pode durar</td><td>1 min · 10 s (global)</td><td>trocar o intervalo muda o custo linearmente: de 1 min para 15 s são 4× as amostras (o cenário 2 usa 15 s, 5.760 por dia)</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>--storage.tsdb.retention.time</code> · <code>--storage.tsdb.retention.size</code></td><td>apaga blocos inteiros mais velhos que o prazo ou além do tamanho</td><td>15 dias · sem limite</td><td>a retenção apaga por bloco (cenário 3): o disco só cai quando um bloco inteiro sai da janela</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>--storage.tsdb.min-block-duration</code> · <code>max-block-duration</code></td><td>tamanho do bloco que sai do head e até onde a compactação junta blocos</td><td>2 h · 10% da retenção (até 31 dias)</td><td>mudar só por necessidade real: Thanos e similares esperam blocos de 2 h vindos do servidor</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>sample_limit</code> · <code>label_limit</code> · <code>target_limit</code></td><td>falha o scrape inteiro de um alvo que passar do limite de amostras ou de labels</td><td>0 (sem limite)</td><td>sem limite, um deploy com label novo de alta cardinalidade (cenário 5: 19.913 → 1.969.093 séries) estoura a memória do servidor todo</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>metric_relabel_configs</code> com <code>labeldrop</code> / <code>drop</code></td><td>remove labels ou séries depois do scrape e antes de gravar</td><td>—</td><td>tirar um label pode juntar séries que eram diferentes e gerar amostras duplicadas com o mesmo nome e labels</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>honor_labels</code></td><td>quando o alvo traz labels que colidem com os do servidor, mantém os do alvo</td><td>false</td><td>necessário no Pushgateway (para manter <code>job</code> e <code>instance</code> de quem empurrou); em alvos comuns, deixa um alvo se passar por outro</td></tr>
+      <tr><td>Prometheus</td><td class="param">recording rules (<code>record:</code>)</td><td>pré-calcula uma expressão a cada avaliação e grava como série nova</td><td>avaliação a cada 1 min</td><td>gravar <code>sum(rate(...))</code> por <code>status</code> e não <code>rate(sum(...))</code>: no cenário 6, a ordem errada dá 6.860,8 req/s em vez de 100,2</td></tr>
+      <tr><td>PromQL</td><td class="param"><code>rate()</code> · <code>increase()</code> · <code>irate()</code></td><td>taxa por segundo com tratamento de reset; <code>irate</code> usa só as duas últimas amostras</td><td>—</td><td>janela curta demais fica sem amostras suficientes; o usual é pelo menos 4× o <code>scrape_interval</code></td></tr>
+      <tr><td>Pushgateway</td><td class="param">grouping key (<code>job</code>, <code>instance</code>)</td><td>guarda o último valor empurrado por grupo até alguém apagar</td><td>sem expiração</td><td>um job que morreu continua "reportando" o último valor para sempre: o silêncio vira dado velho</td></tr>
+      <tr><td>Prometheus</td><td class="param">histogramas nativos (<code>--enable-feature=native-histograms</code>)</td><td>histograma de faixas exponenciais numa série só, em vez de uma série por faixa</td><td>desligado nas versões em que é experimental</td><td>exige suporte no cliente e no restante da cadeia (remote write, consultas, painéis)</td></tr>
+      <tr><td>OpenTelemetry SDK</td><td class="param">agregação <code>ExponentialHistogram</code> (<code>MaxSize</code>, <code>MaxScale</code>)</td><td>histograma de escala logarítmica que reduz a escala quando os valores se espalham</td><td>160 faixas · escala 20</td><td>o padrão de histograma do SDK é de faixas fixas; o exponencial precisa ser escolhido numa view</td></tr>
+      <tr><td>OpenTelemetry SDK</td><td class="param">temporalidade (<code>cumulative</code> × <code>delta</code>)</td><td>se cada exportação traz o total desde o início ou só o que aconteceu desde a última</td><td>cumulative</td><td>misturar as duas no mesmo destino: o Prometheus espera cumulative e calcula a taxa ele mesmo</td></tr>
+      <tr><td>Micrometer</td><td class="param"><code>MeterFilter.maximumAllowableTags</code></td><td>limita quantos valores distintos uma tag pode ter num medidor; depois disso, nega os novos</td><td>sem limite</td><td>o limite protege o servidor, mas some com dados em silêncio: alertar quando ele é atingido</td></tr>
+      <tr><td>StatsD</td><td class="param"><code>flushInterval</code> · <code>percentThreshold</code></td><td>de quanto em quanto tempo o daemon agrega e repassa, e quais percentis calcula para timers</td><td>10.000 ms · 90</td><td>percentis por daemon não se combinam entre daemons (cenário 1)</td></tr>
+      <tr><td>Thanos Compactor</td><td class="param"><code>--retention.resolution-raw</code> · <code>-5m</code> · <code>-1h</code></td><td>quanto tempo guardar cada resolução depois do downsampling</td><td>0 (para sempre)</td><td>apagar o cru cedo demais: consultas de minutos atrás ficam só com 5 min e o pico de 45 s vira média (cenário 4)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="pr-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="pr-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Prometheus</h3><p>Pull, labels, PromQL. O TSDB tem exatamente o desenho deste exemplo: head na memória com WAL, chunks XOR no estilo Gorilla, blocos de 2 h compactados em blocos maiores e retenção por bloco.</p></div>
-    <div class="note"><h3>Gorilla (Facebook)</h3><p>O banco em memória que deu nome à compressão: guardava as últimas horas de métricas na RAM para consultas rápidas, com o histórico em outro armazenamento.</p></div>
-    <div class="note"><h3>Escala horizontal</h3><p>Thanos, Cortex/Mimir, M3 e VictoriaMetrics guardam blocos em object storage e distribuem a ingestão por shards de séries. InfluxDB e TimescaleDB seguem outros desenhos, com a mesma ideia de comprimir por coluna e por tempo (<a href="../dataprocessing/44-columnar-storage.html">exemplo 44</a>).</p></div>
-    <div class="note"><h3>SaaS</h3><p>Datadog, New Relic e similares cobram por série ativa ou por métrica customizada, o que transforma a cardinalidade numa conta mensal.</p></div>
+    <div class="note"><h3>Orçamento de cardinalidade</h3><p>Defina quantas séries cada serviço pode ter e ponha limites por alvo (<code>sample_limit</code>). Em serviços SaaS, que cobram por série ativa ou métrica customizada, a cardinalidade vira a conta do mês. No cenário 5, um único label com <code>user_id</code> multiplica as séries por 99.</p></div>
+    <div class="note"><h3>Meça as séries ativas</h3><p>Acompanhe quantas séries o head tem e quais métricas mais crescem (no Prometheus, <code>prometheus_tsdb_head_series</code> e um <code>count by (__name__)</code>). Um salto logo depois de um deploy quase sempre é label novo.</p></div>
+    <div class="note"><h3>Histograma, não percentil pronto</h3><p>Exporte latência como histograma e calcule o percentil na consulta, depois de somar. Percentil calculado em cada processo não se agrega; escolha faixas em torno do que o SLO pergunta (por exemplo, uma faixa em 300 ms se o objetivo é 300 ms).</p></div>
+    <div class="note"><h3>rate antes de sum</h3><p>Taxa por série primeiro, soma depois, inclusive nas recording rules. A ordem errada conta o total inteiro de novo a cada restart (cenário 6).</p></div>
+    <div class="note"><h3>Retenção em camadas</h3><p>Cru por dias ou semanas, 5 min por meses, 1 h por anos, sempre com mínimo, máximo, soma e contagem. Decida pelo tipo de pergunta: depurar incidente pede cru; planejar capacidade aceita 1 h.</p></div>
+    <div class="note"><h3>Monitore o monitoramento</h3><p>O sistema de métricas cai junto com o que mede se estiver no mesmo lugar. Rode um par de servidores, um alerta que dispara sempre (para alguém perceber quando ele para) e um monitor externo simples para o próprio Prometheus.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Como você guarda bilhões de amostras de métricas?</summary>
-      <p>Por série, com compressão que aproveita a regularidade: delta do delta nos timestamps e XOR nos valores (Gorilla), chegando a 1–2 bytes por amostra. Dados recentes num head em memória com WAL; a cada janela fixa, um bloco imutável. Retenção apaga blocos inteiros; downsampling guarda agregados de resolução menor por mais tempo.</p></details>
-    <details><summary>Por que não guardar a média e o p99 de cada servidor?</summary>
-      <p>Porque não se agregam: a média das médias ignora quanto tráfego cada servidor teve, e a média dos p99 não é percentil de nada. Contadores por faixa (histograma) se somam entre servidores e o percentil é estimado no fim, com erro limitado pela largura da faixa.</p></details>
-    <details><summary>O que é cardinalidade e por que ela derruba sistemas de métricas?</summary>
-      <p>É o número de séries: uma por combinação de valores de labels. Cada série custa memória no head, chunk e índice. Um label com valores sem limite (user_id, URL) multiplica as séries por milhões. Valores de alta cardinalidade vão para logs e traces, não para labels.</p></details>
-    <details><summary>Como calcular a taxa de um counter?</summary>
-      <p>Somando os aumentos entre amostras consecutivas e tratando qualquer queda como reset (o processo reiniciou). E sempre calcular a taxa por série antes de somar séries; somar counters primeiro mistura os resets.</p></details>
-    <details><summary>Como você alertaria sobre a disponibilidade de um serviço?</summary>
-      <p>Por SLO: definir o objetivo (por exemplo 99,9% em 30 dias), o orçamento de erros e alertar pelo burn rate em duas janelas: rápido (14,4× em 1 h e 5 min) para paginar, lento (6× em 6 h e 30 min) para abrir um chamado. Isso evita acordar alguém por picos que não ameaçam o mês e pega vazamentos lentos que um limiar fixo não vê.</p></details>
-    <details><summary>Pull ou push?</summary>
-      <p>Pull dá detecção de alvo morto de graça e controle de carga no coletor, mas exige descoberta e não serve bem para jobs curtos. Push serve para jobs efêmeros e redes fechadas, mas o silêncio fica ambíguo e um cliente pode sobrecarregar o coletor. Muitos sistemas usam os dois (Prometheus com pushgateway, OpenTelemetry com coletor).</p></details>
-  </div>
+  <p>Cada resposta traz o follow-up que o entrevistador costuma fazer e o erro mais comum. Os números vêm dos cenários do demo.</p>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Counter, gauge e histograma: quando usar cada um?</summary>
+    <p>Counter só sobe (requisições, bytes enviados, erros) e se lê como taxa. Gauge sobe e desce (memória, fila, temperatura) e se lê como valor. Histograma conta observações por faixa (latência, tamanho de resposta) e permite estimar percentis depois de somar servidores. No cenário 1, os histogramas somados dão p99 de 395 ms para uma verdade de 387 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu quiser saber quantos usuários estão logados?" Gauge, lido do estado atual; se o que importa é quantos logins aconteceram, counter.</p>
+    <p class="pit"><b>Erro comum:</b> usar gauge para algo que só cresce e calcular a diferença à mão: um restart zera o valor e a diferença fica negativa (cenário 6: −1.344,9 req/s).</p></details>
+  <details><summary>Por que não guardar a média e o p99 de cada servidor?</summary>
+    <p>Porque não se agregam. A média das médias ignora quanto tráfego cada servidor teve, e a média dos p99 não é percentil de nada. No cenário 1, 9 servidores rápidos e 1 lento dão média verdadeira de 58,0 ms, mas a média das médias é 139,9 ms; o p99 verdadeiro é 387 ms, a média dos p99 é 492 ms e o maior p99 é 3.450 ms. Contadores por faixa se somam e o percentil é estimado no fim.</p>
+    <p class="fu"><b>Follow-up:</b> "E a média, dá para agregar?" Sim, se cada servidor exportar soma e contagem: soma das somas dividida pela soma das contagens dá exatamente os 58,0 ms.</p>
+    <p class="pit"><b>Erro comum:</b> pôr no painel o "p99 médio" da frota e achar que é o p99 do serviço.</p></details>
+  <details><summary>O que é cardinalidade e por que ela derruba sistemas de métricas?</summary>
+    <p>É o número de séries: uma por combinação de valores de labels. Cada série custa memória no head, chunk e entradas no índice. No cenário 5, method, status, endpoint e instance geram 19.913 séries; somar um label <code>user_id</code> leva a 1.969.093, e só o texto dos labels sobe de 997,6 KB para 123,0 MB.</p>
+    <p class="fu"><b>Follow-up:</b> "Então onde vai o <code>user_id</code>?" Em logs e traces (<a href="56-distributed-tracing.html">exemplo 56</a>), que guardam o evento individual; a métrica guarda o agregado.</p>
+    <p class="pit"><b>Erro comum:</b> pôr URL completa, e-mail ou id de requisição em label "porque é útil para filtrar".</p></details>
+  <details><summary>Pull ou push?</summary>
+    <p>Pull dá detecção de alvo morto de graça (<code>up = 0</code>) e deixa o coletor controlar a carga, mas exige descoberta de alvos e não serve bem para jobs curtos. Push serve para jobs efêmeros e redes fechadas, mas o silêncio fica ambíguo e um cliente com bug pode inundar o coletor. Muitos sistemas usam os dois: Prometheus com Pushgateway, OpenTelemetry com coletor.</p>
+    <p class="fu"><b>Follow-up:</b> "Um job de 20 s roda a cada hora. Como medir?" Empurrar o resultado no fim (Pushgateway ou OTLP), e lembrar que o último valor fica lá até alguém apagar.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que pull "não escala": a carga é a mesma; muda quem controla o ritmo.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como você guarda bilhões de amostras de métricas?</summary>
+    <p>Por série, em chunks comprimidos: delta do delta nos timestamps e XOR nos valores (Gorilla). Dados recentes num head em memória com WAL; a cada janela fixa, um bloco imutável que depois é compactado com outros. Retenção apaga blocos inteiros, e o downsampling guarda agregados por mais tempo. No cenário 3, 3,55 milhões de amostras ocupam 7,9 MB em 37 blocos, 2,35 bytes por amostra contra 16 crus.</p>
+    <p class="fu"><b>Follow-up:</b> "O que acontece num crash?" O head se perde e o WAL reaplica o trecho recente (24.000 amostras no cenário 3); os blocos não são tocados porque são imutáveis.</p>
+    <p class="pit"><b>Erro comum:</b> propor uma linha por amostra num banco relacional com índice em (série, tempo): cada amostra paga cabeçalho de linha e entrada de índice.</p></details>
+  <details><summary>Por que algumas séries comprimem 60× e outras 2×?</summary>
+    <p>Timestamps regulares custam cerca de 1 bit (delta do delta zero); quem domina é o valor. Constantes e inteiros que mudam pouco produzem XOR com poucos bits: <code>up</code> fica em 0,25 byte por amostra e um counter inteiro em 2,30. Um double com ruído muda os bits da mantissa a cada amostra e fica em 7,13 bytes (cenário 2).</p>
+    <p class="fu"><b>Follow-up:</b> "E se o scrape atrasar?" Com jitter de ±5 ms, 95,6% dos timestamps precisam de 7 bits e o counter vai de 2,30 para 3,26 bytes por amostra.</p>
+    <p class="pit"><b>Erro comum:</b> exportar com casas decimais desnecessárias: arredondar a medida antes de exportar comprime melhor e não perde nada útil.</p></details>
+  <details><summary>Como calcular a taxa de um counter?</summary>
+    <p>Somando os aumentos entre amostras consecutivas e tratando qualquer queda como reset (o processo reiniciou). Sempre a taxa por série antes de somar séries. No cenário 6, a diferença simples dá −1.344,9 req/s; tratando o reset, 100,0 req/s; somar os 9 counters antes de calcular a taxa dá 6.860,8 req/s, porque cada restart faz o total inteiro parecer novo.</p>
+    <p class="fu"><b>Follow-up:</b> "E <code>irate</code>?" Usa só as duas últimas amostras: reage rápido, serve para gráficos de curto prazo e engana em alertas.</p>
+    <p class="pit"><b>Erro comum:</b> escrever <code>rate(sum(...))</code> numa recording rule; o PromQL nem aceita <code>rate</code> sobre uma soma sem subconsulta, mas a mesma ideia errada aparece em código de exportação.</p></details>
+  <details><summary>Downsampling: o que guardar quando a resolução cai?</summary>
+    <p>Mínimo, máximo, soma e contagem de cada intervalo, não só a média. No cenário 4, um pico de 100% por 45 s vira 81,8% na média de 1 min, 40,6% na de 5 min e 31,0% na de 1 h; o máximo continua em 100% em todas. Com os quatro valores, ainda dá para calcular a média certa e enxergar o pico.</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto economiza?" No cenário 4, um ano em 5 min ocupa 2,9 MB por série, contra 14,5 MB cru.</p>
+    <p class="pit"><b>Erro comum:</b> fazer downsampling de um counter guardando a média: o que precisa sobreviver é o aumento no intervalo.</p></details>
+  <details><summary>Como escolher as faixas do histograma?</summary>
+    <p>Em torno das perguntas: as faixas devem ficar finas perto do SLO e da cauda que interessa. O erro do percentil fica limitado pela largura da faixa onde ele cai: no cenário 1, o p50 verdadeiro é 40,4 ms e o histograma diz 41,9 ms porque a faixa vai de 25 a 50 ms. Faixas exponenciais (DDSketch, histogramas exponenciais do OpenTelemetry, nativos do Prometheus) dão erro relativo limitado sem escolher à mão.</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto custa?" Cada faixa é uma série: 12 faixas mais soma e contagem dão 14 séries por servidor, contra 1 de um p99 pronto.</p>
+    <p class="pit"><b>Erro comum:</b> usar as faixas padrão da biblioteca sem olhar se o SLO cai no meio de uma faixa larga.</p></details>
+  <details><summary>Como você alertaria sobre a disponibilidade de um serviço?</summary>
+    <p>Pelo ritmo de gasto do orçamento de erros (burn rate) em duas janelas, e não por um limiar fixo. No cenário 7, o limiar de 5% acorda alguém por um pico de 3 min que gastou 3,1% do orçamento do mês e não vê um vazamento de 0,8% por 12 h que gastou 14,2%; o burn lento pega esse vazamento em 264 min.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que duas janelas?" A longa evita alerta por um pico curto; a curta faz o alerta parar logo que o problema acaba.</p>
+    <p class="pit"><b>Erro comum:</b> alertar em CPU ou memória altas em vez de no que o usuário sente.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>A memória do Prometheus dobrou depois de um deploy. Como você investiga?</summary>
+    <p>Olhando as séries ativas do head e quais métricas cresceram: um <code>topk</code> sobre <code>count by (__name__)</code> mostra o nome, e contar por label mostra qual label explodiu. Quase sempre é um label novo com valores sem limite. Corrige-se na origem e, enquanto isso, com <code>metric_relabel_configs</code> e limites por alvo.</p>
+    <p class="fu"><b>Follow-up:</b> "E como contar séries distintas barato?" Um HyperLogLog de 12 KB estima 1.962.677 para 1.969.093 reais no cenário 5, erro de 0,33% (<a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>).</p>
+    <p class="pit"><b>Erro comum:</b> aumentar a memória do servidor e seguir: o próximo deploy dobra de novo.</p></details>
+  <details><summary>Precisamos de métricas por 5 anos. Como fica a arquitetura?</summary>
+    <p>Prometheus (ou coletores) na borda, com retenção curta; blocos enviados a um object store por Thanos, Cortex ou Mimir; compactação com versões de 5 min e de 1 h que guardam mínimo, máximo, soma e contagem; consultas que escolhem a resolução pela janela pedida. No cenário 4, 1 h por 5 anos ocupa 1,2 MB por série.</p>
+    <p class="fu"><b>Follow-up:</b> "E o custo de consultar anos?" A consulta lê a resolução de 1 h: 24 pontos por dia em vez de 5.760.</p>
+    <p class="pit"><b>Erro comum:</b> guardar tudo cru por anos "por garantia": a conta e as consultas crescem junto, e ninguém olha o pico de um minuto de três anos atrás.</p></details>
+  <details><summary>O Prometheus caiu por 10 minutos. O que se perde?</summary>
+    <p>Os scrapes daquele intervalo não acontecem: os alvos não guardam histórico, então fica um buraco nos gráficos. O que já estava no head volta pelo WAL e os blocos ficam intactos (cenário 3). Para não ter buraco, rodam-se dois servidores lendo os mesmos alvos e a camada de consulta (Thanos, Mimir) remove as duplicatas.</p>
+    <p class="fu"><b>Follow-up:</b> "E os counters?" Um counter continua somando na aplicação; a taxa média do intervalo ainda é recuperada pela diferença depois da volta, só a forma dentro do buraco se perde.</p>
+    <p class="pit"><b>Erro comum:</b> pôr os alertas no mesmo servidor que caiu e não ter nada avisando que ele caiu.</p></details>
+  <details><summary>Como você testa métricas e regras?</summary>
+    <p>Com dados sintéticos determinísticos, como neste demo: séries com padrão conhecido, um restart no meio, um pico curto, um label novo, e conferir o resultado de cada consulta. As regras de gravação e de alerta podem ser testadas com séries de entrada e saída esperada (o Prometheus tem testes de unidade para regras).</p>
+    <p class="fu"><b>Follow-up:</b> "O que você conferiria primeiro?" Que <code>rate</code> sobrevive a um restart (cenário 6) e que o alerta dispara no vazamento lento e não no pico curto (cenário 7).</p>
+    <p class="pit"><b>Erro comum:</b> testar só com tráfego constante: os bugs de métrica aparecem em restart, em pico e em cardinalidade nova.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: dados sintéticos com sementes fixas. No cenário 1, 9 servidores com 10.000 requisições (mediana de 40 ms) e 1 lento com 1.000 (mediana de 800 ms), com faixas de 5, 10, 25, 50, 100, 250, 500, 1.000, 2.500, 5.000 e 10.000 ms. Nos cenários 2 a 4, scrape a cada 15 s; no 3, 200 séries por 3 dias e blocos de 2 h. No 5, 2 milhões de requisições e 100 mil usuários. No 6, 1 h a 100 req/s com restart aos 30 min. No 7, SLO de 99,9% em 30 dias com 1.000 req/min. A saída é a mesma em toda execução. São números do modelo, não de um Prometheus real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/observability/metrics/MetricsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=55</code>.</p>
 </section>
 

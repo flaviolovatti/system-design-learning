@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
-/* Layout: mesma série do exemplo 01. Coluna de ~980px; simulador de três trilhas no topo, depois borda → aproximação → fluxo → código → resultados → escala → entrevista. */
+/* Layout: mesma série do exemplo 01. Coluna de ~980px; simulador de três trilhas no topo, depois borda → aproximação → fluxo → código → resultados → custo → escala (Redis) → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F7;
   --surface: #FFFFFF;
@@ -158,6 +158,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+code, pre { font-variant-ligatures: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -169,6 +183,7 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
     <a href="01-rate-limiter-token-bucket.html">01 · Token bucket</a>
     <a href="02-rate-limiter-sliding-window.html" aria-current="page">02 · Sliding window</a>
     <a href="03-rate-limiter-leaky-bucket.html">03 · Leaky bucket</a>
+    <a href="79-distributed-rate-limiting.html">79 · Rate limiting distribuído</a>
   </nav>
   <span class="eyebrow">System design · exemplo 02 · rate limiting</span>
   <h1>Sliding Window Rate Limiter</h1>
@@ -523,25 +538,155 @@ redis.call(<span class="k">"ZREMRANGEBYSCORE"</span>, KEYS[1], <span class="k">"
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Seis lugares conhecidos onde a regra é "N por janela". A diferença entre eles está em três escolhas: janela fixa ou deslizante, janela alinhada ao relógio ou ao primeiro pedido, e o que fazer com quem insiste.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Cloudflare · rate limiting na borda</span><h3>O sliding counter em escala</h3>
+      <p><b>Problema:</b> limitar por IP ou por regra em milhões de domínios, sem guardar cada requisição.</p>
+      <p><b>Escolha:</b> segundo o blog de engenharia sobre como construíram o produto (2017), dois contadores por chave, o do minuto atual e o do anterior, e a mesma média ponderada deste exemplo.</p>
+      <p><b>Por quê:</b> memória constante por chave (os 3 números do cenário 3) e uma conta barata em cada requisição. O texto relata um erro muito pequeno ao comparar a estimativa com a contagem exata em tráfego real.</p>
+      <p><b>Trade-off:</b> o erro existe e tem lado: tráfego concentrado no fim da janela anterior passa a mais (o 6 em vez de 5 do cenário 1, explicado no cenário 2).</p></div>
+    <div class="case"><span class="who">GitHub · API REST</span><h3>Janela fixa com reset publicado</h3>
+      <p><b>Problema:</b> integrações de terceiros precisam saber exatamente quanto ainda podem gastar.</p>
+      <p><b>Escolha:</b> limite primário por hora com o horário do reset em <code>x-ratelimit-reset</code> (segundos desde 1970), mais limites secundários contra rajadas e requisições simultâneas.</p>
+      <p><b>Por quê:</b> uma janela fixa é fácil de explicar e de mostrar no cabeçalho: "restam 120 até as 14:07". O limite secundário cobre o que a janela de uma hora não vê, como 5.000 pedidos no primeiro minuto.</p>
+      <p><b>Trade-off:</b> é o fixed window do cenário 1, com o estouro na borda. Por isso a camada de rajada existe separada.</p></div>
+    <div class="case"><span class="who">Redis · padrões documentados</span><h3>Contador com TTL e sorted set</h3>
+      <p><b>Problema:</b> várias instâncias de aplicação precisam do mesmo contador.</p>
+      <p><b>Escolha:</b> a própria documentação do <code>INCR</code> descreve um rate limiter de janela fixa com <code>INCR</code> e <code>EXPIRE</code>; o log vira um sorted set com o timestamp como score (os scripts da seção anterior).</p>
+      <p><b>Por quê:</b> as estruturas já existem no Redis e cada operação é O(1) ou O(log N), sem estado na aplicação.</p>
+      <p><b>Trade-off:</b> <code>INCR</code> e <code>EXPIRE</code> separados não são atômicos: se o processo cai entre os dois, a chave fica sem TTL e o cliente fica bloqueado para sempre. Script Lua, <code>MULTI</code> ou <code>SET … NX EX</code> antes resolvem.</p></div>
+    <div class="case"><span class="who">Kong · plugin de rate limiting</span><h3>Várias janelas ao mesmo tempo</h3>
+      <p><b>Problema:</b> um plano comercial é "10 por segundo, 1.000 por hora, 10.000 por dia", não um número só.</p>
+      <p><b>Escolha:</b> o plugin aceita um limite por segundo, minuto, hora, dia, mês e ano na mesma configuração, e a requisição só passa se couber em todos. O estado fica no próprio nó, no banco do Kong ou no Redis (<code>policy</code>). A versão comercial oferece janela deslizante; a aberta conta por janelas fixas.</p>
+      <p><b>Por quê:</b> a janela curta segura a rajada, a longa garante a cota do contrato.</p>
+      <p><b>Trade-off:</b> com estado local, cada nó conta só o que viu: com 4 nós, um cliente pode passar até 4× o limite (o problema do exemplo <a href="79-distributed-rate-limiting.html">79</a>).</p></div>
+    <div class="case"><span class="who">Cotas diárias de APIs de nuvem</span><h3>Uma janela de 24 h para todo mundo</h3>
+      <p><b>Problema:</b> cobrar e proteger recursos caros por dia, como chamadas de tradução ou de mapas.</p>
+      <p><b>Escolha:</b> cotas por projeto e por dia. Nas APIs do Google, a cota diária é zerada à meia-noite no horário do Pacífico, igual para todos os projetos.</p>
+      <p><b>Por quê:</b> uma janela alinhada ao relógio é simples de faturar e de explicar no painel.</p>
+      <p><b>Trade-off:</b> todos os clientes que esgotaram a cota voltam no mesmo instante. É o estouro da borda multiplicado pelo número de clientes; jobs agendados para "logo depois do reset" pioram o pico.</p></div>
+    <div class="case"><span class="who">fail2ban · tentativas de login</span><h3>Um log pequeno de falhas</h3>
+      <p><b>Problema:</b> barrar força bruta de senha sem atrapalhar quem errou uma vez.</p>
+      <p><b>Escolha:</b> contar as falhas de cada IP numa janela (<code>findtime</code>) e banir por um tempo (<code>bantime</code>) quem passar de <code>maxretry</code>. Na prática, um sliding log com limite baixo.</p>
+      <p><b>Por quê:</b> com 5 falhas por janela, guardar os timestamps custa pouco e a regra fica exata, o caso em que o log ganha do counter.</p>
+      <p><b>Trade-off:</b> por IP, um ataque distribuído passa por baixo e um NAT corporativo pode banir um escritório inteiro. Contas sensíveis costumam ter também um limite por usuário.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo são o limite N, a janela W e as decisões em volta: onde guardar o contador, como alinhar a janela e o que devolver. Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Redis</td><td class="param"><code>INCR</code> + <code>EXPIRE</code></td><td>fixed window: uma chave por janela, como <code>rl:alice:{índice}</code></td><td>chave sem TTL</td><td>comandos separados: uma queda no meio deixa a chave sem expirar e o cliente bloqueado para sempre</td></tr>
+      <tr><td>Redis 7+</td><td class="param"><code>EXPIRE key s NX</code></td><td>só define o TTL se a chave ainda não tiver um</td><td>sem <code>NX</code>, sobrescreve</td><td>chamar <code>EXPIRE</code> sem <code>NX</code> em todo pedido empurra o fim da janela e a transforma em "N desde o último pedido"</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZADD</code> · <code>ZREMRANGEBYSCORE</code> · <code>ZCARD</code></td><td>sliding log: score é o timestamp, limpa o que saiu da janela e conta o resto</td><td>—</td><td>membro igual ao timestamp: dois pedidos no mesmo ms viram um. E cada membro custa dezenas de bytes, mais que o <code>long</code> do cenário 3</td></tr>
+      <tr><td>Redis</td><td class="param"><code>TIME</code> dentro do script</td><td>usa o relógio do Redis para todas as instâncias</td><td>—</td><td>passar o horário da aplicação: relógios diferentes entre máquinas deslocam a janela de cada uma</td></tr>
+      <tr><td>Kong</td><td class="param"><code>second</code> · <code>minute</code> · <code>hour</code> · <code>day</code></td><td>um limite por janela; o pedido precisa caber em todos</td><td>—</td><td>configurar só <code>hour</code>: 1.000 pedidos no primeiro segundo da hora passam</td></tr>
+      <tr><td>Kong</td><td class="param"><code>policy</code></td><td>onde fica o contador: <code>local</code>, <code>cluster</code> (banco) ou <code>redis</code></td><td>depende da versão</td><td><code>local</code> com N nós multiplica o limite por N</td></tr>
+      <tr><td>Kong</td><td class="param"><code>limit_by</code></td><td>a chave: consumidor, credencial, IP, serviço, cabeçalho ou caminho</td><td><code>consumer</code></td><td>sem consumidor identificado, o plugin cai para o IP e mistura todos os clientes atrás de um proxy</td></tr>
+      <tr><td>Kong</td><td class="param"><code>fault_tolerant</code></td><td>se o armazenamento do contador falhar, deixa passar sem limitar</td><td><code>true</code></td><td>uma queda do Redis desliga o limite em silêncio; alerte por isso</td></tr>
+      <tr><td>Kong (comercial)</td><td class="param"><code>window_type</code></td><td><code>sliding</code> (média ponderada, como o counter) ou <code>fixed</code></td><td><code>sliding</code></td><td>comparar números entre a versão aberta e a comercial sem notar que a janela mudou</td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>stick-table … store http_req_rate(10s)</code></td><td>taxa por chave num período, com interpolação entre o período atual e o anterior</td><td>—</td><td><code>size</code> pequeno descarta chaves antigas, e um atacante com muitos IPs recicla a tabela</td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>http-request deny deny_status 429</code></td><td>o status devolvido quando a regra bate</td><td><code>403</code></td><td>esquecer o <code>deny_status</code>: o cliente recebe "proibido" e não sabe que deveria esperar</td></tr>
+      <tr><td>fail2ban</td><td class="param"><code>findtime</code> · <code>maxretry</code> · <code>bantime</code></td><td>janela, falhas toleradas e duração do banimento</td><td>10 min · 5 · 10 min</td><td>um atacante paciente espera cada banimento acabar e volta; a jail <code>recidive</code> aumenta o banimento de quem reincide</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>x-ratelimit-reset</code> · <code>RateLimit-Reset</code></td><td>quando a janela zera: horário absoluto (GitHub) ou segundos que faltam (rascunho IETF)</td><td>—</td><td>clientes que dormem até o reset exato voltam todos juntos; some um jitter de alguns segundos</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>A janela é parte do contrato</h3><p>"1.000 por hora" e "17 por minuto" dão a mesma média e comportamentos opostos: o primeiro deixa a rajada passar, o segundo não. Escolha W pelo que você quer proteger e documente a regra exata.</p></div>
+    <div class="note"><h3>Janela curta e janela longa juntas</h3><p>A curta protege o backend contra picos; a longa garante a cota do plano. Dois counters por chave custam 6 números em vez de 3 e evitam o estouro da borda da janela longa.</p></div>
+    <div class="note"><h3>Toda chave expira</h3><p>Chave de rate limit sem TTL vira vazamento de memória: cada IP que passou uma vez fica para sempre. Meça o número de chaves e a memória do Redis, não só os 429.</p></div>
+    <div class="note"><h3>Espalhe os resets</h3><p>Janela alinhada ao relógio zera para todos no mesmo instante. Ancorar a janela no primeiro pedido de cada cliente, ou somar um deslocamento por chave, espalha a volta ao longo do período.</p></div>
+    <div class="note"><h3>Decida o que fazer com quem insiste</h3><p>Contar as negadas pune o retry agressivo, o que é bom em login e ruim numa API pública. Escolha por endpoint e escreva a escolha na documentação.</p></div>
+    <div class="note"><h3>Compare a estimativa com a verdade</h3><p>Antes de trocar o log pelo counter num limite que importa, rode os dois em modo sombra com tráfego real e meça quantas decisões divergem.</p></div>
+  </div>
+</section>
+
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Qual o problema do fixed window, e como o sliding window resolve?</summary>
-      <p>Na virada da janela o contador zera, então N requisições no fim de uma janela mais N no começo da seguinte passam: 2N em pouco tempo. O sliding window conta sempre os W segundos anteriores a agora, então não há fronteira para explorar.</p></details>
+      <p>Na virada da janela o contador zera, então N requisições no fim de uma janela mais N no começo da seguinte passam: 2N em pouco tempo. No cenário 1, com limite 5 por 10 s, o fixed window liberou 10 entre t=9,0 s e t=10,5 s. O sliding window conta sempre os W segundos anteriores a agora, então não há fronteira para explorar: o log nunca passou de 5.</p>
+      <p class="fu"><b>Follow-up:</b> "Então o fixed window é inútil?" Não: é o mais barato e o mais fácil de explicar. Serve bem para cotas longas (por dia, por mês) combinadas com uma janela curta que segura a rajada.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que o estouro é "no máximo um pouco acima". O pior caso é o dobro do limite, numa janela de tempo bem curta.</p></details>
     <details><summary>Sliding log ou sliding counter?</summary>
-      <p>Log quando o limite é baixo, os clientes são poucos ou a exatidão é obrigatória (anti-brute-force de login). Counter quando há muitos clientes e limites altos: memória constante e erro pequeno. Na dúvida, counter.</p></details>
+      <p>Log quando o limite é baixo, os clientes são poucos ou a exatidão é obrigatória (força bruta de login, envio de SMS). Counter quando há muitos clientes e limites altos: memória constante e erro pequeno. Na dúvida, counter.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual erro você aceitaria?" Depende do que o limite protege. Para proteger um backend, 1 pedido a mais em 5 (cenário 1) não importa; para um limite de cobrança ou de segurança, use o log.</p>
+      <p class="pit"><b>Erro comum:</b> escolher o log "porque é exato" sem fazer a conta da memória para o número real de clientes.</p></details>
     <details><summary>Quanto de memória o sliding log usa?</summary>
-      <p>Até N timestamps por cliente ativo. Com 1 milhão de clientes e limite 1000/min, o pior caso é 1 bilhão de timestamps: dezenas de GB. No Redis, cada membro de sorted set custa ainda mais que um <code>long</code>. É a principal razão para escolher o counter.</p></details>
-    <details><summary>As requisições negadas devem entrar no log?</summary>
-      <p>Depende da política. Se entram, quem insiste fica bloqueado enquanto continuar insistindo, o que é bom contra ataques. Mas um cliente com retry agressivo pode ficar bloqueado para sempre. O exemplo não registra as negadas, que é o comportamento mais previsível.</p></details>
+      <p>Até N timestamps por cliente ativo. No cenário 3, com limite 1.000 por minuto, são 1.000 timestamps para um cliente contra 3 números do counter; para 1 milhão de clientes no pior caso, cerca de 24.000 MB contra 40 MB. No Redis, cada membro de sorted set custa ainda mais que um <code>long</code>.</p>
+      <p class="fu"><b>Follow-up:</b> "Dá para reduzir o log?" Agrupar os timestamps em baldes de 1 s guarda no máximo W contadores por chave. Fica entre o log e o counter, com erro de no máximo um balde.</p>
+      <p class="pit"><b>Erro comum:</b> calcular pela média de uso. O que derruba o servidor é o pior caso, quando todo mundo está no limite.</p></details>
+    <details><summary>O que o cliente precisa receber numa API com janela?</summary>
+      <p><code>429</code> com <code>Retry-After</code>, e em toda resposta o limite, quanto resta e quando a janela zera. No cenário 2, o counter calcula um <code>Retry-After</code> de cerca de 1,5 s e o log de 8,5 s para o mesmo cliente, porque o log sabe que os 5 pedidos só saem da janela em t=19,0 s.</p>
+      <p class="fu"><b>Follow-up:</b> "Reset absoluto ou relativo?" Absoluto (horário) depende do relógio do cliente; relativo (segundos que faltam) não. O rascunho IETF usa o relativo.</p>
+      <p class="pit"><b>Erro comum:</b> informar o reset de uma janela deslizante como se fosse fixa. No log, a capacidade volta aos poucos, à medida que cada timestamp sai.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
     <details><summary>Quando o sliding counter erra, e para que lado?</summary>
-      <p>Quando o tráfego da janela anterior não foi uniforme. Concentrado no fim, ele subestima e libera a mais (o caso do exemplo). Concentrado no começo, ele superestima e nega a mais. O erro máximo é limitado à fração da janela anterior que ainda está sendo contada.</p></details>
+      <p>Quando o tráfego da janela anterior não foi uniforme. Concentrado no fim, ele subestima e libera a mais: no cenário 2, em t=12,0 s ele estima 5 × 0,80 = 4,00 e libera, mas as 5 de t=9,0 s ainda estão nos últimos 10 s. Concentrado no começo, ele superestima e nega a mais. O erro é limitado à parte da janela anterior que ainda está sendo contada.</p>
+      <p class="fu"><b>Follow-up:</b> "Como diminuir o erro?" Mais baldes menores (por exemplo, 6 de 10 s numa janela de 1 min). O erro passa a ser de no máximo um balde, ao custo de mais contadores.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que o counter "só erra para mais". Ele também nega pedidos legítimos quando o tráfego anterior veio no começo da janela.</p></details>
+    <details><summary>As requisições negadas devem entrar no log?</summary>
+      <p>Depende da política. Se entram, quem insiste fica bloqueado enquanto continuar insistindo, o que é bom contra ataques. Mas um cliente com retry agressivo pode ficar bloqueado para sempre. O exemplo não registra as negadas, que é o comportamento mais previsível.</p>
+      <p class="fu"><b>Follow-up:</b> "E num login?" Ali vale contar, e contar as falhas, não as tentativas: quem acerta a senha não deveria gastar a cota.</p>
+      <p class="pit"><b>Erro comum:</b> contar as negadas numa API pública e descobrir pelo suporte que um SDK com retry imediato nunca mais consegue passar.</p></details>
     <details><summary>Por que o ZADD do sliding log precisa de um membro único?</summary>
-      <p>Num sorted set, o membro é a identidade. Duas requisições no mesmo milissegundo com membro igual ao timestamp viram uma só entrada, e o limiter conta uma a menos. Concatenar um id único (UUID, contador) evita isso.</p></details>
+      <p>Num sorted set, o membro é a identidade. Duas requisições no mesmo milissegundo com membro igual ao timestamp viram uma só entrada, e o limiter conta uma a menos. Concatenar um id único (UUID, contador) evita isso.</p>
+      <p class="fu"><b>Follow-up:</b> "E a ordem das três operações?" Limpar, contar e só então inserir, tudo no mesmo script. Inserir antes de contar faz o pedido negado ocupar lugar na janela.</p>
+      <p class="pit"><b>Erro comum:</b> fazer as três operações em chamadas separadas da aplicação. Duas instâncias contam ao mesmo tempo e as duas inserem.</p></details>
+    <details><summary>Por que <code>INCR</code> seguido de <code>EXPIRE</code> é um bug?</summary>
+      <p>São duas operações. Se o processo cai depois do <code>INCR</code> e antes do <code>EXPIRE</code>, a chave fica sem TTL, o contador nunca zera e o cliente fica bloqueado até alguém apagar a chave. Junte as duas num script Lua ou num <code>MULTI</code>, ou crie a chave antes com <code>SET … NX EX</code>.</p>
+      <p class="fu"><b>Follow-up:</b> "E chamar <code>EXPIRE</code> em todo pedido?" Aí cada pedido empurra o fim da janela: um cliente que pede sem parar nunca vê o reset. Use <code>EXPIRE … NX</code> (Redis 7+) ou só defina o TTL quando o <code>INCR</code> devolver 1.</p>
+      <p class="pit"><b>Erro comum:</b> só perceber o problema meses depois, por um cliente que "está bloqueado desde terça".</p></details>
+    <details><summary>Janela alinhada ao relógio ou ao primeiro pedido?</summary>
+      <p>Alinhada (cada hora cheia) é simples e igual para todos, e o counter deste exemplo usa esse modelo: o índice da janela é o tempo dividido por W. Ancorada no primeiro pedido, cada cliente tem o próprio início, e os resets se espalham ao longo da hora.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual o custo de ancorar?" Guardar o início por chave e explicar ao cliente quando a janela dele zera. O sliding log não tem essa questão: ele não tem início, só os últimos W segundos.</p>
+      <p class="pit"><b>Erro comum:</b> alinhar cotas diárias à meia-noite para todos e não prever o pico de quem volta no mesmo segundo.</p></details>
+    <details><summary>Como aplicar dois limites, por segundo e por hora?</summary>
+      <p>Um contador por janela, e o pedido passa só se couber em todos. Verifique os dois antes de incrementar qualquer um, senão o pedido negado pela janela da hora já gastou a do segundo.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual 429 devolver?" O da janela que negou, com o <code>Retry-After</code> dela. Um cliente barrado pela cota da hora não deveria tentar de novo em 1 s.</p>
+      <p class="pit"><b>Erro comum:</b> incrementar em sequência, em chamadas separadas: um pedido negado pela segunda janela fica contado na primeira.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
     <details><summary>Qual algoritmo você usaria para uma API pública?</summary>
-      <p>Uma boa resposta mostra o trade-off: token bucket se rajadas curtas são legítimas e a preocupação é a vazão média; sliding counter se o contrato com o cliente é "N por minuto". É comum combinar os dois: um token bucket por segundo contra picos e um sliding counter por hora ou dia para a cota do plano.</p></details>
+      <p>Uma boa resposta mostra o trade-off: token bucket se rajadas curtas são legítimas e a preocupação é a vazão média; sliding counter se o contrato com o cliente é "N por minuto". É comum combinar os dois: um token bucket por segundo contra picos (exemplo <a href="01-rate-limiter-token-bucket.html">01</a>) e um sliding counter por hora ou dia para a cota do plano.</p>
+      <p class="fu"><b>Follow-up:</b> "E com 20 instâncias do gateway?" O contador vai para um lugar compartilhado, ou cada instância fica com uma parte do limite. As opções e os números estão no exemplo <a href="79-distributed-rate-limiting.html">79</a>.</p>
+      <p class="pit"><b>Erro comum:</b> responder com um algoritmo só, sem dizer o que ele deixa passar.</p></details>
+    <details><summary>Desenhe o limite de tentativas de login: 5 por 15 minutos.</summary>
+      <p>Sliding log por conta e outro por IP, contando só as falhas. Com limite 5, a memória é irrelevante e a regra fica exata. Ao estourar, bloqueie por um tempo, devolva uma mensagem que não revele se a conta existe e registre o evento para a equipe de segurança.</p>
+      <p class="fu"><b>Follow-up:</b> "E um ataque com mil IPs na mesma conta?" O limite por IP não vê; o limite por conta vê. Por isso os dois juntos, e em casos graves uma segunda etapa (captcha, código por e-mail) em vez do bloqueio puro.</p>
+      <p class="pit"><b>Erro comum:</b> bloquear a conta por completo: o atacante passa a conseguir trancar qualquer usuário só errando a senha dele.</p></details>
+    <details><summary>A cota diária zera à meia-noite e o banco cai todo dia às 00:00. O que fazer?</summary>
+      <p>É o estouro da borda multiplicado pelo número de clientes. Opções: ancorar a janela de cada cliente no primeiro pedido, somar um deslocamento por chave ao início da janela, ou manter a cota diária e pôr por baixo uma janela curta que segura o pico da volta.</p>
+      <p class="fu"><b>Follow-up:</b> "E os clientes que agendam jobs para 00:01?" Publique o horário do reset com jitter e documente que o reset não é exato. Pelo lado do servidor, a janela curta é a garantia.</p>
+      <p class="pit"><b>Erro comum:</b> escalar o banco para o pico da meia-noite em vez de mudar a forma da janela.</p></details>
+    <details><summary>O limite é 5 e o teste mostrou 6 na mesma janela. É bug?</summary>
+      <p>Depende do algoritmo. No cenário 1, o sliding counter e o token bucket deixam 6 passarem numa janela de 10 s, e os dois estão funcionando como projetados: o counter por causa da aproximação, o token bucket porque limita a taxa média com rajada, não "N por janela". Só o log garante 5 em qualquer janela.</p>
+      <p class="fu"><b>Follow-up:</b> "Como testar isso de forma confiável?" Com um relógio falso (o <code>FakeClock</code> do exemplo) e uma propriedade verificável: para o log, em toda janela de W segundos, no máximo N liberadas.</p>
+      <p class="pit"><b>Erro comum:</b> testar com <code>Thread.sleep</code> e relógio real: o teste fica lento e falha de vez em quando.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado com <code>FakeClock</code> (a saída é a mesma em toda execução), um limiter por cliente em memória, limite 5 por 10 s nos cenários 1 e 2, limite 1.000 por 60 s no cenário 3 (memória estimada em uns 24 bytes por timestamp na JVM), e limite 50 com 8 threads × 25 tentativas no cenário 4.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/ratelimiting/slidingwindow/SlidingWindowDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=02</code>. <code>Clock</code>, <code>FakeClock</code> e <code>Decision</code> ficam em <code>src/main/java/systemdesign/ratelimiting/common/</code>, compartilhados com os outros exemplos de rate limiting.</p>
 </section>
 
 </main>

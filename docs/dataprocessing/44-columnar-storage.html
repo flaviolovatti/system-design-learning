@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento slate do tema processamento de dados (exemplos 37, 38, 43, 44).
-   Tabela ao vivo (grade de 16 colunas × 123 blocos) no topo; depois linha × coluna → codificações → ordem → zone maps → funil de bytes → execução → escrita e Parquet → OLTP × OLAP → produção → entrevista.
+   Tabela ao vivo (grade de 16 colunas × 123 blocos) no topo; depois linha × coluna → codificações → ordem → zone maps → funil de bytes → execução → escrita e Parquet → OLTP × OLAP → como o mercado usa → tecnologias e configurações → produção → entrevista.
    Gráfico do funil: série única em --s1 (azul validado na página 17, mesmas superfícies). */
 :root {
   --bg: #F1F4F8;
@@ -171,6 +171,20 @@ summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 </style>
 
 <main>
@@ -178,6 +192,8 @@ details .table-wrap { margin-top: 10px; border: none; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="37-stream-windows-watermarks.html">37 · Janelas e watermarks</a>
+    <a href="38-change-data-capture.html">38 · Change data capture</a>
     <a href="43-mapreduce.html">43 · MapReduce</a>
     <a href="44-columnar-storage.html" aria-current="page">44 · Armazenamento colunar</a>
     <a href="65-lakehouse-table-format.html">65 · Lakehouse e formato de tabela</a>
@@ -241,16 +257,16 @@ details .table-wrap { margin-top: 10px; border: none; }
   <div class="split">
     <div class="table-wrap">
       <table class="num">
-        <thead><tr><th>Faturamento por região, 10 a 16 de março</th><th>Bytes lidos</th><th>Tempo (na memória)</th></tr></thead>
+        <thead><tr><th>Faturamento por região, 10 a 16 de março</th><th>Bytes lidos</th><th>Linhas de cache de 64 B</th></tr></thead>
         <tbody>
-          <tr><td>Por linha (lê as 16 colunas)</td><td>102,0 MB</td><td>1,9 ms</td></tr>
-          <tr class="us"><td>Por coluna (data, região, total)</td><td>22,9 MB</td><td>0,4 ms</td></tr>
+          <tr><td>Por linha (lê as 16 colunas)</td><td>102,0 MB</td><td>1.671.875</td></tr>
+          <tr class="us"><td>Por coluna (data, região, total)</td><td>22,9 MB</td><td>375.000</td></tr>
         </tbody>
       </table>
     </div>
     <div class="notes" style="grid-template-columns:minmax(0,1fr)">
       <div class="note"><h3>Mesma resposta, 22% dos bytes</h3><p>As duas dão 18.181 vendas e os mesmos totais (Sudeste R$ 1.503.853,26, Sul R$ 599.752,92…). A consulta usa 24 dos 107 bytes de cada linha.</p></div>
-      <div class="note"><h3>O tempo aqui é de memória</h3><p>Tudo já estava na RAM, medido nesta máquina (varia a cada execução). Lendo do disco ou da rede, como num data warehouse, o tempo segue os bytes lidos, e a diferença é a da coluna do meio.</p></div>
+      <div class="note"><h3>Na memória ou no disco, 4,5 vezes menos</h3><p>Com os dados na RAM, o custo segue as linhas de cache tocadas (a última coluna); lendo do disco ou da rede, como num data warehouse, segue os bytes lidos. O demo conta os dois em vez de cronometrar, então a saída é a mesma em toda execução.</p></div>
     </div>
   </div>
 </section>
@@ -401,17 +417,17 @@ details .table-wrap { margin-top: 10px; border: none; }
     <div class="codecol">
       <div class="table-wrap">
         <table class="num">
-          <thead><tr><th>Ano inteiro, mesmos 3 arrays</th><th>Tempo</th><th>Linhas/s</th></tr></thead>
+          <thead><tr><th>Ano inteiro, mesmos 3 arrays</th><th>Chamadas interpretadas</th><th>Por linha</th></tr></thead>
           <tbody>
-            <tr><td>Tupla a tupla</td><td>1,3 ms</td><td>751 milhões</td></tr>
-            <tr><td>Vetorizado</td><td>1,7 ms</td><td>577 milhões</td></tr>
-            <tr><td>Laço escrito à mão</td><td>1,2 ms</td><td>806 milhões</td></tr>
+            <tr><td>Tupla a tupla</td><td>9.000.000</td><td>9,00</td></tr>
+            <tr class="us"><td>Vetorizado</td><td>1.954</td><td>0,0020</td></tr>
+            <tr><td>Laço escrito à mão</td><td>0</td><td>0</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="hint">Medido nesta máquina; varia a cada execução. As três dão a mesma resposta.</p>
+      <p class="hint">Contagem exata de chamadas a nós da árvore (tupla a tupla) e a operadores (vetorizado), não tempo medido. As três dão a mesma resposta para o 1.000.000 de linhas do ano.</p>
       <div class="notes" style="grid-template-columns:minmax(0,1fr)">
-        <div class="note"><h3>Por que aqui não ganhou</h3><p>A JIT do Java percebe que cada nó da árvore tem um tipo só, elimina as chamadas virtuais, e o tupla a tupla vira o laço escrito à mão. O vetorizado, com o passo extra do vetor de seleção, sai até um pouco mais lento.</p></div>
+        <div class="note"><h3>O que a contagem mostra (e o cronômetro esconde)</h3><p>Cada chamada interpretada é um despacho: ler o nó, decidir o tipo, chamar. Tupla a tupla são 9 por linha (filtro com <code>And</code>, <code>Ge</code>, <code>Le</code>, colunas e constantes); vetorizado, 2 por lote de 1.024. Cronometrando, os três empatam nesta árvore pequena, porque a JIT do Java percebe que cada nó tem um tipo só e achata a árvore no laço escrito à mão.</p></div>
         <div class="note"><h3>Por que ganha num motor de verdade</h3><p>Com dezenas de tipos, nulos, decodificação e operadores trocados a cada consulta, nenhuma JIT achata tudo, e a interpretação por linha domina. Processar 1.024 valores por chamada divide esse custo por 1.024 e deixa laços simples para o SIMD. É o modelo do DuckDB, do ClickHouse e do Velox; o MonetDB/X100 popularizou a ideia.</p></div>
       </div>
     </div>
@@ -479,34 +495,149 @@ details .table-wrap { margin-top: 10px; border: none; }
   <p>É comum ter os dois: o banco de pedidos por linha, e uma cópia contínua para o warehouse colunar, alimentada pelo <a href="38-change-data-capture.html">CDC</a> ou por lotes (como os jobs do <a href="43-mapreduce.html">exemplo 43</a>). Alguns bancos fazem as duas coisas na mesma tabela (HTAP), como o SQL Server com columnstore e o TiDB com TiFlash.</p>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>As mesmas ideias do demo (projeção, codificação por coluna, ordem das linhas, mínimo e máximo por bloco, execução em lotes) aparecem em sistemas com nomes e tamanhos de bloco diferentes. Os casos abaixo vêm de artigos e da documentação pública; detalhes de versão mudam.</p>
+  <div class="cases">
+    <div class="case"><span class="who">C-Store (VLDB 2005) · Vertica</span><h3>Colunas ordenadas e um armazém de escrita</h3>
+      <p><b>Problema:</b> consultas analíticas que leem poucas colunas de tabelas enormes, num disco que lia por linha.</p>
+      <p><b>Escolha:</b> guardar "projeções" ordenadas, cada uma com algumas colunas e sua própria ordem, comprimidas por coluna; as escritas entram num armazém de escrita por linha e são movidas em lote para o de leitura.</p>
+      <p><b>Trade-off:</b> é o par do cenário 7 (delta store, 13 × 16 pedaços em vez de 100.000 × 16) com o do cenário 3 (a ordem comprime a chave e piora as outras). Várias projeções custam espaço a mais por consulta atendida.</p></div>
+    <div class="case"><span class="who">Google Dremel (VLDB 2010) · Parquet</span><h3>Dados aninhados, coluna por coluna</h3>
+      <p><b>Problema:</b> registros com campos repetidos e opcionais (listas, structs) que não cabem numa tabela plana.</p>
+      <p><b>Escolha:</b> cada folha do esquema vira uma coluna, com níveis de repetição e de definição que permitem remontar o registro. O Parquet adotou esse modelo, com arquivos em row groups, column chunks e páginas, e estatísticas no rodapé.</p>
+      <p><b>Trade-off:</b> remontar registros inteiros custa; o ganho vem quando a consulta usa poucas folhas, como a projeção do cenário 5 (102,0 MB → 22,9 MB).</p></div>
+    <div class="case"><span class="who">Apache ORC · Hive</span><h3>Stripes e um índice leve dentro do arquivo</h3>
+      <p><b>Problema:</b> pular dados no Hive sem um índice separado para manter.</p>
+      <p><b>Escolha:</b> o arquivo é dividido em stripes, e dentro de cada stripe há mínimo e máximo a cada bloco de linhas (por padrão 10.000), além de estatísticas por stripe e por arquivo. Bloom filters por coluna são opcionais (<a href="../storage/17-bloom-filter.html">exemplo 17</a>).</p>
+      <p><b>Trade-off:</b> é o zone map do cenário 4: só pula se os valores estiverem agrupados. Em ordem de chegada, "região = Sul" ainda lê 123 de 123 blocos.</p></div>
+    <div class="case"><span class="who">ClickHouse · MergeTree</span><h3>A chave de ordenação é o índice</h3>
+      <p><b>Problema:</b> filtrar bilhões de linhas por intervalo sem um índice por linha.</p>
+      <p><b>Escolha:</b> cada parte é gravada ordenada pelo <code>ORDER BY</code>, e o índice primário é esparso: uma marca a cada granule de 8.192 linhas, o mesmo tamanho de bloco do demo. Partes são fundidas em segundo plano, como a compactação da <a href="../storage/18-lsm-tree.html">LSM (18)</a>. <code>LowCardinality</code> aplica dicionário a colunas de texto.</p>
+      <p><b>Trade-off:</b> a ordem escolhida ganha e as outras perdem, como no cenário 4 (região: 26 de 123 blocos ordenando por região; data: de 3 para 86). Inserções pequenas e frequentes criam partes demais.</p></div>
+    <div class="case"><span class="who">Snowflake (SIGMOD 2016)</span><h3>Micro-partições imutáveis e poda por metadados</h3>
+      <p><b>Problema:</b> um data warehouse sem índices para o usuário manter.</p>
+      <p><b>Escolha:</b> os dados ficam em micro-partições colunares imutáveis no armazenamento de objetos, com mínimo e máximo por coluna guardados à parte; a consulta poda as partições antes de ler. Chaves de clustering mantêm os valores agrupados.</p>
+      <p><b>Trade-off:</b> o funil do cenário 5 depende dos metadados: com o filtro empurrado, 66,2 KB em vez de 2,6 MB. Atualizar uma linha reescreve a micro-partição inteira (cenário 7).</p></div>
+    <div class="case"><span class="who">MonetDB/X100 · Arrow · DuckDB</span><h3>Execução em lotes de colunas</h3>
+      <p><b>Problema:</b> depois de ler pouco, o gargalo passa a ser interpretar a consulta linha a linha.</p>
+      <p><b>Escolha:</b> o MonetDB/X100 (CIDR 2005) popularizou operadores que recebem vetores de valores. O Apache Arrow define um formato colunar em memória para trocar esses vetores entre sistemas; o DuckDB e o Velox executam assim.</p>
+      <p><b>Trade-off:</b> no cenário 6, 9.000.000 chamadas interpretadas viram 1.954 (2 por lote de 1.024), ao preço do vetor de seleção e de laços mais longos.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Parquet</td><td class="param"><code>parquet.block.size</code></td><td>tamanho do row group: a unidade de estatísticas e de leitura paralela</td><td>128 MB</td><td>row groups pequenos demais multiplicam metadados e leituras; grandes demais pesam na memória de quem escreve</td></tr>
+      <tr><td>Parquet</td><td class="param"><code>parquet.page.size</code></td><td>tamanho da página dentro do column chunk, onde ficam a codificação e a compressão</td><td>1 MB</td><td>achar que a página é a unidade de poda; o mínimo e máximo usados para pular ficam no row group (e, nas versões novas, no índice de páginas)</td></tr>
+      <tr><td>Parquet</td><td class="param"><code>parquet.enable.dictionary</code> · <code>parquet.dictionary.page.size</code></td><td>liga o dicionário por coluna (cenário 2) e limita o tamanho dele</td><td>true · 1 MB</td><td>colunas de alta cardinalidade estouram o dicionário e caem para PLAIN no meio do arquivo, como cliente e produto do cenário 2</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.sql.parquet.compression.codec</code></td><td>compressão geral aplicada às páginas, por cima da codificação</td><td>snappy</td><td>trocar por zstd sem medir: comprime mais, gasta mais CPU na escrita</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.sql.parquet.filterPushdown</code></td><td>empurra os filtros até o leitor do Parquet, que usa as estatísticas (cenário 5)</td><td>true</td><td>filtrar com uma função sobre a coluna (<code>year(data) = 2025</code>) e perder o pushdown; prefira o intervalo</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.sql.parquet.enableVectorizedReader</code></td><td>leitor que decodifica lotes de valores por coluna (cenário 6)</td><td>true</td><td>tipos aninhados caírem para o leitor linha a linha em versões antigas, sem aviso</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.sql.files.maxPartitionBytes</code></td><td>quanto de arquivo cada tarefa lê</td><td>128 MB</td><td>milhares de arquivos de poucos KB viram milhares de tarefas; o problema é o arquivo pequeno (<a href="65-lakehouse-table-format.html">exemplo 65</a>), não este número</td></tr>
+      <tr><td>ORC</td><td class="param"><code>orc.stripe.size</code></td><td>tamanho do stripe, a unidade de leitura e de estatísticas</td><td>64 MB</td><td>stripes pequenos quando há muitas colunas e pouca memória no writer</td></tr>
+      <tr><td>ORC</td><td class="param"><code>orc.row.index.stride</code></td><td>a cada quantas linhas o arquivo guarda mínimo e máximo (o zone map do cenário 4)</td><td>10.000</td><td>esperar poda com dados em ordem de chegada numa coluna espalhada</td></tr>
+      <tr><td>ClickHouse</td><td class="param"><code>ORDER BY</code> · <code>PRIMARY KEY</code></td><td>ordem das linhas em cada parte e prefixo usado pelo índice esparso</td><td><code>PRIMARY KEY</code> = <code>ORDER BY</code></td><td>pôr primeiro uma coluna de alta cardinalidade, como o id, e perder as corridas das colunas seguintes (cenário 3)</td></tr>
+      <tr><td>ClickHouse</td><td class="param"><code>index_granularity</code></td><td>linhas por granule, a unidade que o índice consegue pular</td><td>8192</td><td>diminuir para "achar mais rápido" e inflar o índice em memória</td></tr>
+      <tr><td>ClickHouse</td><td class="param"><code>CODEC(Delta, ZSTD)</code> · <code>LowCardinality(String)</code></td><td>codificação por coluna antes da compressão; dicionário para texto repetido</td><td>LZ4, sem codificação</td><td><code>Delta</code> numa coluna sem ordem, que não encolhe (o caso de cliente no cenário 2)</td></tr>
+      <tr><td>ClickHouse</td><td class="param">inserção em lotes</td><td>cada <code>INSERT</code> cria uma parte; o merge as junta depois</td><td>—</td><td>inserir linha a linha, criar partes demais e levar o erro de "too many parts" (o ingênuo do cenário 7)</td></tr>
+      <tr><td>Qualquer formato</td><td class="param">tipos das colunas</td><td>datas como data, números como número, textos repetidos com dicionário</td><td>—</td><td>guardar datas como texto: perde delta, RLE e mínimo e máximo comparáveis</td></tr>
+    </tbody>
+  </table></div>
+  <p>Bloom filters por coluna, para igualdade em colunas espalhadas, estão no <a href="../storage/17-bloom-filter.html">exemplo 17</a>; arquivos pequenos, compactação e metadados de tabela (Iceberg, Delta, Hudi), no <a href="65-lakehouse-table-format.html">exemplo 65</a>.</p>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Parquet e ORC</h3><p>Formatos de arquivo colunares abertos, usados em data lakes (S3 + Spark, Trino, Athena). Row groups, codificação por página (dicionário, RLE, delta) e estatísticas no rodapé.</p></div>
-    <div class="note"><h3>ClickHouse</h3><p>Colunar com MergeTree: partes imutáveis ordenadas pela chave do <code>ORDER BY</code>, índice esparso por granulo de 8.192 linhas, merges em segundo plano, como a compactação da LSM.</p></div>
-    <div class="note"><h3>BigQuery e Dremel</h3><p>O Dremel (paper do Google, 2010) mostrou como guardar dados aninhados por coluna e consultar petabytes com uma árvore de servidores. O BigQuery é o serviço construído sobre ele.</p></div>
-    <div class="note"><h3>Snowflake, Redshift e DuckDB</h3><p>Snowflake guarda micro-partições colunares imutáveis com metadados de mínimo e máximo; o Redshift usa sort keys e zone maps; o DuckDB é um banco colunar embutido, com execução vetorizada, que lê Parquet diretamente.</p></div>
+    <div class="note"><h3>Meça os bytes lidos, não só o tempo</h3><p>Todo motor mostra bytes lidos e blocos pulados por consulta. É o número do funil do cenário 5 (102,0 MB → 66,2 KB) e o primeiro a olhar quando uma consulta piora.</p></div>
+    <div class="note"><h3>Escolha a ordem pelas consultas</h3><p>A chave de ordenação decide quem comprime e quem é podado. Liste os filtros mais comuns e ordene por eles; a data por região do cenário 4 mostra o preço de ordenar pela coluna errada.</p></div>
+    <div class="note"><h3>Escreva em lotes</h3><p>Colunar é para escrever pouco e ler muito. Junte as linhas num buffer ou numa fila e grave blocos inteiros: no cenário 7, 10,2 MB + 1,6 MB contra uma estimativa de 5.859 MB.</p></div>
+    <div class="note"><h3>Arquivos do tamanho certo</h3><p>Centenas de MB por arquivo, row groups perto de 128 MB. Arquivos pequenos multiplicam metadados e tarefas; compacte em segundo plano (<a href="65-lakehouse-table-format.html">exemplo 65</a>).</p></div>
+    <div class="note"><h3>Projeção explícita</h3><p><code>SELECT *</code> num formato colunar lê todas as colunas e joga fora a maior vantagem. Em painéis e jobs, liste as colunas.</p></div>
+    <div class="note"><h3>Confira o plano</h3><p>Pushdown e poda podem cair em silêncio: uma função sobre a coluna, um tipo diferente na comparação, estatísticas ausentes. O plano da consulta diz se o filtro chegou ao leitor.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que armazenamento colunar é mais rápido para análises?</summary>
-      <p>Porque a consulta lê só as colunas que usa (projeção), cada coluna comprime muito melhor (um tipo só, valores parecidos lado a lado), estatísticas por bloco permitem pular blocos inteiros e a execução processa lotes de valores do mesmo tipo. Na demo, a mesma consulta lê 1.578 vezes menos bytes.</p></details>
-    <details><summary>Quais codificações você usaria em cada coluna?</summary>
-      <p>Dicionário para texto de baixa cardinalidade (região, status), RLE para colunas ordenadas com corridas longas, delta para valores que crescem (ids, timestamps em ordem), frame of reference com bit-packing para números num intervalo estreito. O motor escolhe por coluna, e às vezes por bloco.</p></details>
-    <details><summary>Como a ordem das linhas afeta a tabela?</summary>
-      <p>Ordenar pela chave certa cria corridas longas (RLE quase de graça) e agrupa valores nos blocos, o que faz os zone maps pularem quase tudo. Mas só ajuda as colunas da chave e as consultas que filtram por elas; as outras podem piorar. Escolhe-se pelas consultas mais comuns.</p></details>
-    <details><summary>Por que não usar colunar para tudo?</summary>
-      <p>Porque escrever ou atualizar uma linha toca todas as colunas e exige recodificar blocos comprimidos. Bancos colunares escrevem em lotes, com um delta store por linha que é compactado depois, e não têm a mesma eficiência para buscar uma linha inteira por chave. Para OLTP, linhas continuam melhores.</p></details>
-    <details><summary>O que é predicate pushdown?</summary>
-      <p>Empurrar o filtro da consulta até a camada de armazenamento, para que ela use metadados (mínimo e máximo por row group, bloom filters por coluna) e nem leia os blocos que não podem ter resultados. Em data lakes no S3, isso evita baixar a maior parte dos arquivos.</p></details>
-    <details><summary>Projete o armazenamento de um data warehouse para eventos de cliques</summary>
-      <p>Arquivos colunares imutáveis (Parquet) particionados por dia, ordenados por (cliente, tempo) dentro da partição, com row groups de ~128 MB e estatísticas. Ingestão em lotes a cada poucos minutos ou com um buffer; compactação de arquivos pequenos em segundo plano; consultas com projeção e pushdown. Contagens de distintos com sketches (<a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>).</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que armazenamento colunar é mais rápido para análises?</summary>
+    <p>Quatro motivos que se somam: a consulta lê só as colunas que usa (projeção), cada coluna comprime muito melhor (um tipo só, valores parecidos lado a lado), mínimo e máximo por bloco deixam pular blocos inteiros e a execução processa lotes de valores do mesmo tipo. No cenário 5, a mesma consulta vai de 102,0 MB para 22,9 MB com a projeção, 2,6 MB com a compressão e 66,2 KB com o filtro empurrado: 1.578 vezes menos.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a consulta usar todas as colunas?" Sobram compressão e poda, mas a vantagem cai muito; buscar uma linha inteira por chave é melhor num formato por linha.</p>
+    <p class="pit"><b>Erro comum:</b> atribuir tudo à compressão. Aqui a projeção sozinha corta 77% dos bytes, antes de comprimir.</p></details>
+  <details><summary>Quais codificações você usaria em cada coluna?</summary>
+    <p>Dicionário para texto de baixa cardinalidade (região, status: até 39,8× no cenário 2), RLE para colunas ordenadas com corridas longas (data em ordem de chegada: 2.191,8×), delta para valores que crescem (order_id: 8,0×) e frame of reference com bit-packing para números num intervalo estreito. O motor escolhe por coluna, e às vezes por bloco. No total, 102,0 MB viram 14,5 MB (7,0×).</p>
+    <p class="fu"><b>Follow-up:</b> "E depois da codificação?" Uma compressão geral (snappy, LZ4, zstd) por cima, que ganha mais quando a codificação já deixou os bytes regulares.</p>
+    <p class="pit"><b>Erro comum:</b> esperar milagre em coluna espalhada. Cliente e produto ficam em 3,0× e 2,1×: sem repetição nem ordem, não há o que aproveitar.</p></details>
+  <details><summary>Por que não usar colunar para tudo?</summary>
+    <p>Porque escrever ou atualizar uma linha toca todas as colunas e exige recodificar blocos comprimidos. No cenário 7, 100 mil inserções uma a uma tocam 100.000 × 16 pedaços; com um delta store por linha que vira bloco a cada 8.192 linhas, 13 × 16. Buscar uma linha inteira por chave também lê 16 lugares diferentes. Para OLTP, linhas continuam melhores.</p>
+    <p class="fu"><b>Follow-up:</b> "E sistemas que fazem os dois?" Bancos HTAP mantêm uma cópia por linha para transações e uma colunar para análise, sincronizadas por log; cada lado continua com seu formato.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que colunar "não aceita update". Aceita, marcando a linha como apagada e reinserindo, com compactação depois; só é caro por linha.</p></details>
+  <details><summary>O que é predicate pushdown?</summary>
+    <p>Empurrar o filtro da consulta até a camada de armazenamento, para que ela use metadados (mínimo e máximo por row group ou bloco, bloom filters por coluna) e nem leia os blocos que não podem ter resultados. No cenário 5, o filtro de março leva a consulta de 2,6 MB para 66,2 KB: só 3 dos 123 blocos. Em data lakes no S3, isso evita baixar a maior parte dos arquivos.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando o pushdown não ajuda?" Quando os valores do filtro estão espalhados por todos os blocos: "região = Sul" em ordem de chegada ainda lê 123 de 123 (cenário 4).</p>
+    <p class="pit"><b>Erro comum:</b> confundir com índice. O zone map não aponta onde está o valor; só diz onde ele certamente não está.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como a ordem das linhas afeta a tabela?</summary>
+    <p>Ordenar pela chave certa cria corridas longas e agrupa valores nos blocos. No cenário 3, ordenar por (região, categoria, data) leva região de 367,3 KB para 0,1 KB (5 corridas) e categoria para 0,5 KB. Mas order_id, hora e data, que cresciam com o tempo, ficam embaralhados, e a tabela inteira fica 4% maior (15,1 MB contra 14,5 MB). A ordem favorece as colunas da chave e as consultas que filtram por elas.</p>
+    <p class="fu"><b>Follow-up:</b> "E se duas consultas comuns pedem ordens diferentes?" Duas cópias ordenadas de jeitos diferentes (as projeções do C-Store), uma ordem por curva de preenchimento (Z-order) que agrupa razoavelmente as duas, ou particionar por uma e ordenar pela outra.</p>
+    <p class="pit"><b>Erro comum:</b> pôr uma coluna de alta cardinalidade, como o id, na frente da chave e perder as corridas de todas as seguintes.</p></details>
+  <details><summary>Zone map é um índice?</summary>
+    <p>É um índice grosso e passivo: para cada bloco, guarda o mínimo e o máximo de cada coluna. Custa quase nada para manter (atualiza ao gravar o bloco) e só serve se os valores estiverem agrupados. No cenário 4, "data entre 10 e 16 de março" lê 3 de 123 blocos em ordem de chegada; ordenando por região, 86 de 123.</p>
+    <p class="fu"><b>Follow-up:</b> "E para igualdade num valor raro e espalhado?" Mínimo e máximo não ajudam; um bloom filter por coluna e por bloco responde "certamente não está aqui" (<a href="../storage/17-bloom-filter.html">exemplo 17</a>).</p>
+    <p class="pit"><b>Erro comum:</b> esperar busca pontual rápida. Mesmo podando bem, a unidade lida é o bloco inteiro de 8.192 linhas.</p></details>
+  <details><summary>O que é execução vetorizada e por que ajuda?</summary>
+    <p>Os operadores trocam lotes de valores (1.024 no demo) em vez de uma linha por vez. O custo de interpretar a consulta (despachar o nó, testar o tipo, chamar) passa a ser pago por lote: no cenário 6, 9 chamadas por linha (9.000.000 no ano) viram 2 por lote (1.954). Os laços internos ficam simples, sem desvios, e o processador pode usar SIMD.</p>
+    <p class="fu"><b>Follow-up:</b> "E compilar a consulta para código nativo?" É a alternativa (o caminho do HyPer): elimina a interpretação gerando um laço por consulta, ao custo do tempo de compilação. Os dois convivem em motores diferentes.</p>
+    <p class="pit"><b>Erro comum:</b> cronometrar uma árvore pequena em Java e concluir que não faz diferença. A JIT achata essa árvore (os três empatam aqui); num motor real, com dezenas de tipos e nulos, não.</p></details>
+  <details><summary>Como guardar dados aninhados por coluna?</summary>
+    <p>Cada folha do esquema (por exemplo <code>pedido.itens.preco</code>) vira uma coluna. Para remontar o registro, o Dremel e o Parquet guardam junto de cada valor um nível de repetição (em qual lista ele começa um elemento novo) e um nível de definição (até onde o caminho opcional existe, para distinguir nulo de lista vazia).</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto custa ler o registro inteiro?" Remontar a partir de muitas colunas custa CPU; o formato compensa quando a consulta lê poucas folhas.</p>
+    <p class="pit"><b>Erro comum:</b> achatar tudo em JSON numa coluna de texto: perde projeção, codificação e estatísticas de cada campo.</p></details>
+  <details><summary>Que tamanho devem ter os row groups e os arquivos?</summary>
+    <p>Row groups perto de 128 MB (o padrão do Parquet) e arquivos de centenas de MB. Grandes o bastante para a leitura sequencial e a compressão valerem e para os metadados serem pequenos perto dos dados; pequenos o bastante para paralelizar e para o writer não precisar de memória demais. O demo usa blocos de 8.192 linhas, o granule do ClickHouse.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a ingestão chega a cada minuto?" Grave arquivos pequenos e compacte em segundo plano, com uma camada de tabela que troca os arquivos de forma atômica (<a href="65-lakehouse-table-format.html">exemplo 65</a>).</p>
+    <p class="pit"><b>Erro comum:</b> particionar por uma coluna de alta cardinalidade (por usuário, por hora e cliente) e gerar milhões de arquivos de poucos KB.</p></details>
+  <details><summary>Como atualizar ou apagar linhas num formato imutável?</summary>
+    <p>Sem reescrever no lugar: as mudanças vão para um delta store por linha ou para marcas de linha apagada, e a leitura junta os blocos com essas marcas; a compactação regrava os blocos depois, como a <a href="../storage/18-lsm-tree.html">LSM (18)</a>. No cenário 7, atualizar o status de 1 venda recodifica o bloco de status (2,0 KB), contra 1 página de 8 KB por linha.</p>
+    <p class="fu"><b>Follow-up:</b> "E se forem muitas atualizações?" A leitura fica mais lenta a cada marca acumulada, até a compactação; agende-a pelo volume de mudanças, não só pelo relógio.</p>
+    <p class="pit"><b>Erro comum:</b> regravar o arquivo inteiro a cada pequena mudança, ou esquecer que dado "apagado" continua nos arquivos antigos até a compactação e a limpeza.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Projete o armazenamento de um data warehouse para eventos de cliques</summary>
+    <p>Arquivos colunares imutáveis (Parquet) particionados por dia, ordenados por (cliente, tempo) dentro da partição, com row groups de ~128 MB e estatísticas. Ingestão em lotes a cada poucos minutos ou por um buffer; compactação de arquivos pequenos em segundo plano; colunas de texto repetido com dicionário; consultas com projeção e pushdown. Contagens de distintos com sketches (<a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "E a consulta por campanha, que não está na ordem?" Bloom filter por coluna, uma tabela agregada por campanha ou uma segunda cópia ordenada por ela, conforme a frequência.</p>
+    <p class="pit"><b>Erro comum:</b> particionar por cliente: milhões de pastas, arquivos minúsculos e nenhuma vantagem para os filtros por data.</p></details>
+  <details><summary>A tabela está em Parquet e a consulta continua lenta. O que você olha?</summary>
+    <p>Bytes lidos e row groups pulados no plano. As causas comuns: <code>SELECT *</code>; filtro com função sobre a coluna, que impede o pushdown; coluna do filtro espalhada pelos blocos (cenário 4); milhares de arquivos pequenos; estatísticas ausentes porque o writer não as gravou; e comparação com tipo diferente (texto contra número).</p>
+    <p class="fu"><b>Follow-up:</b> "E se o filtro é numa coluna espalhada que todo mundo usa?" Reordene a tabela por ela, ou ponha-a na chave de ordenação ao lado da data.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o cluster antes de ver os bytes lidos. Ler 1.578 vezes menos ganha de qualquer máquina a mais.</p></details>
+  <details><summary>Colunas de alta cardinalidade comprimem?</summary>
+    <p>Pouco, se não houver ordem. No cenário 2, cliente fica em 3,0× e produto em 2,1×, quase só pelo bit-packing de números num intervalo. O que ajuda: ordenar por elas (vira delta pequeno), um tipo mais estreito, ou deixar a compressão geral achar padrões nos bytes.</p>
+    <p class="fu"><b>Follow-up:</b> "E UUIDs?" Guarde como 16 bytes binários, não como texto de 36 caracteres; aleatórios, não comprimem de jeito nenhum.</p>
+    <p class="pit"><b>Erro comum:</b> ligar dicionário numa coluna de ids únicos: o dicionário é do tamanho da coluna e o formato acaba caindo para PLAIN.</p></details>
+  <details><summary>Como testar e medir um layout colunar?</summary>
+    <p>Com as consultas reais: rode as mais frequentes contra layouts candidatos (ordens e tamanhos de bloco diferentes) e compare bytes lidos, blocos pulados e tamanho total, como os cenários 3 a 5 fazem. Confira que cada codificação decodifica de volta para os mesmos valores (o demo verifica) e que as respostas são iguais entre layouts.</p>
+    <p class="fu"><b>Follow-up:</b> "E as escritas?" Meça também o custo de ingestão e de compactação com a taxa real; uma ordem ótima para leitura pode custar caro para manter.</p>
+    <p class="pit"><b>Erro comum:</b> comparar só tempo numa máquina quente com tudo em cache. Os bytes lidos são o que se paga num data lake.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: uma tabela sintética de 1.000.000 de vendas × 16 colunas (107 bytes por linha, 102,0 MB), gerada com semente fixa, em blocos de 8.192 linhas (123 blocos). O demo conta bytes, linhas de cache de 64 B e chamadas interpretadas em vez de cronometrar, então a saída é a mesma em toda execução. No cenário 7, o custo do caminho ingênuo é uma estimativa: os bytes por linha comprimida × o tamanho do bloco aberto a cada inserção.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/columnar/ColumnarDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=44</code>.</p>
 </section>
 

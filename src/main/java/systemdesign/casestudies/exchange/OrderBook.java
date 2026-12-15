@@ -27,6 +27,12 @@ public final class OrderBook implements Book {
     final Map<Long, Order> byId = new HashMap<>();
     /** Em leilão (mercado parado), as ordens entram no livro sem casar, e o livro pode ficar cruzado. */
     boolean halted;
+    /** Elementos visitados: cada busca no mapa conta a altura da árvore (~log2 do número de níveis), cada ordem tocada conta 1. */
+    long steps;
+
+    private static long depth(TreeMap<Long, PriceLevel> m) {
+        return 64 - Long.numberOfLeadingZeros(m.size() + 1L);
+    }
 
     @Override
     public void submit(Order o, Listener l) {
@@ -43,10 +49,12 @@ public final class OrderBook implements Book {
     private void match(Order taker, Listener l) {
         TreeMap<Long, PriceLevel> opposite = taker.side == Order.Side.BUY ? asks : bids;
         while (taker.remaining > 0 && !opposite.isEmpty()) {
+            steps += depth(opposite);
             PriceLevel level = opposite.firstEntry().getValue();
             if (!crosses(taker, level.price)) break;
             while (taker.remaining > 0 && level.head != null) {
                 Order maker = level.head;                          // a mais antiga do melhor preço
+                steps++;
                 long q = Math.min(taker.remaining, maker.remaining);
                 maker.remaining -= q;
                 taker.remaining -= q;
@@ -57,7 +65,7 @@ public final class OrderBook implements Book {
                     byId.remove(maker.id);
                 }
             }
-            if (level.isEmpty()) opposite.pollFirstEntry();
+            if (level.isEmpty()) { steps += depth(opposite); opposite.pollFirstEntry(); }
         }
     }
 
@@ -68,6 +76,7 @@ public final class OrderBook implements Book {
 
     private void rest(Order o, Listener l) {
         TreeMap<Long, PriceLevel> side = o.side == Order.Side.BUY ? bids : asks;
+        steps += depth(side) + 1;                                  // achar o nível + o índice por id
         side.computeIfAbsent(o.price, PriceLevel::new).append(o);
         byId.put(o.id, o);
         l.onRest(o.id, o.remaining);
@@ -75,15 +84,21 @@ public final class OrderBook implements Book {
 
     @Override
     public boolean cancel(long id, Listener l) {
+        steps++;                                                   // índice por id
         Order o = byId.remove(id);
         if (o == null) return false;                               // já executada ou cancelada
         PriceLevel level = o.level;
         long left = o.remaining;
         level.remove(o);
-        if (level.isEmpty()) (o.side == Order.Side.BUY ? bids : asks).remove(level.price);
+        if (level.isEmpty()) { TreeMap<Long, PriceLevel> s = o.side == Order.Side.BUY ? bids : asks; steps += depth(s); s.remove(level.price); }
         o.remaining = 0;
         l.onCancel(id, left);
         return true;
+    }
+
+    @Override
+    public long steps() {
+        return steps;
     }
 
     @Override

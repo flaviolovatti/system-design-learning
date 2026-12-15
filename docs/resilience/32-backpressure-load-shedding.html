@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06–08).
-   Servidor ao vivo no topo (fila, workers, goodput); depois goodput × carga → Little → CoDel → criticidade → metaestável → push × pull → limite adaptativo → onde cada mecanismo entra → produção → entrevista.
+   Servidor ao vivo no topo (fila, workers, goodput); depois goodput × carga → Little → CoDel → criticidade → metaestável → push × pull → limite adaptativo → onde cada mecanismo entra → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo.
    Gráfico: violeta (fila limitada) × laranja (fila ilimitada), a paleta validada do exemplo 08; o laranja claro fica abaixo de 3:1, então há rótulos diretos e tabela. */
 :root {
   --bg: #F3F2F8;
@@ -188,6 +188,19 @@ table.num td { white-space: nowrap; }
 .note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
 .note h3 { font-size: 1rem; }
 .note p { font-size: 0.92rem; color: var(--muted); }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 
 details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
 details + details { margin-top: 8px; }
@@ -202,9 +215,13 @@ details .table-wrap { margin-top: 10px; border: none; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html">07 · Bulkhead</a>
     <a href="08-retry-backoff.html">08 · Retry com backoff</a>
     <a href="32-backpressure-load-shedding.html" aria-current="page">32 · Backpressure e load shedding</a>
-    <a href="57-progressive-delivery.html">57 · Deploy progressivo</a>
+    <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
+    <a href="63-multi-tenancy.html">63 · Multi-tenancy e isolamento</a>
+    <a href="70-autoscaling.html">70 · Autoscaling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 32 · resiliência</span>
   <h1>Backpressure e load shedding</h1>
@@ -496,14 +513,80 @@ details .table-wrap { margin-top: 10px; border: none; }
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos públicos e bem conhecidos, cada um ligado a um cenário do demo. As descrições seguem o que as empresas e os autores publicaram; detalhes de implementação mudam com o tempo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Facebook · "Fail at Scale" (ACM Queue, 2015)</span><h3>CoDel controlado e LIFO adaptativo</h3>
+      <p><b>Problema:</b> filas em pé nos servidores faziam cada requisição esperar mais que o prazo do cliente; o servidor trabalhava sem parar e entregava pouco a tempo.</p>
+      <p><b>Escolha:</b> uma versão do CoDel nas filas de servidor: se a fila não esvaziou nos últimos N ms (100 ms no texto), o tempo máximo de espera cai para M ms (5 ms); se esvaziou, o limite volta a N. Com a fila crescendo, ela passa a atender a mais nova primeiro (LIFO adaptativo), e o cliente também limita quantas requisições deixa em voo.</p>
+      <p><b>Por quê:</b> uma rajada curta é absorvida, mas uma fila que não esvazia vira descarte rápido. É o "CoDel + LIFO" do cenário 1: p99 de 110 ms a 200% de carga, contra 159 ms da fila limitada por tamanho.</p>
+      <p><b>Trade-off:</b> LIFO é injusto com quem chegou primeiro, e o CoDel recusa um pouco mais (50,3% contra 49,6% a 200%). Vale quando a fila não esvazia; com fila curta, FIFO continua sendo o certo.</p></div>
+    <div class="case"><span class="who">Netflix · concurrency-limits</span><h3>Limite de concorrência inspirado no TCP</h3>
+      <p><b>Problema:</b> limites fixos de concorrência ficavam errados a cada mudança de instância, de dependência ou de tráfego, e ninguém sabia o número certo.</p>
+      <p><b>Escolha:</b> uma biblioteca aberta que trata o limite como a janela de congestionamento do TCP: AIMD, Vegas e gradiente comparam a latência atual com a mínima e ajustam o limite sozinhos, no cliente ou no servidor (filtro de servlet, interceptor de gRPC).</p>
+      <p><b>Por quê:</b> é o cenário 6: com o servidor 2,5 vezes mais lento, o limite fixo em 100 entrega 3/s com p99 de 499 ms, e o AIMD desce para ~9,8 e entrega 159/s com p99 de 143 ms.</p>
+      <p><b>Trade-off:</b> o algoritmo precisa de um sinal de latência limpo; uma latência mínima medida num momento atípico (cache quente, GC) puxa o limite para o lado errado.</p></div>
+    <div class="case"><span class="who">Netflix · Zuul</span><h3>Descarte por prioridade na borda</h3>
+      <p><b>Problema:</b> em picos e falhas parciais, todo tráfego disputava a mesma capacidade, inclusive pré-carregamentos e telemetria que ninguém espera.</p>
+      <p><b>Escolha:</b> a Netflix descreveu publicamente o descarte priorizado no gateway: cada requisição recebe uma prioridade (iniciar um vídeo vale mais que pré-carregar ou enviar logs), e quando a borda detecta sobrecarga, corta primeiro as de menor prioridade.</p>
+      <p><b>Por quê:</b> é o cenário 3: a capacidade é a mesma (405 × 406/s), mas "finalizar compra" passa de 67,9% para 100% a tempo, às custas das recomendações (67,0% → 59,2%).</p>
+      <p><b>Trade-off:</b> a prioridade precisa ser definida antes do incidente, por rota ou tipo de requisição, e testada; uma prioridade errada desliga o que importa.</p></div>
+    <div class="case"><span class="who">Google · livro de SRE</span><h3>Throttling adaptativo no cliente</h3>
+      <p><b>Problema:</b> mesmo recusando rápido, um servidor sobrecarregado gasta CPU só para dizer "não" a milhares de clientes.</p>
+      <p><b>Escolha:</b> cada cliente conta, numa janela recente (2 minutos no livro), as requisições que fez e as que foram aceitas, e passa a recusar localmente com probabilidade <code>max(0, (requisições − K × aceitas) / (requisições + 1))</code>, com K = 2.</p>
+      <p><b>Por quê:</b> o cliente para de mandar o que seria recusado, e o servidor só vê um pouco mais que o dobro do que consegue aceitar. Junto com a criticidade por requisição, é o que impede o efeito do cenário 4, em que o excesso vira retentativas.</p>
+      <p><b>Trade-off:</b> o estado é local a cada cliente; com K maior, o servidor recebe mais excesso, mas o cliente demora menos a voltar quando o servidor melhora.</p></div>
+    <div class="case"><span class="who">Pesquisa · falhas metaestáveis (HotOS 2021)</span><h3>O gatilho passa, a queda fica</h3>
+      <p><b>Problema:</b> incidentes em que o sistema continuava fora depois que o pico, o deploy ou a falha que os causou já tinham passado.</p>
+      <p><b>Escolha:</b> o artigo "Metastable Failures in Distributed Systems" (Bronson e outros) deu nome ao padrão: um gatilho leva o sistema a um estado ruim, e um mecanismo de reforço (retentativas, cache frio, fila em pé) o mantém lá.</p>
+      <p><b>Por quê:</b> o cenário 4 é esse caso: depois do pico, a fila ilimitada com retentativas entrega 0/s até o fim dos 180 s, enquanto a fila limitada nem cai (361/s).</p>
+      <p><b>Trade-off:</b> remover o gatilho não basta; a saída é cortar o reforço (parar retentativas, esvaziar a fila, liberar o tráfego aos poucos), o que costuma exigir uma ação manual preparada.</p></div>
+    <div class="case"><span class="who">Envoy · proxy</span><h3>Overload manager e concorrência adaptativa</h3>
+      <p><b>Problema:</b> o próprio proxy pode ficar sem memória sob carga, e cada serviço atrás dele tem uma capacidade diferente e variável.</p>
+      <p><b>Escolha:</b> o overload manager observa recursos (por exemplo, o heap) e dispara ações em níveis: desligar keep-alive, parar de aceitar requisições novas. O filtro de concorrência adaptativa ajusta o limite pelo gradiente da latência, e o filtro de admission control recusa com probabilidade ligada à taxa de sucesso recente.</p>
+      <p><b>Por quê:</b> o proxy protege a si mesmo e ao serviço sem mudar o código da aplicação; o limite adaptativo é o mesmo raciocínio do cenário 6.</p>
+      <p><b>Trade-off:</b> recusa no proxy e na aplicação ao mesmo tempo, com regras diferentes, fica difícil de entender num incidente. Os limites fixos do Envoy (<code>circuit_breakers</code>) estão no <a href="06-circuit-breaker.html">exemplo 06</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem quanto cabe na fila, quanto tempo se espera nela e quando se recusa. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Pools de threads e filas de executor estão no <a href="07-bulkhead.html">exemplo 07</a>, e orçamentos de retentativa no <a href="08-retry-backoff.html">exemplo 08</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Linux (qdisc)</td><td class="param"><code>fq_codel target</code> · <code>interval</code></td><td>CoDel em filas de rede: tempo de espera aceitável e janela de observação</td><td>5 ms · 100 ms</td><td>usar uma fila FIFO grande no roteador ou no host: é a fila ilimitada do cenário 1 (bufferbloat)</td></tr>
+      <tr><td>Linux (sockets)</td><td class="param"><code>net.core.somaxconn</code> · <code>listen(backlog)</code></td><td>tamanho da fila de conexões aceitas pelo kernel e ainda não atendidas</td><td>4096 desde o kernel 5.4 (antes, 128)</td><td>aumentar o backlog para "parar de recusar conexões": só esconde a fila, e o cliente espera em vez de ir a outra réplica</td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>maxconn</code> · <code>timeout queue</code></td><td>conexões por servidor e tempo máximo de espera na fila do proxy</td><td><code>timeout queue</code> sem valor usa o <code>timeout connect</code></td><td>limitar só por <code>maxconn</code> e esquecer o tempo de fila: a fila cresce sem prazo, como no cenário 2</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>overload_manager</code> · <code>resource_monitors</code> · <code>actions</code></td><td>ações em níveis quando o heap ou outro recurso passa de um limiar</td><td>desligado (sem configuração)</td><td>configurar só a ação extrema (parar de aceitar) sem os níveis intermediários; o proxy vai de normal a recusando tudo</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>adaptive_concurrency</code> (<code>gradient_controller_config</code>)</td><td>ajusta o limite de concorrência pelo gradiente entre a latência mínima e a atual</td><td>—</td><td>medir a latência mínima com pouco tráfego ou depois de um deploy: o limite fica alto ou baixo demais</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>admission_control</code> (<code>success_criteria</code>, <code>aggression</code>)</td><td>recusa no cliente com probabilidade ligada à taxa de sucesso recente</td><td>—</td><td>contar como falha erros do próprio cliente (4xx): o filtro recusa tráfego saudável</td></tr>
+      <tr><td>Netflix concurrency-limits</td><td class="param"><code>AIMDLimit</code> · <code>VegasLimit</code> · <code>Gradient2Limit</code></td><td>algoritmo do limite adaptativo; o AIMD corta por um fator a cada sinal de lentidão</td><td>—</td><td>usar o limite adaptativo sem fila curta na frente: o limite cai, mas as recusadas viram retentativas</td></tr>
+      <tr><td>gRPC (HTTP/2)</td><td class="param"><code>MAX_CONCURRENT_STREAMS</code> · janela de controle de fluxo</td><td>quantas chamadas simultâneas por conexão e quantos bytes podem estar em trânsito antes de o receptor liberar</td><td>—</td><td>servidor sem limite de streams por conexão: um único cliente abre milhares de chamadas e ocupa toda a fila</td></tr>
+      <tr><td>gRPC</td><td class="param"><code>RESOURCE_EXHAUSTED</code> × <code>UNAVAILABLE</code></td><td>código de status para "recusei por cota ou carga" × "não estou disponível"</td><td>—</td><td>responder <code>UNAVAILABLE</code> para sobrecarga: muitos clientes o tratam como repetível e voltam na hora</td></tr>
+      <tr><td>Project Reactor</td><td class="param"><code>limitRate(n)</code></td><td>pede <code>n</code> elementos à origem e repõe aos poucos, conforme consome</td><td>repõe ao consumir 75% do lote</td><td>colocar o <code>limitRate</code> depois de um operador que já bufferiza tudo: a origem não desacelera</td></tr>
+      <tr><td>Project Reactor</td><td class="param"><code>onBackpressureBuffer(max)</code> · <code>onBackpressureDrop</code> · <code>onBackpressureLatest</code></td><td>o que fazer quando a origem não respeita o <code>request(n)</code>: guardar até um teto, descartar ou ficar só com o mais recente</td><td>—</td><td><code>onBackpressureBuffer()</code> sem teto: é o "push, buffer ilimitado" do cenário 5, 36.000 itens em 60 s</td></tr>
+      <tr><td>Akka / Pekko Streams</td><td class="param"><code>buffer(n, OverflowStrategy)</code></td><td>buffer explícito entre estágios: <code>backpressure</code>, <code>dropHead</code>, <code>dropTail</code>, <code>dropNew</code> ou <code>fail</code></td><td>—</td><td>escolher <code>dropHead</code> para dados que não podem se perder; para eles, a estratégia é <code>backpressure</code></td></tr>
+      <tr><td>HTTP</td><td class="param"><code>503</code> · <code>429</code> · <code>Retry-After</code></td><td>sobrecarga do servidor × limite do cliente, e quando voltar</td><td>—</td><td>recusar com 503 sem <code>Retry-After</code> nem jitter no cliente: todos voltam no mesmo segundo</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>readinessProbe</code></td><td>tira a réplica do balanceamento enquanto falha</td><td>—</td><td>marcar a réplica como não pronta quando ela está apenas cheia: a carga vai inteira para as outras, que também enchem</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Google SRE</h3><p>O capítulo "Handling Overload" do livro de SRE descreve o descarte por criticidade, o throttling adaptativo no cliente (o cliente para de mandar quando a taxa de recusa passa de um limite) e a propagação de deadlines entre serviços.</p></div>
-    <div class="note"><h3>gRPC e deadlines</h3><p>O deadline vai no cabeçalho <code>grpc-timeout</code> e é descontado a cada salto. Um servidor pode verificar se a chamada ainda vale antes de começar, e cancelar as chamadas filhas quando o cliente desiste.</p></div>
-    <div class="note"><h3>Envoy e Istio</h3><p>Circuit breakers por cluster (máximo de conexões, requisições pendentes e em voo), o filtro de admission control (rejeita com probabilidade proporcional à taxa de erro) e o filtro de adaptive concurrency, baseado no gradiente de latência.</p></div>
-    <div class="note"><h3>Netflix e Facebook</h3><p>A biblioteca concurrency-limits do Netflix (AIMD, Vegas, gradiente) e, no Facebook, o CoDel com LIFO adaptativo nas filas dos servidores Thrift, descritos em "Fail at Scale" (ACM Queue, 2015).</p></div>
+    <div class="note"><h3>Meça goodput, não throughput</h3><p>Conte as respostas entregues dentro do prazo do cliente, por rota. No cenário 1, a fila ilimitada a 110% mostra 398/s de throughput e 0/s de goodput: um painel só de requisições por segundo diria que está tudo bem.</p></div>
+    <div class="note"><h3>Recusar tem que ser barato</h3><p>A decisão de descartar vem antes de ler o corpo, autenticar com chamada externa ou abrir transação. Se recusar custa quase o mesmo que atender, o servidor continua sobrecarregado só dizendo "não".</p></div>
+    <div class="note"><h3>Prazo viaja e é conferido em cada fila</h3><p>Propague o deadline e descarte na entrada da fila e antes de começar o trabalho. Ajuda (goodput de 0 para 271/s a 110% no cenário 1), mas não substitui recusar cedo.</p></div>
+    <div class="note"><h3>Limite pelo tempo, não só pelo tamanho</h3><p>Uma fila de 40 dimensionada para 400/s vira 359 ms de espera no p99 quando o servidor fica 2,5 vezes mais lento (cenário 2). Tempo na fila se ajusta sozinho à velocidade.</p></div>
+    <div class="note"><h3>Teste acima de 100%, e depois do pico</h3><p>Teste de carga até a capacidade não mostra colapso. Leve a 150% e 200%, solte o pico e confira se o goodput volta; o cenário 4 só aparece depois que a carga cai.</p></div>
+    <div class="note"><h3>Brownout antes de recusar</h3><p>Desligar o opcional (recomendações, contagens, imagens grandes) libera capacidade sem recusar ninguém. A lista do que pode ser desligado, e por quem, é decidida antes do incidente.</p></div>
   </div>
 </section>
 
@@ -511,21 +594,74 @@ details .table-wrap { margin-top: 10px; border: none; }
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>Qual a diferença entre throughput e goodput?</summary>
-      <p>Throughput é o que o servidor termina por segundo; goodput é o que chega ao cliente a tempo e é útil. Numa sobrecarga mal tratada, o throughput fica no máximo e o goodput vai a zero: todas as respostas chegam depois do timeout.</p></details>
+      <p>Throughput é o que o servidor termina por segundo; goodput é o que chega ao cliente a tempo e é útil. Numa sobrecarga mal tratada, o throughput fica no máximo e o goodput vai a zero: no cenário 1, a fila ilimitada a 110% termina 398/s e entrega 0/s dentro de 500 ms, com 100% da CPU gasta em respostas que ninguém leu.</p>
+      <p class="fu"><b>Follow-up:</b> "Como você mede goodput?" Respostas com sucesso dentro do prazo do cliente, por rota; o prazo vem do deadline propagado ou do timeout conhecido do cliente.</p>
+      <p class="pit"><b>Erro comum:</b> usar requisições por segundo e latência média como sinal de saúde. As duas parecem normais durante o colapso.</p></details>
     <details><summary>Por que uma fila ilimitada é perigosa?</summary>
-      <p>Ela não aumenta a capacidade, só a espera. Acima de 100% de carga cresce sem parar, até que toda requisição espera mais que o timeout do cliente. O servidor fica 100% ocupado servindo respostas que ninguém lê, e a memória cresce até o processo cair.</p></details>
+      <p>Ela não aumenta a capacidade, só a espera. Acima de 100% de carga cresce sem parar, até que toda requisição espera mais que o timeout do cliente. O servidor fica ocupado servindo respostas vencidas, e a memória cresce até o processo cair.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o pico for curto?" Uma fila limitada absorve a rajada curta igual; a diferença aparece quando o excesso dura mais que o tamanho da fila dividido pela folga.</p>
+      <p class="pit"><b>Erro comum:</b> achar que a fila "segura" o excesso para depois. Depois do prazo do cliente, o que está na fila é trabalho jogado fora.</p></details>
     <details><summary>Como dimensionar uma fila?</summary>
-      <p>Pela Lei de Little: tamanho = espera máxima aceitável × vazão. Para 100 ms de espera num servidor de 400/s, 40. Como a vazão muda (dependências lentas, GC), limitar pelo tempo na fila (CoDel, timeout de fila) é mais robusto que limitar pelo tamanho.</p></details>
+      <p>Pela Lei de Little, L = λ × W: tamanho = espera máxima aceitável × vazão. Para 100 ms de espera num servidor de 400/s, 40. O cenário 2 confere a lei no demo: λ = 321,5/s e W = 16,63 ms dão 5,35, contra 5,34 medidos.</p>
+      <p class="fu"><b>Follow-up:</b> "E quando a vazão muda?" O tamanho fica errado: com o servidor 2,5 vezes mais lento, a mesma fila de 40 dá 359 ms de espera no p99. Por isso limitar pelo tempo na fila é mais robusto.</p>
+      <p class="pit"><b>Erro comum:</b> escolher o tamanho pela memória disponível ("cabem 10 mil"). A memória não é o limite que importa; o prazo do cliente é.</p></details>
     <details><summary>Load shedding ou backpressure?</summary>
-      <p>Backpressure faz o produtor desacelerar e não perde nada, mas exige que a origem consiga esperar (um tópico, um arquivo). Para requisições de usuários, que não esperam, o possível é load shedding: recusar rápido o que não vai dar tempo, de preferência o menos importante primeiro.</p></details>
+      <p>Backpressure faz o produtor desacelerar e não perde nada, mas exige que a origem consiga esperar (um tópico, um arquivo, uma conexão TCP). Para requisições de usuários, que não esperam, o possível é load shedding: recusar rápido o que não vai dar tempo, de preferência o menos importante primeiro. No cenário 5, o pull guarda 35.004 itens na origem e não perde nenhum; o push com buffer de 1.000 descarta 58%.</p>
+      <p class="fu"><b>Follow-up:</b> "Onde existe backpressure de verdade?" Na janela do TCP, no controle de fluxo do HTTP/2, no <code>request(n)</code> do Reactive Streams e em consumidores que puxam de um log, como Kafka.</p>
+      <p class="pit"><b>Erro comum:</b> chamar de backpressure um buffer grande entre produtor e consumidor. Sem sinal de volta para o produtor, é só uma fila.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
     <details><summary>O que é uma falha metaestável?</summary>
-      <p>Um estado ruim que se mantém sozinho depois que o gatilho passou. Um pico de carga enche a fila, os clientes estouram o timeout e repetem, e as retentativas mantêm a carga acima da capacidade. Saídas: recusar cedo (fila limitada), descartar trabalho vencido, orçamento de retentativas e backoff com jitter.</p></details>
+      <p>Um estado ruim que se mantém sozinho depois que o gatilho passou. Um pico enche a fila, os clientes estouram o timeout e repetem, e as retentativas mantêm a carga acima da capacidade. No cenário 4, sem retentativas o sistema volta (363/s no fim); com 2 retentativas cegas fica em 0/s até o fim dos 180 s; com fila limitada nem cai (361/s).</p>
+      <p class="fu"><b>Follow-up:</b> "Como você sai dela em produção?" Corta o reforço: desliga retentativas, esvazia ou descarta a fila, e libera o tráfego aos poucos; só remover o gatilho não basta.</p>
+      <p class="pit"><b>Erro comum:</b> procurar a causa só no gatilho (o pico). O que mantém o sistema caído é o mecanismo de reforço, e ele existia antes do incidente.</p></details>
     <details><summary>Por que LIFO numa fila sobrecarregada?</summary>
-      <p>Com a fila em pé, as requisições mais velhas provavelmente já estouraram o timeout do cliente; atendê-las é desperdício. A mais nova ainda tem chance de chegar a tempo. FIFO é justo quando a fila é curta; LIFO maximiza o goodput quando ela não esvazia.</p></details>
+      <p>Com a fila em pé, as requisições mais velhas provavelmente já estouraram o timeout do cliente; atendê-las é desperdício. A mais nova ainda tem chance. No cenário 1, CoDel + LIFO a 200% tem p50 de 10 ms, contra 105 ms da fila limitada em FIFO.</p>
+      <p class="fu"><b>Follow-up:</b> "E a justiça?" Por isso o LIFO é adaptativo: só liga quando a fila não esvazia. Com fila curta, FIFO.</p>
+      <p class="pit"><b>Erro comum:</b> usar LIFO sempre. Com carga normal, ele aumenta a cauda de quem ficou no fundo sem ganhar nada.</p></details>
+    <details><summary>Por que limitar pelo tempo na fila, e não pelo tamanho?</summary>
+      <p>Porque o tamanho certo depende da velocidade do servidor, e ela muda (GC, dependência lenta, instância menor). O CoDel olha quanto tempo a fila ficou acima de um alvo: no cenário 2, com o servidor 2,5 vezes mais lento, a fila de 40 tem p99 de espera de 359 ms e o CoDel, 99 ms, com o mesmo goodput (162 × 161/s).</p>
+      <p class="fu"><b>Follow-up:</b> "Que alvo usar?" Uma fração pequena do prazo do cliente; o artigo do Facebook usa 5 ms com janela de 100 ms, os mesmos números padrão do <code>fq_codel</code> no Linux.</p>
+      <p class="pit"><b>Erro comum:</b> descartar pela idade de cada requisição isolada. O CoDel decide pela fila ficar em pé por uma janela inteira; uma rajada curta passa.</p></details>
     <details><summary>Como limitar a concorrência sem saber a capacidade do servidor?</summary>
-      <p>Com um limite adaptativo no cliente: aumenta devagar enquanto a latência está boa e corta multiplicativamente quando piora (AIMD), ou ajusta pelo gradiente entre a latência mínima e a atual. Ele encontra a capacidade sozinho e se adapta quando uma dependência fica lenta.</p></details>
+      <p>Com um limite adaptativo: aumenta devagar enquanto a latência está boa e corta multiplicativamente quando piora (AIMD), ou ajusta pelo gradiente entre a latência mínima e a atual. No cenário 6, quando o servidor fica lento, o AIMD desce para ~9,8 em voo e entrega 159/s; o limite fixo em 100 entrega 3/s.</p>
+      <p class="fu"><b>Follow-up:</b> "No cliente ou no servidor?" Nos dois: no servidor protege contra todos os clientes juntos; no cliente evita mandar o que seria recusado.</p>
+      <p class="pit"><b>Erro comum:</b> fixar o limite a partir de um teste de carga. O número certo muda a cada deploy e a cada dependência que fica lenta.</p></details>
+    <details><summary>Como decidir quem é descartado primeiro?</summary>
+      <p>Por criticidade que viaja na requisição, definida por rota ou tipo de chamada antes do incidente: compra e login acima de recomendações e telemetria. No cenário 3, a mesma capacidade (405 × 406/s) passa "finalizar compra" de 67,9% para 100% a tempo.</p>
+      <p class="fu"><b>Follow-up:</b> "E quem define a criticidade de uma chamada interna?" Ela é herdada da requisição de origem: uma chamada feita para atender um checkout carrega a criticidade do checkout.</p>
+      <p class="pit"><b>Erro comum:</b> deixar cada serviço marcar a própria criticidade como alta. Se tudo é crítico, nada é; a classificação precisa de dono.</p></details>
+    <details><summary>O que é throttling adaptativo no cliente?</summary>
+      <p>Cada cliente acompanha quantas requisições fez e quantas foram aceitas e passa a recusar localmente com probabilidade <code>max(0, (requisições − K × aceitas) / (requisições + 1))</code>, com K = 2, como no livro de SRE do Google. O servidor deixa de gastar CPU recusando o que o cliente já sabe que seria recusado.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que K = 2 e não 1?" Com K = 1 o cliente só manda o que acha que será aceito e demora a perceber que o servidor melhorou; com K = 2 há uma margem para sondar.</p>
+      <p class="pit"><b>Erro comum:</b> confundir com orçamento de retentativas (<a href="08-retry-backoff.html">exemplo 08</a>). O throttling corta requisições novas também, não só as repetidas.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>"Na Black Friday o tráfego triplica. O que você prepara?"</summary>
+      <p>Capacidade e autoscaling para o esperado (<a href="70-autoscaling.html">exemplo 70</a>), e defesas para o inesperado: filas limitadas pelo tempo, descarte por criticidade com a lista do que é opcional, brownout para desligar recomendações, e throttling no cliente. Tudo ensaiado com carga acima de 100%.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o autoscaling demorar?" Nos minutos até as instâncias novas ficarem prontas, quem segura é o descarte; por isso ele vem antes, não depois.</p>
+      <p class="pit"><b>Erro comum:</b> responder só "escalar horizontalmente". Escalar leva minutos, e o banco ou uma dependência externa não escala junto.</p></details>
+    <details><summary>"O pico passou há 20 minutos e o sistema não voltou. O que você faz?"</summary>
+      <p>Trata como metaestável: reduz o reforço antes de procurar a causa. Desliga retentativas ou baixa o orçamento, descarta o que está na fila (já venceu), corta tráfego de baixa prioridade e libera aos poucos. No cenário 4, é a diferença entre 0/s e 361/s.</p>
+      <p class="fu"><b>Follow-up:</b> "Como evitar que aconteça de novo?" Fila limitada, deadline conferido em cada fila, orçamento de retentativas e um teste de carga que inclua soltar o pico.</p>
+      <p class="pit"><b>Erro comum:</b> reiniciar tudo de uma vez. Os clientes reconectam juntos e o pico volta; libere o tráfego em degraus.</p></details>
+    <details><summary>"Um consumidor de fila não acompanha o produtor. O que fazer?"</summary>
+      <p>Se a origem é um log ou tópico, deixe o consumidor puxar no ritmo dele (pull) e alerte pelo atraso em tempo; escale consumidores se o atraso cresce. Se as mensagens perdem valor com a idade, descarte pela idade. Assinantes lentos num tópico estão no <a href="../messaging/80-pubsub.html">exemplo 80</a>.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a origem não pode esperar?" Então é um buffer com teto e uma política explícita (descartar, amostrar, agregar), como os 58% descartados do cenário 5, decidida de propósito.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o buffer em memória. Ganha alguns minutos e perde tudo quando o processo cai.</p></details>
+    <details><summary>"Como você testaria a proteção contra sobrecarga?"</summary>
+      <p>Teste de carga em degraus até 150% e 200% da capacidade, medindo goodput, p99 e taxa de recusa, e depois um pico curto seguido de carga normal para ver se o sistema volta. Repita com uma dependência deixada lenta de propósito, que é quando limites fixos quebram (cenários 2 e 6).</p>
+      <p class="fu"><b>Follow-up:</b> "O que é sucesso?" Goodput perto da capacidade em qualquer carga acima de 100%, latência limitada e recuperação sozinha depois do pico.</p>
+      <p class="pit"><b>Erro comum:</b> parar o teste quando a latência sobe. O comportamento que importa começa exatamente ali.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado, sementes fixas e a mesma saída em toda execução. Servidor com 4 workers e serviço exponencial de média 10 ms (capacidade de 400/s), chegadas Poisson, timeout do cliente de 500 ms; no cenário 1, 50 s medidos depois de 10 s de aquecimento. Cenário 4: 90% de carga com pico de 200% entre 20 e 25 s, 180 s simulados. Cenário 5: produtor de 1.000/s e consumidor de 400/s. Cenário 6: 300 req/s, servidor 2,5 vezes mais lento a partir de 30 s. São números do modelo, não de um servidor real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/backpressure/BackpressureDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=32</code>.</p>
 </section>
 

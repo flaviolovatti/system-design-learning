@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (tokens da página 25).
-   Crawler ao vivo no topo; depois estimativas → arquitetura → politeness → URL vista → conteúdo repetido → armadilhas → prioridade → máquinas → sites lentos → recrawl → peças do caderno → produção → entrevista. */
+   Crawler ao vivo no topo; depois estimativas → arquitetura → politeness → URL vista → conteúdo repetido → armadilhas → prioridade → máquinas → sites lentos → recrawl → peças do caderno → como o mercado usa → tecnologias e configurações → em produção e ética → entrevista (básicas / aprofundamento / follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -164,6 +164,21 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+details p + p { margin-top: 8px; }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre, pre code { font-variant-ligatures: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -172,9 +187,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
-    <a href="50-distributed-scheduler.html">50 · Agendador de jobs</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
     <a href="51-web-crawler.html" aria-current="page">51 · Web crawler</a>
     <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 51 · estudos de caso</span>
   <h1>Web Crawler</h1>
@@ -493,36 +523,155 @@ busy.remove(key);
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os problemas dos cenários têm nome e endereço nos crawlers que existem de verdade. Bloom filter, sharding e rate limit estão nas páginas de fundamentos (<a href="../storage/17-bloom-filter.html">17</a>, <a href="../partitioning/04-consistent-hashing.html">04</a>, <a href="../ratelimiting/01-rate-limiter-token-bucket.html">01</a>); aqui fica o que cada projeto escolheu. Os detalhes internos dos buscadores comerciais não são públicos, então eles aparecem só onde há documentação.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Mercator · Heydon e Najork, 1999</span><h3>A fronteira com dois andares de filas</h3>
+      <p><b>Problema:</b> os links de uma página apontam quase todos para o mesmo site. Uma fila única manda os fetchers juntos para ele (cenário 2: pior host a 157 req/s e 13.532 violações).</p>
+      <p><b>Escolha:</b> filas "da frente" por prioridade e filas "de trás" com um host cada, mais um heap com o próximo instante em que cada host pode ser buscado. Um fetcher só pega URL de host liberado.</p>
+      <p><b>Trade-off:</b> a vazão cai um pouco (357 → 273 páginas/s no cenário 2) e passa a depender de quantos hosts diferentes estão na fronteira. É o desenho que quase todo crawler grande repete.</p></div>
+    <div class="case"><span class="who">RFC 9309 · Robots Exclusion Protocol</span><h3>O robots.txt virou padrão em 2022</h3>
+      <p><b>Problema:</b> por quase 30 anos o robots.txt foi convenção, e cada crawler o interpretava de um jeito.</p>
+      <p><b>Escolha:</b> o RFC fixa a sintaxe (<code>User-agent</code>, <code>Allow</code>, <code>Disallow</code>, a regra mais específica vence), pede que o crawler leia pelo menos 500 KiB do arquivo e permite guardá-lo em cache por até 24 h. Erro 4xx no robots.txt significa "sem restrições"; erro 5xx significa "tudo proibido" até ele voltar.</p>
+      <p><b>Trade-off:</b> <code>Crawl-delay</code> ficou fora do RFC: o Google o ignora e ajusta a taxa pela resposta do site, o Bing o respeita. No cenário 5, respeitar o robots.txt leva as buscas em <code>/privado/</code> de 1.628 a 0.</p></div>
+    <div class="case"><span class="who">Google · Manku, Jain e Das Sarma, WWW 2007</span><h3>Simhash em bilhões de páginas</h3>
+      <p><b>Problema:</b> a mesma notícia em URLs diferentes, com data ou anúncio trocados, tem hash exato diferente.</p>
+      <p><b>Escolha:</b> o artigo aplica o simhash de Charikar: impressões de 64 bits e "quase igual" quando a distância de Hamming é no máximo 3. Para não comparar com tudo, guarda cópias da tabela com os bits permutados em blocos, e só compara quem coincide num bloco.</p>
+      <p><b>Trade-off:</b> no cenário 4, o simhash pula 341 quase iguais com 0 fusões erradas, mas 321 repetidas ainda escapam. Subir o limiar pega mais e começa a juntar textos diferentes.</p></div>
+    <div class="case"><span class="who">Common Crawl</span><h3>Um crawl aberto, publicado em WARC</h3>
+      <p><b>Problema:</b> pesquisa e treino de modelos precisam de bilhões de páginas, e cada grupo fazer seu próprio crawl sobrecarregaria a web.</p>
+      <p><b>Escolha:</b> o projeto faz crawls periódicos com o próprio crawler, o CCBot, e publica o resultado em arquivos WARC (resposta HTTP completa), com versões só de metadados e só de texto.</p>
+      <p><b>Trade-off:</b> cada crawl é uma foto, não um índice atualizado: o recrawl do cenário 9 não existe ali. A escala do cenário 1 (centenas de páginas por segundo, ~100 TB por mês) é a ordem de grandeza desse tipo de projeto.</p></div>
+    <div class="case"><span class="who">Apache Nutch · StormCrawler</span><h3>Em lotes ou em fluxo contínuo</h3>
+      <p><b>Problema:</b> distribuir o crawl entre máquinas sem que duas busquem o mesmo host ao mesmo tempo.</p>
+      <p><b>Escolha:</b> o Nutch roda em ciclos sobre Hadoop (gerar a lista, buscar, analisar, atualizar o banco de URLs) e agrupa as filas por host, por domínio ou por IP. O StormCrawler, sobre o Apache Storm, faz o mesmo em fluxo contínuo, sem ciclos.</p>
+      <p><b>Trade-off:</b> em lotes, uma página nova só entra no ciclo seguinte; em fluxo, a fronteira precisa ser um serviço sempre de pé. Nos dois, a partição é por host, como no cenário 7 (0 violações contra 11.858 dividindo por URL).</p></div>
+    <div class="case"><span class="who">sitemaps.org · HTTP condicional</span><h3>Recrawl com ajuda do site</h3>
+      <p><b>Problema:</b> descobrir o que mudou sem baixar tudo de novo.</p>
+      <p><b>Escolha:</b> o sitemap lista URLs com <code>lastmod</code> (até 50.000 URLs ou 50 MB por arquivo, com um índice de sitemaps acima disso). No recrawl, <code>If-None-Match</code> e <code>If-Modified-Since</code> deixam o servidor responder 304 sem corpo.</p>
+      <p><b>Trade-off:</b> <code>lastmod</code> só ajuda se o site for honesto; o Google diz que ignora <code>priority</code> e <code>changefreq</code>. A taxa de mudança continua sendo estimada pelo crawler, e a política importa: no cenário 9, uniforme dá 61,6%, proporcional 18,7% e a ótima 66,2%.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa. Backoff com jitter está na <a href="../resilience/08-retry-backoff.html">08</a> e o log de páginas buscadas, na <a href="../messaging/22-partitioned-log.html">22</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>robots.txt</td><td class="param"><code>User-agent</code> · <code>Allow</code> · <code>Disallow</code></td><td>o que o crawler pode buscar; entre regras que casam, a de caminho mais longo vence</td><td>sem arquivo: tudo permitido</td><td>achar que <code>Disallow</code> tira a página do índice: ele impede buscar, e a URL ainda pode aparecer por links de fora</td></tr>
+      <tr><td>robots.txt</td><td class="param"><code>Crawl-delay</code></td><td>intervalo pedido entre buscas</td><td>fora do RFC 9309</td><td>contar com ele para proteger o site: o Google ignora; a politeness do crawler tem que existir sem ele (cenário 2)</td></tr>
+      <tr><td>RFC 9309</td><td class="param">tamanho e cache do robots.txt</td><td>ler pelo menos 500 KiB; guardar em cache por até 24 h</td><td>—</td><td>buscar o robots.txt a cada página, ou nunca mais; e tratar 5xx como "liberado", quando o RFC diz o contrário</td></tr>
+      <tr><td>robots.txt · sitemaps.org</td><td class="param"><code>Sitemap:</code> · <code>lastmod</code></td><td>lista de URLs com data de mudança</td><td>até 50.000 URLs ou 50 MB por arquivo</td><td>confiar em <code>lastmod</code> gerado como "agora" em toda página: vira recrawl de tudo</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>If-None-Match</code> · <code>If-Modified-Since</code></td><td>recrawl condicional: 304 sem corpo se nada mudou</td><td>—</td><td>não guardar o <code>ETag</code> e a data da última busca, e baixar a página inteira toda vez</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>429</code> · <code>503</code> com <code>Retry-After</code></td><td>o site pede para recuar</td><td>—</td><td>repetir logo, ou recuar só aquela URL e não o host inteiro</td></tr>
+      <tr><td>HTML · HTTP</td><td class="param"><code>&lt;meta name="robots"&gt;</code> · <code>X-Robots-Tag</code></td><td><code>noindex</code> e <code>nofollow</code> por página</td><td>indexar e seguir</td><td>bloquear a página no robots.txt e esperar que o <code>noindex</code> funcione: o crawler nunca chega a lê-lo</td></tr>
+      <tr><td>HTML</td><td class="param"><code>rel="canonical"</code></td><td>indica a URL principal entre cópias</td><td>—</td><td>tratar como ordem; é uma dica, e sites erram (a normalização do cenário 3 continua necessária)</td></tr>
+      <tr><td>Nutch</td><td class="param"><code>fetcher.server.delay</code> · <code>fetcher.threads.per.queue</code></td><td>intervalo entre buscas na mesma fila e quantas threads por fila</td><td>5,0 s · 1</td><td>subir as threads por fila para "acelerar" e voltar ao pior host do cenário 2</td></tr>
+      <tr><td>Nutch</td><td class="param"><code>fetcher.queue.mode</code></td><td>agrupar filas por host, domínio ou IP</td><td><code>byHost</code></td><td>muitos hosts no mesmo IP (hospedagem compartilhada) recebem a soma das taxas; <code>byIP</code> protege o servidor</td></tr>
+      <tr><td>Nutch</td><td class="param"><code>fetcher.max.crawl.delay</code></td><td>se o <code>Crawl-delay</code> do site passar disso, as páginas dele são puladas</td><td>30 s</td><td>pôr −1 e deixar um site com atraso enorme prender uma fila</td></tr>
+      <tr><td>Nutch</td><td class="param"><code>generate.max.count</code></td><td>máximo de URLs por host (ou domínio) em cada ciclo</td><td>−1 (sem limite)</td><td>deixar sem limite e um site com armadilha ocupar o ciclo (cenário 5)</td></tr>
+      <tr><td>Scrapy</td><td class="param"><code>ROBOTSTXT_OBEY</code> · <code>CONCURRENT_REQUESTS_PER_DOMAIN</code> · <code>DOWNLOAD_DELAY</code></td><td>respeitar robots.txt, concorrência por domínio e atraso entre requisições</td><td>False (True no projeto gerado) · 8 · 0</td><td>apagar a linha do projeto gerado e voltar ao padrão False; 8 em paralelo num site pequeno é muito</td></tr>
+      <tr><td>Scrapy</td><td class="param"><code>AUTOTHROTTLE_ENABLED</code></td><td>ajusta o atraso pela latência do site</td><td>False</td><td>ligar e achar que dispensa o limite por domínio</td></tr>
+      <tr><td>qualquer fetcher</td><td class="param">timeout de conexão e de leitura · cache de DNS</td><td>quanto esperar por site lento; não resolver o mesmo host a cada página</td><td>depende da biblioteca</td><td>timeout de minutos: no cenário 8, 60 s dá 194 páginas/s e 3 s dá 314</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção e ética</h2>
   <div class="notes">
-    <div class="note"><h3>Googlebot e buscadores</h3><p>Crawlers distribuídos com fronteira priorizada, politeness por host, respeito ao robots.txt e recrawl conforme a importância e a frequência de mudança de cada página. Os detalhes internos não são públicos.</p></div>
-    <div class="note"><h3>Common Crawl</h3><p>Um projeto aberto que publica, periodicamente, bilhões de páginas no formato WARC, usado em pesquisa e em treino de modelos.</p></div>
-    <div class="note"><h3>Apache Nutch e Scrapy</h3><p>Nutch é um crawler distribuído sobre Hadoop, com fronteira em lotes (gerar, buscar, analisar, atualizar). Scrapy é um framework em Python para crawls menores, com throttling automático por domínio.</p></div>
-    <div class="note"><h3>Ética</h3><p>Respeitar o robots.txt e o <code>Crawl-delay</code>, identificar o crawler no User-Agent com um contato, recuar diante de 429/503, não contornar logins ou paywalls, e lembrar que dados pessoais em páginas públicas continuam sujeitos a leis como a LGPD.</p></div>
+    <div class="note"><h3>A fronteira mora em disco</h3><p>Filas por host em memória somem na queda. Persistir a fronteira (num banco ou num log, <a href="../messaging/22-partitioned-log.html">22</a>) e rebuscar no máximo o que estava em andamento.</p></div>
+    <div class="note"><h3>Orçamento por host e por padrão</h3><p>Limite de páginas por host e de profundidade, e alarme quando um host cresce sem parar. No cenário 5, sem eles o orçamento de 120 mil buscas acaba com 76.631 em armadilhas.</p></div>
+    <div class="note"><h3>Painel por host</h3><p>Requisições por segundo, erros e latência por host, com recuo automático em 429/503 e em latência subindo (<a href="../resilience/08-retry-backoff.html">08</a>). É o que o dono do site vê, e o que ele vai reclamar.</p></div>
+    <div class="note"><h3>Medir o que é repetição</h3><p>Taxa de URLs repetidas e de conteúdo repetido por host. No cenário 3, sem normalizar, 7.716 de 20 mil buscas eram repetidas; é o primeiro número a olhar quando a cobertura não cresce.</p></div>
+    <div class="note"><h3>Identificar-se</h3><p>User-Agent com o nome do crawler e uma página de contato com um jeito de pedir para parar. Um crawler anônimo é bloqueado mais cedo e não tem como ser avisado.</p></div>
+    <div class="note"><h3>Ética e lei</h3><p>Respeitar o robots.txt e os termos de uso, recuar diante de 429/503, não contornar logins, paywalls ou bloqueios, e lembrar que dados pessoais em páginas públicas continuam sujeitos a leis como a LGPD.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
   <div>
     <details><summary>Desenhe um web crawler para 1 bilhão de páginas por mês.</summary>
-      <p>Estime: ~400 páginas/s em média, ~40 MB/s de banda, ~100 TB de HTML por mês, bilhões de URLs conhecidas. Fronteira com filas de prioridade e uma fila por host; fetchers em paralelo com DNS em cache e timeout; parser; filtro de URL (normalizar, robots, Bloom filter, limites); deduplicação de conteúdo; armazenamento. Distribua por hash do host.</p></details>
+      <p>Comece pela conta do cenário 1: 386 páginas/s em média (1.157 no pico), 38,6 MB/s de banda, 100 TB de HTML por mês e 10 bilhões de URLs conhecidas. Daí o desenho: fronteira com prioridade e uma fila por host, fetchers em paralelo com DNS em cache e timeout, parser, filtro de URL (normalizar, robots.txt, "já vi?", limites), deduplicação de conteúdo e armazenamento. Distribua por hash do host.</p>
+      <p class="fu"><b>Follow-up:</b> quantos hosts ao mesmo tempo? Com 1 busca por segundo por host, pelo menos 386; a vazão vem do número de hosts, não da velocidade de cada um.</p>
+      <p class="pit"><b>Erro comum:</b> começar pelo banco e esquecer que o gargalo é a politeness, não o disco.</p></details>
     <details><summary>Como garantir que o crawler não sobrecarrega um site?</summary>
-      <p>Uma fila por host e no máximo uma requisição por vez, com intervalo mínimo entre elas, proporcional ao tempo de resposta. Respeitar robots.txt e Crawl-delay e recuar com backoff em 429/503. Com várias máquinas, cada host fica numa máquina só (hash do host); senão, cada uma respeita o intervalo só do seu lado.</p></details>
+      <p>Uma fila por host, no máximo uma requisição por vez e um intervalo mínimo entre elas, crescendo com o tempo de resposta. No cenário 2, a fila global única põe 157 req/s no pior host e faz 13.532 violações; a fila por host fica em 1 req/s e 0 violações, a 273 páginas/s.</p>
+      <p class="fu"><b>Follow-up:</b> e com várias máquinas? O host inteiro precisa morar numa só (cenário 7); senão cada uma respeita o intervalo só do seu lado.</p>
+      <p class="pit"><b>Erro comum:</b> limitar só a concorrência total e achar que isso protege cada site.</p></details>
     <details><summary>Como evitar buscar a mesma URL duas vezes?</summary>
-      <p>Normalizar (minúsculas no host, sem fragmento, sem porta padrão, parâmetros ordenados, sem parâmetros de sessão) e checar num conjunto de URLs vistas. Em escala, um Bloom filter: alguns falsos positivos (páginas nunca buscadas) em troca de caber na memória.</p></details>
-    <details><summary>E páginas com o mesmo conteúdo em URLs diferentes?</summary>
-      <p>Hash do conteúdo para cópias exatas (espelhos). Para quase iguais (rodapé com data, anúncios), uma impressão como o simhash: textos parecidos ficam a poucos bits de distância; indexar por blocos encontra os vizinhos sem comparar com tudo.</p></details>
-    <details><summary>O que são armadilhas de crawler e como se proteger?</summary>
-      <p>Sites que geram URLs infinitas: calendários com "próximo dia", ids de sessão na URL, filtros combinatórios. Proteções: remover parâmetros de sessão, limitar profundidade e páginas por host, detectar padrões repetitivos na URL e conteúdo quase idêntico em sequência.</p></details>
-    <details><summary>Como decidir o que buscar primeiro e quando revisitar?</summary>
-      <p>Prioridade por importância estimada (links recebidos, PageRank, qualidade do site) e atualidade. Para revisitar, estimar a taxa de mudança de cada página. Visitar proporcionalmente à taxa é contraintuitivamente ruim; a alocação ótima desiste das que mudam rápido demais, e a uniforme fica perto dela.</p></details>
-    <details><summary>O que acontece quando uma máquina do crawler cai?</summary>
-      <p>Os hosts dela precisam ir para outra. Com a fronteira persistida (em disco ou num log), a nova dona retoma de onde parou, rebuscando no máximo o que estava em andamento. Consistent hashing ou slots fixos evitam mover os hosts das outras máquinas.</p></details>
+      <p>Normalizar antes de lembrar: host em minúsculas, sem fragmento, sem porta padrão, parâmetros ordenados, sem id de sessão. No cenário 3, sem normalizar, 7.716 de 20 mil buscas são repetidas. Depois, um conjunto de URLs vistas; em escala, um Bloom filter (<a href="../storage/17-bloom-filter.html">17</a>): 35 KB em vez de 3,4 MB, com 22 páginas puladas por falso positivo.</p>
+      <p class="fu"><b>Follow-up:</b> e o falso positivo? A página nunca é buscada. Para um crawler é aceitável; para cobrança, não seria.</p>
+      <p class="pit"><b>Erro comum:</b> usar o Bloom filter sem normalizar e lembrar fielmente milhões de variações da mesma página.</p></details>
+    <details><summary>O que o robots.txt garante, e o que não garante?</summary>
+      <p>Ele diz o que um crawler educado pode buscar, e desde o RFC 9309 tem sintaxe padrão: regra mais específica vence, cache de até 24 h, 5xx no robots.txt significa "não busque nada". Ele não é controle de acesso (qualquer cliente ignora) nem tira páginas do índice: para isso existe <code>noindex</code>, que só funciona se a página puder ser buscada.</p>
+      <p class="fu"><b>Follow-up:</b> e o <code>Crawl-delay</code>? Não está no RFC; o Google ignora e o Bing respeita. Trate como um pedido a honrar, e tenha seu próprio limite mesmo sem ele.</p>
+      <p class="pit"><b>Erro comum:</b> bloquear no robots.txt uma página com <code>noindex</code> e se surpreender quando ela continua no índice.</p></details>
   </div>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>E páginas com o mesmo conteúdo em URLs diferentes?</summary>
+      <p>Hash do conteúdo para cópias exatas: no cenário 4, pula 374 espelhos. Para quase iguais (data no rodapé, anúncio trocado), uma impressão como o simhash, em que textos parecidos ficam a poucos bits de distância: com Hamming ≤ 3, mais 341 puladas e 0 fusões erradas, mas 321 repetidas ainda passam.</p>
+      <p class="fu"><b>Follow-up:</b> como achar os vizinhos sem comparar com bilhões? Tabelas com os bits permutados em blocos, como no artigo de Manku et al.: só compara quem coincide num bloco.</p>
+      <p class="pit"><b>Erro comum:</b> subir o limiar para pegar tudo e começar a fundir páginas diferentes.</p></details>
+    <details><summary>O que são armadilhas de crawler e como se proteger?</summary>
+      <p>Sites que geram URLs sem fim: calendário com "próximo dia", id de sessão em todo link, filtros combinatórios. No cenário 5, sem proteção o orçamento de 120 mil buscas acaba e o crawl não termina; com no máximo 2.000 páginas por host ele termina em 2.714 s, e a profundidade máxima de 25 leva as buscas em armadilhas de 2.200 a 269.</p>
+      <p class="fu"><b>Follow-up:</b> qual o preço do limite por host? Sites grandes ficam incompletos: 38.418 páginas reais em vez de 41.234. O limite deve ser por site, ajustável, não um número global.</p>
+      <p class="pit"><b>Erro comum:</b> confiar só em remover <code>?sid</code>: o calendário infinito continua lá.</p></details>
+    <details><summary>Como decidir o que buscar primeiro?</summary>
+      <p>Prioridade por importância estimada. Contar quantos links já vimos para cada URL é uma aproximação barata do PageRank: no cenário 6, depois de 1.000 buscas, 46,3% das páginas mais linkadas já foram buscadas, contra 39,5% em ordem de chegada.</p>
+      <p class="fu"><b>Follow-up:</b> por que o ganho é pequeno aqui? Porque o BFS já começa pelas homes, que são as mais linkadas. Numa web com muito lixo a diferença cresce.</p>
+      <p class="pit"><b>Erro comum:</b> uma fila de prioridade global que ignora a politeness: as URLs mais importantes de um site grande travam esperando a vez dele.</p></details>
+    <details><summary>Quanto revisitar cada página?</summary>
+      <p>Estimando a taxa de mudança de cada uma. No cenário 9, com 50 mil buscas por dia para 100 mil páginas, revisitar proporcionalmente à taxa é a pior escolha (18,7% atualizadas): gasta tudo nas que mudam a toda hora e nunca ficam em dia. A ótima chega a 66,2% desistindo de 18.061 páginas; a uniforme, 61,6%.</p>
+      <p class="fu"><b>Follow-up:</b> como saber se mudou sem baixar? <code>If-None-Match</code> e <code>If-Modified-Since</code> com 304, e o <code>lastmod</code> do sitemap quando o site é confiável.</p>
+      <p class="pit"><b>Erro comum:</b> "o que muda mais deve ser visitado mais", sem conferir quanto de fato fica atualizado.</p></details>
+    <details><summary>Como dividir o trabalho entre máquinas?</summary>
+      <p>Por hash do host, não da URL. No cenário 7, com 8 máquinas, hash do host dá 0 violações; hash da URL espalha um site pelas 8 e chega a 8 req/s nele, com 11.858 violações. O desequilíbrio é o preço: a máquina mais carregada faz 1,14× a média, contra 1,02×.</p>
+      <p class="fu"><b>Follow-up:</b> e quando entra uma máquina? Consistent hashing ou slots fixos (<a href="../partitioning/04-consistent-hashing.html">04</a>, <a href="../partitioning/71-rendezvous-jump-hash.html">71</a>) movem só uma fração dos hosts, com a fila deles junto.</p>
+      <p class="pit"><b>Erro comum:</b> dividir por URL para equilibrar melhor e criar um DDoS distribuído contra cada site.</p></details>
+    <details><summary>Por que um timeout curto aumenta a vazão?</summary>
+      <p>Porque um fetcher esperando um site lento não busca nada. No cenário 8, com 5% dos sites respondendo em 20 a 40 s, timeout de 60 s dá 194 páginas/s com 23,5% do tempo dos fetchers preso em lentos; 3 s dá 314 páginas/s e 8,9%.</p>
+      <p class="fu"><b>Follow-up:</b> e as páginas que estouram? Voltam para a fila mais tarde, com backoff (<a href="../resilience/08-retry-backoff.html">08</a>), e o host lento ganha intervalo maior.</p>
+      <p class="pit"><b>Erro comum:</b> um único timeout total, sem separar conexão de leitura, e nenhum limite de tamanho da resposta.</p></details>
+  </div>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>O que acontece quando uma máquina do crawler cai?</summary>
+      <p>Os hosts dela vão para outra. Com a fronteira persistida, a nova dona retoma de onde parou e rebusca no máximo o que estava em andamento; com consistent hashing ou slots fixos, os hosts das outras máquinas não se mexem.</p>
+      <p class="fu"><b>Follow-up:</b> e se as duas acharem que são donas do host por um instante? É o problema do lock com prazo (<a href="../partitioning/12-distributed-lock.html">12</a>): sem um número de época, o site recebe o dobro por um tempo.</p>
+      <p class="pit"><b>Erro comum:</b> fronteira só em memória "porque é mais rápido".</p></details>
+    <details><summary>O dono de um site reclamou. O que você olha?</summary>
+      <p>O painel por host: requisições por segundo, horário, códigos de resposta e se o robots.txt e o <code>Retry-After</code> foram respeitados. A correção imediata é baixar a taxa daquele host; a estrutural é recuar sozinho em 429/503 e em latência subindo.</p>
+      <p class="fu"><b>Follow-up:</b> e se ele pedir para parar? Uma lista de exclusão consultada antes de enfileirar, além do robots.txt, e um contato no User-Agent para esse pedido chegar.</p>
+      <p class="pit"><b>Erro comum:</b> trocar o User-Agent ou o IP para continuar buscando: além de antiético, faz o crawler ser bloqueado em toda parte.</p></details>
+    <details><summary>A fronteira tem 10 bilhões de URLs. Onde ela fica?</summary>
+      <p>Em disco, particionada por host: cada máquina mantém em memória só a cabeça das filas dos hosts que vai buscar nos próximos minutos e lê o resto em blocos. O "já vi?" fica num Bloom filter (12 GB para 10 bilhões a 1%, no cenário 1) ou num armazenamento de chaves ordenado.</p>
+      <p class="fu"><b>Follow-up:</b> e o "libere este host daqui a 1 s" para milhões de hosts? É o problema de milhões de timers da <a href="../messaging/31-timing-wheel.html">31</a>.</p>
+      <p class="pit"><b>Erro comum:</b> um HashSet de URLs: 1.000 GB na conta do cenário 1.</p></details>
+    <details><summary>Como testar um crawler sem castigar a internet?</summary>
+      <p>Com uma web sintética, como a deste demo: sites gerados com espelhos, quase duplicatas, robots.txt, sites lentos e armadilhas, e um relógio simulado. Os testes checam as propriedades: nenhuma violação de intervalo por host, zero buscas em caminhos proibidos, o crawl termina, nenhuma URL normalizada repetida.</p>
+      <p class="fu"><b>Follow-up:</b> e contra a web real? Poucos sites, os seus ou de quem autorizou, com taxa baixa, e comparando os números com os da simulação.</p>
+      <p class="pit"><b>Erro comum:</b> testar contra sites de terceiros "só um pouco" e descobrir a politeness pelo e-mail de reclamação.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: uma web sintética e determinística, com 1.500 sites, 42.327 páginas reais, espelhos, quase duplicatas, robots.txt, sites lentos e duas armadilhas infinitas, e tempo simulado com sementes fixas. Cenário 1: 100 KB por página e 10 links novos por página buscada, números redondos para estimar. Cenários 2, 3, 4 e 8: 20 mil buscas com 200 fetchers e 1 s entre buscas ao mesmo host. Cenário 5: orçamento de 120 mil buscas. Cenário 7: 8 máquinas com politeness local. Cenário 8: 5% dos sites respondem em 20 a 40 s. Cenário 9: 100 mil páginas, 50 mil buscas por dia, taxas de mudança de 1 por ano a 1 por hora. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/crawler/CrawlerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=51</code>.</p>
 </section>
 

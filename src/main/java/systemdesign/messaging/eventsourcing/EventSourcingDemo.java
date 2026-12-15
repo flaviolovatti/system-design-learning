@@ -6,6 +6,7 @@ import systemdesign.messaging.eventsourcing.Account.DomainException;
 import systemdesign.messaging.eventsourcing.Events.DepositadoV1;
 import systemdesign.messaging.eventsourcing.Events.Depositado;
 import systemdesign.messaging.eventsourcing.Events.ContaAberta;
+import systemdesign.messaging.eventsourcing.Events.Event;
 import systemdesign.messaging.eventsourcing.Projections.Balances;
 import systemdesign.messaging.eventsourcing.Projections.DailyDeposits;
 import systemdesign.messaging.eventsourcing.Projections.Projector;
@@ -14,10 +15,6 @@ import systemdesign.messaging.eventsourcing.Projections.Statement;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static systemdesign.messaging.eventsourcing.Account.money;
 
@@ -120,30 +117,37 @@ public class EventSourcingDemo {
             }
         }
 
-        // com threads de verdade
-        EventStore s2 = new EventStore(System::currentTimeMillis);
+        // 8 clientes concorrentes, intercalados de forma determinística: a cada rodada, todos carregam a
+        // mesma versão e tentam gravar; só o primeiro passa, os outros recebem conflito, recarregam e tentam
+        // de novo na rodada seguinte. É o pior caso de disputa, sem depender do escalonador de threads.
+        long[] now2 = {0};
+        EventStore s2 = new EventStore(() -> now2[0]);
         Repository r2 = new Repository(s2, 0);
         r2.execute("conta-4", x -> x.openAccount("Eva"));
         r2.execute("conta-4", x -> x.deposit(50_000, "depósito"));
-        AtomicInteger ok = new AtomicInteger(), refused = new AtomicInteger();
-        CountDownLatch go = new CountDownLatch(1);
-        try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
-            for (int i = 0; i < 100; i++) {
-                pool.submit(() -> {
-                    go.await();
-                    try { r2.execute("conta-4", x -> x.withdraw(1_000, "saque")); ok.incrementAndGet(); }
-                    catch (DomainException e) { refused.incrementAndGet(); }
-                    return null;
-                });
+        int clients = 8, pending = 100, ok = 0, refused = 0, conflicts = 0, rounds = 0;
+        while (pending > 0) {
+            rounds++;
+            int active = Math.min(clients, pending);
+            Account[] loaded = new Account[active];
+            for (int c = 0; c < active; c++) loaded[c] = r2.load("conta-4");
+            for (int c = 0; c < active; c++) {
+                List<Event> events;
+                try { events = loaded[c].withdraw(1_000, "saque"); }
+                catch (DomainException e) { refused++; pending--; continue; }
+                try { s2.append("conta-4", loaded[c].version(), events); ok++; pending--; }
+                catch (EventStore.ConcurrencyException e) { conflicts++; }   // recarrega na próxima rodada
             }
-            go.countDown();
         }
-        System.out.printf("  8 threads, 100 saques de R$ 10 numa conta com R$ 500: %d aceitos, %d recusados, %d conflitos resolvidos, saldo final R$ %s%n",
-                ok.get(), refused.get(), r2.conflicts, money(r2.load("conta-4").balance()));
+        System.out.printf("  8 clientes concorrentes, 100 saques de R$ 10 numa conta com R$ 500: %d aceitos, %d recusados, %d conflitos resolvidos em %d rodadas, saldo final R$ %s%n",
+                ok, refused, conflicts, rounds, money(r2.load("conta-4").balance()));
         System.out.println("  » Concorrência otimista: sem lock, quem chega atrasado descobre o conflito na gravação e decide de novo.");
     }
 
     /** Reconstruir 100 mil eventos a cada comando custa caro; snapshots resolvem. */
+    /** Premissa do custo de leitura por evento num store real (não é medição). */
+    static final int US_PER_EVENT = 10;
+
     static void scenario4_snapshots() {
         title("Cenário 4 — Snapshots: uma conta com 100 mil eventos");
         for (int every : new int[]{0, 1000}) {
@@ -154,16 +158,13 @@ public class EventSourcingDemo {
             for (int i = 0; i < 100_000; i++) store.append("conta-5", store.version("conta-5"), List.of(new Depositado(100, "cashback")));
             repo.execute("conta-5", a -> a.deposit(100, "força um snapshot"));
             for (int i = 0; i < 500; i++) store.append("conta-5", store.version("conta-5"), List.of(new Depositado(100, "depois do snapshot")));
-            Account warm = null;
-            for (int i = 0; i < 20; i++) warm = repo.load("conta-5");   // aquece a JVM
-            long t0 = System.nanoTime();
-            int loads = 200;
-            long applied = 0;
-            for (int i = 0; i < loads; i++) applied += repo.load("conta-5").eventsApplied;
-            double ms = (System.nanoTime() - t0) / 1e6 / loads;
-            System.out.printf("  %-28s carregar a conta: %7.3f ms · eventos aplicados por carga: %,d · saldo R$ %s%n",
-                    every == 0 ? "sem snapshot:" : "snapshot a cada 1.000:", ms, applied / loads, money(warm.balance()));
+            Account loaded = repo.load("conta-5");
+            long applied = loaded.eventsApplied;
+            System.out.printf("  %-28s eventos aplicados por carga: %,7d · custo estimado a %d µs/evento: %,8.1f ms · saldo R$ %s%n",
+                    every == 0 ? "sem snapshot:" : "snapshot a cada 1.000:", applied, US_PER_EVENT,
+                    applied * US_PER_EVENT / 1000.0, money(loaded.balance()));
         }
+        System.out.printf("  (premissa: %d µs por evento lido de um store real, entre desserializar e trazer do disco ou da rede)%n", US_PER_EVENT);
         System.out.println("  » Snapshot é cache do estado numa versão: carrega o snapshot e aplica só o que veio depois (aqui, 500).");
         System.out.println("    Na memória, 100 mil eventos ainda são rápidos; num store real, cada evento vem do disco ou da rede e");
         System.out.println("    precisa ser desserializado, e é esse custo que o snapshot evita a cada comando.");
@@ -217,10 +218,9 @@ public class EventSourcingDemo {
         p1.rebuild(store);
         System.out.printf("  projeção de saldos v1 (ignora saques de tarifa): %d de 100 contas divergem do lado de escrita%n", mismatches(v1, repo));
         v1.buggy = false;
-        long t0 = System.nanoTime();
         p1.rebuild(store);
-        System.out.printf("  bug corrigido → apaga a projeção e reprocessa %,d eventos em %.1f ms → %d contas divergem%n",
-                store.lastSeq(), (System.nanoTime() - t0) / 1e6, mismatches(v1, repo));
+        System.out.printf("  bug corrigido → apaga a projeção e reprocessa %,d eventos → %d contas divergem%n",
+                store.lastSeq(), mismatches(v1, repo));
         DailyDeposits daily = new DailyDeposits();
         new Projector(daily).rebuild(store);
         System.out.printf("  projeção NOVA \"depósitos por dia\" (pedida hoje) já nasce com os %d dias de histórico: dia 0 = R$ %s, dia 19 = R$ %s%n",

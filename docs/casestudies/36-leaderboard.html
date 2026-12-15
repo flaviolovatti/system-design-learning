@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33–36).
-   Skip list ao vivo no topo (níveis, spans, caminho do ZREVRANK); depois comandos → por que não SQL → skip list por dentro → empates e janelas → shards → rank aproximado → amigos e trending → arquitetura → produção → entrevista. */
+   Skip list ao vivo no topo (níveis, spans, caminho do ZREVRANK); depois comandos → por que não SQL → skip list por dentro → empates e janelas → shards → rank aproximado → amigos e trending → arquitetura → como o mercado usa → tecnologias e configurações → produção → entrevista (3 grupos, com follow-up e erro comum) → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -170,6 +170,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -178,9 +192,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
     <a href="35-proximity-search.html">35 · Busca por proximidade</a>
     <a href="36-leaderboard.html" aria-current="page">36 · Leaderboard em tempo real</a>
     <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 36 · estudo de caso</span>
   <h1>Leaderboard em tempo real</h1>
@@ -247,18 +276,18 @@ ZREVRANK placar gabi → 7º de 7</pre>
   <h2 id="sql-h">Por que não só um banco: o "minha posição"</h2>
   <div class="table-wrap">
     <table class="num">
-      <thead><tr><th>1 milhão de jogadores</th><th>Atualizar</th><th>Top-10</th><th>"Minha posição"</th><th>Comparações por rank</th></tr></thead>
+      <thead><tr><th>1 milhão de jogadores · trabalho por operação</th><th>Atualizar</th><th>Top-10</th><th>"Minha posição"</th></tr></thead>
       <tbody>
-        <tr><td>Tabela sem índice (<code>COUNT(*) WHERE pontos &gt; …</code>)</td><td>0,29 µs</td><td><span class="pill bad">67.516 µs</span></td><td><span class="pill bad">11.899 µs</span></td><td>1.000.000</td></tr>
-        <tr><td>Índice ordenado sem contagem (TreeMap)</td><td>1,92 µs</td><td><span class="pill ok">0,26 µs</span></td><td><span class="pill bad">5.706 µs</span></td><td>conta os que vêm antes</td></tr>
-        <tr class="us"><td>Skip list com span (sorted set)</td><td>2,08 µs</td><td><span class="pill ok">0,35 µs</span></td><td><span class="pill ok">1,62 µs</span></td><td>37</td></tr>
+        <tr><td>Tabela sem índice (<code>COUNT(*) WHERE pontos &gt; …</code>)</td><td>1 escrita</td><td><span class="pill bad">1.000.000</span></td><td><span class="pill bad">1.000.000</span></td></tr>
+        <tr><td>Índice ordenado sem contagem (TreeMap)</td><td>47</td><td><span class="pill ok">10</span></td><td><span class="pill bad">506.315</span></td></tr>
+        <tr class="us"><td>Skip list com span (sorted set)</td><td>73</td><td><span class="pill ok">1</span></td><td><span class="pill ok">37</span></td></tr>
       </tbody>
     </table>
   </div>
   <div class="notes">
     <div class="note"><h3>O índice resolve metade</h3><p>Com um índice em pontuação, <code>ORDER BY pontos DESC LIMIT 10</code> anda 10 passos. Mas a posição é <code>SELECT COUNT(*) WHERE pontos &gt; :meus</code>: o índice acha o lugar, e depois conta um por um quem vem antes. Para o último colocado, conta a tabela inteira. É o mesmo problema de <code>OFFSET 500000</code>.</p></div>
     <div class="note"><h3>O que falta é a contagem</h3><p>Uma árvore só responde "quantos vêm antes" em O(log n) se cada nó souber o tamanho da sua subárvore (uma <em>order statistic tree</em>). Índices B-tree comuns não guardam isso. A skip list do Redis guarda o equivalente: o span de cada atalho.</p></div>
-    <div class="note"><h3>Números desta máquina</h3><p>Tempos em Java, em memória, num laptop: a ordem de grandeza é o que importa. 1,6 µs contra 12 ms por consulta é a diferença entre uns 600 mil "minha posição" por segundo num núcleo e uns 80.</p></div>
+    <div class="note"><h3>Contado, não cronometrado</h3><p>A tabela mostra comparações ou elementos percorridos por operação, que não mudam entre execuções. Na tabela sem índice, ler é varrer o milhão; no índice ordenado, a posição percorre em média 506.315 elementos (todos os que vêm antes); na skip list, 37 comparações, perto de 2 × log₂(1 milhão).</p></div>
   </div>
 </section>
 
@@ -329,7 +358,7 @@ ZREVRANK placar gabi → 7º de 7</pre>
 jogadores por dia: 66.771 a 67.044 · na semana: 88.501
 
 ZUNIONSTORE semana 7 ... AGGREGATE SUM
-  468.495 entradas lidas, 115 ms
+  468.495 entradas lidas
 
      dia 10/12           semana
 1º   j2786     556       j5550   2.283
@@ -392,7 +421,7 @@ real 1.000º (    3.152 pontos) → estimado 1.001º</pre>
   <span class="eyebrow">Saída real do LeaderboardDemo · Cenário 7</span>
   <h2 id="fr-h">Amigos e trending</h2>
   <div class="notes">
-    <div class="note"><h3>Ranking entre amigos</h3><p>Não é um recorte do global. Com 300 amigos, buscar as 300 pontuações (<code>ZMSCORE</code>) e ordenar levou 28 µs na demo. Com grupos grandes (um clã, uma liga), mantém-se um conjunto por grupo, com um ZINCRBY extra por partida.</p></div>
+    <div class="note"><h3>Ranking entre amigos</h3><p>Não é um recorte do global. Com 300 amigos, buscar as 300 pontuações (<code>ZMSCORE</code>) e ordenar na aplicação são 300 leituras O(1) e uma ordenação de 300 itens; o primeiro amigo está em 1.928º no global. Com grupos grandes (um clã, uma liga), mantém-se um conjunto por grupo, com um ZINCRBY extra por partida.</p></div>
     <div class="note"><h3>Trending é outro problema</h3><p>"Mais tocadas agora" pondera o recente: conjuntos por janela curta (por minuto) somados, ou um decaimento no tempo, como a fórmula do Hacker News, pontos / (idade + 2)^1,8. Com itens demais para um contador cada, os <a href="../storage/23-hyperloglog-count-min.html">heavy hitters do Count-Min Sketch</a> acham o topo em memória fixa.</p></div>
     <div class="note"><h3>Anti-trapaça</h3><p>O cliente nunca informa a pontuação: ele informa o evento (a partida), e o servidor calcula os pontos. Pontuações absurdas vão para revisão antes de entrar no ranking público.</p></div>
   </div>
@@ -424,35 +453,151 @@ real 1.000º (    3.152 pontos) → estimado 1.001º</pre>
   </figure>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de artigos, documentação e APIs públicas. Números e versões mudam; o desenho por trás é o deste exemplo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Pugh (1990) · skip lists</span><h3>Equilíbrio por sorteio, sem rebalancear</h3>
+      <p><b>Problema:</b> árvores balanceadas dão O(log n), mas cada inserção pode exigir rotações, e o código de rebalanceamento é delicado, ainda mais com concorrência.</p>
+      <p><b>Escolha:</b> cada nó sorteia a altura ao nascer; com p fixo, a lista fica equilibrada em média. O artigo de William Pugh apresentou a skip list como alternativa probabilística às árvores. No cenário 3, 1 milhão de nós com p = 1/4 usam 1,334 ponteiro por nó e 35,6 comparações por ZREVRANK.</p>
+      <p><b>Trade-off:</b> O(log n) esperado, não garantido, e cerca de 2× mais comparações que uma árvore balanceada; em troca, nada de rotações e uma estrutura simples de estender com o span.</p></div>
+    <div class="case"><span class="who">Redis · sorted set</span><h3>Dicionário + skip list com span</h3>
+      <p><b>Problema:</b> o produto pede três coisas ao mesmo tempo: atualizar a pontuação, listar o top-N e dizer a posição de um jogador.</p>
+      <p><b>Escolha:</b> um dicionário membro → pontuação (consulta em O(1)) mais a skip list com span (ordem e posição em O(log n)), com p = 1/4 e no máximo 32 níveis. Conjuntos pequenos ficam num listpack compacto e viram skip list quando passam do limite.</p>
+      <p><b>Trade-off:</b> empates são desfeitos pelo nome do membro, em ordem lexicográfica; para "quem chegou antes", a pontuação precisa carregar o desempate (cenário 1). E um sorted set é uma chave só: mora inteiro num nó, com os limites de <a href="../caching/78-cache-cluster.html">chave quente</a>.</p></div>
+    <div class="case"><span class="who">PostgreSQL · RANK() e índice</span><h3>O banco resolve o top-N, não a posição</h3>
+      <p><b>Problema:</b> guardar a pontuação numa tabela é natural, e o ranking parece só um <code>ORDER BY</code>.</p>
+      <p><b>Escolha:</b> um índice em <code>(pontos DESC, ts)</code> dá o top-10 andando 10 entradas, e <code>RANK()</code>/<code>DENSE_RANK()</code> numeram as linhas numa consulta. Mas a posição de um jogador é <code>COUNT(*)</code> de quem vem antes: um <a href="../storage/30-btree.html">B-tree</a> comum não guarda contagem por subárvore.</p>
+      <p><b>Trade-off:</b> no cenário 2, o índice ordenado percorre em média 506.315 elementos para responder "minha posição", contra 37 comparações na skip list. O banco continua sendo o lugar dos eventos; o ranking vivo vai para uma estrutura com contagem.</p></div>
+    <div class="case"><span class="who">Steamworks · leaderboards</span><h3>Melhor partida ou última, e "perto de mim"</h3>
+      <p><b>Problema:</b> cada jogo precisa de rankings sem montar a própria infraestrutura.</p>
+      <p><b>Escolha:</b> a API de leaderboards da Steam oferece envio com "manter a melhor" ou "forçar a atualização", e leitura do topo global, de uma janela em volta do jogador e só dos amigos. São as mesmas operações deste exemplo: <code>ZADD … GT</code> × <code>ZADD</code>, <code>ZREVRANGE</code>, posição mais vizinhos e o ranking de amigos do cenário 7.</p>
+      <p><b>Trade-off:</b> um leaderboard em que o próprio cliente envia a pontuação é fácil de fraudar; para rankings que valem prêmio, a pontuação deve vir do servidor do jogo (cenário de trapaça nas perguntas).</p></div>
+    <div class="case"><span class="who">Rank aproximado · histogramas e sketches</span><h3>"Você está entre os 12% melhores"</h3>
+      <p><b>Problema:</b> a maioria dos jogadores está longe do topo, e para eles a posição exata não muda nada na tela, mas cada consulta exata custa uma ida ao conjunto central.</p>
+      <p><b>Escolha:</b> manter a posição exata só no topo e responder o resto com um histograma de faixas ou um sketch de quantis (<a href="../storage/23-hyperloglog-count-min.html">23</a>, <a href="../observability/55-metrics-timeseries.html">55</a>). No cenário 6, 1.000 faixas ocupam 7,8 KB e erram 0,00% na mediana; com 100 faixas, 0,57%.</p>
+      <p><b>Trade-off:</b> perto do topo as faixas ficam largas e o erro aparece (10º real sai 11º com 1.000 faixas), por isso o comum é combinar: top exato numa estrutura, percentil aproximado para o resto.</p></div>
+    <div class="case"><span class="who">Shards · por jogador × por faixa</span><h3>Quando um conjunto não cabe num nó</h3>
+      <p><b>Problema:</b> um sorted set não se divide entre nós do Redis Cluster; com dezenas de milhões de jogadores ou escritas demais numa chave, um nó vira o limite.</p>
+      <p><b>Escolha:</b> dividir por jogador (carga igual; top-N juntando o top-N de cada shard; posição somando contagens) ou por faixa de pontos (posição com uma consulta). Detalhes de <a href="../partitioning/29-sharding.html">sharding</a> na 29.</p>
+      <p><b>Trade-off:</b> no cenário 5, por faixa, as 3 faixas de baixo ficam com 91% dos jogadores e 87% das escritas, e 72% das partidas mudam o jogador de shard; por jogador, cada "minha posição" consulta os 8 shards.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Redis</td><td class="param"><code>ZINCRBY key delta membro</code></td><td>soma à pontuação de forma atômica; cria o membro se não existir</td><td>—</td><td>usar para "melhor partida": soma tudo; o certo ali é <code>ZADD … GT</code></td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZADD key GT|LT|NX|XX</code></td><td><code>GT</code> só atualiza se a nova pontuação for maior (6.2+)</td><td>sem flag: sempre sobrescreve</td><td><code>GT</code> ainda cria membros novos; para só atualizar quem existe, combine com <code>XX</code></td></tr>
+      <tr><td>Redis</td><td class="param">pontuação (double)</td><td>score é um número de ponto flutuante de 64 bits</td><td>—</td><td>pontuação composta (pontos × K + desempate) acima de 2⁵³ ≈ 9 × 10¹⁵ perde precisão e embaralha empates</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZREVRANK key membro</code></td><td>posição a partir do maior, começando em 0, em O(log n)</td><td>—</td><td>mostrar o valor cru: o primeiro colocado aparece como "0º"; some 1</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZRANGE key 0 9 REV WITHSCORES</code></td><td>top-N; o <code>REV</code> substitui o <code>ZREVRANGE</code> (6.2+)</td><td>ordem crescente</td><td>esquecer o <code>REV</code> e mostrar os piores</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZCOUNT key min max</code></td><td>quantos têm pontuação na faixa, em O(log n)</td><td>—</td><td>somar <code>ZCOUNT</code> de shards por jogador exige o mesmo critério de desempate em todos</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZMSCORE key m1 m2 …</code></td><td>várias pontuações numa ida (6.2+), base do ranking de amigos (cenário 7)</td><td>—</td><td>ordenar milhares de amigos a cada abertura do app; com grupos grandes, mantenha um conjunto por grupo</td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZUNIONSTORE dest n k1 … WEIGHTS … AGGREGATE</code></td><td>semana a partir dos dias (cenário 4: 468.495 entradas lidas)</td><td><code>AGGREGATE SUM</code>; peso 1</td><td>rodar a cada partida: o custo cresce com a soma dos conjuntos; no Cluster, todas as chaves precisam do mesmo slot (hash tag)</td></tr>
+      <tr><td>Redis</td><td class="param"><code>EXPIREAT ranking:2026-12-10 …</code></td><td>o período some inteiro na data</td><td>sem expiração</td><td>apagar um período grande com <code>DEL</code> bloqueia; prefira expiração ou <code>UNLINK</code></td></tr>
+      <tr><td>Redis</td><td class="param"><code>ZREMRANGEBYRANK key 0 -10001</code></td><td>mantém só os 10 mil melhores</td><td>—</td><td>cortar um ranking que alimenta a "minha posição" de todos: quem saiu perde a posição exata</td></tr>
+      <tr><td>Redis</td><td class="param"><code>zset-max-listpack-entries</code> · <code>-value</code></td><td>até onde o conjunto fica no listpack compacto (nomes do 7.0; antes, <code>ziplist</code>)</td><td>128 · 64 bytes</td><td>subir muito: o listpack é linear, e operações viram O(n) em conjuntos médios</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>RANK() OVER (ORDER BY pontos DESC, ts)</code></td><td>numera a tabela inteira; <code>DENSE_RANK</code> não pula posições em empates</td><td>—</td><td>usar para a posição de um jogador só: ainda ordena ou percorre quem vem antes</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE INDEX ON placar (pontos DESC, ts)</code></td><td>top-N lendo só as primeiras entradas</td><td>sem índice</td><td>esperar que o índice acelere <code>COUNT(*) WHERE pontos &gt; :meus</code>; ele acha o lugar, mas conta um por um</td></tr>
+      <tr><td>Steamworks</td><td class="param">envio "keep best" × "force update" · leitura global, em volta do jogador, amigos</td><td>as mesmas operações do sorted set como serviço</td><td>—</td><td>aceitar pontuação enviada pelo cliente em ranking com prêmio</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="pr-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="pr-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Redis sorted sets</h3><p>Um dicionário (membro → pontuação) mais uma skip list com span, com <code>ZSKIPLIST_MAXLEVEL = 32</code> e p = 1/4, como na demo. Conjuntos pequenos (até 128 itens, por padrão) ficam num listpack compacto, e viram skip list quando crescem.</p></div>
-    <div class="note"><h3>Jogos</h3><p>Rankings globais, por região, por temporada e entre amigos são o caso clássico. Plataformas de jogos oferecem leaderboards prontos com as mesmas operações: enviar pontuação, top-N, posição do jogador e "jogadores perto de mim".</p></div>
-    <div class="note"><h3>Fora dos jogos</h3><p>Reputação em sites de perguntas e respostas, "mais vendidos" de lojas, repositórios em alta: todos são um conjunto ordenado por uma pontuação que muda, com uma janela de tempo e, às vezes, um decaimento.</p></div>
+    <div class="note"><h3>O ranking é derivado</h3><p>A fonte da verdade são os eventos de partida, num log ou no banco; o sorted set é uma projeção que pode ser refeita (<a href="../messaging/16-cqrs-event-sourcing.html">16</a>). Ensaie reconstruir um período a partir dos eventos antes de precisar.</p></div>
+    <div class="note"><h3>A regra do empate é produto</h3><p>Decida e escreva qual critério desempata (quem chegou antes, menos tempo de jogo) e codifique na pontuação, dentro de 2⁵³. No cenário 1, quatro jogadores com 300 pontos ficam na ordem em que chegaram a 300.</p></div>
+    <div class="note"><h3>Uma chave por período</h3><p>Dia, semana e temporada em chaves separadas, com expiração. Resetar é trocar de chave, não apagar milhões de membros; a semana pode ser derivada dos dias (cenário 4) de hora em hora.</p></div>
+    <div class="note"><h3>Vigiar a chave mais quente</h3><p>Num evento ao vivo, todas as partidas escrevem no mesmo conjunto. Meça escritas por segundo por chave e tenha um plano: agregar no worker e mandar lotes de <code>ZINCRBY</code>, ou dividir por jogador (<a href="../caching/78-cache-cluster.html">78</a>).</p></div>
+    <div class="note"><h3>Exato onde importa</h3><p>Top exato (milhares) e percentil aproximado para o resto. O histograma de 7,8 KB do cenário 6 cabe em todo servidor de API e tira do Redis a maior parte das consultas de "minha posição".</p></div>
+    <div class="note"><h3>Pontuação vem do servidor</h3><p>O cliente manda eventos; o servidor calcula, aplica limites plausíveis e guarda o histórico. Um salto impossível vira alerta, e o ranking pode ser recalculado sem o trapaceiro.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
   <div>
     <details><summary>Projete um leaderboard para 10 milhões de jogadores</summary>
-      <p>Eventos de partida num log; workers calculam pontos e fazem ZINCRBY em sorted sets do Redis (um por período, divididos por jogador se não couber num nó). Top-N com cache curto; posição sob demanda com ZREVRANK (somando ZCOUNT dos shards, se divididos). O banco guarda os eventos, e o ranking pode ser reconstruído a partir deles.</p></details>
+      <p>Eventos de partida num log; workers calculam pontos e fazem ZINCRBY em sorted sets do Redis (um por período, divididos por jogador se não couber num nó). Top-N com cache curto; posição sob demanda com ZREVRANK (somando ZCOUNT dos shards, se divididos). O banco guarda os eventos, e o ranking pode ser reconstruído a partir deles.</p>
+      <p class="fu"><b>Follow-up:</b> quanto de memória? Algumas dezenas de bytes por membro na skip list mais o dicionário, com o nome do membro; 10 milhões cabem em poucos GB num nó, e é a taxa de escrita, mais que a memória, que costuma pedir divisão.</p>
+      <p class="pit"><b>Erro comum:</b> começar pelo banco relacional e só depois perceber que "minha posição" é O(n) nele.</p></details>
     <details><summary>Por que não SELECT COUNT(*) com um índice?</summary>
-      <p>O índice acha o lugar da pontuação, mas contar quantos vêm antes é percorrer todos eles: O(n) por consulta. Só uma árvore com contagem por subárvore (ou a skip list com span) responde o rank em O(log n).</p></details>
-    <details><summary>Como uma skip list calcula o rank?</summary>
-      <p>Cada ponteiro guarda quantos nós pula (span). A busca desce pelos níveis como numa árvore, e a soma dos spans dos ponteiros usados é a posição. Inserir e remover atualizam os spans no caminho. Tudo em O(log n) esperado, sem rebalanceamento.</p></details>
+      <p>O índice acha o lugar da pontuação, mas contar quantos vêm antes é percorrer todos eles: O(n) por consulta. No cenário 2, o índice ordenado percorre em média 506.315 elementos para dar a posição, e a skip list com span faz 37 comparações. Só uma árvore com contagem por subárvore (ou a skip list com span) responde o rank em O(log n).</p>
+      <p class="fu"><b>Follow-up:</b> e o top-10? Esse o índice resolve: anda 10 entradas a partir do início, como a skip list.</p>
+      <p class="pit"><b>Erro comum:</b> dizer "é só pôr um índice", sem separar top-N (rápido) de posição (lento).</p></details>
     <details><summary>Como tratar empates?</summary>
-      <p>Definir a regra de produto (quem chegou antes, quem tem menos tempo de jogo) e codificá-la na ordenação: no Redis, pontuação composta, como pontos × 10¹⁰ + (MAX − timestamp), porque empates nativos são ordenados pelo nome do membro.</p></details>
+      <p>Definir a regra de produto (quem chegou antes, quem tem menos tempo de jogo) e codificá-la na ordenação. No Redis, empates nativos são ordenados pelo nome do membro, então a pontuação vira composta: pontos × K + (K − 1 − t), com t medido desde o início do período e pontos × K abaixo de 2⁵³, o limite exato de um double. No cenário 1, Bia, Fábio, Ana e Duda empatam com 300 e saem na ordem em que chegaram lá.</p>
+      <p class="fu"><b>Follow-up:</b> e se as pontuações forem grandes demais para caber com o desempate? Desempate guardado à parte (um hash com o tempo) e ordenação final na aplicação só para os empatados da página.</p>
+      <p class="pit"><b>Erro comum:</b> usar pontos × 10¹⁰ + timestamp sem conferir o limite: acima de 2⁵³ o double arredonda e os empates se misturam.</p></details>
     <details><summary>E rankings diários e semanais?</summary>
-      <p>Um conjunto por período, com expiração; o semanal derivado dos diários (ZUNIONSTORE com SUM) ou mantido com um incremento extra por partida. Expirar um período é apagar uma chave.</p></details>
-    <details><summary>Não cabe num servidor. E agora?</summary>
-      <p>Dividir por jogador (carga uniforme): top-N juntando o top-N de cada shard, rank somando as contagens de cada shard. Dividir por faixa de pontos dá rank com uma consulta, mas desequilibra e obriga jogadores a mudar de shard. Para a maioria dos usuários, um rank aproximado por histograma basta e corta a carga.</p></details>
-    <details><summary>Como evitar trapaça?</summary>
-      <p>O cliente envia eventos, não pontuações; o servidor calcula. Validar limites plausíveis, detectar saltos, e manter os eventos para auditar e recalcular o ranking.</p></details>
+      <p>Um conjunto por período, com expiração; o semanal derivado dos diários (ZUNIONSTORE com SUM) ou mantido com um incremento extra por partida. Expirar um período é apagar uma chave. No cenário 4, a semana de 100 mil jogadores sai da união de 7 dias lendo 468.495 entradas.</p>
+      <p class="fu"><b>Follow-up:</b> derivar ou escrever em dois conjuntos? Derivar custa a união periódica e atrasa um pouco; escrever duas vezes dobra as escritas mas deixa a semana sempre em dia.</p>
+      <p class="pit"><b>Erro comum:</b> resetar a semana com um job que zera milhões de membros, em vez de trocar de chave.</p></details>
   </div>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>Como uma skip list calcula o rank?</summary>
+      <p>Cada ponteiro guarda quantos nós pula (span). A busca desce pelos níveis como numa árvore, e a soma dos spans dos ponteiros usados é a posição. Inserir e remover atualizam os spans no caminho. Tudo em O(log n) esperado, sem rebalanceamento. No cenário 3, são 35,6 comparações por ZREVRANK em 1 milhão de nós.</p>
+      <p class="fu"><b>Follow-up:</b> por que p = 1/4 e não 1/2? Menos ponteiros por nó (1,33 em vez de 2) por um pouco mais de comparações em cada nível.</p>
+      <p class="pit"><b>Erro comum:</b> descrever a skip list sem o span: assim ela acha o membro, mas não sabe a posição.</p></details>
+    <details><summary>Não cabe num servidor. E agora?</summary>
+      <p>Dividir por jogador (carga uniforme): top-N juntando o top-N de cada shard, rank somando as contagens de cada shard. Dividir por faixa de pontos dá rank com uma consulta, mas desequilibra e obriga jogadores a mudar de shard. No cenário 5, por faixa, 91% dos jogadores ficam nas 3 faixas de baixo e 72% das partidas mudam o jogador de shard. Para a maioria dos usuários, um rank aproximado por histograma basta e corta a carga.</p>
+      <p class="fu"><b>Follow-up:</b> o top-10 juntando 8 shards está certo? Sim: o 10º global está entre os 10 primeiros do seu shard, então 80 candidatos bastam (cenário 5 confere).</p>
+      <p class="pit"><b>Erro comum:</b> dividir por faixa "para o rank ser barato" sem calcular quantos jogadores e escritas caem em cada faixa.</p></details>
+    <details><summary>Melhor partida ou soma das partidas?</summary>
+      <p>São produtos diferentes. Soma (temporada, pontos acumulados) é <code>ZINCRBY</code>. Melhor partida (recorde) é <code>ZADD … GT</code>, que só troca se a nova for maior. Última partida é <code>ZADD</code> simples.</p>
+      <p class="fu"><b>Follow-up:</b> e média por partida? Guarde soma e contagem à parte e grave a razão como pontuação, aceitando que ela muda a cada partida.</p>
+      <p class="pit"><b>Erro comum:</b> usar <code>ZINCRBY</code> para recorde, o que transforma "melhor tempo" em "tempo total".</p></details>
+    <details><summary>Como mostrar "você está entre os 12% melhores"?</summary>
+      <p>Com um histograma de faixas de pontuação: a posição estimada é a soma das faixas acima mais a interpolação dentro da faixa. No cenário 6, 1.000 faixas ocupam 7,8 KB e erram 0,00% na mediana; com 100 faixas, 0,57%. Atualizar é mexer em 2 contadores.</p>
+      <p class="fu"><b>Follow-up:</b> e no topo? O erro aparece onde as faixas ficam largas e com poucos jogadores (10º real vira 11º); ali se mantém a posição exata.</p>
+      <p class="pit"><b>Erro comum:</b> faixas de largura fixa numa distribuição de cauda longa: quase todo mundo cai na primeira faixa.</p></details>
+    <details><summary>Como mostrar os jogadores perto de mim?</summary>
+      <p>Duas consultas: <code>ZREVRANK</code> dá a posição r, e <code>ZRANGE … REV</code> de r − 5 a r + 5 traz a vizinhança, ambas em O(log n + k).</p>
+      <p class="fu"><b>Follow-up:</b> e com shards por jogador? A vizinhança exige juntar os shards em volta da pontuação: pegue de cada shard os que têm pontuação próxima (<code>ZRANGE … BYSCORE</code>) e ordene.</p>
+      <p class="pit"><b>Erro comum:</b> ler a página inteira do ranking até achar o jogador.</p></details>
+    <details><summary>Por que o Redis e não um banco com uma árvore de contagem?</summary>
+      <p>Porque o sorted set já entrega as três operações em memória, com latência baixa e comandos atômicos. Um banco pode ter uma estrutura equivalente, mas os índices B-tree comuns não guardam contagem por subárvore; o banco fica como dono dos eventos.</p>
+      <p class="fu"><b>Follow-up:</b> e a durabilidade? O ranking é derivado: se o Redis perder dados, reconstrói-se relendo o log.</p>
+      <p class="pit"><b>Erro comum:</b> tratar o sorted set como única cópia dos pontos, sem eventos para reconstruir.</p></details>
+  </div>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>Como evitar trapaça?</summary>
+      <p>O cliente envia eventos, não pontuações; o servidor calcula. Validar limites plausíveis, detectar saltos, e manter os eventos para auditar e recalcular o ranking.</p>
+      <p class="fu"><b>Follow-up:</b> e se a trapaça for descoberta uma semana depois? Remova o jogador e recalcule os períodos afetados a partir dos eventos.</p>
+      <p class="pit"><b>Erro comum:</b> confiar numa assinatura no cliente: o segredo está no aparelho de quem quer trapacear.</p></details>
+    <details><summary>Evento ao vivo: 1 milhão de partidas por minuto no mesmo ranking</summary>
+      <p>Todas as escritas caem numa chave, num nó. Agregar no worker (somar por jogador durante 1 s e mandar um lote de <code>ZINCRBY</code> num pipeline) corta as chamadas; se ainda não bastar, dividir por jogador e juntar na leitura (<a href="../caching/78-cache-cluster.html">78</a>).</p>
+      <p class="fu"><b>Follow-up:</b> o top-10 ao vivo precisa ser exato a cada segundo? Normalmente não: cache de 1 a 5 s no top-10 tira quase toda a leitura do conjunto.</p>
+      <p class="pit"><b>Erro comum:</b> pôr réplicas de leitura e achar que resolve: o gargalo é a escrita numa chave.</p></details>
+    <details><summary>Reset da temporada sem pico</summary>
+      <p>A temporada nova já nasce numa chave nova, e a antiga vira histórico (exportada para o banco ou para o <a href="../storage/58-object-storage.html">object storage</a>) antes de expirar.</p>
+      <p class="fu"><b>Follow-up:</b> e o ranking final da temporada? Congele uma cópia no momento do corte (os eventos até ali) e calcule prêmios a partir dela, não do conjunto vivo.</p>
+      <p class="pit"><b>Erro comum:</b> apagar o conjunto antigo com <code>DEL</code> no horário de pico, bloqueando o nó.</p></details>
+    <details><summary>Como testar o leaderboard?</summary>
+      <p>Comparar com um modelo ingênuo: aplicar a mesma sequência de eventos num mapa simples, ordenar e conferir top-N, posições e empates; repetir com sementes diferentes, empates de propósito e pontuações perto de 2⁵³. Para shards, conferir que o top-N juntado e a posição somada batem com o global, como o cenário 5 faz.</p>
+      <p class="fu"><b>Follow-up:</b> e a reconstrução? Reprocessar os eventos de um período e comparar com o conjunto vivo.</p>
+      <p class="pit"><b>Erro comum:</b> testar só com pontuações distintas e descobrir os empates em produção.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: pontuações com cauda longa (Pareto, α = 1,2, mínimo 10) e semente fixa; 1 milhão de jogadores nos cenários 2, 3, 6 e 7; 100 mil jogadores e 7 dias de 300 mil partidas no cenário 4; 8 shards no cenário 5; skip list com p = 1/4. O cenário 2 conta comparações e elementos percorridos em vez de medir tempo, e a saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/leaderboard/LeaderboardDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=36</code>.</p>
 </section>
 

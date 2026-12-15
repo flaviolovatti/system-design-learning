@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: mesma família visual da série, com acento verde-azulado para o tema de particionamento.
-   Anel interativo no topo; depois hash % N → anel → vnodes → replicação → concorrência → onde o anel mora → alternativas → entrevista. */
+   Anel interativo no topo; depois hash % N → anel → vnodes → replicação → concorrência → onde o anel mora → alternativas →
+   na prática (NGINX, Cassandra) → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -63,7 +64,7 @@ p { margin: 0; max-width: 68ch; }
 .eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
 .lede { font-size: 1.1rem; color: var(--muted); }
 .hint { color: var(--muted); font-size: 0.92rem; }
-code { font-family: var(--font-mono); font-size: 0.88em; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
 p code, li code, td code, figcaption code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 .series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
@@ -138,6 +139,7 @@ svg .arc.na, svg .arc.nb, svg .arc.nc, svg .arc.nd, svg .arc.ne { fill: none; }
 @media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 pre {
+  font-variant-ligatures: none;
   margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
   font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
 }
@@ -168,6 +170,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -177,6 +192,20 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
     <a href="04-consistent-hashing.html" aria-current="page">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 04 · particionamento</span>
   <h1>Consistent Hashing Ring</h1>
@@ -541,7 +570,8 @@ session:abc  | [A, E, D]  | [A, E, D]   <span class="c">← não tinha B: igual<
     <div class="codecol">
       <span class="file-tag">Cenário 6 do ConsistentHashingDemo</span>
 <pre>4 threads fazendo lookups enquanto nós entram e saem
-  Mudanças de topologia durante o teste: 3608
+  Mudanças de topologia durante o teste: 2.000
+    (1.000 vezes: E entra e sai)
   Lookups: 800.000 | erros: 0</pre>
       <p class="hint">Um <code>ReadWriteLock</code> também funcionaria, mas colocaria uma operação de lock em cada lookup. Como as escritas são raras, copiar o anel inteiro a cada mudança sai mais barato.</p>
     </div>
@@ -612,7 +642,7 @@ session:abc  | [A, E, D]  | [A, E, D]   <span class="c">← não tinha B: igual<
 
 <section aria-labelledby="prod-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="prod-h">Consistent hashing em produção</h2>
+  <h2 id="prod-h">NGINX e Cassandra na prática</h2>
   <div class="split">
     <div class="codecol">
       <span class="file-tag">NGINX · load balancing com afinidade de cache</span>
@@ -636,32 +666,149 @@ session:abc  | [A, E, D]  | [A, E, D]   <span class="c">← não tinha B: igual<
 <span class="k">partitioner</span>: org.apache.cassandra.dht.Murmur3Partitioner</pre>
     </div>
   </div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O anel aparece em sistemas com objetivos diferentes: cache que não pode perder o hit rate ao crescer, banco que precisa mover o mínimo de dados, e balanceador que quer afinidade. O que muda entre eles é quantos pontos cada nó tem, quem escolhe esses pontos e como as réplicas são colocadas.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Karger et al. · STOC 1997 · Akamai</span><h3>A origem: caches da web</h3>
+      <p><b>Problema:</b> espalhar objetos da web entre caches sem que a entrada ou saída de um cache invalidasse quase tudo.</p>
+      <p><b>Escolha:</b> o artigo "Consistent Hashing and Random Trees" definiu o hashing consistente: chaves e caches no mesmo espaço de hash, cada chave no próximo cache. Os autores fundaram a Akamai pouco depois, com a ideia no centro da CDN.</p>
+      <p><b>Por quê / trade-off:</b> mudar o número de caches move só ~1/N das chaves (cenário 1: 19,6% contra 79,7% do <code>hash % N</code>). Com um ponto por cache, porém, o equilíbrio é ruim; daí os vários pontos por cache que viraram os vnodes.</p></div>
+    <div class="case"><span class="who">Amazon Dynamo · SOSP 2007</span><h3>Vnodes, lista de preferência e hinted handoff</h3>
+      <p><b>Problema:</b> um armazenamento chave-valor sempre disponível para escrita, em máquinas heterogêneas, que entram e saem.</p>
+      <p><b>Escolha:</b> anel com nós virtuais (máquinas maiores ganham mais), réplicas nos N primeiros nós <em>físicos</em> distintos no sentido horário e hinted handoff quando um deles está fora (cenário 4). O artigo compara três estratégias de partição e conclui que dividir o anel em partições iguais e fixas, distribuídas entre os nós, equilibra e opera melhor que tokens aleatórios.</p>
+      <p><b>Por quê / trade-off:</b> sem coordenador central, qualquer nó calcula a lista de preferência. O preço é consistência eventual e reconciliação de versões, tratadas na <a href="10-quorum-replication.html">10</a> e na <a href="../casestudies/61-dynamo-kv-store.html">61</a>.</p></div>
+    <div class="case"><span class="who">Apache Cassandra</span><h3>De 256 tokens aleatórios para 16 alocados</h3>
+      <p><b>Problema:</b> tokens aleatórios precisam de muitos por nó para equilibrar (cenário 2: 2,22× com 1, 1,03× com 100), e muitos tokens deixam repair e streaming mais lentos.</p>
+      <p><b>Escolha:</b> o padrão de <code>num_tokens</code> era 256; na 4.0 passou a 16, com um algoritmo que escolhe os tokens de cada nó novo pensando no fator de replicação (<code>allocate_tokens_for_local_replication_factor</code>).</p>
+      <p><b>Por quê / trade-off:</b> menos tokens equilibrados por algoritmo dão o equilíbrio de muitos aleatórios, com menos faixas para reparar. Em troca, o número de tokens de um nó não muda depois que ele tem dados.</p></div>
+    <div class="case"><span class="who">Riak</span><h3>Anel com partições fixas</h3>
+      <p><b>Problema:</b> tokens soltos fazem cada entrada de nó cortar arcos em pedaços diferentes, o que complica mover e reparar dados.</p>
+      <p><b>Escolha:</b> o anel é dividido em <code>ring_creation_size</code> partições iguais (64 por padrão, potência de 2), e os nós assumem partições inteiras. A unidade de movimento é sempre a partição. É a estratégia que o artigo do Dynamo recomenda.</p>
+      <p><b>Por quê / trade-off:</b> movimentos previsíveis e metadados pequenos. Mas o tamanho do anel limita o tamanho do cluster: com 64 partições, mais de 64 nós não ganham nada, e mudar o número depois é uma operação pesada.</p></div>
+    <div class="case"><span class="who">libketama · Last.fm · memcached</span><h3>O anel no cliente</h3>
+      <p><b>Problema:</b> memcached não sabe de cluster; quem escolhe o servidor é o cliente, e trocar um servidor com <code>hash % N</code> esvaziava o cache (cenário 1: hit rate de 20,3%).</p>
+      <p><b>Escolha:</b> a libketama pôs o anel no cliente, com MD5 e 160 pontos por servidor (40 hashes MD5, 4 pontos de 32 bits de cada), proporcionais ao peso. Virou o modo "ketama" de clientes em várias linguagens.</p>
+      <p><b>Por quê / trade-off:</b> não exige nada do servidor. Mas todo cliente, em toda linguagem, precisa da mesma variante e da mesma lista de servidores; um cliente com lista diferente lê de outro lugar. O lado do servidor (Redis Cluster, mcrouter) está na <a href="../caching/78-cache-cluster.html">78</a>.</p></div>
+    <div class="case"><span class="who">Google · Vimeo · HAProxy</span><h3>Hashing consistente com carga limitada</h3>
+      <p><b>Problema:</b> o anel equilibra chaves, não tráfego. Uma chave quente sobrecarrega o dono, e a afinidade impede mandar o excesso para outro.</p>
+      <p><b>Escolha:</b> o algoritmo "consistent hashing with bounded loads" (Mirrokni, Thorup e Zadimoghaddam, pesquisa do Google) dá a cada nó um teto de carga relativo à média; quem está cheio passa a requisição ao próximo do anel. A Vimeo levou a ideia ao HAProxy, como <code>hash-balance-factor</code>.</p>
+      <p><b>Por quê / trade-off:</b> mantém quase toda a afinidade e corta os picos. Parte das requisições deixa de cair no dono, o que reduz o hit rate de cache local nessas chaves.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam quantos pontos cada nó tem no anel, como eles são escolhidos e onde ficam as réplicas. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Balanceadores (Envoy <code>RING_HASH</code>, HAProxy <code>hash-type consistent</code>) estão na <a href="../traffic/05-load-balancer.html">05</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cassandra</td><td class="param"><code>num_tokens</code></td><td>quantos tokens (vnodes) o nó tem no anel (cenário 2)</td><td>256 até a 3.x; 16 a partir da 4.0</td><td>não muda num nó que já tem dados: é preciso tirar o nó e entrar de novo. Misturar valores no mesmo datacenter desequilibra a posse</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>allocate_tokens_<wbr>for_local_<wbr>replication_factor</code></td><td>escolhe os tokens do nó novo para equilibrar a posse dado o fator de replicação, em vez de sortear</td><td>3 no <code>cassandra.yaml</code> da 4.0</td><td>deixar um valor diferente do fator de replicação real do datacenter; com poucos tokens e sorteio, o desequilíbrio volta</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>initial_token</code></td><td>tokens escolhidos à mão para o nó</td><td>vazio (sorteia ou aloca)</td><td>copiar o mesmo arquivo de configuração para todos os nós com o mesmo token</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>partitioner</code></td><td>função de hash que põe as chaves no anel</td><td><code>Murmur3Partitioner</code></td><td>não dá para trocar depois que há dados: todas as posições mudariam</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>NetworkTopologyStrategy</code> + <code>endpoint_snitch</code></td><td>réplicas por datacenter, andando o anel e pulando nós do mesmo rack</td><td>o snitch padrão é <code>SimpleSnitch</code>, que não conhece racks</td><td>usar <code>SimpleStrategy</code> ou <code>SimpleSnitch</code> em produção: as 3 réplicas podem cair no mesmo rack</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>nodetool status &lt;keyspace&gt;</code></td><td>mostra a fração do anel de cada nó, já com as réplicas</td><td>—</td><td>olhar a coluna "Owns" sem informar o keyspace: sem ele, o número não considera a replicação</td></tr>
+      <tr><td>Riak</td><td class="param"><code>ring_creation_size</code></td><td>número de partições fixas do anel</td><td>64 (potência de 2)</td><td>escolher pensando no cluster de hoje: o limite de nós úteis é o número de partições</td></tr>
+      <tr><td>libmemcached</td><td class="param"><code>MEMCACHED_BEHAVIOR_KETAMA</code> · <code>KETAMA_WEIGHTED</code></td><td>liga o anel ketama no cliente, com ou sem peso</td><td>desligado (distribuição por módulo)</td><td>clientes em linguagens diferentes com variantes diferentes de ketama: a mesma chave vai para servidores diferentes</td></tr>
+      <tr><td>spymemcached</td><td class="param"><code>KetamaConnectionFactory</code> · <code>KETAMA_HASH</code></td><td>localizador ketama no cliente Java</td><td>a fábrica padrão usa módulo</td><td>a mesma do item acima: conferir com vetores de teste que Java e as outras linguagens escolhem o mesmo servidor</td></tr>
+      <tr><td>HAProxy</td><td class="param"><code>hash-balance-factor</code></td><td>teto de carga por servidor em relação à média, no hash consistente (carga limitada)</td><td>0 (desligado)</td><td>achar que é porcentagem livre: 150 permite até 50% acima da média; valores perto de 100 quase tiram a afinidade</td></tr>
+      <tr><td>Guava</td><td class="param"><code>Hashing.consistentHash(hash, buckets)</code></td><td>escolhe um bucket numerado de 0 a n−1, movendo o mínimo quando n cresce</td><td>—</td><td>usar como se fosse anel: não há nós com nome nem pesos, e só funciona bem acrescentando ou tirando o último bucket (ver <a href="71-rendezvous-jump-hash.html">71</a>)</td></tr>
+      <tr><td>Java</td><td class="param"><code>MessageDigest</code> (MD5) · Murmur3 · xxHash</td><td>a função que põe chaves e vnodes no anel</td><td>—</td><td>usar <code>Object.hashCode()</code>, que muda entre execuções, ou <code>String.hashCode()</code>, que distribui mal chaves parecidas</td></tr>
+      <tr><td>Java</td><td class="param"><code>TreeMap.ceilingEntry</code> + <code>volatile</code></td><td>lookup O(log(N·V)) num anel imutável trocado inteiro a cada mudança (cenário 6)</td><td>—</td><td>mudar o mapa no lugar enquanto outras threads leem; ou pôr lock em todo lookup para algo que muda algumas vezes por dia</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="ops-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="ops-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Dynamo e DynamoDB</h3><p>O artigo do Dynamo (Amazon, 2007) popularizou o pacote anel + vnodes + lista de preferência + hinted handoff, que este exemplo reproduz.</p></div>
-    <div class="note"><h3>Caches distribuídos</h3><p>Clientes de memcached usam ketama (MD5, como aqui) para escolher o servidor. Redis Cluster faz diferente: 16.384 slots fixos, <code>CRC16(chave) % 16384</code>, com os slots distribuídos entre os nós.</p></div>
-    <div class="note"><h3>Load balancers</h3><p>Envoy oferece <code>RING_HASH</code> e <code>MAGLEV</code> para afinidade de sessão: o mesmo usuário cai no mesmo backend, e o resto do tráfego quase não se mexe quando um backend sai.</p></div>
+    <div class="note"><h3>Meça a posse, não o número de nós</h3><p>Quatro nós não significam 25% cada. Acompanhe a fração do anel e os bytes por nó; com poucos vnodes aleatórios, um nó pode ter mais que o dobro da média (2,22× no cenário 2).</p></div>
+    <div class="note"><h3>Versione a topologia</h3><p>Todos os clientes precisam do mesmo anel. Publique a lista de membros com um número de versão e registre qual versão cada instância usa: duas versões ao mesmo tempo mandam a mesma chave a nós diferentes. Membership está na <a href="19-gossip.html">19</a> e na <a href="48-coordination-service.html">48</a>.</p></div>
+    <div class="note"><h3>Um nó de cada vez</h3><p>Num banco, o nó novo só assume depois de receber os dados do arco dele. Entrar com vários ao mesmo tempo multiplica o streaming e confunde quem é dono de quê. Espere um terminar antes do próximo.</p></div>
+    <div class="note"><h3>Réplicas em domínios diferentes</h3><p>"N nós físicos distintos" não basta se dois estão no mesmo rack ou zona. A caminhada pelo anel precisa pular nós do mesmo domínio de falha, como faz o <code>NetworkTopologyStrategy</code>.</p></div>
+    <div class="note"><h3>Muitos vnodes têm custo</h3><p>Cada vnode é uma faixa a reparar, transmitir e guardar no mapa. Acima de ~100 o equilíbrio quase não melhora (1,05× com 1.000 no cenário 2), e o custo de operação continua crescendo.</p></div>
+    <div class="note"><h3>Chave quente é outro problema</h3><p>O anel não sabe de tráfego. Para uma chave muito acessada: cache local, cópias com sufixo ou carga limitada. Detecção e cópias estão na <a href="../caching/78-cache-cluster.html">78</a>.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que não usar <code>hash(chave) % N</code>?</summary>
-      <p>Porque quase todas as chaves mudam de nó quando N muda: de N para N+1, só 1/(N+1) fica no lugar. Num cache isso derruba o hit rate de uma vez; num banco, obriga a mover quase todos os dados. Consistent hashing move só ~1/N.</p></details>
-    <details><summary>Para que servem os nós virtuais, e quantos usar?</summary>
-      <p>Para equilibrar a carga (arcos pequenos e misturados) e espalhar a carga de um nó que cai entre todos os sobreviventes, em vez de jogá-la num vizinho só. Algo entre 100 e 200 por nó equilibra bem. Mais que isso aumenta a memória e o custo de cada mudança de topologia sem ganho real.</p></details>
-    <details><summary>Consistent hashing resolve hot keys?</summary>
-      <p>Não. Ele equilibra o número de chaves por nó, não o tráfego por chave. Se uma chave (um perfil de celebridade) recebe 30% das leituras, o dono dela sofre de qualquer jeito. Soluções: cache local na aplicação, réplicas de leitura para a chave quente, ou dividir a chave com sufixos (<code>post:1#0</code> … <code>post:1#9</code>) e espalhar as leituras.</p></details>
-    <details><summary>O que acontece com os dados quando um nó entra?</summary>
-      <p>Num cache, nada: as chaves do arco novo viram miss e são repovoadas sob demanda. Num banco, o nó novo precisa receber os dados do arco dele antes de assumir (no Cassandra, <em>bootstrap</em>, por streaming dos nós que eram donos). Até terminar, as leituras continuam indo para os donos antigos.</p></details>
-    <details><summary>Como os clientes concordam sobre o anel?</summary>
-      <p>Todos precisam usar a mesma função de hash (estável entre linguagens e versões), os mesmos vnodes e a mesma lista de membros. A lista vem de um serviço de configuração (ZooKeeper, etcd) ou de gossip entre os nós. Durante a propagação de uma mudança, clientes diferentes podem rotear a mesma chave para nós diferentes, então o sistema precisa tolerar isso por alguns instantes.</p></details>
-    <details><summary>Por que não usar <code>String.hashCode()</code>?</summary>
-      <p>Ele é estável (está na especificação), mas distribui mal: strings parecidas como <code>user:1</code> e <code>user:2</code> dão hashes próximos, que caem no mesmo arco. Use uma função com bom efeito avalanche: Murmur3, xxHash, ou MD5 se a velocidade não importar.</p></details>
-    <details><summary>Como um nó com mais capacidade recebe mais carga?</summary>
-      <p>Dando a ele mais vnodes, proporcionais ao peso. No Cenário 5, um nó com peso 2 ficou com 49,2% das chaves, e os outros dois com cerca de 25% cada.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que não usar <code>hash(chave) % N</code>?</summary>
+    <p>Porque quase todas as chaves mudam de nó quando N muda: de N para N+1, só 1/(N+1) fica no lugar. No cenário 1, ao passar de 4 para 5 nós, 79,7% das chaves mudam e o hit rate do cache cai para 20,3%. No anel, mudam 19,6%, perto do mínimo de 1/5, e o hit rate fica em 80,4%.</p>
+    <p class="fu"><b>Follow-up:</b> "E se N nunca muda?" Então <code>% N</code> é ótimo: O(1) e equilíbrio perfeito. O problema é só a mudança de N.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o anel "não move chaves". Ele move o mínimo necessário: o nó novo precisa ficar com a parte dele.</p></details>
+  <details><summary>Para que servem os nós virtuais, e quantos usar?</summary>
+    <p>Para equilibrar: com um ponto por nó, os arcos saem do tamanho que o hash quiser. No cenário 2, o nó mais carregado tem 2,22× a média com 1 vnode, 1,60× com 10, 1,03× com 100 e 1,05× com 1.000. Algo entre 100 e 200 pontos aleatórios equilibra bem; com alocação por algoritmo, como no Cassandra 4.0, 16 bastam.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não 10.000?" Mais memória, mais custo em cada mudança de topologia e, num banco, mais faixas para reparar e transmitir, sem ganho de equilíbrio.</p>
+    <p class="pit"><b>Erro comum:</b> achar que mais vnodes sempre é melhor. Acima de ~100, o ganho some e o custo fica.</p></details>
+  <details><summary>Um nó cai. Para onde vão as chaves dele?</summary>
+    <p>Para o próximo dono de cada arco dele, e só elas se movem. No cenário 3, com 1 vnode as 40.206 chaves de C vão todas para A; com 100 vnodes, se espalham (A 9.054, B 8.097, D 8.003). Nos dois casos, 0 chaves de outros nós mudam.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que isso importa?" Com 1 vnode, o vizinho recebe o dobro da carga de uma vez e pode cair também: falha em cascata.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que, num banco, "ir para o próximo" exige que o próximo já tenha os dados, isto é, réplicas.</p></details>
+  <details><summary>Como replicar dados num anel?</summary>
+    <p>A lista de preferência: os N primeiros nós <em>físicos</em> distintos no sentido horário, pulando vnodes do mesmo nó. No cenário 4, <code>user:42</code> fica em [B, E, A]; quando B cai, passa a [E, A, D]. Chaves que não tinham B não mudam.</p>
+    <p class="fu"><b>Follow-up:</b> "E se A e E estiverem no mesmo rack?" A caminhada também precisa pular domínios de falha repetidos, como no <code>NetworkTopologyStrategy</code> do Cassandra.</p>
+    <p class="pit"><b>Erro comum:</b> pegar os N próximos <em>pontos</em> do anel: com vnodes, dois deles podem ser do mesmo nó físico.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Consistent hashing resolve hot keys?</summary>
+    <p>Não. Ele equilibra o número de chaves por nó, não o tráfego por chave. Se uma chave recebe 30% das leituras, o dono sofre de qualquer jeito. Saídas: cache local na aplicação, cópias com sufixo (<code>post:1#0</code> … <code>post:1#9</code>) ou hashing consistente com carga limitada, que manda o excesso para o próximo do anel.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual o custo da carga limitada?" Parte das requisições deixa de ir ao dono, então caches locais acertam menos nessas chaves.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar os vnodes para resolver uma chave quente. Uma chave continua tendo um dono só.</p></details>
+  <details><summary>Como um nó com mais capacidade recebe mais carga?</summary>
+    <p>Com mais pontos no anel, proporcionais ao peso. No cenário 5, C tem peso 2 e fica com 49,2% das chaves; A e B, com 25,5% e 25,3%.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a máquina for 2× maior em CPU, mas igual em disco?" O peso precisa seguir o recurso que limita; às vezes o certo é pesar por disco e tratar a CPU com cache ou réplicas de leitura.</p>
+    <p class="pit"><b>Erro comum:</b> mudar o peso de um nó com dados sem planejar: é uma mudança de topologia, com dados para mover.</p></details>
+  <details><summary>Como os clientes concordam sobre o anel?</summary>
+    <p>Todos precisam da mesma função de hash, do mesmo número de vnodes e da mesma lista de membros. A lista vem de um serviço de coordenação (ZooKeeper, etcd) ou de gossip. Durante a propagação, clientes diferentes podem rotear a mesma chave para nós diferentes por alguns instantes, e o sistema precisa tolerar isso.</p>
+    <p class="fu"><b>Follow-up:</b> "Como tolerar?" Num cache, um miss a mais. Num banco, o nó que recebe uma chave que não é dele encaminha ou responde com redirecionamento, e quóruns cobrem a janela (<a href="10-quorum-replication.html">10</a>).</p>
+    <p class="pit"><b>Erro comum:</b> cada cliente montar a lista de membros por conta própria, a partir de configuração local.</p></details>
+  <details><summary>Por que não usar <code>String.hashCode()</code>?</summary>
+    <p>Ele é estável (está na especificação), mas distribui mal: strings parecidas como <code>user:1</code> e <code>user:2</code> dão hashes próximos, que caem no mesmo arco. Use uma função com bom efeito avalanche: Murmur3, xxHash, ou MD5 se a velocidade não importar.</p>
+    <p class="fu"><b>Follow-up:</b> "E <code>Object.hashCode()</code>?" Pior: muda entre execuções e entre JVMs, então dois processos não concordariam.</p>
+    <p class="pit"><b>Erro comum:</b> trocar a função de hash num sistema com dados. Todas as posições mudam, e é uma migração completa.</p></details>
+  <details><summary>Quanto custa um lookup, e como ler enquanto o anel muda?</summary>
+    <p>Com um mapa ordenado, achar o próximo ponto é O(log(N·V)). Como mudanças são raras, o anel pode ser imutável e trocado inteiro (copy-on-write): no cenário 6, 4 threads fazem 800.000 lookups enquanto um escritor faz 2.000 mudanças, com 0 erros e sem lock na leitura.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a topologia mudasse milhares de vezes por segundo?" A cópia inteira ficaria cara; aí valem estruturas que não precisam de anel, como o jump hash ou tabelas pré-calculadas (<a href="71-rendezvous-jump-hash.html">71</a>).</p>
+    <p class="pit"><b>Erro comum:</b> pôr um lock em cada lookup para proteger algo que muda algumas vezes por dia.</p></details>
+  <details><summary>Anel com tokens soltos ou partições fixas?</summary>
+    <p>Partições fixas (Riak, a estratégia que o artigo do Dynamo recomenda, os 16.384 slots do Redis Cluster) tornam a unidade de movimento previsível e os metadados pequenos. Tokens soltos (Cassandra) não limitam o tamanho do cluster, mas cada entrada de nó corta arcos em pedaços novos.</p>
+    <p class="fu"><b>Follow-up:</b> "Como escolher o número de partições?" Pense no maior cluster que você espera, com várias partições por nó; mudar depois é caro.</p>
+    <p class="pit"><b>Erro comum:</b> escolher 64 partições para um cluster que vai passar de 64 nós.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Num banco, um nó novo entra. O que acontece até ele atender?</summary>
+    <p>Ele recebe os tokens e começa a copiar, dos donos atuais, os dados dos arcos que vai assumir (no Cassandra, bootstrap por streaming). Até terminar, leituras continuam nos donos antigos, e escritas vão para os dois. Só então a topologia nova vale para leitura.</p>
+    <p class="fu"><b>Follow-up:</b> "E os dados que ficaram nos donos antigos?" Continuam lá até alguém limpar (no Cassandra, <code>nodetool cleanup</code>), ocupando disco.</p>
+    <p class="pit"><b>Erro comum:</b> pôr o nó no anel antes de copiar os dados: as leituras das chaves dele dão vazio.</p></details>
+  <details><summary>O cluster tem três gerações de máquinas. Como dividir?</summary>
+    <p>Pesos proporcionais ao recurso que limita (cenário 5), aplicados como mais pontos no anel ou mais partições por nó. Acompanhe a posse e os bytes reais e ajuste: o peso estimado raramente acerta de primeira.</p>
+    <p class="fu"><b>Follow-up:</b> "E quando a geração antiga sair?" Tire um nó de cada vez, deixando os dados irem para os outros antes do próximo.</p>
+    <p class="pit"><b>Erro comum:</b> dar o mesmo peso a todas e descobrir que as máquinas menores lotam primeiro.</p></details>
+  <details><summary>Com 256 vnodes por nó, o repair e a entrada de nós ficaram lentos. O que fazer?</summary>
+    <p>É o motivo de o Cassandra ter baixado o padrão para 16 na 4.0: cada vnode é uma faixa para reparar e transmitir. Com alocação de tokens pensando no fator de replicação, poucos tokens equilibram tão bem quanto muitos aleatórios.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para mudar nos nós existentes?" Não no lugar: é preciso um datacenter novo com o valor novo, ou trocar os nós um a um.</p>
+    <p class="pit"><b>Erro comum:</b> baixar para 16 com tokens sorteados: o desequilíbrio do cenário 2 volta.</p></details>
+  <details><summary>Como você testaria uma implementação de anel?</summary>
+    <p>Com propriedades, não com exemplos soltos: ao entrar um nó, só ~1/N das chaves muda e todas vão para ele (cenário 1); ao sair um nó, 0 chaves de outros mudam (cenário 3); a posse com pesos fica perto do esperado (cenário 5); lookups concorrentes nunca veem um anel pela metade (cenário 6). E vetores de teste fixos, iguais em todas as linguagens que usam o mesmo anel.</p>
+    <p class="fu"><b>Follow-up:</b> "Como garantir que o teste é repetível?" Chaves e sementes fixas, e contagens no lugar de tempos medidos.</p>
+    <p class="pit"><b>Erro comum:</b> testar só que "a chave X vai para o nó Y", sem testar o que acontece quando o anel muda.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: 100 mil chaves sintéticas, hash MD5 da JDK, 4 nós (A a D) e 100 vnodes por nó quando não dito outra coisa; no cenário 6, 4 leitores fazem 200 mil lookups cada enquanto um escritor faz o nó E entrar e sair 1.000 vezes. Todas as contagens são as mesmas em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/consistenthashing/ConsistentHashingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=04</code>.</p>
 </section>
 

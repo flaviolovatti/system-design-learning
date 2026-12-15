@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
-/* Layout: estudo de caso 61 (acento marrom do grupo). Simulador do carrinho num anel de 8 nós; depois arquitetura → anel e R/W → leituras velhas → conflitos → reparo → gossip e latência → produção → entrevista.
+/* Layout: estudo de caso 61 (acento marrom do grupo). Simulador do carrinho num anel de 8 nós; depois arquitetura → anel e R/W → leituras velhas → conflitos → reparo → gossip e latência → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Tokens copiados do exemplo 25. */
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplo 25).
    Encurtador ao vivo no topo; depois estimativas → arquitetura → gerar o código → leitura com cache e shards → 301 × 302 e cliques → abuso → peças do caderno → entrevista.
@@ -180,6 +180,20 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 .card li { background: var(--bg); border-radius: 4px; padding: 1px 6px; }
 .card li.hint-row { background: var(--warn-soft); color: var(--warn); }
 .muted { color: var(--muted); }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td { white-space: normal; text-align: left; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -189,10 +203,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
     <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
     <a href="61-dynamo-kv-store.html" aria-current="page">61 · Key-value store estilo Dynamo</a>
     <a href="68-notification-system.html">68 · Sistema de notificações</a>
     <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 61 · estudo de caso</span>
   <h1>Key-value store distribuído (estilo Dynamo)</h1>
@@ -431,31 +459,155 @@ cur.removeIf(v::descends);</pre>
   <p>Ninguém avisa uma queda: cada nó percebe sozinho quando o heartbeat para de subir (<a href="../partitioning/19-gossip.html">exemplo 19</a>), e o intervalo cresce devagar com o cluster. Enquanto isso, o sloppy quorum mantém as escritas. Na latência, a resposta sai na R-ésima mais rápida: esperar 1 das 3 foge da cauda, esperar as 3 herda a pior, e um único nó lento contamina R = 2 e R = 3 (a <a href="../traffic/53-tail-latency.html">latência de cauda do exemplo 53</a>). Por isso Dynamo usa R e W menores que N.</p>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>As peças (anel, quórum, relógios, gossip, Merkle) estão nas páginas de fundamentos. Aqui o foco é o sistema inteiro: o que cada empresa escolheu juntar, o que deixou de fora e o que isso custou na operação.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Amazon · Dynamo (SOSP 2007)</span><h3>Sempre gravável, conflito no cliente</h3>
+      <p><b>Problema:</b> o carrinho de compras não podia recusar um "adicionar" por causa de um nó ou de uma rede ruim, e a meta de latência era medida no p99,9, não na média.</p>
+      <p><b>Escolha:</b> qualquer nó coordena, quórum sloppy com hints, versões concorrentes devolvidas ao cliente, e N, R e W escolhidos por aplicação (o artigo cita (3, 2, 2) como configuração comum).</p>
+      <p><b>Por quê:</b> é o cenário 2 com sloppy (100% das escritas com 2 nós fora) somado ao cenário 4 (0 itens perdidos com a união pelo cliente). O artigo relata que quase todas as leituras do carrinho viram uma versão só; as irmãs são a exceção, não a regra.</p>
+      <p><b>Trade-off:</b> cada time que usava o Dynamo tinha que escrever e testar a própria reconciliação. Esse custo é o motivo de o sistema seguinte da Amazon ter outro desenho.</p></div>
+    <div class="case"><span class="who">Amazon · DynamoDB (USENIX ATC 2022)</span><h3>Mesmo nome, outro desenho</h3>
+      <p><b>Problema:</b> um serviço gerenciado para muitos clientes precisa de desempenho previsível e de uma API simples, sem irmãs para o cliente juntar.</p>
+      <p><b>Escolha:</b> a tabela é dividida em partições; cada partição tem réplicas em zonas diferentes e um líder eleito por Multi-Paxos, que ordena as escritas. Leitura eventual pode ir a qualquer réplica; leitura forte vai ao líder. Controle de admissão por partição e um controle global de vazão por tabela limitam quem consome demais.</p>
+      <p><b>Por quê:</b> com um líder, não há versões concorrentes da mesma chave (o problema do cenário 4 some), e o controle de admissão protege a cauda dos vizinhos (cenário 8).</p>
+      <p><b>Trade-off:</b> a escrita depende do líder da partição; quando ele cai, há uma janela de eleição. O artigo da ATC 2022 descreve essa troca de disponibilidade máxima por previsibilidade. Consistência por requisição está no <a href="../partitioning/10-quorum-replication.html">exemplo 10</a>.</p></div>
+    <div class="case"><span class="who">Apache Cassandra</span><h3>O ciclo de reparo é operação</h3>
+      <p><b>Problema:</b> o anel, os hints e o read repair vêm prontos, mas cada um cobre só uma parte das divergências.</p>
+      <p><b>Escolha:</b> hints com janela limitada, read repair nas leituras e <code>nodetool repair</code> agendado com Merkle trees (<a href="../partitioning/24-merkle-anti-entropy.html">24</a>). Em vez de vector clocks, last-write-wins por coluna com timestamps.</p>
+      <p><b>Por quê:</b> é exatamente a sequência dos cenários 5 e 6: os hints resolvem a queda curta (0 chaves faltando), o read repair só alcança o que é lido (1.079 chaves frias ainda erradas) e a anti-entropia fecha o resto.</p>
+      <p><b>Trade-off:</b> os incidentes clássicos vêm dessa integração: repair esquecido por mais tempo que o prazo dos tombstones ressuscita dados apagados (<a href="../storage/18-lsm-tree.html">18</a>), e o LWW perde escritas concorrentes (cenário 4: 1.225 itens).</p></div>
+    <div class="case"><span class="who">ScyllaDB · Seastar</span><h3>Um núcleo, um pedaço do anel</h3>
+      <p><b>Problema:</b> com muitos núcleos por máquina, locks e trocas de contexto entre threads viram a cauda de latência.</p>
+      <p><b>Escolha:</b> compatível com o protocolo e o modelo de dados do Cassandra, mas escrito sobre o Seastar: cada núcleo é dono de uma faixa de tokens, com memória e filas próprias, e os núcleos conversam por mensagens, sem locks.</p>
+      <p><b>Por quê:</b> o mesmo desenho distribuído, com menos variação dentro de cada nó. É o lado "um nó lento contamina R = 2" do cenário 8 atacado na raiz.</p>
+      <p><b>Trade-off:</b> exige a máquina para si (núcleos e memória reservados). A migração do Discord de Cassandra para ScyllaDB está no <a href="34-chat-presence.html">exemplo 34</a>.</p></div>
+    <div class="case"><span class="who">Riak · Basho</span><h3>Fiel ao artigo, difícil de vender</h3>
+      <p><b>Problema:</b> oferecer o Dynamo do artigo como produto, com irmãs, vector clocks e anti-entropia ativa.</p>
+      <p><b>Escolha:</b> o desenho mais próximo do paper, com dotted version vectors e tipos CRDT para quem não queria reconciliar à mão (<a href="../partitioning/26-crdts.html">26</a>).</p>
+      <p><b>Por quê:</b> resolve o "livro que volta" do cenário 4 sem pedir ao cliente que escreva o merge.</p>
+      <p><b>Trade-off:</b> a Basho encerrou as atividades em 2017; o código passou a ser mantido pela comunidade depois que seus ativos foram comprados. Disponibilidade máxima com conflitos expostos ao cliente se mostrou um modelo difícil de adotar fora de casos como o carrinho.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros do anel, do quórum, do gossip e do reparo estão nas páginas <a href="../partitioning/04-consistent-hashing.html">04</a>, <a href="../partitioning/10-quorum-replication.html">10</a>, <a href="../partitioning/19-gossip.html">19</a> e <a href="../partitioning/24-merkle-anti-entropy.html">24</a>. Aqui ficam os que mudam o sistema montado: durabilidade local, timeouts do coordenador, troca de nós e limites do serviço gerenciado. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cassandra</td><td class="param"><code>commitlog_sync</code> · <code>commitlog_sync_period</code></td><td>quando o commit log vai para o disco: periódico (confirma antes do fsync) ou em lote</td><td><code>periodic</code> · 10.000 ms</td><td>contar com o fsync para durabilidade: no modo periódico, a durabilidade vem das W réplicas, e uma queda de energia que pega todas juntas perde até o período</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>write_request_timeout</code> · <code>read_request_timeout</code></td><td>quanto o coordenador espera as W ou R respostas</td><td>2.000 ms · 5.000 ms</td><td>timeout de escrita não é falha: a escrita pode ter chegado a algumas réplicas, e o cliente precisa tratar o resultado como desconhecido (<a href="../messaging/14-exactly-once.html">14</a>)</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>concurrent_writes</code> · <code>concurrent_reads</code></td><td>quantas escritas e leituras locais rodam ao mesmo tempo em cada nó</td><td>32 · 32</td><td>subir os dois sem olhar o disco: mais fila no mesmo disco não aumenta a vazão, só a cauda</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>dynamic_snitch</code></td><td>o coordenador manda as leituras para as réplicas que estão respondendo mais rápido</td><td>ligado</td><td>achar que resolve o nó lento da escrita: com W = 2, a escrita ainda espera a segunda resposta (cenário 8)</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>auto_bootstrap</code></td><td>um nó novo copia sua parte dos dados antes de atender</td><td><code>true</code></td><td>desligar para "subir mais rápido": o nó atende sem os dados e as leituras com R = 1 voltam vazias</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>nodetool decommission</code> · <code>removenode</code></td><td>tirar um nó vivo (ele mesmo entrega os dados) × tirar um nó morto (os outros recriam as réplicas)</td><td>—</td><td>usar <code>removenode</code> num nó que ainda está vivo, ou várias remoções ao mesmo tempo: o streaming disputa disco e rede com o tráfego</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>-Dcassandra.replace_address_first_boot</code></td><td>substituir um nó morto mantendo os mesmos tokens</td><td>—</td><td>substituir e esquecer o repair depois: o nó novo recebeu o que os vizinhos tinham, não o que só o morto tinha</td></tr>
+      <tr><td>ScyllaDB</td><td class="param"><code>--smp</code> · <code>--memory</code></td><td>quantos núcleos e quanta memória o processo usa, um shard por núcleo</td><td>a máquina toda</td><td>rodar ao lado de outro serviço sem limitar: os dois disputam os mesmos núcleos e a cauda sobe</td></tr>
+      <tr><td>ScyllaDB</td><td class="param"><code>--overprovisioned</code></td><td>modo para ambientes compartilhados (contêineres, VMs com CPU disputada), sem prender threads a núcleos</td><td>desligado</td><td>usar em máquina dedicada e perder a vantagem do shard por núcleo</td></tr>
+      <tr><td>DynamoDB</td><td class="param"><code>BillingMode</code> (<code>PROVISIONED</code> · <code>PAY_PER_REQUEST</code>)</td><td>capacidade reservada por tabela × cobrança por requisição</td><td><code>PROVISIONED</code> na API</td><td>provisionar pela média: o pico estoura a capacidade e as requisições voltam com erro de vazão</td></tr>
+      <tr><td>DynamoDB</td><td class="param"><code>ProvisionedThroughputExceededException</code> · <code>ThrottlingException</code></td><td>o serviço recusa quando a tabela ou a partição passa do limite</td><td>os SDKs repetem com backoff</td><td>repetir sem jitter e sem limite: a recusa vira tempestade (<a href="../resilience/08-retry-backoff.html">08</a>)</td></tr>
+      <tr><td>DynamoDB</td><td class="param"><code>TransactWriteItems</code></td><td>escrita atômica em vários itens, inclusive de tabelas diferentes</td><td>até 100 itens por transação</td><td>usar em todo pedido: a transação custa mais capacidade que escritas simples e falha inteira se um item estiver em disputa</td></tr>
+      <tr><td>DynamoDB</td><td class="param">tamanho do item</td><td>limite por item, somando nomes e valores dos atributos</td><td>400 KB</td><td>guardar o carrinho inteiro com histórico num item: ele cresce até o limite; valores grandes vão para o object store (<a href="../storage/58-object-storage.html">58</a>)</td></tr>
+      <tr><td>Cliente</td><td class="param">função de merge das irmãs</td><td>como juntar versões concorrentes devolvidas pela leitura</td><td>—</td><td>união simples de conjuntos: não perde itens, mas ressuscita remoções (cenário 4); o OR-Set do <a href="../partitioning/26-crdts.html">exemplo 26</a> resolve</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Dynamo (2007)</h3><p>O paper da Amazon descreve exatamente este desenho, para o carrinho de compras: sloppy quorum, hinted handoff, vector clocks com reconciliação pelo cliente, Merkle trees e gossip. O DynamoDB atual é outro sistema, com líder por partição e escrita condicional; herdou o nome, não o desenho.</p></div>
-    <div class="note"><h3>Cassandra e ScyllaDB</h3><p>Anel com vnodes, consistência por consulta (ONE, QUORUM, ALL), hinted handoff, read repair e <code>nodetool repair</code> com Merkle trees. Em vez de vector clocks, usam last-write-wins por coluna com timestamps.</p></div>
-    <div class="note"><h3>Riak</h3><p>O mais fiel ao paper: irmãs devolvidas ao cliente, dotted version vectors a partir da versão 2.0 e tipos de dados CRDT (contadores, conjuntos, mapas) para quem não quer reconciliar à mão.</p></div>
+    <div class="note"><h3>Três reparos, três janelas</h3><p>Hints cobrem a queda curta, read repair cobre o que é lido e a anti-entropia cobre o resto. Cada um precisa de dono e de alarme: hints pendentes, leituras que repararam algo e a idade do último repair completo (cenários 5 e 6).</p></div>
+    <div class="note"><h3>Repair agendado é parte do produto</h3><p>O repair tem que terminar dentro do prazo dos tombstones, ou um delete volta. Agendar em fatias, medir quanto falta e tratar atraso como incidente (<a href="../partitioning/24-merkle-anti-entropy.html">24</a>).</p></div>
+    <div class="note"><h3>Um nó por vez</h3><p>Entrar, sair ou substituir um nó move dados: no cenário 1, o n9 recebe 11,8% das réplicas. Duas operações de topologia ao mesmo tempo disputam disco e rede com o tráfego e alongam a janela de risco.</p></div>
+    <div class="note"><h3>O merge é código de produção</h3><p>A reconciliação das irmãs roda no cliente e decide se um item some ou volta. Ela merece testes com versões concorrentes geradas de propósito, como as 1.000 partições do cenário 4.</p></div>
+    <div class="note"><h3>R e W por operação, olhando o p99</h3><p>Escrita de carrinho com W = 2, leitura de catálogo com R = 1, leitura de saldo com R = 2. Um nó lento leva o p99 de R = 2 de 4,23 ms para 28,23 ms (cenário 8): medir por réplica, não só por operação.</p></div>
+    <div class="note"><h3>Limite no tamanho do valor</h3><p>Valores e partições que só crescem deixam a réplica lenta, o streaming longo e o repair pesado. Limite o tamanho, guarde o grande no object store e meça o maior valor, não a média.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
   <div>
     <details><summary>Projete um key-value store distribuído e altamente disponível.</summary>
-      <p>Anel de consistent hashing com vnodes para particionar; N réplicas por chave nos nós seguintes do anel; qualquer nó coordena; quórum R/W configurável por operação; sloppy quorum e hinted handoff para não recusar escritas; versões concorrentes guardadas como irmãs (vector clocks) e reconciliadas pelo cliente ou por CRDTs; read repair e anti-entropy com Merkle trees; membership e detecção de falhas por gossip.</p></details>
-    <details><summary>O que é sloppy quorum e qual o custo?</summary>
-      <p>Quando um dono não responde, o próximo nó saudável do anel aceita a escrita no lugar dele e guarda um hint para devolver depois. As escritas não falham, mas as W confirmações podem vir de substitutos: uma leitura dos donos logo depois pode não ver a escrita, mesmo com R + W &gt; N.</p></details>
-    <details><summary>Por que vector clocks e não last-write-wins?</summary>
-      <p>LWW escolhe uma versão pelo horário e descarta a outra em silêncio; com relógios tortos, pode descartar a mais nova. Vector clocks detectam que as versões são concorrentes e guardam as duas, e quem entende o dado (o carrinho) junta. O custo é o cliente lidar com irmãs e os relógios crescerem.</p></details>
-    <details><summary>Como as réplicas voltam a concordar?</summary>
-      <p>Três mecanismos: hinted handoff para falhas curtas, read repair para chaves lidas (gratuito, mas não alcança as frias) e anti-entropy com Merkle trees em segundo plano, que compara hashes por faixa e troca só os buckets diferentes.</p></details>
+      <p>Anel de consistent hashing com vnodes para particionar; N réplicas por chave nos nós seguintes do anel; qualquer nó coordena; quórum R/W configurável por operação; sloppy quorum e hinted handoff para não recusar escritas; versões concorrentes guardadas como irmãs e reconciliadas pelo cliente ou por CRDTs; read repair e anti-entropia com Merkle trees; membership e detecção de falhas por gossip. Comece pela exigência que manda: "nunca recusar escrita" leva a esse desenho; "nunca ler dado velho" leva a líder por partição.</p>
+      <p class="fu"><b>Follow-up:</b> o que você tiraria se o requisito fosse leitura sempre atual? O sloppy quorum e as irmãs: com líder por partição e quórum estrito, perde-se disponibilidade numa partição de rede em troca de uma versão só.</p>
+      <p class="pit"><b>Erro comum:</b> listar as peças sem dizer qual requisito cada uma atende; o entrevistador quer a ligação entre "carrinho sempre gravável" e "irmãs no cliente".</p></details>
     <details><summary>Como escolher N, R e W?</summary>
-      <p>N = 3 é o comum. R + W &gt; N para ler a última escrita confirmada (R = W = 2); W = 1 para escrita sempre disponível e rápida; R = 1 para leitura rápida quando dados um pouco velhos servem. R ou W = N herdam a latência da réplica mais lenta.</p></details>
+      <p>N = 3 é o comum. R + W &gt; N para ler a última escrita confirmada (R = W = 2: 0% de leitura velha no cenário 3); W = 1 para escrita sempre disponível e rápida; R = 1 para leitura rápida quando dados um pouco velhos servem (6,98% de leituras velhas logo depois da escrita com R = W = 1). R ou W = N herdam a latência da réplica mais lenta: p99 de 55,59 ms com R = 3 no cenário 8.</p>
+      <p class="fu"><b>Follow-up:</b> e com W = 3 e um nó fora? No quórum estrito, as escritas das chaves daquele nó falham (61,7% de sucesso no cenário 2); com sloppy, 100%.</p>
+      <p class="pit"><b>Erro comum:</b> escolher R e W uma vez para o sistema inteiro; o Dynamo deixa escolher por aplicação, e o certo costuma ser por operação.</p></details>
+    <details><summary>O que é sloppy quorum e qual o custo?</summary>
+      <p>Quando um dono não responde, o próximo nó saudável do anel aceita a escrita no lugar dele e guarda um hint para devolver depois. As escritas não falham (100% com 2 nós fora no cenário 2), mas as W confirmações podem vir de substitutos: uma leitura dos donos logo depois pode não ver a escrita, mesmo com R + W &gt; N.</p>
+      <p class="fu"><b>Follow-up:</b> o que acontece se o substituto também cair antes de entregar o hint? A escrita fica só nas outras réplicas, e quem conserta é o read repair ou a anti-entropia (cenário 6).</p>
+      <p class="pit"><b>Erro comum:</b> dizer que sloppy quorum "mantém a garantia de R + W &gt; N"; ele troca essa garantia por disponibilidade.</p></details>
+    <details><summary>Por que vector clocks e não last-write-wins?</summary>
+      <p>LWW escolhe uma versão pelo horário e descarta a outra em silêncio; com relógios tortos, pode descartar a mais nova. No cenário 4, LWW perde 1.225 itens; vector clock com união pelo cliente perde 0. Vector clocks detectam que as versões são concorrentes e guardam as duas, e quem entende o dado (o carrinho) junta.</p>
+      <p class="fu"><b>Follow-up:</b> e o relógio crescer sem limite? Com dotted version vectors (um ponto por escrita), o tamanho fica limitado ao número de réplicas, não de clientes (<a href="../partitioning/28-logical-clocks.html">28</a>).</p>
+      <p class="pit"><b>Erro comum:</b> achar que a união resolve tudo: ela ressuscita itens removidos ([caneca, fone, livro] no cenário 4).</p></details>
   </div>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>Descreva o caminho de uma escrita de ponta a ponta.</summary>
+      <p>O cliente manda para qualquer nó (ou o driver já escolhe um dono). O coordenador calcula a lista de preferência no anel, pula os nós que o gossip marca como mortos, envia às N réplicas e responde quando W confirmam. Cada réplica grava no commit log e na memtable da sua engine local (<a href="../storage/18-lsm-tree.html">18</a>). Quem substituiu um dono guarda um hint. Em "carrinho:ana", a lista é [n7, n4, n1].</p>
+      <p class="fu"><b>Follow-up:</b> e o timeout? Ele não significa que a escrita falhou: algumas réplicas podem ter gravado. O cliente precisa de uma chave de idempotência ou de reler antes de repetir.</p>
+      <p class="pit"><b>Erro comum:</b> esquecer o contexto (vector clock) que o cliente leu; sem ele, a escrita nova não sabe quais versões substitui e vira mais uma irmã.</p></details>
+    <details><summary>E o caminho de uma leitura? Quando ela repara?</summary>
+      <p>O coordenador pede a N réplicas (ou só a R, com uma conferência opcional) e responde com as R primeiras. Se as versões diferem, devolve as irmãs ao cliente ou a mais nova, conforme o modelo, e envia a versão certa às réplicas atrasadas: é o read repair. No cenário 6, 50 mil leituras Zipf consertam 2.579 das 3.658 chaves que faltavam; as frias ficam erradas.</p>
+      <p class="fu"><b>Follow-up:</b> o read repair precisa ser síncrono? Não; feito em segundo plano, a leitura não paga a latência do reparo, mas a próxima leitura pode ainda ver a diferença.</p>
+      <p class="pit"><b>Erro comum:</b> contar com o read repair como mecanismo principal; ele só alcança o que é lido.</p></details>
+    <details><summary>Como as réplicas voltam a concordar?</summary>
+      <p>Três mecanismos: hinted handoff para falhas curtas (0 chaves faltando no cenário 5), read repair para chaves lidas e anti-entropia com Merkle trees em segundo plano, que compara hashes por faixa e troca só os buckets diferentes: 2.495 hashes comparados e 7.096 chaves trocadas, contra 14.632 comparando tudo (cenário 6).</p>
+      <p class="fu"><b>Follow-up:</b> por que o ganho foi só de 2×? Porque as chaves que faltavam estavam espalhadas por muitos buckets; Merkle brilha quando a diferença é pequena e concentrada (<a href="../partitioning/24-merkle-anti-entropy.html">24</a>).</p>
+      <p class="pit"><b>Erro comum:</b> confiar só nos hints: eles têm janela, e uma queda mais longa que ela deixa o nó sem os dados.</p></details>
+    <details><summary>Um nó novo entra no cluster. O que acontece?</summary>
+      <p>Ele recebe tokens no anel e passa a ser dono de faixas que antes eram dos vizinhos; os vizinhos enviam esses dados por streaming antes de ele atender. No cenário 1, o n9 recebe 35.326 réplicas, 11,8% das 300 mil, e 35,3% das chaves mudam algum dono.</p>
+      <p class="fu"><b>Follow-up:</b> e as escritas durante o streaming? Vão para o dono antigo e para o novo; só depois do fim ele passa a atender leituras (<code>auto_bootstrap</code>).</p>
+      <p class="pit"><b>Erro comum:</b> adicionar vários nós de uma vez numa hora de pico: o streaming disputa disco e rede com o tráfego.</p></details>
+    <details><summary>O DynamoDB é o Dynamo do artigo?</summary>
+      <p>Não. O DynamoDB usa partições com um líder eleito por Multi-Paxos, que ordena as escritas; leitura forte vai ao líder e leitura eventual pode ir a qualquer réplica. Não há irmãs para o cliente juntar. O nome veio do Dynamo; o desenho é outro, voltado a desempenho previsível num serviço gerenciado.</p>
+      <p class="fu"><b>Follow-up:</b> o que se perde? Durante a eleição de um novo líder, as escritas daquela partição esperam; o Dynamo do artigo continuaria aceitando com sloppy quorum.</p>
+      <p class="pit"><b>Erro comum:</b> descrever o DynamoDB com vector clocks e hinted handoff.</p></details>
+    <details><summary>Um nó cai. Como gossip e quórum interagem?</summary>
+      <p>Ninguém avisa: cada nó percebe quando o heartbeat do caído para de subir. Com timeout de 5 s, o primeiro percebe em 5,0 s e todos em 6,5 s com 8 nós, 9,1 s com 128 (cenário 7). Nesse intervalo, coordenadores ainda mandam para o nó morto; a escrita só não falha porque o quórum precisa de W respostas, não de N, e o sloppy quorum usa um substituto.</p>
+      <p class="fu"><b>Follow-up:</b> e se o nó estava só lento? Ele é marcado como morto, recebe hints quando volta, e um timeout muito curto faz isso acontecer com nós saudáveis (<a href="../partitioning/19-gossip.html">19</a>).</p>
+      <p class="pit"><b>Erro comum:</b> achar que a detecção é instantânea e que nenhuma requisição vai para o nó morto.</p></details>
+  </div>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>Um nó morreu de vez. Como você o substitui?</summary>
+      <p>Sobe um nó novo assumindo os mesmos tokens (no Cassandra, <code>replace_address_first_boot</code>), que copia dos vizinhos as réplicas daquelas faixas. Depois, um repair completo nessas faixas, porque o que só o morto tinha recebido não está em lugar nenhum além dos hints que expiraram.</p>
+      <p class="fu"><b>Follow-up:</b> e se dois nós da mesma lista de preferência morrerem juntos? Com N = 3, sobra uma réplica dessas chaves; trocar um de cada vez e reparar entre as trocas.</p>
+      <p class="pit"><b>Erro comum:</b> remover o nó morto e adicionar um novo com tokens novos: move o dobro de dados e muda a posse de faixas que estavam saudáveis.</p></details>
+    <details><summary>O p99 de leitura subiu e ninguém mudou nada. Por onde começa?</summary>
+      <p>Pela latência por réplica, não pela média do cluster. No cenário 8, um único nó de disco lento leva o p99 de R = 2 de 4,23 ms para 28,23 ms, enquanto R = 1 quase não muda (3,14 ms). Depois, ver se esse nó está com compactação atrasada, repair rodando ou disco cheio.</p>
+      <p class="fu"><b>Follow-up:</b> o que dá para fazer na hora? Mandar as leituras para as réplicas mais rápidas (snitch dinâmico), reduzir R onde o produto aceita e tirar o nó do caminho até resolver.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar timeouts: o p99 só piora e as filas crescem nos coordenadores.</p></details>
+    <details><summary>Um cliente reclama que um item removido voltou ao carrinho.</summary>
+      <p>É a união de irmãs: uma versão removeu o livro, a outra adicionou o fone sem saber da remoção, e a união trouxe o livro de volta (cenário 4). O banco fez o certo; o merge no cliente é que não sabe distinguir "nunca teve" de "foi removido".</p>
+      <p class="fu"><b>Follow-up:</b> como corrigir? Guardar, por item, quem adicionou (OR-Set) ou marcar remoções com o contexto em que aconteceram (<a href="../partitioning/26-crdts.html">26</a>).</p>
+      <p class="pit"><b>Erro comum:</b> trocar para last-write-wins para "resolver": aí somem itens adicionados (1.225 no cenário 4).</p></details>
+    <details><summary>Como você testaria esse sistema?</summary>
+      <p>Simulação determinística: rede, relógio e falhas sob uma semente, como no demo, com propriedades conferidas no fim (nenhum item adicionado perdido, réplicas iguais depois do reparo, 0% de leitura velha com R + W &gt; N sem sloppy). Depois, testes com falhas reais em homologação: derrubar nós, partir a rede, atrasar discos.</p>
+      <p class="fu"><b>Follow-up:</b> e a consistência sob concorrência? Gravar o histórico de operações e checar com um verificador de modelos (<a href="../partitioning/54-consistency-models.html">54</a>).</p>
+      <p class="pit"><b>Erro comum:</b> testar só o caminho feliz com todos os nós vivos; os bugs desse desenho aparecem na falha, como o de contexto vazio que este demo achou.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Prática</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo roda em memória, com rede, relógio e falhas simulados e sementes fixas, então a saída é igual em toda execução. Anel de 8 nós com 64 vnodes cada e N = 3. Cenário 2: 2.000 chaves. Cenário 3: 100 mil tentativas de ler logo depois de escrever. Cenário 4: 1.000 carrinhos com a rede partida em n1–n4 | n5–n8. Cenários 5 e 6: n3 fora durante 10 mil escritas, leituras com popularidade Zipf. Cenário 7: uma troca de gossip por segundo, timeout de 5 s, 20 execuções. Cenário 8: 20 mil operações, 2% das respostas lentas. São números do modelo, não de um banco real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/kvstore/KvStoreDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=61</code>.</p>
 </section>
 

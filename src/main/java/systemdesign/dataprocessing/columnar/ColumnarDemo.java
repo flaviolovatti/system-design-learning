@@ -40,17 +40,16 @@ public class ColumnarDemo {
         long colBytes = (long) N * (SalesTable.COLUMNS[SalesTable.DATE].width() + SalesTable.COLUMNS[SalesTable.REGION].width()
                 + SalesTable.COLUMNS[SalesTable.TOTAL].width());
         Scans.Result a = Scans.rowScan(rs, MARCH_10, MARCH_16), b = Scans.columnScan(t, MARCH_10, MARCH_16);
-        double rowMs = Scans.bestMs(5, () -> Scans.rowScan(rs, MARCH_10, MARCH_16));
-        double colMs = Scans.bestMs(5, () -> Scans.columnScan(t, MARCH_10, MARCH_16));
+        long rowLines = ((long) N * w + 63) / 64, colLines = (colBytes + 63) / 64;
         System.out.printf("  tabela: %s linhas × %d colunas · uma linha ocupa %d bytes · %s no total%n", fmt(N), SalesTable.COLUMNS.length, w, mb((long) N * w));
-        System.out.printf("  %-38s %14s %24s%n", "", "bytes lidos", "tempo (nesta máquina)");
-        System.out.printf("  %-38s %14s %21.1f ms%n", "por linha (lê as 16)", mb((long) N * w), rowMs);
-        System.out.printf("  %-38s %14s %21.1f ms%n", "por coluna (lê data, região, total)", mb(colBytes), colMs);
+        System.out.printf("  %-38s %14s %24s%n", "", "bytes lidos", "linhas de cache de 64 B");
+        System.out.printf("  %-38s %14s %24s%n", "por linha (lê as 16)", mb((long) N * w), fmt(rowLines));
+        System.out.printf("  %-38s %14s %24s%n", "por coluna (lê data, região, total)", mb(colBytes), fmt(colLines));
         System.out.printf("  mesmas respostas: %s · %s vendas na semana%n", Arrays.equals(a.sumByRegion(), b.sumByRegion()) ? "sim" : "NÃO", fmt(a.rowsMatched()));
         for (int i = 0; i < SalesTable.REGIONS.length; i++) System.out.printf("    %-13s R$ %,.2f%n", SalesTable.REGIONS[i], a.sumByRegion()[i] / 100.0);
         System.out.printf("  » A consulta usa 24 dos %d bytes de cada linha (%.0f%%). Guardando por coluna, o resto nem sai do disco.%n", w, 100.0 * 24 / w);
-        System.out.println("  » Os tempos são com tudo já na memória: a linha toca uma linha de cache por venda só para ler a data.");
-        System.out.println("    Lendo do disco ou da rede (o caso de um data warehouse), a diferença segue os bytes lidos.");
+        System.out.println("  » Com tudo na memória, o custo segue as linhas de cache tocadas; lendo do disco ou da rede (o caso de um");
+        System.out.println("    data warehouse), segue os bytes lidos. Nos dois, por coluna lê 4,5 vezes menos.");
     }
 
     /** Cada coluna escolhe a codificação que mais encolhe os seus valores. */
@@ -159,18 +158,22 @@ public class ColumnarDemo {
     static void scenario6_vectorized(SalesTable t) {
         title("Cenário 6 — Execução: tupla a tupla × vetorizada (mesmos 3 arrays, ano inteiro de 2025)");
         long from = 20_089, to = 20_089 + 364;
-        Scans.Result a = Scans.tupleAtATime(t, from, to), b = Scans.vectorized(t, from, to), c = Scans.columnScan(t, from, to);
-        double tupleMs = Scans.bestMs(7, () -> Scans.tupleAtATime(t, from, to));
-        double vecMs = Scans.bestMs(7, () -> Scans.vectorized(t, from, to));
-        double loopMs = Scans.bestMs(7, () -> Scans.columnScan(t, from, to));
-        System.out.printf("  %-48s %10s %18s%n", "", "tempo", "linhas por segundo");
-        System.out.printf("  %-48s %7.1f ms %18s%n", "tupla a tupla (árvore de expressões por linha)", tupleMs, fmt((long) (N / tupleMs * 1000)));
-        System.out.printf("  %-48s %7.1f ms %18s%n", "vetorizado (lotes de 1.024, vetor de seleção)", vecMs, fmt((long) (N / vecMs * 1000)));
-        System.out.printf("  %-48s %7.1f ms %18s%n", "laço escrito à mão (o limite)", loopMs, fmt((long) (N / loopMs * 1000)));
-        System.out.printf("  mesmas respostas: %s · tempos medidos nesta máquina, variam a cada execução%n",
-                Arrays.equals(a.sumByRegion(), b.sumByRegion()) && Arrays.equals(b.sumByRegion(), c.sumByRegion()) ? "sim" : "NÃO");
-        System.out.println("  » Aqui a JIT do Java vê que cada nó da árvore tem um tipo só, elimina as chamadas virtuais, e o tupla a tupla");
-        System.out.println("    empata com o laço à mão; o vetorizado, com o passo extra do vetor de seleção, sai até um pouco mais lento.");
+        Scans.nodeEvals = 0;
+        Scans.Result a = Scans.tupleAtATime(t, from, to);
+        long evalsTuple = Scans.nodeEvals;
+        Scans.operatorCalls = 0;
+        Scans.Result b = Scans.vectorized(t, from, to);
+        long callsVec = Scans.operatorCalls;
+        Scans.Result c = Scans.columnScan(t, from, to);
+        System.out.printf("  %-48s %22s %14s%n", "", "chamadas interpretadas", "por linha");
+        System.out.printf("  %-48s %22s %14.2f%n", "tupla a tupla (árvore de expressões por linha)", fmt(evalsTuple), evalsTuple / (double) N);
+        System.out.printf("  %-48s %22s %14.4f%n", "vetorizado (lotes de 1.024, vetor de seleção)", fmt(callsVec), callsVec / (double) N);
+        System.out.printf("  %-48s %22s %14s%n", "laço escrito à mão (o limite)", "0", "0");
+        System.out.printf("  mesmas respostas: %s · %s linhas no ano · contagem exata, não tempo medido%n",
+                Arrays.equals(a.sumByRegion(), b.sumByRegion()) && Arrays.equals(b.sumByRegion(), c.sumByRegion()) ? "sim" : "NÃO", fmt(a.rowsMatched()));
+        System.out.println("  » Cada chamada interpretada é um despacho virtual: ler o nó, decidir o tipo, chamar. O tupla a tupla paga isso");
+        System.out.println("    várias vezes por linha; o vetorizado, duas vezes por lote. A JIT do Java pode achatar uma árvore pequena");
+        System.out.println("    como esta (cronometrando, aqui os três empatam), por isso o demo conta chamadas em vez de medir tempo.");
         System.out.println("  » Num motor de verdade, com dezenas de tipos, nulos e operadores trocados a cada consulta, a JIT não consegue");
         System.out.println("    isso e a interpretação por linha domina. Os lotes dividem esse custo por 1.024 (DuckDB, ClickHouse, Velox).");
     }

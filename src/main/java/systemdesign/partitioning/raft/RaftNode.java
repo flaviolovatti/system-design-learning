@@ -307,7 +307,8 @@ final class RaftNode {
 
     List<Entry> log() { return List.copyOf(log); }
 
-    Map<String, String> state() { return Map.copyOf(kv); }
+    // cópia em ordem de inserção (Map.copyOf embaralha a ordem a cada execução da JVM)
+    Map<String, String> state() { return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(kv)); }
 
     boolean isUp() { return net.isUp(id); }
 }

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento slate do tema processamento de dados (exemplos 37–38).
-   Plano tempo do evento × tempo de processamento ao vivo no topo; depois os dois tempos → desordem → tipos de janela → watermark → allowed lateness → estado → checkpoints → produção → entrevista.
+   Plano tempo do evento × tempo de processamento ao vivo no topo; depois os dois tempos → desordem → tipos de janela → watermark → allowed lateness → estado → checkpoints → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Gráfico do cenário 1: par azul/laranja já validado (página 17) nas mesmas superfícies (#FFFFFF e #151B23). */
 :root {
   --bg: #F1F4F8;
@@ -170,6 +170,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -180,6 +193,9 @@ details .table-wrap { margin-top: 10px; border: none; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="37-stream-windows-watermarks.html" aria-current="page">37 · Janelas e watermarks</a>
     <a href="38-change-data-capture.html">38 · Change data capture</a>
+    <a href="43-mapreduce.html">43 · MapReduce</a>
+    <a href="44-columnar-storage.html">44 · Armazenamento colunar</a>
+    <a href="65-lakehouse-table-format.html">65 · Lakehouse e formato de tabela</a>
   </nav>
   <span class="eyebrow">System design · exemplo 37 · processamento de dados</span>
   <h1>Stream processing: janelas e watermarks</h1>
@@ -389,36 +405,149 @@ atualização  emitido às 8:28: 2.924
   </div>
 </section>
 
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>O exactly-once do Flink e do Kafka Streams está no <a href="../messaging/14-exactly-once.html">exemplo 14</a>, e o changelog compactado do Kafka Streams no <a href="../messaging/16-cqrs-event-sourcing.html">exemplo 16</a>. A agregação de cliques com chave quente e lambda × kappa fica no <a href="../casestudies/75-ad-click-aggregation.html">exemplo 75</a>. Aqui ficam as escolhas de tempo, janela e atraso.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · MillWheel e Dataflow Model</span><h3>O watermark virou parte do modelo</h3>
+      <p><b>Problema:</b> pipelines de stream do Google precisavam de resultados por tempo do evento sem esperar indefinidamente pelos atrasados.</p>
+      <p><b>Escolha:</b> o MillWheel (VLDB 2013) calcula um <em>low watermark</em> a partir do evento mais antigo ainda pendente em cada etapa. O artigo do Dataflow Model (Akidau et al., VLDB 2015) separou quatro perguntas: o que calcular, onde no tempo do evento (janelas), quando emitir (watermarks e triggers) e como as emissões se relacionam (descartar, acumular, retratar).</p>
+      <p><b>Trade-off:</b> é exatamente a tabela do cenário 4: um watermark que espera 2 s descarta 2,03%; esperar 5 min acerta as 10 janelas, com 5 min de latência.</p></div>
+    <div class="case"><span class="who">Apache Beam</span><h3>Triggers e painéis</h3>
+      <p><b>Problema:</b> um mesmo pipeline precisa de um número cedo para o painel e de um número final correto.</p>
+      <p><b>Escolha:</b> o Beam, que implementa o Dataflow Model sobre vários runners (Dataflow, Flink, Spark), permite emitir antes do watermark (<em>early firings</em>), no watermark e depois dele (<em>late firings</em>) dentro do <code>withAllowedLateness</code>, com painéis que acumulam ou descartam o que já foi emitido.</p>
+      <p><b>Trade-off:</b> é o cenário 5: a janela [3:00, 4:00) sai com 2.871 e recebe mais 53 atualizações até 2.924. O sink precisa entender que cada painel substitui (acumulando) ou soma (descartando) o anterior.</p></div>
+    <div class="case"><span class="who">Apache Flink</span><h3>Watermark por partição, o menor vence</h3>
+      <p><b>Problema:</b> um job lê várias partições de um log, e cada uma avança no tempo do evento num ritmo diferente.</p>
+      <p><b>Escolha:</b> cada fonte gera watermarks com <code>WatermarkStrategy</code>, e um operador com várias entradas usa o <em>menor</em> watermark entre elas. Partições paradas são marcadas com <code>withIdleness</code> para não segurar o resto. Atrasados além do <code>allowedLateness</code> podem ir para um side output em vez de sumir; o estado grande fica no RocksDB.</p>
+      <p><b>Trade-off:</b> o mínimo protege a completude, mas uma partição lenta segura todas as janelas. Sem side output, os 605 eventos descartados do cenário 4 com 2 s só aparecem numa métrica.</p></div>
+    <div class="case"><span class="who">Kafka Streams</span><h3>Resultado como fluxo de atualizações</h3>
+      <p><b>Problema:</b> agregar por janela dentro do próprio serviço, sem um cluster de stream processing.</p>
+      <p><b>Escolha:</b> a janela tem um <em>grace</em> (quanto aceitar de atraso) e o resultado é uma tabela que emite uma atualização por chave e janela. Quem só quer o valor final usa <code>suppress(untilWindowCloses)</code>, que segura até o grace acabar. Na 3.0, a API passou a exigir que o grace seja escolhido explicitamente.</p>
+      <p><b>Trade-off:</b> com grace de 5 min, 0 descartados e 605 atualizações (cenário 5); com <code>suppress</code>, uma emissão por janela, mas só 5 min depois do fim.</p></div>
+    <div class="case"><span class="who">Spark Structured Streaming</span><h3>Watermark que limpa o estado</h3>
+      <p><b>Problema:</b> agregações por janela em micro-lotes, com estado que não pode crescer para sempre.</p>
+      <p><b>Escolha:</b> <code>withWatermark</code> diz quanto atraso aceitar e, ao mesmo tempo, quando apagar o estado das janelas antigas. O modo de saída decide a forma: <em>append</em> só emite a janela fechada, <em>update</em> emite as correções, <em>complete</em> reemite a tabela inteira.</p>
+      <p><b>Trade-off:</b> o watermark avança entre micro-lotes, então a latência mínima é o intervalo do lote mais o atraso. O modo complete não apaga estado; o cenário 6 mostra quanto custa guardar mais do que um contador por janela.</p></div>
+    <div class="case"><span class="who">Apache Druid</span><h3>Rollup na ingestão e correção em lote</h3>
+      <p><b>Problema:</b> servir consultas de painéis sobre fluxos com bilhões de eventos por dia.</p>
+      <p><b>Escolha:</b> a ingestão em tempo real agrega por granularidade de tempo (rollup), que é a agregação incremental do cenário 6. Mensagens muito antigas podem ser recusadas com <code>lateMessageRejectionPeriod</code>, e a correção vem de uma reingestão em lote daquele período.</p>
+      <p><b>Trade-off:</b> o tempo real fica pequeno e rápido; o número exato depende do lote que passa depois, como na cobrança da última pergunta.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Flink</td><td class="param"><code>WatermarkStrategy.forBoundedOutOfOrderness(d)</code></td><td>watermark = maior tempo visto − d, como no operador do demo (cenário 4)</td><td>sem estratégia, não há tempo do evento</td><td>escolher d pela mediana do atraso; o p99 do cenário 2 é 3,1 min, a mediana 132 ms</td></tr>
+      <tr><td>Flink</td><td class="param"><code>withIdleness(d)</code></td><td>marca a partição sem eventos como ociosa, e ela deixa de segurar o watermark</td><td>desligado</td><td>sem isso, uma partição sem tráfego congela todas as janelas do job</td></tr>
+      <tr><td>Flink</td><td class="param"><code>pipeline.auto-watermark-interval</code></td><td>de quanto em quanto tempo o watermark periódico é emitido</td><td>200 ms</td><td>0 desliga a geração periódica, e as janelas param de fechar</td></tr>
+      <tr><td>Flink</td><td class="param"><code>allowedLateness(d)</code> · <code>sideOutputLateData(tag)</code></td><td>mantém a janela aberta depois do watermark e reemite; o resto vai para a saída lateral</td><td>0 · sem saída lateral</td><td>sem saída lateral, os atrasados só aparecem na métrica <code>numLateRecordsDropped</code></td></tr>
+      <tr><td>Flink</td><td class="param"><code>state.backend.type</code> (antes <code>state.backend</code>)</td><td>estado no heap (<code>hashmap</code>) ou em disco local (<code>rocksdb</code>)</td><td><code>hashmap</code></td><td>janelas longas ou muitas chaves no heap: pausas de GC e falta de memória</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.interval</code></td><td>intervalo entre checkpoints de estado e posição (cenário 7)</td><td>sem checkpoints</td><td>intervalo longo: mais eventos reprocessados depois de uma falha (4.500 no cenário 7)</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>TimeWindows.ofSizeAndGrace</code> · <code>ofSizeWithNoGrace</code></td><td>tamanho da janela e quanto aceitar de atraso (3.0+)</td><td>escolha explícita; o antigo <code>of()</code> tinha grace de 24 h</td><td>grace 0 descarta todo evento fora de ordem (704 no cenário 4)</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>SessionWindows.ofInactivityGapAndGrace</code></td><td>sessões por inatividade, com tolerância para atrasos</td><td>—</td><td>esquecer que um atraso funde duas sessões já emitidas (56 vezes no cenário 3)</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>suppress(untilWindowCloses(…))</code></td><td>segura as atualizações e emite só o valor final da janela</td><td>sem supressão: emite cada atualização</td><td>buffer ilimitado na memória; e a latência passa a ser o tamanho da janela mais o grace</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>commit.interval.ms</code> · <code>statestore.cache.max.bytes</code></td><td>quando o cache local descarrega e emite as atualizações por chave</td><td>30.000 ms (100 com exactly-once) · 10 MB</td><td>achar que o commit fecha a janela; ele só controla a frequência das atualizações</td></tr>
+      <tr><td>Spark</td><td class="param"><code>withWatermark("ts", "10 minutes")</code></td><td>atraso aceito e limpeza do estado das janelas antigas</td><td>sem watermark</td><td>no modo <code>complete</code> o estado nunca é apagado</td></tr>
+      <tr><td>Spark</td><td class="param"><code>outputMode</code></td><td><code>append</code> emite a janela fechada; <code>update</code>, as correções; <code>complete</code>, tudo</td><td><code>append</code></td><td><code>append</code> com agregação exige watermark, e a janela só sai depois do atraso</td></tr>
+      <tr><td>Spark</td><td class="param"><code>spark.sql.streaming.multipleWatermarkPolicy</code></td><td>com vários streams, se o watermark global é o menor ou o maior</td><td><code>min</code></td><td><code>max</code> avança mais rápido e descarta os eventos do stream mais lento</td></tr>
+      <tr><td>Beam</td><td class="param"><code>AfterWatermark.pastEndOfWindow()</code> + <code>withEarlyFirings</code>/<code>withLateFirings</code></td><td>emitir antes, no e depois do watermark, com painéis acumulando ou descartando</td><td>uma emissão no watermark; allowed lateness 0</td><td>painéis descartando com um sink que sobrescreve: o último parcial apaga o total</td></tr>
+      <tr><td>Druid</td><td class="param"><code>lateMessageRejectionPeriod</code></td><td>recusa na ingestão em tempo real mensagens mais velhas que o período</td><td>sem recusa</td><td>recusar sem uma reingestão em lote deixa os períodos recentes permanentemente baixos</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Apache Flink</h3><p>Tempo do evento com <code>WatermarkStrategy.forBoundedOutOfOrderness</code>, janelas fixas, deslizantes e de sessão, <code>allowedLateness</code> e side output para os atrasados. Estado por chave em RocksDB e checkpoints com barreiras.</p></div>
-    <div class="note"><h3>Kafka Streams</h3><p>Janelas com <code>grace</code> (quanto aceitar de atraso), resultados como changelog (atualizações por chave) e <code>suppress</code> para emitir só o resultado final. O estado fica em stores locais com changelog no próprio Kafka.</p></div>
-    <div class="note"><h3>Apache Beam e Dataflow</h3><p>O modelo que separou "o quê, onde, quando e como": janelas, watermarks, triggers (emitir cedo, na hora, depois) e modos de acumulação (descartar, acumular, acumular e retratar).</p></div>
-    <div class="note"><h3>Spark Structured Streaming</h3><p><code>withWatermark("evento", "10 minutes")</code> define até quando aceitar atrasos e quando purgar o estado. O modo de saída (append, update, complete) decide se emite só o final ou as correções.</p></div>
+    <div class="note"><h3>Meça o atraso do watermark</h3><p>Relógio de parede menos watermark diz quanto o job está atrasado no tempo do evento; a fração de descartados diz quanto ele está errando. Os dois juntos explicam a troca do cenário 4.</p></div>
+    <div class="note"><h3>Atraso pela cauda medida</h3><p>Escolha o atraso do watermark a partir da distribuição real (cenário 2: p50 132 ms, p99 3,1 min), e trate a cauda com allowed lateness ou correção em lote, não com um atraso que segura tudo.</p></div>
+    <div class="note"><h3>Fonte lenta segura tudo</h3><p>O watermark de um operador é o menor das entradas. Uma partição parada ou um produtor com relógio atrasado congela as janelas de todo o job: use detecção de ociosidade e alerte por partição.</p></div>
+    <div class="note"><h3>De onde vem o carimbo</h3><p>O tempo do evento vem do dispositivo, cujo relógio pode estar errado. Guarde também a hora de recebimento e limite o quanto um evento pode vir "do futuro" (relógios no <a href="../partitioning/28-logical-clocks.html">exemplo 28</a>).</p></div>
+    <div class="note"><h3>Reprocessar dá o mesmo número</h3><p>Com tempo do evento, rodar o job de novo sobre o <a href="../messaging/22-partitioned-log.html">log</a> reproduz as janelas; com tempo de processamento, o resultado depende de quando você rodou. É o que permite corrigir um bug e reprocessar a semana.</p></div>
+    <div class="note"><h3>Saída por chave de janela</h3><p>Grave o resultado com a chave (janela, grupo) e sobrescreva. Assim as atualizações do cenário 5 e as emissões repetidas do cenário 7 não duplicam nada.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Qual a diferença entre tempo do evento e tempo de processamento?</summary>
-      <p>Tempo do evento é quando o fato aconteceu, carimbado na origem; tempo de processamento é quando o sistema o viu. Análises sobre o mundo (vendas por hora, cliques por minuto) usam o tempo do evento. O de processamento é mais simples, mas mistura atrasos de rede, dispositivos offline e reprocessamentos ao resultado.</p></details>
-    <details><summary>O que é um watermark?</summary>
-      <p>Uma estimativa de progresso no tempo do evento: "não devem mais chegar eventos com tempo menor que W". Uma janela é emitida quando o watermark passa do fim dela. O heurístico comum é o maior tempo visto menos um atraso permitido. Atraso maior: mais completo e mais lento. Eventos que chegam depois do watermark são atrasados.</p></details>
-    <details><summary>O que fazer com eventos atrasados?</summary>
-      <p>Três opções: descartar (ou mandar para uma saída lateral e reconciliar depois), aceitar por um tempo e emitir atualizações (allowed lateness, com um sink que aceite upsert ou retração), ou esperar mais antes de emitir (watermark mais conservador). É a troca entre latência, completude e custo de estado.</p></details>
-    <details><summary>Fixas, deslizantes ou de sessão?</summary>
-      <p>Fixas para relatórios por período, sem sobreposição. Deslizantes para métricas recentes atualizadas com frequência ("últimos 5 minutos"), com o custo de cada evento entrar em várias janelas. Sessão para comportamento de usuário, em que o fim é definido por inatividade; elas se fundem quando um evento cai no buraco entre duas.</p></details>
-    <details><summary>Como manter o estado pequeno?</summary>
-      <p>Agregar incrementalmente (guardar contagem ou soma, não os eventos), usar sketches para distintos e quantis, purgar janelas depois do watermark mais a tolerância, e fatiar janelas deslizantes no tamanho do passo. Estado grande vai para um store em disco (RocksDB) com checkpoints incrementais.</p></details>
-    <details><summary>Como ter exactly-once num job de streaming?</summary>
-      <p>Checkpoint consistente de estado e posição de leitura do log juntos; na falha, restaura o checkpoint e relê o log dali. Isso dá exactly-once no estado. Para a saída, um sink idempotente (upsert por chave) ou transacional, que só confirma a escrita quando o checkpoint é concluído.</p></details>
-    <details><summary>Projete: contagem de cliques por minuto para um dashboard e para a cobrança de anunciantes</summary>
-      <p>Os dois usam tempo do evento, mas com escolhas diferentes. O dashboard emite cedo (watermark de segundos) e aceita atualizações. A cobrança precisa ser exata: tolerância longa, deduplicação por id do clique, e um job em lote noturno que reconcilia com todos os eventos que chegaram, inclusive os muito atrasados.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Qual a diferença entre tempo do evento e tempo de processamento?</summary>
+    <p>Tempo do evento é quando o fato aconteceu, carimbado na origem; tempo de processamento é quando o sistema o viu. Análises sobre o mundo (vendas por hora, cliques por minuto) usam o tempo do evento. Pela hora de chegada, o cenário 1 mostra uma queda de 910 cliques às 4:00 e um pico de +1.804 às 6:00 que não aconteceram: era só um túnel.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando o tempo de processamento basta?" Para métricas operacionais do próprio sistema (vazão, fila), em que o que importa é quando o trabalho chegou.</p>
+    <p class="pit"><b>Erro comum:</b> usar a hora de inserção no banco como tempo do evento e depois estranhar picos depois de cada instabilidade de rede.</p></details>
+  <details><summary>O que é um watermark?</summary>
+    <p>Uma estimativa de progresso no tempo do evento: "não devem mais chegar eventos com tempo menor que W". Uma janela é emitida quando o watermark passa do fim dela. O heurístico comum é o maior tempo visto menos um atraso permitido. Eventos que chegam depois do watermark são atrasados.</p>
+    <p class="fu"><b>Follow-up:</b> "O watermark garante que nada mais vai chegar?" Não: é uma heurística. No cenário 4, mesmo esperando 1 min, 436 eventos chegam depois.</p>
+    <p class="pit"><b>Erro comum:</b> tratar o watermark como relógio de parede. Se nenhum evento chega, um watermark baseado em eventos não avança, e as janelas não fecham.</p></details>
+  <details><summary>Fixas, deslizantes ou de sessão?</summary>
+    <p>Fixas para relatórios por período, sem sobreposição. Deslizantes para métricas recentes atualizadas com frequência ("últimos 5 minutos"), com o custo de cada evento entrar em várias janelas (6 no cenário 3). Sessão para comportamento de usuário, em que o fim é definido por inatividade: 927 sessões de 200 usuários no cenário 3.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que sessão é a mais difícil?" Porque o tamanho depende dos dados e um evento atrasado pode cair no buraco entre duas sessões e fundi-las (56 vezes no cenário 3).</p>
+    <p class="pit"><b>Erro comum:</b> implementar "últimos 5 minutos" com janelas fixas de 5 min; o valor salta a cada virada em vez de deslizar.</p></details>
+  <details><summary>O que fazer com eventos atrasados?</summary>
+    <p>Três opções: descartar (ou mandar para uma saída lateral e reconciliar depois), aceitar por um tempo e emitir atualizações (allowed lateness, com um sink que aceite upsert ou retração), ou esperar mais antes de emitir. No cenário 5, aceitar 5 min de atraso dá 0 descartados e 10 janelas exatas, ao custo de 605 atualizações e até 7 janelas guardadas em vez de 2.</p>
+    <p class="fu"><b>Follow-up:</b> "E o que chega depois de tudo isso?" Vai para a saída lateral, e um job em lote reprocessa o período quando o número precisa ser exato.</p>
+    <p class="pit"><b>Erro comum:</b> descartar em silêncio. Sem saída lateral nem métrica, o número baixo parece real.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como escolher o atraso do watermark?</summary>
+    <p>Pela distribuição medida do atraso, olhando a cauda. No cenário 2, 64,2% dos eventos chegam fora de ordem, mas a mediana é 132 ms e o p99 é 3,1 min. Um atraso de 2 s pega o atraso de rede e descarta 2,03% (cenário 4); os celulares offline só entram esperando minutos.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a latência de 2 s também for alta?" Emita cedo com trigger e aceite correções, em vez de aumentar o atraso.</p>
+    <p class="pit"><b>Erro comum:</b> um atraso único para todos os produtores, quando a cauda vem quase toda de um tipo de cliente (o app móvel).</p></details>
+  <details><summary>O job parou de emitir resultados, mas está recebendo eventos. O que pode ser?</summary>
+    <p>O watermark parou. Ele é o menor entre as entradas, então basta uma partição sem eventos, ou um produtor com relógio atrasado, para segurar todas as janelas. A saída é marcar partições ociosas (<code>withIdleness</code> no Flink) e alertar pelo atraso do watermark por partição.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a partição ociosa voltar com eventos antigos?" Eles chegam atrasados em relação ao watermark que avançou sem ela e caem no tratamento de atrasados.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o paralelismo; mais partições sem tráfego pioram o problema.</p></details>
+  <details><summary>Allowed lateness ou um watermark mais conservador?</summary>
+    <p>Watermark conservador segura o primeiro resultado (5 min de latência no cenário 4). Allowed lateness emite cedo (2 s) e corrige depois, como na janela [3:00, 4:00) do cenário 5, que sai com 2.871 e chega a 2.924. Use o primeiro quando o consumidor não aceita correções; o segundo quando aceita upsert.</p>
+    <p class="fu"><b>Follow-up:</b> "Quanto custa o allowed lateness?" Estado de cada janela pelo tempo aceito e um sink que aguente atualizações.</p>
+    <p class="pit"><b>Erro comum:</b> ligar allowed lateness com um sink que só acrescenta; cada correção vira uma linha a mais e o total sai somado várias vezes.</p></details>
+  <details><summary>Como manter o estado pequeno?</summary>
+    <p>Agregar incrementalmente: no cenário 6, guardar a lista de eventos chega a 3.066 eventos (~144 KB), enquanto um contador por janela ocupa 32 bytes. Para deslizantes, fatiar no tamanho do passo: de 58,8 atualizações por evento para 1,0. Distintos e quantis com sketches (<a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>), e purgar a janela depois do watermark mais a tolerância.</p>
+    <p class="fu"><b>Follow-up:</b> "E a mediana exata?" Não agrega incrementalmente; use um sketch de quantis ou aceite guardar os valores.</p>
+    <p class="pit"><b>Erro comum:</b> deslizante de 1 h com passo de 1 s mantendo um contador por janela: 3.600 atualizações por evento.</p></details>
+  <details><summary>Como ter exactly-once num job de streaming?</summary>
+    <p>Checkpoint consistente de estado e posição de leitura do log juntos; na falha, restaura o checkpoint e relê dali. No cenário 7, salvar só a posição deixa 1 de 15 janelas errada; reler do começo acerta, mas reprocessa 14.500 eventos; o checkpoint acerta reprocessando 4.500. Para a saída, sink idempotente ou transacional (<a href="../messaging/14-exactly-once.html">exemplo 14</a>).</p>
+    <p class="fu"><b>Follow-up:</b> "O checkpoint para o fluxo?" No Flink, não: barreiras passam pelos operadores e cada um salva o estado quando a barreira chega.</p>
+    <p class="pit"><b>Erro comum:</b> dizer "exactly-once" e esquecer que o resultado emitido entre o checkpoint e a falha é emitido de novo.</p></details>
+  <details><summary>O que são triggers e modos de acumulação?</summary>
+    <p>O trigger decide quando emitir: antes do watermark (resultado parcial), no watermark e depois dele (correções). O modo de acumulação decide o que cada emissão significa: o total até agora (acumular), só o que chegou desde a última (descartar), ou o total com a retratação do anterior.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual combinar com um sink que soma?" Descartar, porque cada painel traz só a diferença. Com um sink que sobrescreve, acumular.</p>
+    <p class="pit"><b>Erro comum:</b> trocar o modo de acumulação sem trocar o sink e dobrar ou perder parte do valor.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Projete: contagem de cliques por minuto para um dashboard e para a cobrança de anunciantes</summary>
+    <p>Os dois usam tempo do evento, com escolhas diferentes. O dashboard emite cedo (watermark de segundos) e aceita atualizações. A cobrança precisa ser exata: tolerância longa, deduplicação por id do clique e um job em lote que reconcilia com todos os eventos que chegaram, inclusive os muito atrasados. Os detalhes estão no <a href="../casestudies/75-ad-click-aggregation.html">exemplo 75</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o lote der um número diferente do tempo real?" O lote vence para a cobrança; a diferença vira métrica de qualidade do tempo real.</p>
+    <p class="pit"><b>Erro comum:</b> um único job servindo os dois, com o atraso do dashboard e a exigência da cobrança.</p></details>
+  <details><summary>Um app ficou offline três dias e mandou tudo de uma vez. O que acontece?</summary>
+    <p>Esses eventos estão muito além de qualquer watermark e allowed lateness razoáveis: caem na saída lateral (ou são descartados). Para relatórios, um lote noturno reagrega os dias afetados a partir do log; para o painel, eles simplesmente não aparecem no minuto em que ocorreram.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não aceitar 3 dias de atraso?" Estado de 3 dias de janelas abertas para todas as chaves e um sink recebendo correções de dias atrás.</p>
+    <p class="pit"><b>Erro comum:</b> aceitar o carimbo do dispositivo sem limite; um relógio errado cria janelas em 2031.</p></details>
+  <details><summary>Achamos um bug na agregação da semana passada. Como corrigir?</summary>
+    <p>Reprocessar a partir do log com o código corrigido, gravando por chave de janela num destino novo e trocando depois. Só funciona porque o cálculo é por tempo do evento: o mesmo log dá as mesmas janelas, como no reprocessamento do cenário 7.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o log não guarda uma semana?" Então a fonte de reprocessamento é o arquivo frio (objetos no <a href="../storage/58-object-storage.html">exemplo 58</a>) e um job em lote com a mesma lógica.</p>
+    <p class="pit"><b>Erro comum:</b> reprocessar sobre o destino em produção e misturar resultados antigos e novos durante a correção.</p></details>
+  <details><summary>Como você testaria a lógica de janelas?</summary>
+    <p>Com relógio de processamento e de evento sob controle: gerar eventos com desordem conhecida (como os cenários 2 e 4), avançar o watermark manualmente e conferir cada emissão. Depois comparar o resultado do stream com uma agregação em lote sobre os mesmos eventos, que é a resposta certa.</p>
+    <p class="fu"><b>Follow-up:</b> "E falhas?" Matar o job entre checkpoints e conferir que as janelas finais não mudam (cenário 7).</p>
+    <p class="pit"><b>Erro comum:</b> testar só com eventos em ordem; todo o problema desta página some.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: cliques simulados de 200 usuários durante 10 minutos de tempo do evento, com sementes fixas; atraso de rede pequeno para a maioria e uma cauda de celulares offline de até 5 min; no cenário 1, 30% dos usuários num túnel das 4:00 às 6:00; janelas fixas de 1 min quando não dito outra coisa; no cenário 7, crash depois de 14.500 eventos com checkpoint a cada 5.000. A saída é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/streaming/StreamingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=37</code>.</p>
 </section>
 

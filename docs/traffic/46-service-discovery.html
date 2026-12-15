@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento índigo do tema tráfego (exemplos 05 e 45–46).
-   Frota ao vivo no topo (instâncias, registro, visão de cada cliente); depois onde fica a descoberta → registro e TTL → DNS → deploy e draining → cliente × servidor → registro numa partição → balanceamento global → produção → entrevista. */
+   Frota ao vivo no topo (instâncias, registro, visão de cada cliente); depois onde fica a descoberta → registro e TTL → DNS → deploy e draining → cliente × servidor → registro numa partição → balanceamento global → produção → como o mercado usa → tecnologias e configurações → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F2F3F8;
   --surface: #FFFFFF;
@@ -181,6 +181,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -189,9 +202,12 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="05-load-balancer.html">05 · Load balancer</a>
     <a href="45-cdn-edge-cache.html">45 · CDN e cache na borda</a>
     <a href="46-service-discovery.html" aria-current="page">46 · Service discovery e balanceamento global</a>
     <a href="53-tail-latency.html">53 · Latência de cauda</a>
+    <a href="67-session-vs-jwt.html">67 · Sessão × JWT</a>
+    <a href="69-connection-pooling.html">69 · Connection pooling</a>
   </nav>
   <span class="eyebrow">System design · exemplo 46 · tráfego</span>
   <h1>Service discovery e balanceamento global</h1>
@@ -470,36 +486,156 @@ List&lt;Instance&gt; endpoints() {
 </section>
 
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Kubernetes</h3><p>O registro é o etcd (consistente). Pods prontos entram nos Endpoints/EndpointSlices do Service; o kube-proxy (ou o CNI) programa o balanceamento no nó, e o CoreDNS responde o nome do Service com um IP virtual estável.</p></div>
-    <div class="note"><h3>Consul</h3><p>Registro com health checks (HTTP, TCP, TTL), interface DNS e HTTP, consenso Raft entre servidores e gossip (Serf) entre agentes. Watches para mudanças.</p></div>
-    <div class="note"><h3>Eureka</h3><p>O registro do Netflix: disponível acima de consistente, réplicas que aceitam escrita e trocam entre si, clientes com cache local e o self-preservation do cenário 6.</p></div>
-    <div class="note"><h3>Envoy e xDS</h3><p>O plano de controle empurra endpoints, rotas e pesos para os proxies (EDS, CDS, RDS): descoberta no cliente sem biblioteca no código, base do Istio e de outros service meshes.</p></div>
-    <div class="note"><h3>Route 53 e Global Accelerator</h3><p>DNS com health checks e roteamento por latência, geolocalização ou peso; e IPs anycast na borda da AWS para failover entre regiões sem depender do TTL.</p></div>
+    <div class="note"><h3>Guarde a última lista boa</h3><p>Se o registro some, o cliente segue com a última lista que recebeu e continua tentando atualizar em segundo plano. Um registro fora do ar não pode virar um serviço fora do ar. No cenário 6, a diferença entre as escolhas do registro é de 21,35% a 67,37% de falhas na zona isolada; com lista vazia seria 100%.</p></div>
+    <div class="note"><h3>Saída em duas etapas</h3><p>Desregistrar, esperar pelo menos o intervalo de consulta dos clientes mais as requisições em andamento, e só então parar. No cenário 4, isso leva as perdas de 2.564 para 0 num rolling deploy. No Kubernetes, é o <code>preStop</code> com espera antes do SIGTERM.</p></div>
+    <div class="note"><h3>Health check passivo no cliente</h3><p>O lease detecta o crash, mas devagar. Ejetar a instância na primeira falha corta a janela: no cenário 2, com TTL de 10 s, as falhas caem de 1.179 para 64. O registro diz quem existe; o cliente decide em quem confiar agora.</p></div>
+    <div class="note"><h3>Meça a idade da lista</h3><p>Exporte, em cada cliente, há quanto tempo a lista foi atualizada e quantos endpoints ela tem. Uma lista que parou de mudar há 20 minutos durante um deploy é o sinal de que o watch caiu ou o cliente ficou preso num cache.</p></div>
+    <div class="note"><h3>Sem tempestade no registro</h3><p>Milhares de clientes consultando no mesmo segundo (todos subiram juntos, ou o registro acabou de voltar) derrubam o registro de novo. Jitter no intervalo, backoff nas reconexões (<a href="../resilience/08-retry-backoff.html">exemplo 08</a>) e watch em vez de polling quando o registro suporta.</p></div>
+    <div class="note"><h3>DNS para o que é estável</h3><p>Fora do cluster, o nome aponta para um load balancer ou um IP anycast, que não mudam a cada deploy. No cenário 3, com 5% dos clientes guardando o DNS por 30 min, as falhas só ficam abaixo de 0,1% depois de 1550 s, qualquer que seja o TTL.</p></div>
   </div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis jeitos conhecidos de montar a descoberta. Cada caso aponta para o cenário do demo que mostra o mesmo efeito. O consenso por trás de etcd e ZooKeeper está nos exemplos <a href="../partitioning/11-raft-consensus.html">11</a> e <a href="../partitioning/48-coordination-service.html">48</a>; o gossip, no <a href="../partitioning/19-gossip.html">19</a>; o balanceamento depois da descoberta, no <a href="05-load-balancer.html">05</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Kubernetes · Services, EndpointSlices e CoreDNS</span><h3>Um nome estável na frente de pods que mudam</h3>
+      <p><b>Problema:</b> pods ganham IP novo a cada deploy, reinício ou reescalonamento.</p>
+      <p><b>Escolha:</b> o estado fica no etcd, atrás do API server. Pods que passam no readiness entram nos EndpointSlices do Service; o kube-proxy (ou o plugin de rede) recebe a mudança por watch e programa o balanceamento em cada nó; o CoreDNS responde o nome do Service com um IP virtual (ClusterIP) que não muda.</p>
+      <p><b>Por quê:</b> o DNS aponta para algo estável, o que evita o problema do cenário 3, e a lista real chega por push, como a linha "watch" do cenário 5.</p>
+      <p><b>Trade-off:</b> a remoção do endpoint chega a cada nó em momentos diferentes, por isso o <code>preStop</code> com espera do cenário 4. E o <code>ndots:5</code> padrão faz nomes externos passarem antes pelos domínios de busca, multiplicando consultas DNS.</p></div>
+    <div class="case"><span class="who">Netflix · Eureka</span><h3>Registro que prefere estar disponível</h3>
+      <p><b>Problema:</b> na nuvem, partições de rede e instâncias efêmeras são rotina; um registro que para sem quórum para tudo junto.</p>
+      <p><b>Escolha:</b> servidores que aceitam escrita e replicam entre si, sem consenso; instâncias renovam o lease periodicamente; clientes guardam a lista em cache local e a buscam de tempos em tempos. O self-preservation para de expirar instâncias quando as renovações caem demais de uma vez.</p>
+      <p><b>Por quê:</b> é a linha "disponível" do cenário 6: a zona isolada aprende a instância nova (9.246 requisições na B5) e cai de 67,37% para 21,35% de falhas.</p>
+      <p><b>Trade-off:</b> a lista pode estar velha, e com os intervalos padrão (renovação e busca a cada 30 s) a propagação leva dezenas de segundos. Com self-preservation, as falhas sobem para 63,28% porque mortos continuam anunciados.</p></div>
+    <div class="case"><span class="who">HashiCorp · Consul</span><h3>Catálogo consistente, saúde no nó</h3>
+      <p><b>Problema:</b> quer-se um catálogo confiável sem fazer cada health check passar pelo consenso.</p>
+      <p><b>Escolha:</b> poucos servidores com Raft guardam o catálogo; um agente em cada máquina roda os health checks localmente (HTTP, TCP, TTL, script) e usa gossip (Serf, baseado em SWIM) para detectar nós que sumiram. Clientes consultam por DNS (<code>web.service.consul</code>) ou por HTTP com blocking queries, que funcionam como watch.</p>
+      <p><b>Por quê:</b> o check perto da instância e o gossip encurtam a janela do cenário 2 sem depender só do TTL do lease.</p>
+      <p><b>Trade-off:</b> quem usa a interface DNS herda os caches do cenário 3. Sem quórum dos servidores, o catálogo não aceita escrita (a linha "consistente" do cenário 6); leituras podem ser servidas velhas se permitido.</p></div>
+    <div class="case"><span class="who">Envoy · xDS e Istio</span><h3>Descoberta no cliente, sem biblioteca</h3>
+      <p><b>Problema:</b> descoberta no cliente exige biblioteca em cada linguagem, cada uma com seus bugs e versões.</p>
+      <p><b>Escolha:</b> um plano de controle (istiod, no Istio) acompanha o registro e empurra endpoints (EDS), clusters (CDS) e rotas (RDS) para os proxies ao lado de cada serviço. A aplicação fala com o proxy local.</p>
+      <p><b>Por quê:</b> é push, a linha "watch" do cenário 5 (instância nova com 18% do tráfego em 1,5 s), com o balanceamento e o health check passivo do cenário 2 no proxy.</p>
+      <p><b>Trade-off:</b> o plano de controle vira dependência crítica. Se ele cai, os proxies seguem com a última configuração recebida, o que é bom para a disponibilidade e ruim para a novidade: instâncias novas não aparecem até ele voltar.</p></div>
+    <div class="case"><span class="who">ZooKeeper e etcd · registro sobre consenso</span><h3>Presença ligada à sessão</h3>
+      <p><b>Problema:</b> saber, com garantia, quem está vivo agora, inclusive para eleger líder.</p>
+      <p><b>Escolha:</b> cada instância cria um nó efêmero ligado à sua sessão (ZooKeeper) ou uma chave presa a um lease com TTL (etcd), e os clientes observam com watch. Os brokers do Kafka se registravam assim no ZooKeeper antes do KRaft (<a href="../messaging/22-partitioned-log.html">exemplo 22</a>).</p>
+      <p><b>Por quê:</b> a lista é a mesma para todos os clientes que alcançam a maioria, e a saída da sessão é o lease do cenário 2.</p>
+      <p><b>Trade-off:</b> é a linha "consistente" do cenário 6: sem quórum, a zona isolada fica com a foto antiga (67,37% de falhas). Uma pausa longa de GC pode vencer a sessão e tirar do registro uma instância que está viva.</p></div>
+    <div class="case"><span class="who">AWS · ELB e Cloud Map</span><h3>Descoberta no servidor</h3>
+      <p><b>Problema:</b> clientes heterogêneos (navegadores, parceiros, código legado) não vão rodar biblioteca de descoberta.</p>
+      <p><b>Escolha:</b> o cliente conhece só o nome do load balancer; o grupo de alvos registra as instâncias (o Auto Scaling registra e desregistra sozinho) e faz os health checks. Para quem prefere descoberta no cliente, o Cloud Map oferece registro por API e consulta por API ou por DNS no Route 53.</p>
+      <p><b>Por quê:</b> uma atualização no LB muda o tráfego de todos de uma vez, a linha "load balancer na frente" do cenário 5 (1,5 s).</p>
+      <p><b>Trade-off:</b> um salto e um componente a mais, com custo por tráfego. Com o Cloud Map por DNS, voltam o TTL e os caches do cenário 3.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Draining no load balancer e afinidade de sessão estão no <a href="05-load-balancer.html">exemplo 05</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Kubernetes</td><td class="param"><code>lifecycle.preStop</code> (espera)</td><td>segura o SIGTERM enquanto o endpoint sai dos EndpointSlices e cada nó atualiza (cenário 4)</td><td>nenhum</td><td>espera maior que o <code>terminationGracePeriodSeconds</code>: o pod é morto no meio da drenagem</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>dnsConfig.options</code>: <code>ndots</code></td><td>quantos pontos um nome precisa ter para ser tentado como absoluto antes dos domínios de busca</td><td>5</td><td><code>api.parceiro.com</code> tem 2 pontos: passa antes por cada domínio de busca e gera várias respostas NXDOMAIN; use o nome com ponto final ou um <code>ndots</code> menor</td></tr>
+      <tr><td>Kubernetes</td><td class="param">Service <code>clusterIP: None</code> (headless)</td><td>o DNS devolve os IPs dos pods em vez de um IP virtual</td><td>Service com ClusterIP</td><td>cliente que guarda DNS fica com a lista velha (cenário 3); serve para StatefulSets e clientes que reconsultam</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>publishNotReadyAddresses</code></td><td>publica no DNS e nos endpoints pods que ainda não passaram no readiness</td><td>false</td><td>ligar para a descoberta entre réplicas de um StatefulSet e esquecer que o tráfego normal também vai para pods que não estão prontos</td></tr>
+      <tr><td>CoreDNS</td><td class="param">plugin <code>kubernetes</code>: <code>ttl</code></td><td>TTL das respostas sobre Services e pods</td><td>5 s</td><td>somar o plugin <code>cache</code> e o cache do cliente e achar que a mudança aparece em 5 s</td></tr>
+      <tr><td>JVM</td><td class="param"><code>networkaddress.cache.ttl</code></td><td>quanto tempo a JVM guarda uma resolução que deu certo</td><td>dependente da implementação; 30 s no JDK sem security manager</td><td>uma configuração herdada com <code>-1</code> guarda para sempre: é a linha "5% guardam por 30 min" do cenário 3, só que pior</td></tr>
+      <tr><td>JVM</td><td class="param"><code>networkaddress.cache.negative.ttl</code></td><td>quanto tempo guarda uma resolução que falhou</td><td>10 s</td><td>um NXDOMAIN durante o deploy do DNS continua falhando por mais 10 s em cada processo</td></tr>
+      <tr><td>Eureka</td><td class="param"><code>lease-renewal-interval-in-seconds</code> · <code>lease-expiration-duration-in-seconds</code></td><td>heartbeat da instância e quando o servidor a considera morta</td><td>30 s · 90 s</td><td>baixar só no servidor: o cliente ainda busca a lista no seu próprio intervalo, e a soma é a janela do cenário 2</td></tr>
+      <tr><td>Eureka</td><td class="param"><code>registry-fetch-interval-seconds</code></td><td>de quanto em quanto o cliente busca a lista</td><td>30 s</td><td>é a linha "consultam a cada 30 s" do cenário 5: a instância nova leva 28,5 s para receber a parte dela</td></tr>
+      <tr><td>Eureka</td><td class="param"><code>enable-self-preservation</code> · <code>renewal-percent-threshold</code></td><td>para de expirar instâncias quando as renovações caem abaixo do limiar</td><td>true · 0,85</td><td>em ambiente pequeno, poucas instâncias param juntas, o modo liga e o painel mostra mortos como vivos (cenário 6)</td></tr>
+      <tr><td>Consul</td><td class="param">check: <code>interval</code> · <code>timeout</code> · <code>deregister_critical_service_after</code></td><td>frequência do health check e quando remover do catálogo um serviço crítico</td><td>sem remoção automática</td><td>sem a remoção, instâncias destruídas ficam no catálogo como críticas para sempre; o DNS as filtra, mas painéis e scripts não</td></tr>
+      <tr><td>Consul</td><td class="param">check <code>ttl</code></td><td>a própria aplicação precisa reportar "passing" antes de o TTL vencer</td><td>—</td><td>é o lease do cenário 2; reportar de uma thread que não depende da saúde real do serviço</td></tr>
+      <tr><td>Consul</td><td class="param"><code>dns_config.service_ttl</code> · <code>allow_stale</code></td><td>TTL das respostas DNS de serviço e se qualquer servidor responde, sem passar pelo líder</td><td>0 s · leitura velha permitida</td><td>subir o TTL para aliviar o DNS e trazer de volta os caches do cenário 3</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>initial_fetch_timeout</code></td><td>quanto o proxy espera a primeira resposta do plano de controle antes de seguir com o que tem</td><td>15 s</td><td>plano de controle fora no boot: o cluster fica sem endpoints, e o proxy começa recusando tudo</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>common_lb_config.update_merge_window</code></td><td>junta atualizações de endpoints por um intervalo antes de reconstruir o balanceador</td><td>1 s</td><td>zerar em frotas grandes: cada mudança reconstrói o balanceador em todos os proxies</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>sessionTimeout</code> (do cliente) · <code>tickTime</code></td><td>quanto tempo sem heartbeat até a sessão vencer e os nós efêmeros sumirem</td><td><code>tickTime</code> 2000 ms; a sessão é negociada entre 2× e 20× o tick</td><td>pausa de GC maior que a sessão tira do registro uma instância viva</td></tr>
+    </tbody>
+  </table></div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>O que é service discovery e por que é necessário?</summary>
-      <p>É o mecanismo que diz onde estão as instâncias saudáveis de um serviço num dado momento. Em ambientes com autoscaling, deploys e falhas, instâncias aparecem e somem e mudam de IP; uma lista fixa envelhece e passa a apontar para endereços mortos.</p></details>
+      <p>É o mecanismo que diz onde estão as instâncias saudáveis de um serviço num dado momento. Com autoscaling, deploys e falhas, instâncias aparecem, somem e mudam de IP; uma lista fixa envelhece. No cenário 1, trocando uma instância a cada 30 s, a lista fixa chega a 100% de falhas no minuto 6 (70,81% no total), e o registro fica em 0,00%.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o serviço tiver IPs fixos?" Ainda vale um nome estável na frente, para poder trocar uma máquina sem mudar a configuração de todos os clientes.</p>
+      <p class="pit"><b>Erro comum:</b> tratar descoberta como "um DNS interno". O registro também precisa saber quem está saudável, não só quem existe.</p></details>
     <details><summary>Descoberta no cliente ou no servidor?</summary>
-      <p>No cliente: o cliente consulta o registro e balanceia sozinho (um salto, decisão local, mas biblioteca em cada linguagem). No servidor: um load balancer consulta o registro e o cliente só conhece o LB (cliente simples, salto e componente a mais). Service mesh põe a lógica do cliente num sidecar.</p></details>
+      <p>No cliente, cada um consulta o registro e balanceia sozinho: um salto a menos e decisão local, mas uma biblioteca por linguagem e uma lista em cada processo. No servidor, um load balancer consulta o registro e o cliente só conhece o LB: cliente simples, um salto e um componente a mais. No cenário 5, o LB passa 18% do tráfego para a instância nova em 1,5 s; 50 clientes consultando a cada 30 s levam 28,5 s. Service mesh põe a lógica do cliente num proxy ao lado.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual você usaria entre serviços internos?" Cliente com push (mesh ou biblioteca com watch) quando há muitos serviços e chamadas; LB quando os clientes são heterogêneos ou externos.</p>
+      <p class="pit"><b>Erro comum:</b> esquecer que no modelo do servidor o LB também precisa descobrir as instâncias. O problema não some, muda de lugar.</p></details>
     <details><summary>Como o registro sabe que uma instância morreu?</summary>
-      <p>Por leases com TTL renovados por heartbeat: quem para de renovar sai depois do TTL. Saídas graciosas desregistram na hora. Health checks ativos (o registro sonda) e passivos (o cliente percebe as falhas) encurtam a janela em que tráfego vai para uma instância morta.</p></details>
+      <p>Por leases com TTL renovados por heartbeat: quem para de renovar sai depois do TTL; saídas graciosas desregistram na hora. No cenário 2, com TTL de 10 s, um crash produz 1.179 falhas e a última chega 14,0 s depois (TTL mais o intervalo de consulta do cliente). Com health check passivo no cliente, 64 falhas e a última em 2,0 s.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não um TTL de 1 s?" Porque cada heartbeat perdido por uma pausa curta de GC ou de rede tiraria do registro uma instância viva, e o registro passaria a receber muitas renovações por segundo.</p>
+      <p class="pit"><b>Erro comum:</b> confiar só no TTL do lease. A janela é TTL mais o atraso da propagação até cada cliente.</p></details>
     <details><summary>Por que não usar só DNS?</summary>
-      <p>Porque a resposta fica em caches pelo TTL, e há clientes e bibliotecas que guardam por mais tempo ou para sempre. Isso serve para apontar para algo estável, como um load balancer ou um IP anycast, mas não para endpoints que mudam a cada deploy.</p></details>
+      <p>Porque a resposta fica em caches pelo TTL, e há resolvedores, bibliotecas e a JVM que guardam por mais tempo. No cenário 3, com TTL de 5 s e todos respeitando, são 45 falhas; se 5% dos clientes guardam por 30 min, 1.093 falhas, e só abaixo de 0,1% depois de 1550 s. DNS serve para apontar para algo estável, como um load balancer ou um IP anycast.</p>
+      <p class="fu"><b>Follow-up:</b> "E o Kubernetes, que usa DNS?" O DNS dele devolve um IP virtual que não muda; quem muda são os endpoints atrás, entregues por watch ao kube-proxy.</p>
+      <p class="pit"><b>Erro comum:</b> achar que TTL baixo resolve. Ele é o melhor caso para quem respeita; quem não respeita continua errado.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
     <details><summary>Como fazer deploy sem derrubar requisições?</summary>
-      <p>A instância velha sai do registro antes de parar, continua atendendo enquanto os clientes atualizam a lista e as requisições em andamento terminam, e só então recebe o sinal de parada. A nova só se registra depois de passar no readiness check.</p></details>
+      <p>A instância velha sai do registro antes de parar, continua atendendo enquanto os clientes atualizam a lista e as requisições em andamento terminam, e só então recebe o sinal de parada. A nova só se registra depois de passar no readiness. No cenário 4, matar sem avisar perde 10.740 requisições (3,58%); desregistrar e matar na hora, 2.564 (0,85%); desregistrar, esperar 6 s e matar, 0.</p>
+      <p class="fu"><b>Follow-up:</b> "Quanto esperar?" Pelo menos o intervalo de consulta do cliente mais lento, mais a requisição mais longa que você aceita terminar.</p>
+      <p class="pit"><b>Erro comum:</b> desregistrar e parar no mesmo passo. Os clientes só veem a mudança na próxima consulta.</p></details>
     <details><summary>O registro deve ser CP ou AP?</summary>
-      <p>Depende do que é pior para o sistema: uma lista possivelmente desatualizada mas sempre disponível (AP, como o Eureka) ou uma lista correta que pode ficar indisponível sem quórum (CP, como etcd e ZooKeeper). Em ambos os casos, os clientes devem guardar a última lista boa e seguir usando se o registro sumir.</p></details>
+      <p>Depende do que é pior: uma lista possivelmente velha mas sempre disponível (AP, como o Eureka) ou uma lista correta que pode parar de mudar sem quórum (CP, como etcd e ZooKeeper). No cenário 6, com a zona B isolada, o consistente fica com a foto antiga (67,37% de falhas), o disponível aprende a instância nova (21,35%).</p>
+      <p class="fu"><b>Follow-up:</b> "Então AP é sempre melhor para descoberta?" Para quem só precisa de "onde mandar", quase sempre; para eleição de líder ou presença exclusiva, não, e aí entra o <a href="../partitioning/48-coordination-service.html">exemplo 48</a>.</p>
+      <p class="pit"><b>Erro comum:</b> escolher CP e esquecer o cache no cliente. Em ambos os casos, o cliente guarda a última lista boa.</p></details>
+    <details><summary>Como escolher o TTL do lease e o heartbeat?</summary>
+      <p>O TTL deve cobrir alguns heartbeats perdidos (o Eureka usa 30 s e 90 s por padrão, 3 renovações), para que uma pausa curta não expire ninguém. Quanto menor o TTL, menor a janela do crash: no cenário 2, 518 falhas com 3 s, 1.179 com 10 s, 3.151 com 30 s, todas sem health check no cliente.</p>
+      <p class="fu"><b>Follow-up:</b> "E com health check passivo, o TTL ainda importa?" Menos: as falhas ficam em 64 com 3 s ou 10 s. Mas com TTL de 30 s a ejeção vence antes do lease e alguns clientes voltam à instância morta (91 falhas, a última em 32,0 s).</p>
+      <p class="pit"><b>Erro comum:</b> pôr o TTL igual ao heartbeat. Uma renovação atrasada já tira a instância.</p></details>
+    <details><summary>Push (watch) ou polling?</summary>
+      <p>Polling é simples e aguenta qualquer registro, mas a mudança chega na próxima consulta, cada cliente na sua hora. Push (watch, blocking query, xDS) entrega em décimos de segundo. No cenário 5, a instância nova chega a 18% do tráfego em 5,5 s com consulta a cada 5 s, 28,5 s a cada 30 s, e 1,5 s com watch.</p>
+      <p class="fu"><b>Follow-up:</b> "O que acontece quando o watch cai?" O cliente precisa reconectar com backoff e, ao voltar, pedir o estado completo, não só as mudanças a partir de onde parou, se o registro não guardar histórico suficiente.</p>
+      <p class="pit"><b>Erro comum:</b> polling sincronizado: todos os clientes consultando no mesmo segundo. Jitter no intervalo.</p></details>
+    <details><summary>O que é self-preservation e quando atrapalha?</summary>
+      <p>É a regra do Eureka de parar de expirar instâncias quando as renovações caem abaixo de um limiar (85% por padrão): "se muita gente sumiu de uma vez, o problema deve ser a minha rede". Protege contra uma partição apagar o registro inteiro. No cenário 6, porém, ela segura a instância morta e as falhas na zona B vão de 21,35% para 63,28%.</p>
+      <p class="fu"><b>Follow-up:</b> "Como compensar?" Com health check passivo no cliente: o registro pode anunciar a morta, mas o cliente para de mandar para ela na primeira falha.</p>
+      <p class="pit"><b>Erro comum:</b> desligar em produção por causa do aviso no painel de desenvolvimento, onde poucas instâncias param juntas o tempo todo.</p></details>
+    <details><summary>Por que a resolução de DNS fica lenta dentro do Kubernetes?</summary>
+      <p>Por causa do <code>ndots:5</code> padrão: um nome com menos de 5 pontos, como <code>api.parceiro.com</code>, é tentado antes com cada domínio de busca do pod (o namespace, <code>svc.cluster.local</code>, <code>cluster.local</code> e os do nó), e só depois como está. São várias consultas que voltam NXDOMAIN antes da certa, e cada uma pode ser feita para IPv4 e IPv6.</p>
+      <p class="fu"><b>Follow-up:</b> "Como corrigir?" Escrever o nome com ponto final (absoluto), baixar o <code>ndots</code> no <code>dnsConfig</code> do pod ou pôr um cache de DNS local no nó.</p>
+      <p class="pit"><b>Erro comum:</b> culpar o serviço externo pela latência que nasce antes de a requisição sair do pod.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
     <details><summary>Como tirar uma região inteira do ar rápido?</summary>
-      <p>DNS com health check é simples, mas leva detecção + TTL + caches teimosos. Anycast muda o caminho na rede. O mais rápido é o cliente conhecer mais de uma região e refazer a requisição na outra, com retries limitados por um orçamento para não amplificar a falha.</p></details>
+      <p>DNS com health check leva detecção, TTL e caches teimosos: no cenário 7, 99% do tráfego na região B só depois de 87 s com TTL de 60 s, ou 514 s se 5% guardam por 10 min. Anycast muda o caminho na rede (10 s no modelo). O mais rápido é o cliente conhecer as duas regiões e refazer na outra: 0 falhas para o usuário, ao custo de 2.000 requisições refeitas.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a região B não aguentar o tráfego da A?" Os retries precisam de orçamento (<a href="../resilience/08-retry-backoff.html">exemplo 08</a>) e a B precisa de folga reservada, senão o failover derruba as duas.</p>
+      <p class="pit"><b>Erro comum:</b> contar só o tempo de detecção. O usuário sente detecção mais TTL mais o cache mais lento.</p></details>
+    <details><summary>O registro ficou fora do ar por 10 minutos. O que acontece?</summary>
+      <p>Se os clientes guardam a última lista, quase nada no começo: chamadas continuam indo para as instâncias que existiam. O problema cresce com o tempo: instâncias novas não são descobertas, as que morrem continuam na lista (só o health check passivo salva) e um deploy no meio disso perde tráfego. Por isso deploys e autoscaling devem pausar enquanto o registro está fora.</p>
+      <p class="fu"><b>Follow-up:</b> "E quando ele volta?" Todos reconectam juntos; sem jitter e backoff, a volta vira uma nova queda.</p>
+      <p class="pit"><b>Erro comum:</b> cliente que esvazia a lista quando não consegue falar com o registro. Transforma uma falha do registro em falha de todos.</p></details>
+    <details><summary>Escalamos para mais instâncias e a nova ficou ociosa por meio minuto. Por quê?</summary>
+      <p>Descoberta no cliente com polling: cada cliente aprende a instância nova na sua próxima consulta. No cenário 5, com 50 clientes consultando a cada 30 s, ela leva 18,0 s para ter 10% do tráfego e 28,5 s para chegar aos 18% esperados. Num pico, esse atraso se soma ao boot da instância (<a href="../resilience/70-autoscaling.html">exemplo 70</a>).</p>
+      <p class="fu"><b>Follow-up:</b> "Como encurtar?" Watch em vez de polling, ou um LB na frente (1,5 s no cenário 5).</p>
+      <p class="pit"><b>Erro comum:</b> medir só o tempo até a instância ficar pronta. Para o tráfego, ela só existe quando os clientes ficam sabendo.</p></details>
+    <details><summary>Como testar a descoberta antes de um incidente?</summary>
+      <p>Simulando as falhas que importam, com tempo controlado, como o demo: matar uma instância sem aviso e medir até a última requisição para ela; fazer um rolling deploy e contar as perdas; isolar o registro e conferir que os clientes seguem com a última lista; derrubar o plano de controle no boot de um proxy. Em produção, ensaios periódicos com essas mesmas medidas.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual métrica acompanhar no ensaio?" Requisições para endpoints mortos e idade da lista em cada cliente.</p>
+      <p class="pit"><b>Erro comum:</b> testar só o caminho feliz do registro e da instância nova. O que quebra é a saída, a partição e a volta.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado, sementes fixas e a mesma saída em toda execução. No cenário 1, 10 instâncias, 500 req/s e uma troca de instância a cada 30 s por 10 min. No cenário 2, 10 instâncias a 1.000 req/s, heartbeat de 1 s e clientes consultando a cada 5 s. No cenário 3, 200 clientes a 200 req/s por 35 min, com a instância saindo do DNS em t=10 s. No cenário 4, rolling deploy de 10 instâncias a 1.000 req/s, consulta a cada 5 s e TTL de 10 s. No cenário 5, escala de 4 para 5 instâncias, medida em janelas de 0,5 s. No cenário 6, a zona B (4 instâncias, 1 nó do registro, 25 clientes) isolada por 2 min, com TTL do lease de 30 s. No cenário 7, 500 clientes perto da região A, 1 requisição/s cada, por 20 min; o anycast é um modelo (rota retirada em cerca de 10 s). São números do modelo, não de um registro real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/traffic/discovery/DiscoveryDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=46</code>.</p>
 </section>
 

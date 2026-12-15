@@ -27,15 +27,14 @@ public class MerkleDemo {
     static void scenario1_inSync() {
         title("Cenário 1 — Réplicas em sincronia: 100 mil chaves, árvore binária de profundidade 15 (32.768 folhas)");
         Replica a = load("A", N), b = load("B", N);
-        long t0 = System.nanoTime();
         MerkleTree ta = MerkleTree.build(a, 2, 15);
-        long buildMs = (System.nanoTime() - t0) / 1_000_000;
         MerkleTree tb = MerkleTree.build(b, 2, 15);
         AntiEntropy.Diff d = AntiEntropy.diff(ta, tb);
         System.out.printf("  raiz de A: %s…   raiz de B: %s…%n", MerkleTree.hex(ta.root(), 8), MerkleTree.hex(tb.root(), 8));
         System.out.printf("  comparação: %d hash, %d ida e volta, %d bytes → em sincronia, nada a fazer%n", d.hashesCompared(), d.roundTrips(), d.treeBytes());
         System.out.printf("  alternativa ingênua (mandar chave + hash de cada valor): %s%n", size(AntiEntropy.naiveBytes(a)));
-        System.out.printf("  construir a árvore de A: %s hasheados em %d ms · árvore ocupa %s na memória%n", size(ta.bytesHashed), buildMs, size(ta.memoryBytes()));
+        System.out.printf("  construir a árvore de A: %s hasheados (~%,.0f ms a %d MB/s de SHA-256) · árvore ocupa %s na memória%n",
+                size(ta.bytesHashed), estMs(ta.bytesHashed), HASH_MB_PER_S, size(ta.memoryBytes()));
         System.out.println("  » A raiz resume a réplica inteira. Raízes iguais = dados iguais (a menos de colisão de SHA-256).");
     }
 
@@ -104,29 +103,31 @@ public class MerkleDemo {
         System.out.println("  » Fanout maior: menos níveis, menos idas e voltas, mais hashes por nível. 2^16 = 4^8 = 16^4 = 65.536 folhas.");
     }
 
+    /** Premissa de vazão de SHA-256 para estimar tempo a partir dos bytes hasheados (não é medição). */
+    static final int HASH_MB_PER_S = 500;
+
+    static double estMs(long bytes) { return bytes / (HASH_MB_PER_S * 1_000_000.0) * 1000; }
+
     /** O custo escondido: montar a árvore lê tudo. Manter a árvore a cada escrita custa um caminho. */
     static void scenario5_buildCost() {
         title("Cenário 5 — Construir a árvore × mantê-la a cada escrita");
-        System.out.printf("  %12s %16s %14s %26s%n", "chaves", "dados hasheados", "construir", "atualizar 1 escrita (média)");
+        System.out.printf("  %12s %16s %16s %30s%n", "chaves", "dados hasheados", "construir (est.)", "atualizar 1 escrita (média)");
         for (int n : new int[]{100_000, 1_000_000}) {
             Replica r = load("A", n);
-            MerkleTree.build(r, 2, 15);                                   // aquece a JIT
-            long t0 = System.nanoTime();
             MerkleTree t = MerkleTree.build(r, 2, 15);
-            double buildMs = (System.nanoTime() - t0) / 1e6;
             Random rnd = new Random(5);
             int writes = 20_000;
             long before = t.bytesHashed;
-            long t1 = System.nanoTime();
             for (int i = 0; i < writes; i++) {
                 String k = key(rnd.nextInt(n));
                 r.write(k, "perfil atualizado " + i, 5_000_000 + i);
                 t.update(r, k);
             }
-            double perWriteUs = (System.nanoTime() - t1) / 1e3 / writes;
-            System.out.printf("  %12s %16s %11.0f ms %16.1f µs (%s hasheados)%n", fmt(n), size(before),
-                    buildMs, perWriteUs, size((t.bytesHashed - before) / writes));
+            long perWrite = (t.bytesHashed - before) / writes;
+            System.out.printf("  %12s %16s %13.1f ms %16.1f µs (%s hasheados)%n", fmt(n), size(before),
+                    estMs(before), estMs(perWrite) * 1000, size(perWrite));
         }
+        System.out.printf("  (tempos estimados com a premissa de %d MB/s de SHA-256 num núcleo; não são medição)%n", HASH_MB_PER_S);
         System.out.println("  » Construir varre TODOS os dados: no Cassandra, o repair monta a árvore numa \"validation compaction\" que lê o disco inteiro.");
         System.out.println("  » Manter a árvore a cada escrita (Riak AAE) custa só o bucket e o caminho até a raiz: 16 hashes por escrita aqui.");
     }

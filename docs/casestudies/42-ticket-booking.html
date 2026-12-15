@@ -10,7 +10,7 @@
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (tokens da página 25).
    Abertura de vendas ao vivo no topo (mapa de assentos, holds, desistências); depois estimativas → arquitetura → o mesmo assento →
-   a abertura → reserva temporária → pista com contador → sala de espera → robôs → pagamento → peças do caderno → produção → entrevista. */
+   a abertura → reserva temporária → pista com contador → sala de espera → robôs → pagamento → peças do caderno → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -175,6 +175,19 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 .log li.bad { color: var(--bad); }
 .log li.warn { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -182,9 +195,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
     <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
     <a href="42-ticket-booking.html" aria-current="page">42 · Reserva de ingressos</a>
     <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 42 · estudo de caso</span>
   <h1>Reserva de ingressos</h1>
@@ -498,36 +526,147 @@ SELECT sum(restantes) FROM estoque WHERE setor = 'pista';</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de anúncios públicos, documentação de produtos e práticas conhecidas do setor. Números de empresas só aparecem quando são públicos e estáveis; os demais números são do demo. Locks e isolamento estão na <a href="../storage/21-mvcc-isolation.html">21</a>, lock distribuído e fencing na <a href="../partitioning/12-distributed-lock.html">12</a> e autorização × captura na <a href="41-payment-system.html">41</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Ticketmaster · turnê Eras (nov/2022)</span><h3>A pré-venda verificada não bastou</h3>
+      <p><b>Problema:</b> a pré-venda da turnê de Taylor Swift nos EUA usou o Verified Fan, com cadastro antecipado e códigos de acesso para reduzir robôs e o pico. A demanda veio muito acima do esperado, o site ficou lento e instável, e a empresa atribuiu parte do tráfego a robôs.</p>
+      <p><b>Escolha:</b> depois da pré-venda, a venda geral ao público foi cancelada por falta de ingressos restantes. É o desenho dos cenários 6 e 7: a fila e a verificação de contas existem para que o backend receba só o que aguenta e para que os lugares não fiquem com quem tem mais contas.</p>
+      <p><b>Trade-off:</b> cadastro e sorteio de acesso cortam o pico e os robôs, mas não resolvem demanda muitas vezes maior que a oferta: muita gente vai ouvir "esgotado". O que o sistema controla é dizer isso cedo e sem erros no meio.</p></div>
+    <div class="case"><span class="who">Queue-it · salas de espera</span><h3>Entrar em lotes, na ordem decidida antes</h3>
+      <p><b>Problema:</b> centenas de milhares chegam no mesmo minuto a um backend que conclui algumas centenas de compras por segundo.</p>
+      <p><b>Escolha:</b> uma sala de espera hospedada à parte mostra a posição e libera visitantes no ritmo configurado; quem chega antes da abertura recebe uma ordem sorteada. No cenário 6, sem fila, só 1.520 compras terminam em 10 min; com fila, 25.000 em 100 s. Com FIFO, 100% dos vencedores chegaram nos 3 primeiros minutos; com sorteio, 10%.</p>
+      <p><b>Trade-off:</b> a taxa de saída da fila precisa casar com a capacidade real do backend, medida em teste de carga; folgada demais, o pico passa; apertada demais, os lugares sobram com gente esperando. Ver a <a href="../resilience/32-backpressure-load-shedding.html">32</a>.</p></div>
+    <div class="case"><span class="who">Cloudflare Waiting Room</span><h3>A fila como configuração da borda</h3>
+      <p><b>Problema:</b> montar e operar uma fila própria para um evento por ano custa caro, e ela precisa ficar na frente de tudo, inclusive do CDN.</p>
+      <p><b>Escolha:</b> a sala de espera é configurada na borda com o número de usuários ativos no site e de novos usuários por minuto; um cookie de sessão marca quem já entrou, e o método da fila pode ser por ordem de chegada ou aleatório. É a admissão do cenário 6 sem código na aplicação.</p>
+      <p><b>Trade-off:</b> o limite é por usuário, não por compra: se cada usuário faz 4 chamadas, o backend precisa aguentar 4× o fluxo de entrada; e a sessão precisa durar mais que uma compra lenta, ou o cliente volta para a fila no meio.</p></div>
+    <div class="case"><span class="who">Companhias aéreas · overbooking</span><h3>O contraste: vender a mais de propósito</h3>
+      <p><b>Problema:</b> uma fração dos passageiros não aparece, e um avião que decola com lugares vazios perde receita.</p>
+      <p><b>Escolha:</b> as companhias vendem mais assentos que existem com base na taxa histórica de ausências e compensam quem fica de fora. Num show com lugar marcado, isso é inaceitável: duas pessoas com o mesmo assento na mão. Por isso o demo exige "a mais = 0" em todos os cenários (2 e 5), com a condição dentro da escrita.</p>
+      <p><b>Trade-off:</b> sem overbooking, os lugares de quem desiste precisam voltar à venda por outro caminho: a reserva temporária que vence (cenário 4) e a revenda oficial depois.</p></div>
+    <div class="case"><span class="who">Reservar → confirmar</span><h3>O mesmo padrão de carrinho, hotel e voo</h3>
+      <p><b>Problema:</b> pagar leva minutos, e o recurso não pode ficar livre (outro pega) nem preso para sempre (quem desistiu segura).</p>
+      <p><b>Escolha:</b> um estado intermediário com prazo, a reserva temporária, que vira venda quando o pagamento confirma e volta a livre quando vence ou é recusado. No cenário 4, com pagamentos de 1 a 6 min, 5 min de prazo vende 49.744 em 42 min; 2 min gera 26.827 estornos; 20 min prende lugares e mostra "esgotado" a 132.421 pessoas.</p>
+      <p><b>Trade-off:</b> é uma <a href="../messaging/15-saga.html">saga</a> curta: cada saída (pagou, recusou, venceu, timeout) precisa de um passo definido, e o timeout do pagamento é a saída que mais engana (cenário 8).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>UPDATE … SET status = 'HELD', hold_until = now() + interval '10 min' WHERE id = $1 AND status = 'FREE'</code></td><td>a condição vai junto com a escrita: 1 linha afetada é ganhar, 0 é perder (cenário 2: 1.000 idas ao banco, p99 de 1 ms)</td><td>—</td><td>ler "livre" num SELECT e gravar depois: no cenário 2, 40 pessoas recebem "confirmado" pelo mesmo assento</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>SELECT … FOR UPDATE</code></td><td>trava a linha até o COMMIT; correto, mas enfileira todos na mesma linha (cenário 2: p99 de 4.857,5 ms)</td><td>espera sem limite</td><td>manter a transação aberta durante o pagamento: a linha fica travada por minutos</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>FOR UPDATE NOWAIT</code></td><td>falha na hora se a linha está travada, em vez de esperar</td><td>—</td><td>tratar o erro <code>55P03</code> (lock não disponível) como falha do sistema em vez de "assento ocupado, tente outro"</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>FOR UPDATE SKIP LOCKED</code> com <code>ORDER BY</code></td><td>"o melhor livre" sem disputa: cada pedido pula as linhas já travadas (cenário 3: 50.000 vendidos em 3,8 s, 0 conflitos); detalhes na <a href="../storage/21-mvcc-isolation.html">21</a></td><td>—</td><td>sem <code>ORDER BY</code> e <code>LIMIT</code>, a escolha fica arbitrária e o "melhor lugar" não é o melhor</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE UNIQUE INDEX … ON ingressos (assento_id) WHERE status IN ('HELD', 'SOLD')</code></td><td>índice único parcial: o banco recusa um segundo ingresso ativo para o mesmo assento, qualquer que seja o caminho do código</td><td>—</td><td>confiar só na aplicação: um job de revenda ou um script de suporte escapa da regra</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>EXCLUDE USING gist (sala WITH =, periodo WITH &amp;&amp;)</code></td><td>impede intervalos sobrepostos para o mesmo recurso (salas, horários, quartos)</td><td>—</td><td>esquecer a extensão <code>btree_gist</code>, necessária para comparar a coluna escalar com <code>=</code> num índice GiST</td></tr>
+      <tr><td>Qualquer banco</td><td class="param"><code>UPDATE … SET versao = versao + 1 WHERE id = ? AND versao = ?</code></td><td>concorrência otimista: lê, decide e grava se ninguém mudou (cenário 2: 39 conflitos e 1.040 idas)</td><td>—</td><td>no pico de uma linha só, quase todos refazem; serve quando a disputa é rara</td></tr>
+      <tr><td>Redis</td><td class="param"><code>SET hold:A-1 &lt;reserva&gt; NX EX 600</code></td><td>reserva temporária com TTL de 10 min, rápida e fora do banco</td><td>sem TTL</td><td>apagar com <code>DEL</code> sem conferir o dono, e tratar o Redis como a fonte final da venda (failover assíncrono perde chaves; ver a <a href="../partitioning/12-distributed-lock.html">12</a>)</td></tr>
+      <tr><td>Aplicação</td><td class="param">expiração do hold: coluna <code>hold_until</code> + varredura × roda de tempo</td><td>a roda agenda e vence cada reserva em O(1) (<a href="../messaging/31-timing-wheel.html">31</a>); a coluna no banco é a fonte da verdade</td><td>—</td><td>soltar pelo id do assento sem conferir o id da reserva: solta o lugar de quem acabou de pagar</td></tr>
+      <tr><td>Qualquer banco</td><td class="param"><code>UPDATE estoque SET restantes = restantes - 1 WHERE setor = ? AND parte = ? AND restantes &gt; 0</code></td><td>pista sem lugar marcado em N partes (cenário 5: p99 de 37.613 ms com 1 linha, 13 ms com 64, nunca a mais)</td><td>—</td><td>sem um aviso global de "esgotado", cada pedido atrasado varre as N partes antes de saber (64 tentativas)</td></tr>
+      <tr><td>Cloudflare Waiting Room</td><td class="param"><code>total_active_users</code> · <code>new_users_per_minute</code></td><td>quantos podem estar no site e quantos entram por minuto</td><td>— (obrigatórios)</td><td>calibrar por usuário e esquecer que cada compra faz várias chamadas ao backend</td></tr>
+      <tr><td>Cloudflare Waiting Room</td><td class="param"><code>session_duration</code> · <code>queueing_method</code></td><td>quanto dura a sessão de quem entrou; ordem da fila (<code>fifo</code>, <code>random</code>, entre outros)</td><td>5 min · <code>fifo</code></td><td>sessão menor que o tempo de uma compra lenta manda o cliente de volta para a fila no meio do pagamento</td></tr>
+      <tr><td>Limitador</td><td class="param">token bucket por conta (rajada e taxa)</td><td>tentativas no ritmo de uma pessoa (cenário 7: rajada de 2, uma a cada 3 s; robôs caem de 15,4% para 0,6%); ver a <a href="../ratelimiting/01-rate-limiter-token-bucket.html">01</a></td><td>—</td><td>limitar só por IP: o mesmo robô usa muitos endereços, e um escritório inteiro divide um IP</td></tr>
+      <tr><td>Pagamento</td><td class="param">chave de idempotência por reserva + consulta no timeout</td><td>no timeout, pergunta ao provedor antes de soltar (cenário 8: 0 pagaram e ficaram sem lugar, contra 188); ver a <a href="41-payment-system.html">41</a></td><td>—</td><td>soltar o assento no timeout como se fosse recusa</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Filas virtuais</h3><p>Bilheterias grandes e lojas em lançamentos usam salas de espera na frente do site, muitas vezes como produto pronto de CDN, com posição na fila, estimativa de espera e sorteio da ordem para quem chegou antes da abertura.</p></div>
-    <div class="note"><h3>Pré-venda verificada</h3><p>Cadastro antecipado, sorteio de códigos de acesso e limite de ingressos por pessoa reduzem robôs e o pico ao mesmo tempo: menos gente disputando no mesmo minuto.</p></div>
-    <div class="note"><h3>Reserva com contador na tela</h3><p>O prazo para pagar aparece com contagem regressiva; quando vence, o lugar volta para a venda. É o mesmo padrão de carrinhos com estoque limitado, reservas de hotel e de voo.</p></div>
-    <div class="note"><h3>"Melhor disponível"</h3><p>Além do mapa, a venda oferece "N lugares no setor X, os melhores disponíveis", escolhidos no servidor numa operação só. No pico, é o caminho que não briga com ninguém.</p></div>
+    <div class="note"><h3>A garantia fica no banco</h3><p>Condição dentro da escrita e índice único parcial em "um ingresso ativo por assento". Assim nenhum caminho, nem um script de suporte, consegue vender duas vezes.</p></div>
+    <div class="note"><h3>Teste de carga com a abertura real</h3><p>O pico não é a média: são 300 mil no primeiro minuto, todos querendo as mesmas linhas. O teste precisa reproduzir isso para achar a taxa certa da fila e o gargalo das linhas quentes (cenários 5 e 6).</p></div>
+    <div class="note"><h3>Prazo do hold medido</h3><p>O prazo vem da distribuição real de quanto se leva para pagar, não de um número redondo. No cenário 4, 5 min vendeu mais que 2, 10 ou 20. Meça os estornos por hold vencido e os "esgotado" com lugar preso.</p></div>
+    <div class="note"><h3>A fila liga antes</h3><p>A sala de espera abre antes da venda, sorteia a ordem de quem chegou cedo e avisa "esgotado" a todos de uma vez. Ligar quando o site já caiu é tarde.</p></div>
+    <div class="note"><h3>Mapa da borda, escolha no servidor</h3><p>O mapa sai de cache ou CDN com 1 a 2 s de atraso; no pico, a opção "N lugares no setor X, os melhores" é escolhida no servidor numa operação só (cenário 3: 50.000 vendidos em 3,8 s).</p></div>
+    <div class="note"><h3>Conciliar reservas e pagamentos</h3><p>Todo dia, comparar quem pagou com quem tem ingresso. O caso "pagou e ficou sem lugar" (188 no cenário 8, sem consulta) tem que ser zero ou ter dono e prazo para resolver.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
   <div>
     <details><summary>Como garantir que um assento não seja vendido duas vezes?</summary>
-      <p>Fazer a verificação e a escrita na mesma operação atômica: <code>UPDATE assentos SET status = 'HELD', dono = ? WHERE id = ? AND status = 'FREE'</code>. Se voltar 1 linha, o assento é seu; 0, já foi. Ler e depois gravar abre uma janela onde vários leem "livre". Lock pessimista também funciona, mas enfileira todos na mesma linha.</p></details>
+      <p>Fazer a verificação e a escrita na mesma operação atômica: <code>UPDATE assentos SET status = 'HELD', dono = ? WHERE id = ? AND status = 'FREE'</code>. Se voltar 1 linha, o assento é seu; 0, já foi. Ler e depois gravar abre uma janela onde vários leem "livre": no cenário 2, 40 pessoas recebem "confirmado". Um índice único parcial nos ingressos ativos garante o mesmo em qualquer caminho.</p>
+      <p class="fu"><b>Follow-up:</b> e com lock pessimista? Também é correto, mas enfileira todos na mesma linha: o último dos 1.000 espera quase 5 s para descobrir que perdeu.</p>
+      <p class="pit"><b>Erro comum:</b> verificar no cache ou na aplicação e só gravar no banco depois.</p></details>
     <details><summary>Por que uma reserva temporária, e qual prazo usar?</summary>
-      <p>Para que ninguém pague por um lugar que outro também está pagando. O prazo equilibra dois erros: curto demais corta quem está no meio do pagamento (estornos); longo demais prende lugares de quem desistiu e mostra "esgotado" à toa. A expiração fica numa roda de tempo ou num TTL do Redis, e conferir "ainda é o mesmo hold" evita soltar o lugar de quem já pagou.</p></details>
+      <p>Para que ninguém pague por um lugar que outro também está pagando. O prazo equilibra dois erros: curto demais corta quem está no meio do pagamento (2 min: 26.827 estornos no cenário 4); longo demais prende lugares de quem desistiu e mostra "esgotado" à toa (20 min: 132.421 pessoas). Aqui, 5 min vendeu mais.</p>
+      <p class="fu"><b>Follow-up:</b> e se o cliente pedir mais tempo? Estenda uma vez, com limite, pelo id da reserva; nunca crie uma reserva nova para o mesmo lugar.</p>
+      <p class="pit"><b>Erro comum:</b> soltar pelo id do assento sem conferir o id da reserva, e liberar o lugar de quem acabou de pagar.</p></details>
     <details><summary>Como aguentar centenas de milhares de pessoas no mesmo minuto?</summary>
-      <p>Separar leitura de escrita: o mapa sai de cache ou CDN, com atraso aceito. As compras passam por uma sala de espera que admite só o que o backend aguenta. Sem isso, o excesso vira erros, novas tentativas e reservas que vencem no meio: o sistema trabalha no limite e quase nada termina.</p></details>
-    <details><summary>E os setores sem lugar marcado?</summary>
-      <p>São um contador com decremento atômico e condição "restantes &gt; 0". Uma linha só é um gargalo (o lock dura até o commit), então o estoque é dividido em N sub-contadores. Nunca vende a mais, e "quantos restam" passa a ser uma soma (ou um valor aproximado atualizado a cada segundo).</p></details>
-    <details><summary>Como lidar com robôs?</summary>
-      <p>Primeiro limitar o volume por conta e por dispositivo (token bucket) e o número de ingressos por conta. Como robôs criam muitas contas, o que resolve de verdade é tornar contas caras: verificação, pré-cadastro, sorteio de acesso, limite por cartão.</p></details>
-    <details><summary>O que fazer quando o pagamento dá timeout?</summary>
-      <p>Não tratar como recusa. Consultar o provedor pela chave de idempotência da transação e só então confirmar ou soltar o assento. Soltar na hora pode revender um lugar que já foi pago.</p></details>
-    <details><summary>Mapa ao vivo ou com cache?</summary>
-      <p>Cache com TTL curto. Mapa ao vivo custa uma leitura no banco por visualização e quase não reduz os conflitos, porque entre ver e clicar passam segundos. O que reduz conflitos é deixar o servidor escolher o lugar, ou espalhar as escolhas.</p></details>
+      <p>Separar leitura de escrita: o mapa sai de cache ou CDN, com atraso aceito. As compras passam por uma sala de espera que admite só o que o backend aguenta. Sem isso, o excesso vira erros, novas tentativas e reservas que vencem no meio: no cenário 6, só 1.520 compras terminam em 10 min, contra 25.000 em 100 s com a fila.</p>
+      <p class="fu"><b>Follow-up:</b> qual a taxa de saída da fila? A capacidade medida do backend dividida pelo número de chamadas por compra, com folga.</p>
+      <p class="pit"><b>Erro comum:</b> só aumentar servidores: a disputa é por poucas linhas, e mais servidores só aumentam a fila no banco.</p></details>
+    <details><summary>Por que ingressos são diferentes de um e-commerce comum?</summary>
+      <p>Cada item é único (um assento), a demanda chega toda no mesmo minuto e é muitas vezes maior que a oferta. O problema não é o volume total de escritas (50 mil vendas cabem em qualquer banco), é a disputa pelas mesmas linhas e o mapa lido 100 mil vezes por segundo (cenário 1).</p>
+      <p class="fu"><b>Follow-up:</b> e uma loja com lançamento de tênis em edição limitada? É o mesmo problema, com um contador no lugar do mapa: vale o cenário 5.</p>
+      <p class="pit"><b>Erro comum:</b> dimensionar pela média do dia em vez do primeiro minuto da abertura.</p></details>
   </div>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>FOR UPDATE, otimista ou UPDATE condicional: quando usar cada um?</summary>
+      <p>Condicional quando a decisão cabe numa linha e numa condição: uma ida ao banco, ninguém espera ninguém. Otimista quando a decisão precisa ler e calcular antes, e a disputa é rara (39 conflitos no cenário 2). <code>FOR UPDATE</code> quando várias linhas precisam mudar juntas, sempre com transação curta, e <code>SKIP LOCKED</code> para "o melhor disponível".</p>
+      <p class="fu"><b>Follow-up:</b> e para reservar 4 lugares lado a lado? Uma transação que trava os 4 em ordem fixa (para não haver deadlock) ou um UPDATE condicional nas 4 linhas que só vale se afetar 4.</p>
+      <p class="pit"><b>Erro comum:</b> usar otimista numa linha disputada por mil: quase todos refazem.</p></details>
+    <details><summary>E os setores sem lugar marcado?</summary>
+      <p>São um contador com decremento atômico e condição "restantes &gt; 0". Uma linha só é um gargalo (o lock dura até o commit: p99 de 37.613 ms no cenário 5), então o estoque é dividido em N sub-contadores (64 partes: 13 ms). Nunca vende a mais, e "quantos restam" passa a ser uma soma ou um valor aproximado.</p>
+      <p class="fu"><b>Follow-up:</b> como saber que esgotou sem varrer as N partes? Uma marca global de "esgotado", gravada quando a última parte zera, que todos consultam primeiro.</p>
+      <p class="pit"><b>Erro comum:</b> guardar o estoque só em cache e decrementar lá: um failover vende a mais.</p></details>
+    <details><summary>Como lidar com robôs?</summary>
+      <p>Primeiro limitar o volume por conta e por dispositivo (token bucket) e o número de ingressos por conta. No cenário 7, os robôs caem de 29,8% para 15,4% com o limite de 4 por conta e para 0,6% com o token bucket. Como robôs criam muitas contas, o que resolve de verdade é tornar contas caras: verificação, pré-cadastro, sorteio de acesso.</p>
+      <p class="fu"><b>Follow-up:</b> e CAPTCHA? Ajuda como mais uma barreira na entrada da fila, não como a única; o que pesa é o custo por conta.</p>
+      <p class="pit"><b>Erro comum:</b> limitar só por IP.</p></details>
+    <details><summary>O que fazer quando o pagamento dá timeout?</summary>
+      <p>Não tratar como recusa. Consultar o provedor pela chave de idempotência da reserva e só então confirmar ou soltar o assento. No cenário 8, soltar na hora deixa 188 pessoas que pagaram sem lugar; consultar zera esse número ao custo de segurar o lugar mais um pouco (p99 de 90 s para resolver).</p>
+      <p class="fu"><b>Follow-up:</b> e se a consulta também não responde? O hold segue até o prazo final; a conciliação diária resolve o resto com estorno.</p>
+      <p class="pit"><b>Erro comum:</b> reenviar a cobrança com uma chave nova.</p></details>
+    <details><summary>Como expirar milhões de reservas no prazo?</summary>
+      <p>A fonte da verdade é a coluna <code>hold_until</code> no banco; a expiração ativa vem de uma roda de tempo (um balde por segundo, O(1) por reserva) ou de uma varredura indexada. Soltar é um UPDATE condicional pelo id da reserva e pelo estado ainda HELD.</p>
+      <p class="fu"><b>Follow-up:</b> e se o serviço que expira reinicia? Ao subir, ele varre <code>hold_until &lt; now()</code> e recoloca o resto na roda; a roda é só aceleração.</p>
+      <p class="pit"><b>Erro comum:</b> depender só do TTL do Redis, sem registro durável da reserva.</p></details>
+    <details><summary>Mapa ao vivo ou com cache?</summary>
+      <p>Cache com TTL curto. Mapa ao vivo custa uma leitura no banco por visualização e quase não reduz os conflitos, porque entre ver e clicar passam segundos: no cenário 3, ao vivo vende 37.264 e com cache de 1 s, 29.764, ambos longe dos 50.000 de quando o servidor escolhe.</p>
+      <p class="fu"><b>Follow-up:</b> e quando o app escolhe "o melhor" pelo mapa? Todos escolhem o mesmo lugar: 2.450 vendidos e 995.638 conflitos.</p>
+      <p class="pit"><b>Erro comum:</b> gastar o banco em leituras do mapa no pico.</p></details>
+  </div>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>Show de 50 mil lugares e 2 milhões na fila: o que acontece?</summary>
+      <p>A fila admite no ritmo do backend e, quando os lugares acabam, avisa "esgotado" a todos de uma vez. Quase todos não vão comprar; o objetivo é que isso seja dito cedo e sem erros no meio. Pré-cadastro e sorteio de acesso reduzem quem entra na fila de fato.</p>
+      <p class="fu"><b>Follow-up:</b> e os holds que vencem depois do "esgotado"? Voltam para quem ainda está na fila, em lotes; se ninguém está, para uma revenda posterior.</p>
+      <p class="pit"><b>Erro comum:</b> deixar todos entrarem "para ver" e descobrir o esgotado no pagamento.</p></details>
+    <details><summary>O cliente pagou e o lugar foi para outro. Como chegou aí, e como evitar?</summary>
+      <p>Quase sempre é o timeout do pagamento tratado como recusa, ou a expiração do hold soltando o lugar no meio do pagamento. Evita-se consultando o pagamento antes de soltar, conferindo o id da reserva ao soltar e conciliando pagamentos com ingressos.</p>
+      <p class="fu"><b>Follow-up:</b> e o cliente que já está nessa situação? Oferecer lugar equivalente ou estorno imediato, com registro do caso.</p>
+      <p class="pit"><b>Erro comum:</b> confirmar o ingresso só pela notificação do provedor, que pode chegar depois do vencimento.</p></details>
+    <details><summary>FIFO ou sorteio na sala de espera?</summary>
+      <p>Para quem chega depois da abertura, ordem de chegada. Para quem chegou antes, sorteio: com FIFO, 100% dos vencedores chegaram nos 3 primeiros minutos da janela de 30; com sorteio, 10%, a mesma fração de quem chegou nesse período (cenário 6). FIFO premia quem tem mais abas e robôs mais rápidos.</p>
+      <p class="fu"><b>Follow-up:</b> como evitar várias posições por pessoa? Uma posição por conta verificada.</p>
+      <p class="pit"><b>Erro comum:</b> abrir a fila na hora exata da venda, sem janela de chegada.</p></details>
+    <details><summary>Como testar?</summary>
+      <p>Teste de corrida determinístico (mil compradores no mesmo assento: exatamente 1 confirmado), teste de carga com a curva da abertura, testes com o pagamento falhando, demorando e respondendo tarde, e um verificador que confere ao fim: nenhum assento com dois ingressos, nenhum pagamento sem ingresso.</p>
+      <p class="fu"><b>Follow-up:</b> e em produção? O mesmo verificador roda como conciliação diária.</p>
+      <p class="pit"><b>Erro comum:</b> testar só o caminho feliz com poucos usuários.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: banco e relógio simulados em memória, sementes fixas, sem rede de verdade. 50 mil lugares e 400 mil pessoas no 1º minuto no cenário 1; 1.000 compradores no mesmo assento nos mesmos 100 ms no cenário 2; 200 mil compradores em 10 setores no cenário 3; pagamentos de 1 a 6 min e 30% de desistências no cenário 4; 20 mil ingressos de pista, decremento com lock de 2 ms, no cenário 5; 300 mil pessoas e backend de 1.000 req/s no cenário 6; 40 operadores com 50 contas no cenário 7; 10 mil reservas com 4% de timeout no cenário 8. São números do modelo, não de uma bilheteria real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/ticketing/TicketingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=42</code>.</p>
 </section>
 

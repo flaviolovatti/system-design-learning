@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (tokens do exemplo 25).
-   Três editores ao vivo no topo (ingênuo × OT × CRDT); depois arquitetura → posição não basta → lock → OT → CRDT → intenção → offline → cursores → persistência → escala → OT × CRDT → produção → entrevista. */
+   Três editores ao vivo no topo (ingênuo × OT × CRDT); depois arquitetura → posição não basta → lock → OT → CRDT → intenção → offline → cursores → persistência → escala → OT × CRDT → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -167,6 +167,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+details p + p { margin-top: 8px; }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -175,9 +189,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
     <a href="51-web-crawler.html">51 · Web crawler</a>
     <a href="52-collaborative-editing.html" aria-current="page">52 · Edição colaborativa</a>
     <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 52 · estudo de caso</span>
   <h1>Edição colaborativa</h1>
@@ -443,7 +472,7 @@ CRDT RGA  Ana e Bia veem "Olá pessoalmundo!"</pre>
 log: 200.000 operações
 
 só o log              abrir reaplica 200.000
-                      (60 ms nesta máquina)
+                      (o texto confere: sim)
 snapshot a cada 10 mil abrir reaplica  10.000
 snapshot a cada 1 mil  abrir reaplica   1.000</pre>
     </div>
@@ -491,36 +520,154 @@ uma aula com 200 editores no mesmo documento:
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>As peças dos cenários têm nome nos editores que existem de verdade. CRDTs em geral, local-first, Figma e as funções de sincronização do Yjs e do Automerge estão na <a href="../partitioning/26-crdts.html">26</a>; presença e conexões persistentes, na <a href="34-chat-presence.html">34</a>. Aqui fica o que é específico de <em>texto</em> e de OT. Detalhes internos de produtos comerciais aparecem só onde foram publicados.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Ellis e Gibbs · 1989</span><h3>A primeira OT, e o primeiro tropeço</h3>
+      <p><b>Problema:</b> editores em várias máquinas aplicando edições por posição divergem, como o ingênuo do cenário 1 (1.000 de 1.000 sessões divergentes).</p>
+      <p><b>Escolha:</b> o algoritmo dOPT transforma cada operação recebida contra as concorrentes já aplicadas, sem servidor.</p>
+      <p><b>Trade-off:</b> depois se mostrou que, sem uma ordem central, há casos em que as cópias ainda divergem. Boa parte da pesquisa seguinte em OT ponto a ponto tentou consertar isso, e foi aí que um servidor que ordena virou a saída prática.</p></div>
+    <div class="case"><span class="who">Jupiter (1995) → Google Wave → Google Docs</span><h3>Um servidor que dá a ordem</h3>
+      <p><b>Problema:</b> fazer OT convergir sempre, sem provar propriedades difíceis para N participantes ao mesmo tempo.</p>
+      <p><b>Escolha:</b> o Jupiter (Nichols et al., Xerox PARC) reduz tudo a pares cliente–servidor: o servidor define a ordem e cada lado transforma o que chega contra o que ainda não teve confirmado. O Google Wave construiu sobre essa ideia, e o Google Docs segue a mesma linha com um servidor por documento.</p>
+      <p><b>Trade-off:</b> converge sempre (cenário 1: 0 de 1.000), mas custa as confirmações (1.200 mensagens por sessão contra 600 do CRDT) e 33,9 transformações por edição, e o documento depende do servidor dele.</p></div>
+    <div class="case"><span class="who">ShareDB (antes ShareJS)</span><h3>OT sobre JSON com versão</h3>
+      <p><b>Problema:</b> colaborar em documentos estruturados (formulários, listas, texto rico), não só em uma string.</p>
+      <p><b>Escolha:</b> cada operação vai com a versão do documento em que foi criada; o servidor transforma contra as operações que entraram desde essa versão, grava e repassa. Os tipos de operação (<code>json0</code>, texto, texto rico) são plugáveis.</p>
+      <p><b>Trade-off:</b> o servidor precisa guardar o log desde a versão mais antiga que um cliente ainda pode mandar. Um cliente que fica muito tempo fora obriga a manter esse histórico, o lado OT do cenário 4.</p></div>
+    <div class="case"><span class="who">Etherpad · EasySync</span><h3>Changesets que se compõem</h3>
+      <p><b>Problema:</b> mandar cada tecla como uma operação separada faz a fila represada demorar para escoar: no cenário 4, 300 operações uma por ida e volta levam 60,2 s.</p>
+      <p><b>Escolha:</b> o Etherpad representa as mudanças como changesets que podem ser compostos: várias edições locais viram um changeset só antes de sair, e o servidor transforma changeset contra changeset.</p>
+      <p><b>Trade-off:</b> resolve o reencontro e a rajada de teclas com pouca mensagem, mas a granularidade do histórico passa a ser o changeset, não a tecla.</p></div>
+    <div class="case"><span class="who">Yjs · YATA</span><h3>CRDT de texto que coube no navegador</h3>
+      <p><b>Problema:</b> um id por caractere e os tombstones pesam: no cenário 5, 22,4× a memória do texto puro, com 67% de tombstones.</p>
+      <p><b>Escolha:</b> o algoritmo YATA, da família do RGA, com ids consecutivos do mesmo autor guardados como um intervalo, mais um protocolo separado de <em>awareness</em> para cursores e presença e providers por WebSocket ou WebRTC.</p>
+      <p><b>Trade-off:</b> o servidor vira opcional (cenário 4: reencontro em 0,2 s), mas o documento carrega o histórico de quem escreveu, e versões antigas só podem ser restauradas se a coleta de tombstones estiver desligada.</p></div>
+    <div class="case"><span class="who">Kleppmann et al. · intercalação</span><h3>Convergir não é preservar a intenção</h3>
+      <p><b>Problema:</b> dois usuários digitam palavras no mesmo ponto ao mesmo tempo. Alguns CRDTs de texto (os que usam posições fracionárias, como Logoot e LSEQ) podem intercalar os caracteres das duas palavras, como o "mpuensdsoo" do cenário 3.</p>
+      <p><b>Escolha:</b> o artigo sobre anomalias de intercalação em editores colaborativos (2019) descreveu o problema; algoritmos posteriores, como o Fugue, foram desenhados para não intercalar.</p>
+      <p><b>Trade-off:</b> o RGA do cenário 3 mantém "mundo" e "pessoal" inteiros, mas a ordem entre as duas palavras é decidida pela regra de desempate, não por ninguém. Intenção é um requisito separado da convergência.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa. As funções de troca de estado do Yjs e do Automerge estão na <a href="../partitioning/26-crdts.html">26</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Yjs</td><td class="param"><code>Y.Text</code> · <code>insert</code> · <code>delete</code> · <code>observe</code></td><td>texto compartilhado; o índice da edição vale no estado local, e a biblioteca o converte em ids</td><td>—</td><td>guardar índices numéricos fora do Yjs (comentários, marcações) e vê-los apontar para o lugar errado depois de edições remotas</td></tr>
+      <tr><td>Yjs</td><td class="param"><code>createRelativePositionFromTypeIndex</code></td><td>posição ancorada no id de um caractere, para cursores e seleções</td><td>—</td><td>mandar o cursor como número: ele "pula" quando alguém edita antes dele</td></tr>
+      <tr><td>Yjs (y-protocols)</td><td class="param"><code>awareness</code> · <code>setLocalStateField</code></td><td>estado efêmero de cada cliente (cursor, nome, cor), fora do documento</td><td>cliente some depois de 30 s sem atualização</td><td>gravar presença dentro do documento e inflar o histórico com cada movimento de cursor</td></tr>
+      <tr><td>Yjs</td><td class="param"><code>UndoManager</code> · <code>captureTimeout</code> · <code>trackedOrigins</code></td><td>desfazer por usuário: só as transações das origens rastreadas, agrupadas por intervalo</td><td>500 ms</td><td>usar um undo global e desfazer o que outra pessoa digitou</td></tr>
+      <tr><td>Yjs</td><td class="param"><code>gc</code> + <code>Y.snapshot</code></td><td>restaurar versões antigas a partir de snapshots</td><td><code>gc</code> ligado</td><td>prometer histórico de versões com a coleta ligada: os tombstones necessários já foram descartados</td></tr>
+      <tr><td>Yjs providers</td><td class="param"><code>y-websocket</code> × <code>y-webrtc</code></td><td>relay central × ponta a ponta entre navegadores</td><td>—</td><td>achar que WebRTC dispensa servidor: a sinalização e a persistência ainda precisam de um</td></tr>
+      <tr><td>ShareDB</td><td class="param"><code>doc.submitOp</code> · <code>doc.version</code></td><td>envia a operação com a versão de origem; o servidor transforma e incrementa</td><td>—</td><td>aplicar a operação no banco por fora do ShareDB e deixar a versão inconsistente com o conteúdo</td></tr>
+      <tr><td>ShareDB</td><td class="param">tipos <code>json0</code> · texto · texto rico</td><td>define as regras de transformação de cada tipo de operação</td><td>—</td><td>misturar tipos no mesmo documento sem conversão</td></tr>
+      <tr><td>ShareDB</td><td class="param">snapshots de marco (<code>milestoneDb</code>)</td><td>guarda o documento a cada N versões para abrir e consultar versões rápido</td><td>desligado</td><td>reaplicar o log inteiro em cada abertura, os 200.000 do cenário 6</td></tr>
+      <tr><td>ot.js (cliente OT)</td><td class="param">estados <code>Synchronized</code> · <code>AwaitingConfirm</code> · <code>AwaitingWithBuffer</code></td><td>no máximo uma operação em voo; as seguintes se compõem num buffer</td><td>—</td><td>mandar cada tecla sem esperar a confirmação e transformar contra o estado errado</td></tr>
+      <tr><td>Automerge</td><td class="param"><code>splice</code> · <code>updateText</code></td><td>edita texto por posição local; <code>updateText</code> calcula a diferença a partir do texto novo</td><td>—</td><td>trocar o texto inteiro a cada tecla e transformar uma edição pequena em apagar e reinserir tudo</td></tr>
+      <tr><td>servidor do documento</td><td class="param">snapshot a cada N operações</td><td>abrir = último snapshot + resto do log (cenário 6: 200.000 → 10.000 → 1.000)</td><td>—</td><td>tratar o snapshot como fonte da verdade e perder a capacidade de refazê-lo do log</td></tr>
+      <tr><td>cliente</td><td class="param">agrupamento de teclas</td><td>junta teclas num intervalo curto antes de mandar (cenário 7: 2 edições/s por editor)</td><td>—</td><td>agrupar demais e fazer a colaboração parecer travada</td></tr>
+      <tr><td>servidor do documento</td><td class="param">limite de tamanho e de taxa por operação</td><td>recusa operações gigantes ou rajadas de um cliente</td><td>—</td><td>confiar no cliente e deixar um editor com bug apagar o documento de todos (o log permite voltar)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Google Docs</h3><p>Usa Operational Transformation com servidor central, na linha do Jupiter e do Google Wave: o servidor ordena as operações de cada documento e o cliente transforma o que chega contra o que ainda não teve confirmado.</p></div>
-    <div class="note"><h3>Figma</h3><p>Tem um servidor por documento que é a autoridade, com ideias emprestadas de CRDTs para propriedades dos objetos (o último a escrever numa propriedade vence), segundo o que a empresa publicou sobre o multiplayer dela.</p></div>
-    <div class="note"><h3>Yjs e Automerge</h3><p>Bibliotecas de CRDT para texto e JSON, usadas em editores colaborativos e apps local-first. O Yjs usa o algoritmo YATA, da família do RGA, com codificação compacta de ids.</p></div>
-    <div class="note"><h3>VS Code Live Share</h3><p>Edição de código em tempo real entre máquinas, com um anfitrião da sessão. Mostra o mesmo conjunto de problemas: concorrência no texto, cursores dos outros e presença.</p></div>
+    <div class="note"><h3>Um dono por documento</h3><p>Com OT, todos os editores de um documento precisam do mesmo servidor (<a href="../partitioning/04-consistent-hashing.html">04</a>, <a href="../partitioning/29-sharding.html">29</a>). Mover um documento de servidor é uma passagem de bastão: o antigo para de aceitar, o novo carrega o log e os clientes reconectam.</p></div>
+    <div class="note"><h3>Compor antes de mandar</h3><p>Teclas em rajada e filas represadas viram uma operação só. É a diferença entre os 60,2 s do OT ingênuo do cenário 4 e um reencontro em uma ida e volta.</p></div>
+    <div class="note"><h3>Log e snapshot</h3><p>O log é o histórico e a fonte da verdade; o snapshot é um atalho que pode ser refeito (<a href="../messaging/16-cqrs-event-sourcing.html">16</a>). Versões nomeadas são snapshots guardados.</p></div>
+    <div class="note"><h3>Presença fora do documento</h3><p>Cursores e "quem está aqui" vão por um canal efêmero, com limite de frequência e expiração, sem passar pelo log (<a href="34-chat-presence.html">34</a>).</p></div>
+    <div class="note"><h3>Desfazer é por pessoa</h3><p>O undo de cada usuário desfaz só as edições dele, transformadas contra o que os outros fizeram depois. Um undo global num documento compartilhado apaga o trabalho de quem não pediu.</p></div>
+    <div class="note"><h3>Testar convergência com sorteio</h3><p>Milhares de sessões com edições e latências aleatórias, comparando as cópias no fim, como as 1.000 sessões do cenário 1. Casos escritos à mão quase nunca acham as divergências que aparecem com três editores.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
   <div>
     <details><summary>Projete um editor colaborativo como o Google Docs.</summary>
-      <p>Cada cliente guarda uma cópia e aplica as próprias edições na hora. As edições vão por WebSocket para um servidor por documento (roteado pelo id), que as ordena, transforma (OT) e repassa aos outros. O log de operações é persistido com snapshots periódicos, o que dá histórico e abertura rápida. Cursores e presença vão por um canal efêmero. Discuta o offline, o documento com muitos editores (fan-out) e por que a ordem por documento exige um único servidor por documento.</p></details>
+      <p>Cada cliente guarda uma cópia e aplica as próprias edições na hora. As edições vão por WebSocket para um servidor por documento (roteado pelo id), que as ordena, transforma (OT) e repassa aos outros. O log de operações é persistido com snapshots periódicos, o que dá histórico e abertura rápida. Cursores e presença vão por um canal efêmero. Discuta o offline, o documento com muitos editores (fan-out) e por que a ordem por documento exige um único servidor por documento.</p>
+      <p class="fu"><b>Follow-up:</b> e se o servidor do documento cair? Outro carrega o log e os clientes reconectam e reenviam o que não teve confirmação; as operações têm id, então reenviar não duplica (<a href="../messaging/14-exactly-once.html">14</a>).</p>
+      <p class="pit"><b>Erro comum:</b> desenhar o armazenamento e esquecer que o problema central é a concorrência no texto.</p></details>
     <details><summary>Por que não aplicar as edições pela posição?</summary>
-      <p>Porque a posição só vale no documento em que a edição foi criada. Se outra edição entrou antes, "posição 12" aponta para outro caractere em cada cópia, e elas divergem. Na demo, isso aconteceu em 1.000 de 1.000 sessões com três editores.</p></details>
-    <details><summary>Como funciona o Operational Transformation?</summary>
-      <p>Uma função transforma uma operação contra outra concorrente já aplicada, ajustando a posição (inserção antes desloca, remoção antes recua, empates decididos por id). Com um servidor que define a ordem, cada operação é transformada contra as que entraram depois da revisão que o cliente viu, e o cliente transforma o que chega contra o que ainda não teve confirmado.</p></details>
-    <details><summary>Como um CRDT de texto evita conflitos?</summary>
-      <p>Cada caractere ganha um id único e imutável, e inserir é "depois do caractere de id X". Inserções concorrentes no mesmo lugar são ordenadas por uma regra que só depende dos ids, então todas as réplicas chegam à mesma ordem em qualquer ordem de entrega. Apagar marca tombstones. O custo é metadado por caractere.</p></details>
+      <p>Porque a posição só vale no documento em que a edição foi criada. Se outra edição entrou antes, "posição 12" aponta para outro caractere em cada cópia, e elas divergem. No cenário 1, isso aconteceu em 1.000 de 1.000 sessões com três editores.</p>
+      <p class="fu"><b>Follow-up:</b> e com latência zero? Ainda há edições concorrentes; a latência só aumenta a janela.</p>
+      <p class="pit"><b>Erro comum:</b> achar que ordenar por timestamp resolve: a posição continua errada para quem editou no meio tempo.</p></details>
+    <details><summary>Por que não travar o documento enquanto alguém digita?</summary>
+      <p>Porque vira fila. No cenário 2, com 3 editores e lock do documento, a espera média para começar a digitar é de 3.169 ms (p95 5.920 ms); com 10 editores, 20.816 ms. Lock por parágrafo melhora (365 ms com 3), mas cada rajada ainda espera uma ida e volta. OT e CRDT aplicam a tecla na hora.</p>
+      <p class="fu"><b>Follow-up:</b> onde o lock ainda faz sentido? Em edições raras e grandes, como trocar o modelo de um formulário, não em digitação.</p>
+      <p class="pit"><b>Erro comum:</b> esquecer que mesmo sem disputa o lock custa uma ida e volta antes da primeira tecla aparecer.</p></details>
     <details><summary>OT ou CRDT?</summary>
-      <p>OT quando há um servidor central e se quer pouco metadado no cliente (o caminho do Google Docs). CRDT quando se precisa de offline longo, ponta a ponta ou vários servidores sem coordenação (local-first). Na prática, CRDTs modernos com compressão ficaram competitivos, e sistemas com servidor também os usam.</p></details>
-    <details><summary>Como mostrar o cursor dos outros?</summary>
-      <p>O cursor é uma posição e precisa ser transformado como uma edição (OT) ou ancorado no id de um caractere (CRDT). A posição vai por um canal de presença efêmero, com heartbeat, sem persistência e com limite de frequência.</p></details>
-    <details><summary>Como guardar o histórico e abrir rápido?</summary>
-      <p>Guardando o log de operações com revisões (event sourcing) e snapshots a cada N operações. Abrir é carregar o último snapshot e reaplicar o resto; ver uma versão antiga é reaplicar até aquela revisão.</p></details>
+      <p>OT quando há um servidor central e se quer pouco metadado no cliente (o caminho do Google Docs). CRDT quando se precisa de offline longo, ponta a ponta ou vários servidores sem coordenação (local-first). CRDTs modernos com compressão ficaram competitivos, e sistemas com servidor também os usam.</p>
+      <p class="fu"><b>Follow-up:</b> quanto custa o metadado? No cenário 5, 22,4× o texto puro antes de compressão, com 67% de tombstones.</p>
+      <p class="pit"><b>Erro comum:</b> dizer que CRDT "não tem conflito": tem, só que todos resolvem igual; a intenção ainda pode ficar estranha.</p></details>
   </div>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>Como funciona o Operational Transformation?</summary>
+      <p>Uma função transforma uma operação contra outra concorrente já aplicada, ajustando a posição: inserção antes desloca, remoção antes recua, empate decidido por id. Com um servidor que define a ordem, cada operação é transformada contra as que entraram depois da revisão que o cliente viu, e o cliente transforma o que chega contra o que ainda não teve confirmado. No cenário 1, isso dá 33,9 transformações por edição.</p>
+      <p class="fu"><b>Follow-up:</b> por que o cliente só manda uma operação por vez? Para transformar sempre contra um estado conhecido; as seguintes se compõem num buffer.</p>
+      <p class="pit"><b>Erro comum:</b> tentar OT ponto a ponto sem servidor: foi onde os algoritmos originais falharam.</p></details>
+    <details><summary>Como um CRDT de texto evita conflitos?</summary>
+      <p>Cada caractere ganha um id único e imutável, e inserir é "depois do caractere de id X". Inserções concorrentes no mesmo lugar são ordenadas por uma regra que só depende dos ids, então todas as réplicas chegam à mesma ordem em qualquer ordem de entrega. Apagar marca um tombstone.</p>
+      <p class="fu"><b>Follow-up:</b> quando o tombstone pode sumir? Só quando todas as réplicas viram o delete e ninguém mais vai inserir depois dele.</p>
+      <p class="pit"><b>Erro comum:</b> usar posições fracionárias sem pensar na intercalação de palavras concorrentes.</p></details>
+    <details><summary>Ana e Bia digitam no mesmo ponto. O que aparece?</summary>
+      <p>No cenário 3, o ingênuo embaralha e diverge ("Olá pessoaloudnm!" × "Olá mundoslaospe!"). OT dá "Olá mundopessoal!" e o RGA dá "Olá pessoalmundo!" nas duas telas: cada palavra inteira, numa ordem decidida pelo desempate. Convergir não basta; "mpuensdsoo" também seria igual nas duas telas.</p>
+      <p class="fu"><b>Follow-up:</b> dá para escolher a ordem? Não de forma justa sem mais informação; o importante é não intercalar e ser igual em todos.</p>
+      <p class="pit"><b>Erro comum:</b> testar só convergência e não olhar o texto que sai.</p></details>
+    <details><summary>Um editor fica 10 minutos offline. E agora?</summary>
+      <p>No cenário 4, os dois convergem. O CRDT troca as operações acumuladas de uma vez e sincroniza em 0,2 s. O OT deste demo manda uma operação por ida e volta e leva 60,2 s para escoar 299 operações; com composição, seria uma só.</p>
+      <p class="fu"><b>Follow-up:</b> e se ficar uma semana fora? Com OT, o servidor precisa do log desde a versão do cliente; com CRDT, o problema é o tamanho do estado a trocar.</p>
+      <p class="pit"><b>Erro comum:</b> descartar o log antigo no servidor e não ter como transformar as edições de quem volta.</p></details>
+    <details><summary>Como mostrar o cursor dos outros?</summary>
+      <p>O cursor é uma posição e precisa ser transformado como uma edição (OT) ou ancorado no id de um caractere (CRDT). Vai por um canal de presença efêmero, com heartbeat e expiração, sem persistência e com limite de frequência (<a href="34-chat-presence.html">34</a>).</p>
+      <p class="fu"><b>Follow-up:</b> e a seleção? Duas âncoras, início e fim, cada uma presa a um caractere.</p>
+      <p class="pit"><b>Erro comum:</b> gravar o cursor no documento e encher o histórico de movimentos.</p></details>
+    <details><summary>Quanto pesa um CRDT de texto?</summary>
+      <p>No cenário 5, 36.028 caracteres digitados e 23.972 apagados deixam 12.056 vivos e 23.972 tombstones (67%): 528 KB contra 24 KB do texto puro, 22,4×. Bibliotecas reais comprimem ids consecutivos do mesmo autor como intervalos e coletam tombstones quando seguro.</p>
+      <p class="fu"><b>Follow-up:</b> e o histórico de versões? Coletar tombstones impede restaurar versões antigas; é uma escolha de produto.</p>
+      <p class="pit"><b>Erro comum:</b> estimar a memória pelo texto final e esquecer o que foi apagado.</p></details>
+  </div>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>Como guardar o histórico e abrir o documento rápido?</summary>
+      <p>Log de operações com revisões (<a href="../messaging/16-cqrs-event-sourcing.html">16</a>) e snapshots a cada N operações. No cenário 6, com 200.000 operações, abrir só pelo log reaplica 200.000; com snapshot a cada 10.000, no máximo 10.000; a cada 1.000, no máximo 1.000. Ver uma versão antiga é reaplicar até aquela revisão.</p>
+      <p class="fu"><b>Follow-up:</b> com que frequência fazer snapshot? Pelo custo de abrir que se aceita contra o espaço que se paga.</p>
+      <p class="pit"><b>Erro comum:</b> guardar só o snapshot e perder o histórico.</p></details>
+    <details><summary>Uma aula com 200 pessoas editando o mesmo documento.</summary>
+      <p>Pelo cenário 7: 400 operações por segundo entram num servidor e 80.000 mensagens por segundo saem dele. O gargalo é o fan-out, não a ordenação. Agrupe teclas, limite quantos editam ao mesmo tempo e deixe o resto como leitores com atualização menos frequente.</p>
+      <p class="fu"><b>Follow-up:</b> e se o documento for lido por 10 mil? Leitores podem receber o estado por uma camada de distribuição separada, com atraso maior.</p>
+      <p class="pit"><b>Erro comum:</b> tentar dividir o documento entre servidores e perder a ordem única que o OT precisa.</p></details>
+    <details><summary>Ctrl+Z desfez o que a outra pessoa digitou.</summary>
+      <p>O undo precisa ser por usuário: guardar as operações de cada um e, ao desfazer, gerar a inversa transformada contra o que os outros fizeram depois. Bibliotecas como o Yjs fazem isso rastreando a origem das transações.</p>
+      <p class="fu"><b>Follow-up:</b> e se o texto que eu digitei já foi apagado por outro? O undo do meu insert vira nada; o do delete dele não é meu.</p>
+      <p class="pit"><b>Erro comum:</b> implementar undo como "voltar o documento para o estado anterior".</p></details>
+    <details><summary>Como testar um editor colaborativo?</summary>
+      <p>Sessões aleatórias com vários editores, latências diferentes e ordens de entrega embaralhadas, comparando as cópias no fim, como as 1.000 sessões do cenário 1. Inclua cenários de offline (cenário 4), de palavras concorrentes no mesmo ponto (cenário 3) e de reabrir pelo snapshot conferindo o texto (cenário 6).</p>
+      <p class="fu"><b>Follow-up:</b> e no navegador? Os mesmos testes com o cliente real rodando contra um servidor de teste com latência injetada.</p>
+      <p class="pit"><b>Erro comum:</b> testar com dois editores e latência zero, onde quase nada diverge.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado e sementes fixas. Cenário 1: 1.000 sessões de 20 s com três editores, 300 edições cada e latências de 50, 100 e 150 ms. Cenário 2: latência de 100 ms e 10 minutos de digitação. Cenário 3: 200 ms de latência. Cenário 4: um editor offline por 10 minutos. Cenário 5: estimativa de 2 bytes por caractere no texto puro e 15 bytes por elemento no RGA, sem compressão. Cenário 6: documento com 200 mil edições. Cenário 7: estimativas com 200 mil documentos abertos, 2 editores por documento e 2 edições por segundo por editor. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/collabedit/CollabEditDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=52</code>.</p>
 </section>
 

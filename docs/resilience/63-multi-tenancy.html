@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06–08, 32, 57).
-   Serviço compartilhado ao vivo no topo (política, pico, cota; gráfico do p99 por segundo); depois o vizinho barulhento → fila justa → cota → bulkhead → pesos → shuffle sharding → pool × silo → tenant quente → dados → produção → entrevista.
+   Serviço compartilhado ao vivo no topo (política, pico, cota; gráfico do p99 por segundo); depois o vizinho barulhento → fila justa → cota → bulkhead → pesos → shuffle sharding → pool × silo → tenant quente → dados → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo.
    Séries do gráfico: --s-ok (outros tenants) e --s-rej (barulhento), o par validado da página 08. */
 :root {
   --bg: #F3F2F8;
@@ -172,6 +172,20 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -180,6 +194,10 @@ details .table-wrap { margin-top: 10px; border: none; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html">07 · Bulkhead</a>
+    <a href="08-retry-backoff.html">08 · Retry com backoff</a>
+    <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
     <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
     <a href="63-multi-tenancy.html" aria-current="page">63 · Multi-tenancy e isolamento</a>
     <a href="70-autoscaling.html">70 · Autoscaling</a>
@@ -394,14 +412,80 @@ creditLeft--;
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis jeitos conhecidos de dividir a mesma infraestrutura entre muitos clientes. Cada caso aponta para o cenário do demo que mostra o mesmo efeito.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Salesforce · multitenant por metadados</span><h3>Todas as organizações nas mesmas tabelas</h3>
+      <p><b>Problema:</b> milhares de clientes, cada um com objetos e campos próprios, sem criar um banco ou um schema para cada um.</p>
+      <p><b>Escolha:</b> os dados de todos os clientes dividem tabelas genéricas, com o id da organização em toda linha; os objetos e campos de cada cliente são metadados que o motor traduz em consultas. Para que um cliente não monopolize o motor, cada transação tem tetos de consultas, de linhas e de tempo de CPU, os <em>governor limits</em>.</p>
+      <p><b>Por quê:</b> é o cenário 8 levado ao extremo: um pool só, com a multiplexação pagando o custo. Os limites por transação fazem o papel da cota do cenário 4, aplicada a cada execução em vez de a cada segundo.</p>
+      <p><b>Trade-off:</b> quem desenvolve na plataforma tem de escrever código que caiba nos limites (processar em lote, evitar consulta dentro de laço), e o filtro por organização vira uma garantia que o motor inteiro precisa manter.</p></div>
+    <div class="case"><span class="who">AWS · silo, pool e bridge</span><h3>O modelo de isolamento por plano</h3>
+      <p><b>Problema:</b> clientes pequenos querem preço baixo; clientes grandes ou regulados querem isolamento, às vezes por contrato.</p>
+      <p><b>Escolha:</b> os guias de SaaS da AWS chamam de <em>silo</em> a infraestrutura dedicada por tenant, de <em>pool</em> a compartilhada e de <em>bridge</em> a mistura, por camada (por exemplo, computação compartilhada e banco dedicado). O plano do cliente escolhe o modelo, e o acesso aos dados é restringido pelo tenant também no IAM, com políticas que só liberam as chaves daquele tenant.</p>
+      <p><b>Por quê:</b> no cenário 8, o pool precisa de 67 workers e o silo de 239 (3,6×). Pôr só os maiores em silo paga o isolamento onde ele é pedido.</p>
+      <p><b>Trade-off:</b> dois ou três modelos em produção ao mesmo tempo: o deploy, a migração de schema e o monitoramento têm de funcionar em todos, e mover um cliente de um para outro vira um processo.</p></div>
+    <div class="case"><span class="who">Slack · shards por workspace e Vitess</span><h3>Quando um tenant cresce mais que o shard</h3>
+      <p><b>Problema:</b> o MySQL era particionado por workspace. Com clientes corporativos enormes, o shard de um único workspace ficava quente, e não havia como dividi-lo.</p>
+      <p><b>Escolha:</b> a migração para o Vitess, que a Slack descreveu publicamente, permitiu escolher a chave de particionamento por tabela; dados de mensagens passaram a ser divididos por canal, e não mais por workspace.</p>
+      <p><b>Por quê:</b> é o cenário 9: com 64 shards, o shard do maior tenant fica 11,77× acima da média, porque carrega a fatia dele inteira. Uma chave mais fina dentro do tenant espalha a carga (3,52× espalhando só os 3 maiores).</p>
+      <p><b>Trade-off:</b> consultas que antes ficavam num shard (tudo de um workspace) passam a cruzar vários. A chave fina vale para as tabelas que crescem com o tamanho do cliente, não para todas.</p></div>
+    <div class="case"><span class="who">Citus (PostgreSQL distribuído)</span><h3>Distribuir por tenant_id e isolar o grande</h3>
+      <p><b>Problema:</b> um Postgres só não aguenta todos os tenants, e espalhar as linhas de um tenant por vários nós faria todo join virar consulta distribuída.</p>
+      <p><b>Escolha:</b> as tabelas são distribuídas pela coluna <code>tenant_id</code> e co-localizadas: as linhas do mesmo tenant, em todas as tabelas, ficam no mesmo shard, então joins e chaves estrangeiras continuam locais. Para um tenant grande, <code>isolate_tenant_to_new_shard</code> cria um shard só dele, que pode ser movido para um nó próprio.</p>
+      <p><b>Por quê:</b> é a resposta do cenário 9 sem trocar a chave: o tenant enorme não é dividido, mas deixa de dividir o shard com os outros.</p>
+      <p><b>Trade-off:</b> toda consulta precisa filtrar por <code>tenant_id</code> para ir a um shard só; e o nó do maior tenant ainda precisa caber nele sozinho. Quando nem isso basta, só uma chave mais fina resolve, como no caso da Slack.</p></div>
+    <div class="case"><span class="who">Amazon DynamoDB</span><h3>Tenant como chave de partição</h3>
+      <p><b>Problema:</b> com <code>tenant_id</code> como chave de partição, todo o tráfego de um tenant cai na mesma partição, que tem um teto de leitura e escrita por segundo.</p>
+      <p><b>Escolha:</b> o serviço redistribui capacidade para partições quentes e divide partições pelo calor do tráfego (<em>adaptive capacity</em>), sem configuração. Para um tenant que passa disso, o padrão documentado é <em>write sharding</em>: um sufixo na chave (<code>tenant#0</code> … <code>tenant#N</code>) espalha as escritas.</p>
+      <p><b>Por quê:</b> é o "espalhando os 3 maiores" do cenário 9 aplicado à chave: só os tenants grandes ganham sufixo, e os pequenos continuam numa partição só.</p>
+      <p><b>Trade-off:</b> ler o tenant inteiro vira N consultas e uma junção no cliente; e uma única chave de item continua limitada ao teto da partição, por mais que o serviço redistribua.</p></div>
+    <div class="case"><span class="who">Kubernetes · namespace por tenant</span><h3>Multi-tenancy "macia" num cluster só</h3>
+      <p><b>Problema:</b> times ou clientes dividindo um cluster precisam de nomes, permissões e recursos separados, sem um cluster para cada um.</p>
+      <p><b>Escolha:</b> um namespace por tenant, com <code>RoleBinding</code> limitando quem mexe nele, <code>NetworkPolicy</code> negando tráfego entre namespaces, cota e limites padrão de CPU e memória (o lado de recursos está no <a href="07-bulkhead.html">exemplo 07</a>). Para código de clientes que não é confiável, a documentação do projeto recomenda isolamento mais forte: runtime em sandbox ou clusters separados.</p>
+      <p><b>Por quê:</b> é o compartimento do cenário 5 na infraestrutura: o namespace limita o que um tenant consome e enxerga, sem pagar o silo do cenário 8.</p>
+      <p><b>Trade-off:</b> todos os pods dividem o kernel e o plano de controle: um bug de escape de contêiner ou um tenant que sobrecarrega a API do cluster atinge os outros. Por isso o modelo é chamado de "macio".</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem o que um tenant consegue ver e quanto ele consegue gastar. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>ENABLE ROW LEVEL SECURITY</code> + <code>CREATE POLICY … USING (tenant_id = current_setting('app.tenant_id')::uuid)</code></td><td>o banco filtra as linhas de cada consulta pelo tenant da sessão, mesmo que a aplicação esqueça o <code>WHERE</code></td><td>desligado: sem política, a tabela mostra tudo</td><td>o dono da tabela, superusuários e papéis com <code>BYPASSRLS</code> ignoram a política; a aplicação não pode se conectar como dono sem <code>FORCE ROW LEVEL SECURITY</code></td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>SET LOCAL app.tenant_id</code> × <code>SET</code></td><td>define o tenant só para a transação atual, ou para a sessão inteira</td><td>—</td><td>com pool de conexões em modo transação (<a href="../traffic/69-connection-pooling.html">exemplo 69</a>), um <code>SET</code> de sessão sobra na conexão e a próxima requisição, de outro tenant, herda o valor</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>current_setting('app.tenant_id', true)</code></td><td>com o segundo argumento, devolve NULL em vez de erro quando a variável não foi definida</td><td>sem ele: erro</td><td>combinado com <code>tenant_id = …</code>, NULL não casa com nenhuma linha: esquecer de definir nega tudo, que é a falha segura. Trocar por um padrão "qualquer tenant" abre tudo</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>ALTER ROLE … SET statement_timeout</code></td><td>teto de duração por papel: um papel por plano limita a consulta pesada de quem está nele</td><td>0 (sem limite)</td><td>não segura muitas consultas curtas; isso é cota na entrada (cenário 4, <a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a>)</td></tr>
+      <tr><td>Citus</td><td class="param"><code>create_distributed_table('pedidos', 'tenant_id', colocate_with =&gt; …)</code></td><td>distribui por tenant e mantém as tabelas do mesmo tenant no mesmo shard</td><td>—</td><td>consulta sem filtro por <code>tenant_id</code> vai a todos os shards; e tabelas co-localizadas precisam da mesma coluna e do mesmo tipo</td></tr>
+      <tr><td>Citus</td><td class="param"><code>isolate_tenant_to_new_shard('pedidos', 42, 'CASCADE')</code></td><td>tira um tenant do shard que ele divide e o põe num shard só dele, nas tabelas co-localizadas</td><td>—</td><td>o shard novo ainda fica no mesmo nó até ser movido; isolar não é o mesmo que ganhar capacidade</td></tr>
+      <tr><td>DynamoDB</td><td class="param">chave de partição <code>tenant_id</code> com sufixo (<code>tenant#0</code> … <code>tenant#N</code>)</td><td>espalha as escritas de um tenant grande por várias partições</td><td>—</td><td>ler o tenant inteiro exige consultar todos os sufixos; dar sufixo a todos os tenants multiplica o custo das leituras dos pequenos</td></tr>
+      <tr><td>DynamoDB</td><td class="param">adaptive capacity (sem parâmetro)</td><td>redistribui capacidade para partições quentes e divide partições pelo calor</td><td>ligado</td><td>tratar como garantia: uma única chave de item continua presa ao teto da partição</td></tr>
+      <tr><td>AWS IAM</td><td class="param">condição <code>dynamodb:LeadingKeys</code> com <code>${aws:PrincipalTag/tenant}</code></td><td>a credencial só acessa itens cuja chave de partição é o tenant dela</td><td>sem condição: a tabela toda</td><td>a tag vem de quem assume o papel; se o serviço assume o papel com a tag do tenant errado, o IAM libera os dados errados sem reclamar</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>Namespace</code> + <code>RoleBinding</code></td><td>separa nomes e permissões por tenant</td><td>—</td><td>namespace não isola rede, kernel nem nós; é só o escopo onde as outras regras se aplicam</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>NetworkPolicy</code> com <code>podSelector: {}</code> e sem regras de entrada</td><td>nega por padrão o tráfego de entrada nos pods do namespace</td><td>sem política: todo pod fala com todo pod</td><td>só funciona com um plugin de rede que implemente NetworkPolicy; sem ele, a política é aceita e ignorada</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>LimitRange</code></td><td>preenche requests e limits padrão nos contêineres do namespace</td><td>sem padrão</td><td>com cota de CPU ou memória no namespace, pod sem requests é recusado; o <code>LimitRange</code> evita esse erro para quem não declarou</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>PriorityClass</code></td><td>decide quem é despejado primeiro quando falta recurso no nó</td><td>prioridade 0</td><td>dar prioridade alta a todos os tenants pagos anula o efeito; poucas classes, com regra clara</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>runtimeClassName</code> (por exemplo, gVisor ou Kata)</td><td>roda os contêineres do tenant num sandbox com kernel isolado</td><td>runtime padrão (kernel compartilhado)</td><td>custa desempenho e compatibilidade; para código não confiável, cluster separado continua sendo a opção mais simples de explicar</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>AWS</h3><p>Shuffle sharding é descrito publicamente pela AWS (Route 53 e outros serviços), junto com cotas por conta e "cells" que limitam quantos clientes uma falha atinge.</p></div>
-    <div class="note"><h3>Salesforce</h3><p>Conhecida por um modelo multi-tenant em que os dados de muitos clientes dividem tabelas, com limites de execução por tenant (os "governor limits") que impedem um cliente de monopolizar recursos.</p></div>
-    <div class="note"><h3>Slack e Stripe</h3><p>Falam publicamente de limites de taxa por cliente e por endpoint, e de separar o tráfego crítico do de baixa prioridade, para que um cliente não degrade os outros.</p></div>
-    <div class="note"><h3>Bancos e filas</h3><p>Postgres row-level security para isolar por tenant_id; filas por tenant (ou partição por tenant) em sistemas de jobs para que um backlog não atrase todos.</p></div>
+    <div class="note"><h3>Tenant em toda métrica e log</h3><p>p99, erros e consumo por tenant, com um ranking dos maiores. A média do serviço esconde o barulhento: no cenário 2, quem sofre são os outros 39, e o painel geral só mostra "latência alta".</p></div>
+    <div class="note"><h3>O tenant vem da autenticação</h3><p>O id do tenant sai do token ou da sessão validada (<a href="../traffic/67-session-vs-jwt.html">exemplo 67</a>), nunca de um parâmetro ou do corpo da requisição. É a mesma regra para filas, jobs e chamadas internas: o contexto viaja com a mensagem.</p></div>
+    <div class="note"><h3>Teste de vazamento automatizado</h3><p>Dois tenants de teste em todo ambiente, e testes que tentam ler os dados de um com a credencial do outro. Row-level security é a segunda barreira, não a primeira: o código continua filtrando por tenant.</p></div>
+    <div class="note"><h3>Filas e jobs também por tenant</h3><p>A importação gigante quase nunca vem pela API síncrona: vem pelos workers assíncronos. Fila justa por tenant (cenário 3) e cota por tenant valem também para jobs, e-mails e exportações.</p></div>
+    <div class="note"><h3>Plano de saída para o tenant grande</h3><p>Ter pronto o caminho para tirar um cliente do pool: shard próprio, silo ou chave mais fina (cenário 9). Feito às pressas, durante o incidente, é uma migração arriscada no pior momento.</p></div>
+    <div class="note"><h3>Custo por tenant</h3><p>Medir quanto cada cliente consome de CPU, banco e armazenamento. O pool é 3,6× mais barato no cenário 8, mas só fecha a conta se o preço dos planos acompanha o consumo de quem está neles.</p></div>
   </div>
 </section>
 
@@ -409,19 +493,74 @@ creditLeft--;
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
   <div>
+    <h3 class="iv-group">Básicas</h3>
     <details><summary>O que é o problema do vizinho barulhento?</summary>
-      <p>Num sistema compartilhado, um tenant que consome demais (pico, robô, consulta pesada) degrada todos os outros, porque eles disputam a mesma fila, CPU, conexões ou banco. Na demo, um tenant médio passa a capacidade sozinho e o p99 dos outros 39 vai de 47 ms para 5,3 s.</p></details>
+      <p>Num sistema compartilhado, um tenant que consome demais (pico, robô, consulta pesada) degrada todos os outros, porque eles disputam a mesma fila, CPU, conexões ou banco. No cenário 2, um tenant médio passa a capacidade sozinho e o p99 dos outros 39 vai de 46,7 ms para 5,3 s.</p>
+      <p class="fu"><b>Follow-up:</b> "Mas ele é só o 6º maior." É o ponto: não precisa ser o maior cliente, basta mandar mais do que a folga do sistema. Com 60% de uso, 1.500 req/s a mais num serviço de 1.600 req/s bastam.</p>
+      <p class="pit"><b>Erro comum:</b> responder "escalar a frota". Autoscaling demora minutos e o pico dura segundos; e escalar para cada abuso faz o custo seguir o pior cliente.</p></details>
+    <details><summary>Silo, pool ou bridge?</summary>
+      <p>Pool: todos os tenants na mesma infraestrutura, o mais barato porque os picos não coincidem (67 workers contra 239 do silo no cenário 8). Silo: infraestrutura dedicada por tenant, isolamento total, custo e operação multiplicados. Bridge: misturar por camada, por exemplo computação compartilhada e banco dedicado.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual você escolheria?" Pool para a maioria, silo ou bridge para os clientes grandes, regulados ou que pagam por isso. A decisão é por plano, não única para o produto.</p>
+      <p class="pit"><b>Erro comum:</b> escolher silo para todos "por segurança" sem contar o custo de operar milhares de bancos: cada migração de schema vira uma frota de migrações.</p></details>
     <details><summary>Como isolar tenants num serviço compartilhado?</summary>
-      <p>Em camadas: cota/rate limit por tenant na entrada; fila justa por tenant (rodízio ou pesos) no lugar da FIFO; compartimentos por plano ou por classe de tráfego; shuffle sharding para limitar o raio de impacto; e silos dedicados para os maiores. Cada camada troca custo por isolamento.</p></details>
+      <p>Em camadas: cota por tenant na entrada; fila justa por tenant no lugar da FIFO; compartimentos por plano ou classe de tráfego; shuffle sharding para limitar o raio de impacto; e silos para os maiores. Cada camada troca custo por isolamento.</p>
+      <p class="fu"><b>Follow-up:</b> "Se tivesse que escolher uma só?" A fila justa: no cenário 3, o p99 dos outros volta a 50,0 ms sem recusar nada, e quem pagou o pico foi o próprio barulhento (11,1 s).</p>
+      <p class="pit"><b>Erro comum:</b> isolar só a API. O tenant que derruba o sistema muitas vezes passa por uma fila de jobs ou por uma consulta pesada no banco, onde não há cota nenhuma.</p></details>
+    <details><summary>Linha com tenant_id, schema por tenant ou banco por tenant?</summary>
+      <p>Linha com <code>tenant_id</code> é o mais barato e o mais fácil de migrar (uma estrutura), mas uma consulta sem o filtro vê todos. Schema por tenant isola melhor os dados e ainda divide CPU e disco. Banco por tenant isola tudo, ao custo de uma frota de bancos.</p>
+      <p class="fu"><b>Follow-up:</b> "E com 100 mil tenants?" Linha com <code>tenant_id</code>, quase sempre: schemas na casa dos 100 mil pesam no catálogo do banco e nas migrações. Os poucos grandes vão para banco próprio.</p>
+      <p class="pit"><b>Erro comum:</b> achar que schema por tenant resolve o vizinho barulhento. Os schemas estão no mesmo servidor e disputam a mesma CPU, memória e disco.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
     <details><summary>Fila justa ou cota?</summary>
-      <p>A cota recusa cedo o que passa do contratado: barato, previsível, mas recusa mesmo com capacidade sobrando. A fila justa usa toda a capacidade e divide na disputa, mas sem limite a fila de quem abusa cresce sem fim. Em geral, usam-se as duas: cota como teto, fila justa para dividir o que entrou.</p></details>
-    <details><summary>O que é shuffle sharding e por que funciona?</summary>
-      <p>Cada tenant recebe k recursos sorteados entre N. Um tenant problemático derruba só os k dele, e outro tenant só fica totalmente fora se tiver exatamente os mesmos k: 1 em C(N, k). Com N=64 e k=4, 1 em 635 mil. O preço é que mais tenants ficam parcialmente afetados, o que exige clientes que tentem outro recurso.</p></details>
-    <details><summary>Pool compartilhado ou silo por cliente?</summary>
-      <p>O pool é mais barato porque os picos dos clientes não coincidem (na demo, 3,6× menos máquinas). O silo dá isolamento total, inclusive de dados, mas multiplica custo e operação. O comum é pool para a maioria e silo para clientes grandes, regulados ou que pagam por isso.</p></details>
+      <p>A cota recusa cedo o que passa do contratado: barata e previsível, mas recusa mesmo com capacidade sobrando (14.255 recusas do barulhento no cenário 4, com os outros em 52,9 ms). A fila justa usa toda a capacidade e divide na disputa, mas a fila de quem abusa cresce sem fim.</p>
+      <p class="fu"><b>Follow-up:</b> "Então uso as duas?" Sim: cota como teto, fila justa para dividir o que entrou. A cota protege a memória e o banco; a fila justa protege a latência dos outros dentro da cota.</p>
+      <p class="pit"><b>Erro comum:</b> pôr a fila justa sem limite de tamanho por tenant. A fila do barulhento cresce até estourar a memória do processo, e aí todos caem juntos.</p></details>
+    <details><summary>Como dar mais capacidade para quem paga mais?</summary>
+      <p>Pesos na fila justa: cada vez que chega a vez do tenant, ele leva até "peso" requisições. No cenário 6, com dois tenants sobrecarregando juntos, peso 1 divide igual (4.789 e 4.779 atendidas); peso 3 para o premium dá 7.242 contra 2.419, e os pequenos continuam em ~53 ms.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o premium sozinho sobrecarregar?" O peso só vale na disputa. Sozinho, ele leva a capacidade livre; para limitar, entra a cota do plano.</p>
+      <p class="pit"><b>Erro comum:</b> implementar plano pago como prioridade estrita. Com prioridade estrita, um premium em pico zera o básico; o peso divide, a prioridade estrita exclui.</p></details>
+    <details><summary>Compartimento por plano resolve?</summary>
+      <p>Protege quem está do outro lado: no cenário 5, o plano A fica exatamente igual com o pico no B (49,3 ms de p99). Mas quem divide o compartimento com o barulhento fica pior que na FIFO grande, porque tem metade da capacidade: p99 de 13,6 s no plano B.</p>
+      <p class="fu"><b>Follow-up:</b> "Como melhorar para o plano B?" Fila justa ou cota dentro do compartimento. O compartimento limita o raio; a fila justa protege dentro do raio.</p>
+      <p class="pit"><b>Erro comum:</b> vender o bulkhead como isolamento entre todos os tenants. Ele isola grupos; dentro do grupo, o vizinho barulhento continua lá.</p></details>
+    <details><summary>Row-level security resolve o vazamento entre tenants?</summary>
+      <p>É uma segunda barreira valiosa: o banco aplica o filtro mesmo que a aplicação esqueça o <code>WHERE</code>. Mas tem pontos cegos: o dono da tabela e papéis com <code>BYPASSRLS</code> ignoram a política, e o tenant da sessão precisa ser definido certo em toda transação.</p>
+      <p class="fu"><b>Follow-up:</b> "E com pool de conexões?" Use <code>SET LOCAL</code> dentro da transação. Um <code>SET</code> de sessão fica na conexão devolvida ao pool, e a próxima requisição, de outro tenant, herda o valor.</p>
+      <p class="pit"><b>Erro comum:</b> a aplicação se conectar como dona das tabelas. As políticas são criadas, os testes de leitura passam no psql com outro papel, e em produção nada é filtrado.</p></details>
+    <details><summary>O que é shuffle sharding e o que muda para o tenant?</summary>
+      <p>Cada tenant recebe k recursos sorteados entre N. Um tenant venenoso derruba só os k dele, e outro tenant só fica totalmente fora se tiver exatamente os mesmos k: com N=64 e k=4, 1 em 635 mil (cenário 7). O detalhe do cálculo está no <a href="07-bulkhead.html">exemplo 07</a>.</p>
+      <p class="fu"><b>Follow-up:</b> "E quem perde só parte dos recursos?" Fica degradado (23,3% dos tenants com N=64, k=4). Só funciona se o cliente tentar outro recurso do seu conjunto quando um falha.</p>
+      <p class="pit"><b>Erro comum:</b> sortear o conjunto a cada requisição. O conjunto é fixo por tenant; sorteado de novo, o venenoso acaba passando por todos os recursos.</p></details>
     <details><summary>Como lidar com um tenant enorme no banco particionado por tenant?</summary>
-      <p>Hash por tenant_id concentra o maior tenant num shard. Opções: shard dedicado para ele, ou chave composta (tenant_id, user_id) só para os grandes, que espalha as linhas ao custo de consultas do tenant irem a todos os shards.</p></details>
+      <p>O hash por <code>tenant_id</code> põe o maior tenant inteiro num shard: no cenário 9, com 64 shards, esse shard fica 11,77× acima da média, e mais shards só pioram a razão. Opções: shard dedicado para ele, ou chave composta (<code>tenant_id</code>, outra coluna) só para os grandes, que espalha as linhas (3,52× espalhando os 3 maiores).</p>
+      <p class="fu"><b>Follow-up:</b> "Qual o custo da chave composta?" As consultas daquele tenant passam a ir a vários shards (<a href="../partitioning/29-sharding.html">exemplo 29</a>). Por isso a Slack fez isso por tabela, para os dados que crescem com o cliente.</p>
+      <p class="pit"><b>Erro comum:</b> responder "aumentar o número de shards". O shard do maior tenant carrega a fatia dele inteira, com 4 ou com 64 shards.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>Como você descobre qual tenant está derrubando o serviço?</summary>
+      <p>Métricas por tenant na entrada de cada camada: taxa de requisições, tempo de CPU, tempo no banco e tamanho da fila. Com muitos tenants, um sketch de contagem acha os maiores sem guardar um contador por tenant (<a href="../storage/23-hyperloglog-count-min.html">exemplo 23</a>).</p>
+      <p class="fu"><b>Follow-up:</b> "E se for um tenant pequeno com consultas caras?" Por isso conta tempo gasto, não só requisições: 10 consultas de 30 s pesam mais que 10 mil de 1 ms.</p>
+      <p class="pit"><b>Erro comum:</b> procurar pelo número de requisições e não achar ninguém fora do normal, porque o culpado manda poucas requisições muito caras.</p></details>
+    <details><summary>Como definir a cota de cada tenant?</summary>
+      <p>Pela taxa normal dele, com folga, e um mínimo para os pequenos. No cenário 4: 3× a taxa normal, mínimo de 50/s e rajada de 1 s, o que dá 112 req/s para o tenant 5. O pico dele é recusado na hora e ninguém mais recebe 429.</p>
+      <p class="fu"><b>Follow-up:</b> "E quando o cliente cresce?" A cota segue o plano e o uso medido, revista periodicamente, e o cliente vê o limite nos cabeçalhos da resposta para não descobrir pelo 429.</p>
+      <p class="pit"><b>Erro comum:</b> a mesma cota fixa para todos. Fica alta demais para os pequenos (não protege nada) e baixa demais para os grandes, que passam a receber 429 no uso normal.</p></details>
+    <details><summary>Como mover um tenant do pool para um silo sem parar?</summary>
+      <p>Um catálogo diz onde cada tenant mora, e todo acesso consulta o catálogo. A migração copia os dados e acompanha as mudanças (<a href="../dataprocessing/38-change-data-capture.html">exemplo 38</a>), confere, congela as escritas por um instante, troca a entrada no catálogo e libera.</p>
+      <p class="fu"><b>Follow-up:</b> "E os jobs e caches desse tenant?" Também consultam o catálogo; caches têm de ser invalidados na troca, e jobs em andamento terminam no lugar antigo ou são refeitos com idempotência (<a href="../messaging/14-exactly-once.html">exemplo 14</a>).</p>
+      <p class="pit"><b>Erro comum:</b> endereço do tenant fixo em configuração de cada serviço. Mover um cliente vira um deploy coordenado em todos eles.</p></details>
+    <details><summary>Um cliente regulado exige isolamento total dos dados. O que muda?</summary>
+      <p>Ele vai para silo (ou bridge, com banco e chaves de criptografia dedicados), possivelmente numa região escolhida. O resto do produto continua igual: o catálogo de tenants roteia as requisições dele para a infraestrutura dele.</p>
+      <p class="fu"><b>Follow-up:</b> "Como manter um só código?" O código não sabe se o tenant está em pool ou silo; recebe a conexão do catálogo. O deploy passa por todas as células, e o silo é só mais uma.</p>
+      <p class="pit"><b>Erro comum:</b> criar um fork do produto para o cliente grande. Em pouco tempo ele fica versões atrás e cada correção precisa ser feita duas vezes.</p></details>
   </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Demo</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado, sementes fixas e a mesma saída em toda execução. 40 tenants com carga de cauda longa (o maior manda 23,4%), 16 workers de 100 req/s cada (1.600 req/s), carga normal de 60% (960 req/s), chegadas de Poisson e tempo de serviço exponencial de média 10 ms, 30 s simulados; no pico, o tenant 5 manda 1.500 req/s a mais de t=10 a 20 s. O cenário 7 usa 100 mil tenants e o cenário 9, 1.000 tenants.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/multitenancy/MultiTenancyDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=63</code>.</p>
 </section>
 

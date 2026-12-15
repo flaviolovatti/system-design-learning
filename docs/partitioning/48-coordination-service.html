@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do grupo particionamento e replicação (acento verde-azulado, tokens da página 19).
-   Eleição ao vivo no topo (árvore + candidatos + recurso protegido); depois primitivas → arquitetura → manada × corrente → pausa e fencing → watches de configuração → timeout de sessão → leituras de seguidor → o que não fazer → produção → entrevista. */
+   Eleição ao vivo no topo (árvore + candidatos + recurso protegido); depois primitivas → arquitetura → manada × corrente → pausa e fencing → watches de configuração → timeout de sessão → leituras de seguidor → o que não fazer → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -185,6 +185,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -192,9 +205,21 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
     <a href="47-paxos.html">47 · Paxos</a>
     <a href="48-coordination-service.html" aria-current="page">48 · Serviço de coordenação</a>
     <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
   </nav>
   <span class="eyebrow">System design · exemplo 48 · particionamento e replicação</span>
   <h1>Serviço de coordenação</h1>
@@ -489,34 +514,150 @@ escritas no serviço: 2.001</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Ninguém escreve consenso para cada problema de coordenação: um serviço resolve uma vez e oferece primitivas pequenas, e as receitas (eleição, lock, configuração, membership) são montadas por cima. Os casos mostram que API cada sistema escolheu e onde essa escolha cobra.</p>
+  <div class="cases">
+    <div class="case"><span class="who">ZooKeeper · USENIX ATC 2010</span><h3>API sem espera, ordem por cliente</h3>
+      <p><b>Problema:</b> o Yahoo! tinha vários serviços reimplementando locks e eleição, cada um com seus bugs.</p>
+      <p><b>Escolha:</b> o artigo de Hunt et al. descreve uma API "wait-free": nenhuma operação bloqueia esperando outro cliente, e locks e barreiras viram receitas. As garantias são duas: escritas linearizáveis, porque todas passam pelo líder (protocolo Zab), e ordem FIFO por cliente. Leituras são respondidas pelo servidor ao qual o cliente está ligado.</p>
+      <p><b>Trade-off:</b> leitura local escala com o número de servidores, mas pode estar atrás. É o cenário 6: 466 de 1.000 leituras velhas quando o aviso viaja por fora, e 0 com <code>sync()</code>.</p></div>
+    <div class="case"><span class="who">Kubernetes · etcd</span><h3>Todo o cluster é uma lista e um watch</h3>
+      <p><b>Problema:</b> dezenas de controladores precisam reagir a cada mudança de milhares de objetos.</p>
+      <p><b>Escolha:</b> o etcd guarda todos os objetos, e cada um tem um <code>resourceVersion</code> que vem da revisão do etcd. Os controladores fazem "list + watch": listam uma vez e assistem a partir daquela revisão. O apiserver mantém um cache de watch, para não abrir um watch no etcd por cliente.</p>
+      <p><b>Trade-off:</b> o watch do etcd entrega cada evento a partir da revisão pedida, diferente do aviso de uma vez do ZooKeeper (cenário 4). Mas a revisão pedida pode já ter sido compactada; aí o watch falha e o cliente precisa listar de novo. Por isso os controladores reconciliam o estado inteiro, não só aplicam eventos.</p></div>
+    <div class="case"><span class="who">Hadoop HDFS · ZKFC</span><h3>NameNode ativo por nó efêmero, com fencing</h3>
+      <p><b>Problema:</b> dois NameNodes, e só um pode ser o ativo.</p>
+      <p><b>Escolha:</b> um processo ao lado de cada NameNode, o ZKFC, disputa um znode efêmero (o "ActiveStandbyElector"). Quem cria vira ativo; quando a sessão expira, o outro assume. Antes de assumir, ele executa métodos de fencing configurados, como <code>sshfence</code> ou um script.</p>
+      <p><b>Trade-off:</b> o nó efêmero sozinho não basta. É o cenário 3: o antigo dono acorda em t=6.010 ms achando que ainda é ativo, e só fencing impede a escrita velha (1 aceita sem, 0 com). Para o token, ver o <a href="12-distributed-lock.html">exemplo 12</a>.</p></div>
+    <div class="case"><span class="who">Kafka antes do KRaft</span><h3>Controlador eleito por znode, com época</h3>
+      <p><b>Problema:</b> um broker precisa ser o controlador do cluster, e os outros precisam saber qual.</p>
+      <p><b>Escolha:</b> o controlador era quem criava o znode efêmero <code>/controller</code>; cada eleição incrementava uma época do controlador, que os brokers usavam para ignorar ordens de um controlador antigo. Os brokers se registravam com nós efêmeros, como no cenário 5.</p>
+      <p><b>Trade-off:</b> com muitas partições, o novo controlador precisava ler todos os metadados do ZooKeeper antes de agir, e a troca ficava lenta. Foi um dos motivos para o KRaft, que traz o log de metadados para dentro do Kafka (<a href="../messaging/22-partitioned-log.html">exemplo 22</a>).</p></div>
+    <div class="case"><span class="who">Apache Curator · Tech Notes</span><h3>Receitas prontas e o aviso sobre filas</h3>
+      <p><b>Problema:</b> escrever a receita de eleição certo é difícil: reconexão, nós órfãos, efeito manada.</p>
+      <p><b>Escolha:</b> o Curator (criado na Netflix, hoje na Apache) traz as receitas como bibliotecas: <code>LeaderLatch</code>, <code>LeaderSelector</code>, caches de nó e de filhos, barreiras, contadores. A receita de eleição usa a corrente do cenário 2 (1,0 notificação por falha, contra 45,4 com a manada).</p>
+      <p><b>Trade-off:</b> as próprias notas técnicas do projeto avisam que o ZooKeeper é uma fonte ruim de fila. É o cenário 7: 1.000 itens geraram 100.000 notificações e 49.000 remoções perdidas.</p></div>
+    <div class="case"><span class="who">Consul · KV e sessions</span><h3>Sessão ligada a health checks</h3>
+      <p><b>Problema:</b> o Consul já tinha health checks por serviço (<a href="../traffic/46-service-discovery.html">exemplo 46</a>); a presença do processo podia vir deles.</p>
+      <p><b>Escolha:</b> uma sessão é invalidada quando um health check associado falha ou quando o TTL opcional vence. Um lock é uma chave do KV adquirida com <code>?acquire=</code> por uma sessão, e há um "lock-delay" depois da perda, para dar tempo ao antigo dono de perceber. Em vez de watch, o cliente usa blocking queries: uma leitura com <code>?index=</code> que espera até a chave mudar.</p>
+      <p><b>Trade-off:</b> o lock-delay é uma espera baseada em tempo, não um fencing: ajuda, mas um processo pausado por mais tempo que ele ainda escreve. A conta é a do cenário 3.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam a API e as receitas estudadas aqui. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa. Timeout de sessão e <code>tickTime</code> estão no <a href="../traffic/46-service-discovery.html">exemplo 46</a>; heartbeat, eleição e tamanho de requisição do etcd no <a href="11-raft-consensus.html">11</a>; a cota do etcd no <a href="../storage/30-btree.html">30</a>; locks com Curator, etcd e Lease do Kubernetes no <a href="12-distributed-lock.html">12</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>ZooKeeper</td><td class="param"><code>jute.maxbuffer</code></td><td>tamanho máximo de um dado ou de uma resposta (cenário 7)</td><td>cerca de 1 MB</td><td>aumentar só no servidor: o cliente recusa a resposta; e um <code>getChildren</code> com centenas de milhares de filhos estoura o limite</td></tr>
+      <tr><td>ZooKeeper</td><td class="param">modos de criação: <code>EPHEMERAL_SEQUENTIAL</code>, <code>CONTAINER</code>, <code>TTL</code></td><td>efêmero com número (eleição e lock); pai que some sem filhos; nó que expira por tempo</td><td><code>TTL</code> exige tipos estendidos habilitados</td><td>usar nó persistente como pai de cada eleição: os pais vazios se acumulam para sempre</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>exists</code>/<code>getData</code>/<code>getChildren</code> com watch</td><td>aviso de uma vez (cenário 1)</td><td>—</td><td>tratar como fluxo de eventos: as mudanças entre o aviso e a releitura se juntam (857 avisos para 2.000 mudanças no cenário 4)</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>addWatch</code> com <code>PERSISTENT</code>/<code>PERSISTENT_RECURSIVE</code></td><td>watch que continua depois de disparar, inclusive para a subárvore (3.6+)</td><td>—</td><td>achar que o aviso traz o valor: ainda é preciso ler, e a leitura vê o estado atual, não o do evento</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>sync(path)</code> + leitura</td><td>o servidor do cliente alcança o líder antes de responder (cenário 6)</td><td>—</td><td>chamar em toda leitura: custa uma ida ao líder (19,1 ms em média e 310 ms no p99 do cenário 6); só quando o aviso veio por fora</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>multi()</code></td><td>várias operações atômicas, por exemplo "confere a versão de A e grava B"</td><td>—</td><td>fazer as escritas uma a uma e ficar com metade aplicada quando a segunda falha</td></tr>
+      <tr><td>ZooKeeper</td><td class="param">observers (<code>peerType=observer</code>)</td><td>servidores que recebem o log e atendem leituras e watches sem votar</td><td>—</td><td>pôr mais votantes para escalar leitura: cada escrita espera mais respostas, e a tolerância a falhas não sobe</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>maxClientCnxns</code></td><td>conexões por endereço IP em cada servidor</td><td>60</td><td>muitos processos atrás do mesmo host ou NAT recebendo conexão recusada</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>snapCount</code> · <code>dataLogDir</code></td><td>transações entre snapshots; diretório do log de transações</td><td>100.000 · igual ao <code>dataDir</code></td><td>log de transações no mesmo disco que os snapshots: o fsync de cada escrita disputa banda com o snapshot</td></tr>
+      <tr><td>ZooKeeper</td><td class="param"><code>autopurge.snapRetainCount</code> · <code>autopurge.purgeInterval</code></td><td>quantos snapshots guardar e de quantas em quantas horas limpar</td><td>3 · 0 (limpeza desligada)</td><td>deixar desligado: snapshots e logs antigos enchem o disco</td></tr>
+      <tr><td>etcd</td><td class="param"><code>Txn(If(...).Then(...).Else(...))</code></td><td>compare-and-swap em várias chaves, por revisão ou valor</td><td>—</td><td>comparar só o valor: dois escritores com o mesmo valor esperado passam; compare <code>ModRevision</code></td></tr>
+      <tr><td>etcd</td><td class="param"><code>--max-txn-ops</code></td><td>operações por transação</td><td>128</td><td>registrar centenas de chaves numa transação só e receber erro em produção, com mais dados que no teste</td></tr>
+      <tr><td>etcd</td><td class="param">watch <code>WithRev</code> · <code>WithPrevKV</code> · <code>WithProgressNotify</code></td><td>retomar de uma revisão, receber o valor anterior, receber avisos de progresso sem mudança</td><td>—</td><td>retomar de uma revisão já compactada: o watch falha e o cliente precisa listar de novo</td></tr>
+      <tr><td>etcd</td><td class="param"><code>--auto-compaction-mode</code> · <code>--auto-compaction-retention</code></td><td>apaga o histórico de revisões por tempo ou por número</td><td><code>periodic</code> · 0 (desligada)</td><td>sem compactação, o histórico cresce até a cota; com retenção curta demais, os watches de quem ficou fora perdem o ponto de retomada</td></tr>
+      <tr><td>Curator</td><td class="param"><code>ExponentialBackoffRetry</code> · <code>withProtection()</code></td><td>novas tentativas com espera crescente; nome protegido para criação sequencial</td><td>—</td><td>repetir um <code>create</code> sequencial depois de uma falha de conexão: o primeiro pode ter sido criado e a eleição ganha um nó órfão</td></tr>
+      <tr><td>Consul</td><td class="param">sessão: <code>LockDelay</code> · <code>Behavior</code> · <code>TTL</code></td><td>espera depois de perder o lock; o que fazer com as chaves (soltar ou apagar); expiração por tempo</td><td>15 s · <code>release</code> · sem TTL</td><td>tratar o lock-delay como fencing: uma pausa maior que ele ainda escreve com o lock perdido</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>ZooKeeper</h3><p>Base de coordenação do Hadoop, do HBase e do Kafka antigo (o controlador e os metadados do cluster; o Kafka moderno trocou por KRaft, um log Raft próprio). Znodes, sessões, watches de uma vez e o protocolo Zab.</p></div>
-    <div class="note"><h3>etcd</h3><p>O banco do Kubernetes: todo objeto do cluster mora lá. Chave-valor com revisões, leases no lugar das sessões, watches a partir de uma revisão e transações condicionais. Raft por baixo.</p></div>
-    <div class="note"><h3>Consul</h3><p>Coordenação mais service discovery e health checks (<a href="../traffic/46-service-discovery.html">exemplo 46</a>), com sessões e locks sobre um KV replicado por Raft e gossip para membership.</p></div>
-    <div class="note"><h3>Chubby</h3><p>O serviço de locks do Google que inspirou o ZooKeeper. O paper (2006) descreve exatamente o problema do cenário 3 e o uso de sequenciadores (tokens) para resolvê-lo.</p></div>
+    <div class="note"><h3>Metadado, não dado</h3><p>Guarde quem é o líder, onde está cada partição e a versão da configuração; não guarde a configuração de 5 MB nem os itens de uma fila. Acompanhe o número de nós, o tamanho do snapshot e o número de watches: são eles que crescem sem ninguém ver.</p></div>
+    <div class="note"><h3>Perdeu a sessão, refaça tudo</h3><p>Quando a sessão expira, os nós efêmeros e os watches daquela sessão somem. O cliente precisa abrir outra sessão, recriar a presença, voltar à fila da eleição e reler o que observava. No cenário 5, um timeout de 2 s perde 19 sessões só por GC.</p></div>
+    <div class="note"><h3>Watch é aviso; reconcilie</h3><p>Releia o estado depois de cada aviso e, de tempos em tempos, mesmo sem aviso. É o padrão "list + watch" dos controladores do Kubernetes: quem só aplica eventos acaba com um estado diferente do real.</p></div>
+    <div class="note"><h3>Fora do caminho da requisição</h3><p>O processo guarda o que leu numa cópia local e atualiza pelo watch. Se cada requisição vai ao serviço, uma lentidão nele vira lentidão de tudo.</p></div>
+    <div class="note"><h3>Leitura escala com observers</h3><p>Para muitos leitores, acrescente servidores que não votam. Mais votantes deixam cada escrita mais lenta e não aguentam mais falhas por isso (<a href="11-raft-consensus.html">exemplo 11</a>).</p></div>
+    <div class="note"><h3>Disco e latência de escrita</h3><p>Cada escrita espera o fsync do log de transações na maioria. Disco dedicado para esse log, alarme na latência de escrita e nas requisições pendentes, e backup dos snapshots (<a href="../storage/66-backup-disaster-recovery.html">exemplo 66</a>).</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Para que serve um serviço como o ZooKeeper ou o etcd?</summary>
-      <p>Para coordenação: eleição de líder, locks, configuração compartilhada, membership e descoberta. Ele resolve o consenso uma vez (os servidores replicam um log com Zab ou Raft) e oferece primitivas simples: dados pequenos com versão, nós efêmeros ligados a sessões, nós sequenciais e watches.</p></details>
-    <details><summary>Como fazer eleição de líder com ZooKeeper?</summary>
-      <p>Cada candidato cria um nó efêmero sequencial em /election. O de menor número é o líder. Os outros observam só o nó imediatamente anterior; quando ele some, o seguinte confere se agora é o menor. Observar a lista inteira causa efeito manada: cada mudança acorda todos.</p></details>
-    <details><summary>O que acontece se o líder tiver uma pausa longa de GC?</summary>
-      <p>A sessão expira no servidor, o nó efêmero some e outro candidato assume. O antigo, ao acordar, ainda acha que é líder até falar com o servidor. Por isso o recurso protegido precisa de fencing: aceitar só escritas com token maior ou igual ao maior já visto (o czxid do nó, ou a revisão no etcd).</p></details>
-    <details><summary>Como escolher o timeout da sessão?</summary>
-      <p>Curto detecta crashes rápido e derruba processos que só pausaram (GC, rede lenta); longo é tolerante e demora para detectar. Meça as pausas reais e escolha acima delas; é a mesma troca de qualquer detector de falhas.</p></details>
-    <details><summary>Leituras no ZooKeeper são sempre atuais?</summary>
-      <p>Não: o servidor ao qual o cliente está ligado pode estar atrás do líder. Cada sessão vê as próprias escritas em ordem, mas outra sessão pode ver um estado anterior. Se a informação chega por fora do serviço, faça sync() antes de ler.</p></details>
-    <details><summary>Por que não usar ZooKeeper como fila ou banco?</summary>
-      <p>Tudo fica em memória em cada servidor, toda escrita passa pela maioria e os watches de uma fila acordam todos os consumidores a cada item. Ele foi feito para poucos dados que mudam pouco e são lidos por muitos.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Para que serve um serviço como o ZooKeeper ou o etcd?</summary>
+    <p>Para coordenação: eleição de líder, locks, configuração compartilhada, membership e descoberta. Ele resolve o consenso uma vez (os servidores replicam um log com Zab ou Raft) e oferece primitivas simples: dados pequenos com versão, nós efêmeros ligados a sessões, nós sequenciais e watches. As receitas são montadas com elas.</p>
+    <p class="fu"><b>Follow-up:</b> por que não implementar Raft dentro do próprio serviço? Porque é difícil de acertar e de operar; com poucos dados de coordenação, um serviço compartilhado bem cuidado custa menos que dez implementações.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que ele "guarda a configuração da aplicação" sem limite: ele guarda pouca coisa, em memória, em cada servidor.</p></details>
+  <details><summary>O que é um nó efêmero e quando ele some?</summary>
+    <p>É um nó ligado à sessão de quem o criou. Ele some quando a sessão expira no servidor, não quando a conexão cai: o cliente pode reconectar a outro servidor dentro do timeout e manter a sessão. No cenário 1, o worker para de mandar ping em t=0; em t=10 ms o nó ainda existe, e só some com a expiração, em t=4.000 ms com timeout de 3 s.</p>
+    <p class="fu"><b>Follow-up:</b> e no etcd? O equivalente é uma chave presa a um lease; o cliente renova o lease, e quando ele vence as chaves somem.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o nó some no instante do crash. Some no fim do timeout, e esse atraso é o tempo de detecção.</p></details>
+  <details><summary>Como fazer eleição de líder com ZooKeeper?</summary>
+    <p>Cada candidato cria um nó efêmero sequencial em <code>/election</code>. O de menor número é o líder. Os outros observam só o nó imediatamente anterior; quando ele some, o seguinte confere se agora é o menor. No cenário 2, com 50 candidatos, isso dá 1,0 notificação por falha, contra 45,4 quando todos observam a lista.</p>
+    <p class="fu"><b>Follow-up:</b> e se o nó anterior sumir porque aquele candidato desistiu, e não porque era o líder? O seguinte relê a lista: se ainda não é o menor, passa a observar o novo anterior. No cenário 2, uma falha no meio da fila acorda 1 candidato na corrente e 40 na manada.</p>
+    <p class="pit"><b>Erro comum:</b> observar o nó do líder com todos os candidatos. É o efeito manada: cada troca acorda todos ao mesmo tempo.</p></details>
+  <details><summary>Watches entregam todas as mudanças?</summary>
+    <p>No ZooKeeper clássico, não: o watch dispara uma vez e some, e as mudanças entre o aviso e o novo registro se juntam. No cenário 4, 200 servidores e 10 mudanças receberam 857 avisos em vez de 2.000; cada servidor viu de 4 a 6 versões, mas todos terminaram na última (p99 de 21 ms).</p>
+    <p class="fu"><b>Follow-up:</b> e se eu precisar de cada mudança? Use um log (<a href="../messaging/22-partitioned-log.html">exemplo 22</a>), ou o watch do etcd a partir de uma revisão, que entrega cada evento enquanto o histórico não foi compactado.</p>
+    <p class="pit"><b>Erro comum:</b> usar o aviso como valor ("mudou para X"). O aviso diz que mudou; o valor vem da leitura.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece se o líder tiver uma pausa longa de GC?</summary>
+    <p>A sessão expira no servidor, o nó efêmero some e outro candidato assume. O antigo, ao acordar, ainda acha que é líder até falar com o servidor. No cenário 3, a sessão de A expira em t=2.700 ms, B assume em t=3.000 ms e A só descobre em t=6.010 ms; sem fencing, 1 escrita velha de A é aceita. O recurso protegido precisa aceitar só escritas com token maior ou igual ao maior já visto (o czxid do nó, ou a revisão no etcd).</p>
+    <p class="fu"><b>Follow-up:</b> e se o recurso não aceitar token? Então a corretude não está garantida; dá para reduzir a janela (desistir antes de o timeout vencer), mas não fechar (<a href="12-distributed-lock.html">exemplo 12</a>).</p>
+    <p class="pit"><b>Erro comum:</b> confiar que o cliente "percebe" a perda a tempo. Ele estava pausado: não percebe nada.</p></details>
+  <details><summary>Como escolher o timeout da sessão?</summary>
+    <p>Curto detecta crashes rápido e derruba processos que só pausaram; longo é tolerante e demora para detectar. No cenário 5: 2 s detectam em 1,56–1,83 s e perdem 19 sessões em GC; 20 s levam 13,56–19,81 s e não perdem nenhuma. Meça as pausas reais e escolha acima delas.</p>
+    <p class="fu"><b>Follow-up:</b> por que a detecção fica entre 2/3 do timeout e o timeout? Porque o cliente manda ping a cada terço do timeout; o servidor só declara a sessão morta quando passa o timeout desde o último sinal.</p>
+    <p class="pit"><b>Erro comum:</b> baixar o timeout para "failover mais rápido" sem olhar as pausas de GC: o failover fica rápido e passa a acontecer sem crash.</p></details>
+  <details><summary>Leituras no ZooKeeper são sempre atuais?</summary>
+    <p>Não: o servidor ao qual o cliente está ligado pode estar atrás do líder. Cada sessão vê as próprias escritas e tudo em ordem, mas outra sessão pode ver um estado anterior. No cenário 6, A nunca lê velho no próprio seguidor; B, avisado por fora, lê velho em 466 de 1.000 vezes, e com <code>sync()</code> em nenhuma.</p>
+    <p class="fu"><b>Follow-up:</b> e no etcd? A leitura padrão é linearizável (passa pela confirmação do líder); a leitura "serializable" é local e pode vir atrasada.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o ZooKeeper é "fortemente consistente" sem separar escrita de leitura. As escritas são linearizáveis; as leituras, não.</p></details>
+  <details><summary>Por que não usar ZooKeeper como fila ou banco?</summary>
+    <p>Tudo fica em memória em cada servidor, toda escrita passa pela maioria e os watches de uma fila acordam todos os consumidores a cada item. No cenário 7, 1.000 itens com 50 consumidores viram 100.000 notificações, 50.000 nomes lidos e 49.000 remoções que perderam a corrida, sobre 2.001 escritas.</p>
+    <p class="fu"><b>Follow-up:</b> e para uma fila de poucos itens, como tarefas de manutenção? Funciona, com a corrente em vez da manada; mas uma fila de verdade (<a href="../messaging/13-dead-letter-queue.html">exemplo 13</a>) resolve com menos custo e com retry e DLQ.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o <code>jute.maxbuffer</code> para caber mais dados. O limite é um aviso de uso errado, não um número a contornar.</p></details>
+  <details><summary>Quais as diferenças entre ZooKeeper e etcd na API?</summary>
+    <p>ZooKeeper tem uma árvore de nós, sessões com efêmeros, nós sequenciais e watches de uma vez (persistentes a partir da 3.6). O etcd tem chaves planas com prefixo, leases no lugar das sessões, revisões globais em vez de sequenciais e watches que entregam cada evento a partir de uma revisão. As receitas são as mesmas, escritas de forma diferente: no etcd, a eleição usa a menor revisão de criação sob um prefixo.</p>
+    <p class="fu"><b>Follow-up:</b> qual escolher? O que a sua plataforma já opera: Kubernetes traz etcd; Hadoop e HBase trazem ZooKeeper. Raramente vale operar os dois.</p>
+    <p class="pit"><b>Erro comum:</b> traduzir a receita ao pé da letra e assistir só a uma chave no etcd quando a corrente pede o "anterior" por revisão.</p></details>
+  <details><summary>Como mudar duas chaves de forma atômica?</summary>
+    <p>Com uma transação condicional: <code>multi()</code> no ZooKeeper, que aplica tudo ou nada, com <code>check</code> de versão; <code>Txn</code> no etcd, com <code>If</code> sobre revisões e <code>Then</code>/<code>Else</code>. É a escrita condicional do cenário 1 (A passa, B recebe BAD_VERSION), estendida a várias chaves.</p>
+    <p class="fu"><b>Follow-up:</b> tem limite? No etcd, 128 operações por transação por padrão; transação grande também é uma escrita grande na maioria.</p>
+    <p class="pit"><b>Erro comum:</b> ler, decidir e gravar sem condição: entre a leitura e a escrita outro cliente mudou, e uma das decisões se perde.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>200 servidores precisam pegar a configuração nova em segundos. Como?</summary>
+    <p>Cada servidor lê a configuração e registra um watch; ao receber o aviso, relê e registra de novo. No cenário 4, todos chegaram à versão final com p50 de 13 ms e p99 de 21 ms. A configuração em si deve ser pequena, ou ficar fora (num object store) com só a versão no serviço.</p>
+    <p class="fu"><b>Follow-up:</b> e se o servidor reiniciar e perder o aviso? Ele lê no início; o watch é só para mudanças depois disso.</p>
+    <p class="pit"><b>Erro comum:</b> fazer cada servidor consultar o serviço a cada requisição "para estar sempre atual".</p></details>
+  <details><summary>Todo deploy derruba sessões e dispara trocas de líder. O que olhar?</summary>
+    <p>Pausas de GC e de CPU dos clientes, comparadas ao timeout; latência de fsync dos servidores; e se o deploy reinicia muitos clientes ao mesmo tempo, abrindo uma rajada de sessões. No cenário 5, timeout de 2 s perde 19 sessões em 30 min só com GC; de 6 s, 7; de 20 s, nenhuma.</p>
+    <p class="fu"><b>Follow-up:</b> e o Kafka com ZooKeeper? O padrão do <code>zookeeper.session.timeout.ms</code> subiu de 6 s para 18 s nas versões mais novas exatamente por isso.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o número de servidores do ensemble. O problema é a pausa do cliente, não a capacidade do serviço.</p></details>
+  <details><summary>Um processo criou um nó sequencial, a conexão caiu, e agora há dois nós dele. Por quê?</summary>
+    <p>O <code>create</code> chegou ao servidor e foi aplicado, mas a resposta se perdeu; a biblioteca repetiu e criou outro, com outro número. Na eleição, um dos nós fica órfão até a sessão expirar e pode até ser o menor. O Curator resolve com <code>withProtection()</code>, que põe um identificador no nome e procura o nó antes de criar de novo.</p>
+    <p class="fu"><b>Follow-up:</b> isso vale para outros retries? Sim: qualquer operação não idempotente precisa de identificação ou de condição (<a href="../resilience/08-retry-backoff.html">exemplo 08</a>).</p>
+    <p class="pit"><b>Erro comum:</b> tratar "erro de conexão" como "não aconteceu".</p></details>
+  <details><summary>Como testar uma receita de coordenação?</summary>
+    <p>Com relógio e rede simulados, como neste demo: pausar o dono do lock além do timeout (cenário 3), matar o líder em instantes sorteados (cenário 2), atrasar seguidores (cenário 6) e conferir invariantes: no máximo um líder ativo por época, nenhuma escrita com token menor aceita. Depois, em ambiente real, com falhas injetadas e partições.</p>
+    <p class="fu"><b>Follow-up:</b> o que é mais fácil esquecer? A expiração da sessão com o processo vivo e a reconexão com a sessão ainda válida: são dois caminhos diferentes no código.</p>
+    <p class="pit"><b>Erro comum:</b> testar só com o processo morrendo de verdade, que é o caso fácil.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo em memória, com tempo simulado e sementes fixas, e a saída é a mesma em toda execução. Cenário 2: 50 candidatos, 10 crashes em instantes sorteados, sessão de 3 s com ping a cada 1 s. Cenário 3: sessão de 2 s, pausa de GC de 5 s, uma escrita a cada 500 ms. Cenário 4: 200 servidores, 10 mudanças em 3 rajadas, releitura de 1 a 20 ms depois do aviso. Cenário 5: 20 workers, 30 min, 6 crashes, pausas de GC de 3 a 10 s em 5% delas. Cenário 6: 1.000 rodadas com atraso de aplicação nos seguidores. Cenário 7: 1.000 itens e 50 consumidores. São números do modelo, não de um ZooKeeper real.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/coordination/CoordinationDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=48</code>.</p>
 </section>
 

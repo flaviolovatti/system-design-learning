@@ -16,6 +16,7 @@ public final class ArrayBook implements Book {
     private int bestBid = -1, bestAsk;          // índices; bestAsk = levels.length quando não há venda
     private Order[] byId = new Order[1 << 16];
     private int resting;
+    long steps;                                   // elementos visitados: nível acessado, ordem tocada, posição varrida
 
     public ArrayBook(int maxTicks) {
         levels = new PriceLevel[maxTicks];
@@ -42,6 +43,7 @@ public final class ArrayBook implements Book {
             return;
         }
         int p = (int) o.price;
+        steps += 2;                                // nível pelo preço + posição por id
         if (levels[p] == null) levels[p] = new PriceLevel(p);
         levels[p].append(o);
         if (o.side == Order.Side.BUY) bestBid = Math.max(bestBid, p); else bestAsk = Math.min(bestAsk, p);
@@ -53,6 +55,7 @@ public final class ArrayBook implements Book {
     private void consume(PriceLevel level, Order taker, Listener l) {
         while (taker.remaining > 0 && level.head != null) {
             Order maker = level.head;
+            steps++;
             long q = Math.min(taker.remaining, maker.remaining);
             maker.remaining -= q;
             taker.remaining -= q;
@@ -67,12 +70,12 @@ public final class ArrayBook implements Book {
     }
 
     private int nextAsk(int from) {
-        for (int i = from; i < levels.length; i++) if (levels[i] != null && !levels[i].isEmpty()) return i;
+        for (int i = from; i < levels.length; i++) { steps++; if (levels[i] != null && !levels[i].isEmpty()) return i; }
         return levels.length;
     }
 
     private int nextBid(int from) {
-        for (int i = from; i >= 0; i--) if (levels[i] != null && !levels[i].isEmpty()) return i;
+        for (int i = from; i >= 0; i--) { steps++; if (levels[i] != null && !levels[i].isEmpty()) return i; }
         return -1;
     }
 
@@ -88,6 +91,7 @@ public final class ArrayBook implements Book {
 
     @Override
     public boolean cancel(long id, Listener l) {
+        steps++;
         if (id >= byId.length || byId[(int) id] == null) return false;
         Order o = byId[(int) id];
         byId[(int) id] = null;
@@ -103,6 +107,11 @@ public final class ArrayBook implements Book {
         o.remaining = 0;
         l.onCancel(id, left);
         return true;
+    }
+
+    @Override
+    public long steps() {
+        return steps;
     }
 
     @Override

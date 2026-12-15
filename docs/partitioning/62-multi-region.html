@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família do exemplo 04/10–12/19 (acento verde-azulado, tema particionamento e replicação).
-   Três regiões ao vivo no topo (quatro desenhos, queda e partição); depois latência → conflitos → queda → partição → unicidade → leituras velhas → tráfego → escolha → produção → entrevista. */
+   Três regiões ao vivo no topo (quatro desenhos, queda e partição); depois latência → conflitos → queda → partição → unicidade → leituras velhas → tráfego → escolha → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo. */
 :root {
   --bg: #F1F4F6;
   --surface: #FFFFFF;
@@ -166,6 +166,19 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -174,6 +187,18 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
     <a href="54-consistency-models.html">54 · Modelos de consistência</a>
     <a href="62-multi-region.html" aria-current="page">62 · Multi-região ativo-ativo</a>
     <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
@@ -446,34 +471,145 @@ g[r][s] = Math.max(g[r][s], recebido[s]);</pre>
   <p>Na prática, um sistema mistura desenhos por tabela: perfil por região, contadores em CRDT, saldo e nome único com dono ou consenso. A pergunta útil não é "ativo-ativo ou não", mas "o que acontece com este dado se duas regiões o escreverem ao mesmo tempo?".</p>
 </section>
 
-<section aria-labelledby="pr-h">
+<section aria-labelledby="mk-h">
   <span class="eyebrow">Onde aparece</span>
-  <h2 id="pr-h">Em produção (fatos conhecidos)</h2>
+  <h2 id="mk-h">Como o mercado usa</h2>
+  <p>Os mecanismos de banco já estão nas suas páginas: conflitos LWW das tabelas globais do DynamoDB na <a href="10-quorum-replication.html">10</a>, níveis do Cosmos DB na <a href="54-consistency-models.html">54</a>, TrueTime na <a href="28-logical-clocks.html">28</a>, Redis Active-Active na <a href="26-crdts.html">26</a>, failover de banco e o incidente do GitHub de 2018 na <a href="27-leader-follower-replication.html">27</a>, estratégias de DR e backup na <a href="../storage/66-backup-disaster-recovery.html">66</a>. Aqui ficam arquitetura e tráfego.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix · ativo-ativo e Chaos Kong</span><h3>Evacuar uma região inteira de propósito</h3>
+      <p><b>Problema:</b> uma falha regional da nuvem tirava o serviço do ar para todos os clientes atendidos ali.</p>
+      <p><b>Escolha:</b> rodar ativo-ativo em mais de uma região da AWS, com os dados replicados de forma assíncrona entre elas, e redirecionar o tráfego (DNS e o proxy de borda Zuul) quando uma região vai mal. O Chaos Kong simula a perda de uma região e força a evacuação em horário comercial.</p>
+      <p><b>Trade-off:</b> cada região precisa de folga para receber a carga das outras, e o dado é eventual entre regiões (como o multi-líder do cenário 3: 0 recusadas, mas 5 escritas presas na região que caiu). A evacuação só funciona se for ensaiada; capacidade é o tema da <a href="../resilience/70-autoscaling.html">70</a>.</p></div>
+    <div class="case"><span class="who">AWS us-east-1 · dezembro de 2021</span><h3>A dependência global escondida</h3>
+      <p><b>Problema:</b> em 7 de dezembro de 2021, uma atividade automática de escala na rede interna da AWS em us-east-1 congestionou os dispositivos que ligam essa rede à rede principal. Muitos serviços da região ficaram degradados por horas, incluindo partes de planos de controle e do console.</p>
+      <p><b>Escolha:</b> a orientação que a AWS reforça é a <em>estabilidade estática</em>: o failover não pode depender de chamar APIs de plano de controle (criar recursos, mudar registros) justamente durante o incidente. Health checks e controles de roteamento no plano de dados mudam o tráfego sem essas chamadas.</p>
+      <p><b>Trade-off:</b> exige capacidade já provisionada na região de destino e um caminho de failover que não passe pela região doente: autenticação, DNS, configuração e pipeline de deploy incluídos.</p></div>
+    <div class="case"><span class="who">Google Spanner · instâncias multirregião</span><h3>Consenso entre regiões com líder preferido</h3>
+      <p><b>Problema:</b> dados que não podem perder escrita confirmada nem aceitar conflito, com usuários em vários lugares.</p>
+      <p><b>Escolha:</b> configurações multirregião prontas (por exemplo, dentro de um continente), com réplicas de leitura e escrita em duas regiões e uma réplica testemunha em uma terceira para formar a maioria. A opção <code>default_leader</code> escolhe a região que lidera os grupos Paxos (<a href="47-paxos.html">47</a>).</p>
+      <p><b>Trade-off:</b> toda escrita paga o quórum entre regiões, como o consenso do cenário 1 (212 ms para o usuário de SP). Colocar o líder perto de quem mais escreve é a alavanca principal; leituras podem ser servidas localmente com um pouco de atraso declarado.</p></div>
+    <div class="case"><span class="who">CockroachDB · bancos multirregião</span><h3>O desenho escolhido por tabela</h3>
+      <p><b>Problema:</b> numa mesma aplicação, perfil de usuário, catálogo e saldo pedem comportamentos diferentes entre regiões.</p>
+      <p><b>Escolha:</b> o banco recebe uma região primária e outras regiões, e cada tabela declara a localidade: <code>REGIONAL BY ROW</code> (cada linha mora numa região, o "dono por região" do cenário 3), <code>GLOBAL</code> (leitura rápida em todo lugar, escrita lenta) ou <code>REGIONAL BY TABLE</code>. O objetivo de sobrevivência é <code>SURVIVE ZONE FAILURE</code> ou <code>SURVIVE REGION FAILURE</code>.</p>
+      <p><b>Trade-off:</b> sobreviver à perda de uma região exige pelo menos 3 regiões e faz as escritas pagarem quórum entre elas. Com <code>ZONE</code>, a escrita é local, mas a perda da região leva as linhas que moram nela, como as 840 recusadas do dono por região.</p></div>
+    <div class="case"><span class="who">Route 53 e Global Accelerator</span><h3>DNS × anycast para mandar o usuário à região certa</h3>
+      <p><b>Problema:</b> encaminhar cada usuário para uma região saudável e próxima, e trocar de região quando ela cai.</p>
+      <p><b>Escolha:</b> no DNS, políticas de roteamento por failover, latência ou geolocalização, ligadas a health checks. Com anycast (Global Accelerator), o cliente usa IPs fixos anunciados em muitos pontos da borda, e a troca de região não depende do cache de DNS de ninguém.</p>
+      <p><b>Trade-off:</b> o DNS depende de resolvedores e clientes respeitarem o TTL, e muitos não respeitam (cache da JVM na <a href="../traffic/46-service-discovery.html">46</a>). Trocar de região no meio da sessão leva o usuário a ler uma réplica atrasada: no cenário 6, 50 ms depois da escrita, 97,9% das leituras de VA para FR ainda são velhas. Borda e cache estão na <a href="../traffic/45-cdn-edge-cache.html">45</a>.</p></div>
+    <div class="case"><span class="who">GDPR · residência de dados</span><h3>O dado do usuário europeu mora na Europa</h3>
+      <p><b>Problema:</b> a lei e os contratos exigem que certos dados pessoais fiquem numa jurisdição. A decisão Schrems II, do tribunal de justiça da UE, invalidou em 2020 o Privacy Shield, mecanismo usado para transferir dados pessoais para os EUA.</p>
+      <p><b>Escolha:</b> região de casa por usuário (o dono por região), com um índice global que guarda só identificadores e a região de cada um, sem dado pessoal. Serviços que precisam de tudo leem de cada região.</p>
+      <p><b>Trade-off:</b> o usuário viajando paga a latência de casa (202 ms de FR no cenário 1), relatórios globais ficam caros, e backups, logs e réplicas de análise também contam como cópia. Isolar por região é parecido com isolar por tenant (<a href="../resilience/63-multi-tenancy.html">63</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem para que região vai cada requisição e onde mora cada dado. Os valores padrão aparecem só onde são estáveis; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Route 53</td><td class="param">política de roteamento: <code>failover</code> · <code>latency</code> · <code>geolocation</code> · <code>weighted</code></td><td>escolhe a resposta de DNS por saúde, latência medida, país do resolvedor ou peso</td><td>simples (sem política)</td><td>geolocalização sem registro padrão deixa sem resposta quem vem de um lugar não mapeado</td></tr>
+      <tr><td>Route 53</td><td class="param">health check: <code>RequestInterval</code> · <code>FailureThreshold</code></td><td>de quanto em quanto tempo testar o endpoint e quantas falhas seguidas o tiram</td><td>30 s · 3</td><td>checar só "o servidor responde" e não as dependências: a região "saudável" recebe tráfego e devolve erro</td></tr>
+      <tr><td>Route 53</td><td class="param"><code>EvaluateTargetHealth</code> (registro alias)</td><td>o registro herda a saúde do alvo (balanceador, outro registro)</td><td>—</td><td>desligado, um balanceador sem nenhum alvo saudável continua recebendo tráfego</td></tr>
+      <tr><td>Route 53</td><td class="param">TTL do registro</td><td>quanto tempo resolvedores podem guardar a resposta</td><td>—</td><td>TTL curto não garante troca rápida: clientes e runtimes guardam por conta própria (<a href="../traffic/46-service-discovery.html">46</a>)</td></tr>
+      <tr><td>Route 53 ARC</td><td class="param">routing controls</td><td>liga e desliga o tráfego de uma região como um interruptor no plano de dados</td><td>—</td><td>fazer o failover editando registros pela API, que é plano de controle, no meio do incidente</td></tr>
+      <tr><td>Global Accelerator</td><td class="param">IPs anycast estáticos · endpoint groups · <code>TrafficDialPercentage</code></td><td>entrada fixa na borda; quanto do tráfego cada região recebe</td><td>2 IPs · 100%</td><td>esquecer que o dial é por grupo de região: baixar para 0 tira a região inteira</td></tr>
+      <tr><td>CockroachDB</td><td class="param"><code>ALTER DATABASE … SET PRIMARY REGION</code> · <code>ADD REGION</code></td><td>declara as regiões do banco; a primária recebe o que não tem região própria</td><td>—</td><td>adicionar a região sem nós nela: o comando exige que a localidade exista no cluster</td></tr>
+      <tr><td>CockroachDB</td><td class="param"><code>SURVIVE ZONE FAILURE</code> × <code>SURVIVE REGION FAILURE</code></td><td>quantas réplicas ficam fora da região de cada dado</td><td><code>ZONE</code></td><td><code>REGION</code> exige pelo menos 3 regiões e faz a escrita pagar quórum entre regiões</td></tr>
+      <tr><td>CockroachDB</td><td class="param"><code>LOCALITY REGIONAL BY ROW</code> · <code>GLOBAL</code> · <code>REGIONAL BY TABLE</code></td><td>onde mora cada linha (coluna oculta <code>crdb_region</code>), ou a tabela inteira</td><td><code>REGIONAL BY TABLE</code> na região primária</td><td>usar <code>GLOBAL</code> numa tabela muito escrita: a escrita fica bem mais lenta para a leitura ficar local</td></tr>
+      <tr><td>Spanner</td><td class="param">configuração multirregião · <code>default_leader</code></td><td>onde ficam as réplicas de escrita, leitura e testemunha; qual região lidera</td><td>o da configuração</td><td>deixar o líder longe de quem mais escreve: toda escrita atravessa o continente duas vezes</td></tr>
+      <tr><td>Kafka MirrorMaker 2</td><td class="param"><code>replication.policy.class</code> · checkpoints</td><td>copia tópicos entre clusters de regiões; renomeia com o prefixo do cluster de origem</td><td><code>DefaultReplicationPolicy</code> (<code>origem.tópico</code>)</td><td>o consumidor que troca de região precisa da tradução de offsets, senão reprocessa ou pula mensagens (<a href="../messaging/22-partitioned-log.html">22</a>)</td></tr>
+      <tr><td>qualquer provedor</td><td class="param">transferência entre regiões</td><td>cobrada por GB que sai da região</td><td>—</td><td>esquecer que replicar para todas as regiões é o grosso do custo (cenário 7: 1,86 a 2,58 TB por mês para 1 bilhão de escritas de 1 KB)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>DynamoDB Global Tables</h3><p>No modo padrão, multi-líder entre regiões com replicação assíncrona e "last writer wins" para conflitos. Contadores concorrentes perdem incrementos, exatamente como no cenário 2.</p></div>
-    <div class="note"><h3>Azure Cosmos DB</h3><p>Escritas em várias regiões com políticas de conflito configuráveis (LWW por uma propriedade ou resolução customizada) e níveis de consistência que vão de forte a eventual.</p></div>
-    <div class="note"><h3>Spanner e CockroachDB</h3><p>Consenso (Paxos/Raft) entre réplicas em regiões diferentes. O CockroachDB oferece tabelas <code>REGIONAL BY ROW</code>, em que cada linha mora numa região: o "dono por região" com consenso dentro dela.</p></div>
-    <div class="note"><h3>Aurora Global Database</h3><p>Ativo-passivo: uma região primária que escreve e regiões secundárias que leem, com replicação de armazenamento e promoção da secundária num desastre.</p></div>
+    <div class="note"><h3>Folga para a região que cai</h3><p>Com 3 regiões iguais, perder uma joga a carga dela nas outras duas: cada uma passa a 1,5× o normal. Capacidade de pico de cada região é pelo menos isso, ou o failover derruba as que sobraram.</p></div>
+    <div class="note"><h3>Failover pelo plano de dados</h3><p>Health checks, interruptores de roteamento e capacidade já ligada. Nada no caminho de failover deve precisar criar recurso, editar DNS pela API ou fazer deploy durante o incidente.</p></div>
+    <div class="note"><h3>Procure as dependências globais</h3><p>Login, emissão de tokens, configuração, filas de deploy e o próprio DNS costumam morar numa região só. Se ela cai, as outras regiões estão de pé e mesmo assim não servem.</p></div>
+    <div class="note"><h3>Ensaiar a evacuação</h3><p>Tirar uma região de verdade, com tráfego real, em horário comercial. Medir quanto tempo leva, quantos erros houve e quanto dado ficou para trás (o RPO real é o lag de replicação naquele instante, <a href="27-leader-follower-replication.html">27</a>).</p></div>
+    <div class="note"><h3>Cada dado com seu desenho</h3><p>A tabela "Qual desenho, para qual dado" vira uma decisão escrita por tabela: o que acontece se duas regiões escreverem ao mesmo tempo, e o que acontece se a região dona cair.</p></div>
+    <div class="note"><h3>Orçamento de tráfego entre regiões</h3><p>Medir os bytes que saem de cada região por serviço. Compressão, replicar só o necessário e não puxar dados de outra região em cada requisição costumam valer mais que trocar de desenho.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>Por que ir para multi-região?</summary>
-      <p>Duas razões diferentes: latência (escrever e ler perto do usuário) e disponibilidade (sobreviver à queda de uma região). Elas pedem desenhos diferentes: latência baixa de escrita pede multi-líder ou dono por região; disponibilidade sem perda pede consenso ou replicação síncrona, que cobram latência.</p></details>
-    <details><summary>Quais os riscos de ativo-ativo multi-líder?</summary>
-      <p>Conflitos de escrita concorrente na mesma chave, resolvidos com LWW (perde atualizações, depende de relógios) ou com CRDTs e lógica de merge. Regras globais (unicidade, saldo) deixam de valer, porque cada região checa só a própria cópia. Durante uma partição os dois lados divergem.</p></details>
-    <details><summary>O que é RPO e RTO num failover entre regiões?</summary>
-      <p>RPO é quanto dado confirmado se perde (no ativo-passivo assíncrono, o que a primária não tinha copiado). RTO é quanto tempo fica sem servir (detectar, promover, redirecionar). Replicação síncrona ou consenso zeram o RPO, ao custo de latência em toda escrita.</p></details>
-    <details><summary>Como garantir nome de usuário único em várias regiões?</summary>
-      <p>Não dá com checagem local. Dê um dono à decisão (a região dona do nome, por hash, ou uma região central para essa tabela) ou use consenso entre regiões. Aceite a latência extra só nessa operação; o resto do cadastro pode ser local.</p></details>
-    <details><summary>O que fazer com o usuário que viaja?</summary>
-      <p>No dono por região, ele escreve na região de casa e paga a latência. Se a viagem é longa, migre a posse da linha para a região nova (com cuidado: é uma escrita coordenada). Para leituras, sirva da região local e garanta "ler o que escrevi" com um token de versão ou fixando a região.</p></details>
-    <details><summary>Onde colocar o líder num grupo de consenso entre regiões?</summary>
-      <p>Perto de quem mais escreve, e com uma réplica próxima para formar a maioria rápido. Com líder em VA, a maioria é VA + FR (90 ms); um líder em SP precisaria de VA (120 ms). Alguns bancos movem o líder conforme a carga (leaseholder do CockroachDB).</p></details>
-  </div>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que ir para multi-região?</summary>
+    <p>Duas razões diferentes: latência (escrever e ler perto do usuário) e disponibilidade (sobreviver à queda de uma região). Elas pedem desenhos diferentes: escrita local para todos pede multi-líder ou dono por região (2 ms no cenário 1); disponibilidade sem perda pede consenso, que cobra até 212 ms por escrita do usuário de SP. Às vezes a razão é uma terceira: lei de residência de dados.</p>
+    <p class="fu"><b>Follow-up:</b> e se a meta for só sobreviver a desastre? Ativo-passivo resolve com menos complexidade, aceitando RPO de segundos e um RTO de minutos.</p>
+    <p class="pit"><b>Erro comum:</b> prometer "latência baixa e nenhuma perda" com o mesmo desenho. A distância entre regiões cobra de um lado ou do outro.</p></details>
+  <details><summary>Ativo-passivo ou ativo-ativo?</summary>
+    <p>Ativo-passivo: uma região escreve, as outras recebem cópia e assumem num desastre. Simples, mas quem está longe da primária paga a viagem (122 ms de SP) e a queda deixa todos sem escrita até promover (8.013 recusadas no cenário 3). Ativo-ativo: todas servem, o que exige decidir como cada dado lida com escrita concorrente.</p>
+    <p class="fu"><b>Follow-up:</b> ativo-ativo só na leitura conta? Conta e é um passo comum: leituras locais, escritas na primária.</p>
+    <p class="pit"><b>Erro comum:</b> chamar de ativo-ativo um sistema em que só o tráfego é dividido, mas todas as escritas vão para um banco numa região.</p></details>
+  <details><summary>O que é RPO e RTO num failover entre regiões?</summary>
+    <p>RPO é quanto dado confirmado se perde: no ativo-passivo assíncrono, o que a primária ainda não tinha copiado (22 escritas no cenário 3). RTO é quanto tempo fica sem servir: detectar, promover, redirecionar (40 s de premissa). Consenso zera o RPO (0 perdidas) e fica só com os 5 s de eleição, ao custo de latência em toda escrita.</p>
+    <p class="fu"><b>Follow-up:</b> como medir o RPO real? Pelo lag de replicação no momento da queda, não pelo valor configurado.</p>
+    <p class="pit"><b>Erro comum:</b> dizer RTO zero porque o DNS troca rápido, esquecendo detecção, promoção do banco e o cache de DNS dos clientes.</p></details>
+  <details><summary>Quais os riscos do ativo-ativo multi-líder?</summary>
+    <p>Conflitos de escrita concorrente na mesma chave, resolvidos com LWW (perde atualizações e depende de relógios) ou com CRDT e lógica de merge. Regras globais, como unicidade e saldo, deixam de valer, porque cada região checa só a própria cópia. Numa partição os dois lados divergem: 624 linhas escritas dos dois lados no cenário 4.</p>
+    <p class="fu"><b>Follow-up:</b> quando ele vale a pena? Para dados que se mesclam: contadores em CRDT, carrinho, preferências, presença.</p>
+    <p class="pit"><b>Erro comum:</b> ligar o multi-líder para o banco inteiro, inclusive para tabelas com invariantes.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como garantir nome de usuário único em várias regiões?</summary>
+    <p>Não dá com checagem local: com até 100 ms entre as tentativas, 8.983 de 10.000 disputas viram nomes duplos no multi-líder. Dê um dono à decisão (a região dona do nome por hash: 0 duplos, p50 96 ms) ou use consenso (0 duplos, p50 182 ms). Pague a latência só nessa operação; o resto do cadastro pode ser local.</p>
+    <p class="fu"><b>Follow-up:</b> e se a região dona do nome cair? Cadastros com nomes dela esperam ou falham; o consenso continua com a maioria.</p>
+    <p class="pit"><b>Erro comum:</b> confiar num índice único no banco de cada região. Cada um é único só na sua cópia.</p></details>
+  <details><summary>O que fazer com o usuário que viaja?</summary>
+    <p>No dono por região, ele escreve na região de casa e paga a latência (122 ms de VA, 202 ms de FR no cenário 1). Se a viagem é longa, migre a posse da linha para a região nova, como uma escrita coordenada. Para leituras, sirva da região local e garanta "ler o que escrevi" com um token de versão ou fixando a região.</p>
+    <p class="fu"><b>Follow-up:</b> e residência de dados? Mover a posse pode ser proibido; nesse caso ele sempre paga a latência de casa.</p>
+    <p class="pit"><b>Erro comum:</b> mover a posse automaticamente a cada requisição de outra região, o que faz a linha pingar entre regiões.</p></details>
+  <details><summary>Onde colocar o líder num grupo de consenso entre regiões?</summary>
+    <p>Perto de quem mais escreve, e com uma réplica próxima para formar a maioria rápido. Com líder em VA, a maioria é VA + FR (90 ms); um líder em SP precisaria de VA (120 ms). Spanner expõe isso como <code>default_leader</code>; o CockroachDB move o leaseholder conforme a carga.</p>
+    <p class="fu"><b>Follow-up:</b> e com usuários igualmente distribuídos? Divida os dados por região e dê a cada grupo um líder perto dos seus usuários.</p>
+    <p class="pit"><b>Erro comum:</b> pôr as três réplicas em regiões equidistantes e longe: toda maioria fica cara.</p></details>
+  <details><summary>Um contador de curtidas em três regiões: como não perder incrementos?</summary>
+    <p>Com LWW, cada incremento que não viu o anterior apaga outro: a 10 curtidas por segundo por região, ficam 812 de 1.785 (54,5% perdidas no cenário 2), e um relógio 100 ms atrasado piora para 762. Um G-Counter soma as parcelas de cada região e chega a 1.785 nos dois casos (<a href="26-crdts.html">26</a>).</p>
+    <p class="fu"><b>Follow-up:</b> e se o contador puder cair, como estoque? PN-Counter para contar, mas a regra "não fica negativo" precisa de dono ou consenso.</p>
+    <p class="pit"><b>Erro comum:</b> achar que "last writer wins" significa "a última escrita no tempo vence". Vence o maior carimbo.</p></details>
+  <details><summary>O usuário posta e não vê o próprio post depois de um failover de DNS. Por quê?</summary>
+    <p>A escrita foi confirmada numa região e a leitura caiu em outra, cuja réplica ainda não recebeu. No cenário 6, 50 ms depois da escrita, 97,9% das leituras de VA em FR ainda são velhas; com 250 ms, nenhuma. Fixe o usuário na região de casa, ou mande na resposta um token de versão e faça a outra região esperar ou repassar.</p>
+    <p class="fu"><b>Follow-up:</b> e se a região de casa caiu? Aceite servir velho com aviso, ou espere a réplica alcançar a versão do token.</p>
+    <p class="pit"><b>Erro comum:</b> resolver baixando o TTL do DNS. A troca de região fica mais frequente, e o problema aparece mais.</p></details>
+  <details><summary>Quanto de capacidade cada região precisa?</summary>
+    <p>Com N regiões iguais e a perda de uma, a carga total se divide por N − 1. Com 3 regiões, cada uma precisa aguentar 1,5× o normal; com 2, o dobro. Por isso mais regiões menores podem custar menos folga, apesar do tráfego de replicação (cenário 7).</p>
+    <p class="fu"><b>Follow-up:</b> e se o autoscaling resolver? Ele leva minutos para subir capacidade, e no pior dia a cota da região também pode faltar (<a href="../resilience/70-autoscaling.html">70</a>).</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar pela média e descobrir no failover que a região restante entra em colapso.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>A região caiu e o failover não funcionou porque dependia de uma API dessa região. Como evitar?</summary>
+    <p>Estabilidade estática: o caminho de failover só usa coisas que já estão de pé fora da região doente, no plano de dados. Health checks e controles de roteamento em vez de editar registros pela API; capacidade já ligada em vez de criar instâncias; credenciais e configuração replicadas. Foi a lição reforçada pelo incidente de us-east-1 em dezembro de 2021.</p>
+    <p class="fu"><b>Follow-up:</b> como descobrir essas dependências? Ensaiando com a região realmente bloqueada, não só com o serviço desligado.</p>
+    <p class="pit"><b>Erro comum:</b> manter o runbook de failover num wiki, CI ou sistema de login hospedado na mesma região.</p></details>
+  <details><summary>A lei exige que os dados dos europeus fiquem na UE. O que muda no desenho?</summary>
+    <p>Região de casa por usuário, com dono por região; um índice global só com identificadores e região, sem dado pessoal. Cuidado com as cópias que não parecem banco: backups, logs, caches, réplicas de análise e filas de replicação (MirrorMaker, CDC) também levam o dado para fora.</p>
+    <p class="fu"><b>Follow-up:</b> e o relatório global? Agregue em cada região e mande só números agregados para fora.</p>
+    <p class="pit"><b>Erro comum:</b> replicar tudo para todas as regiões "por disponibilidade" e só filtrar na leitura.</p></details>
+  <details><summary>A conta de transferência entre regiões dobrou. Onde olhar?</summary>
+    <p>Primeiro a replicação: no cenário 7, de 2,00 a 2,77 KB saem por escrita de 1 KB, conforme o desenho. Depois serviços que chamam outra região em cada requisição, caches que buscam a origem longe e logs centralizados. Meça por serviço e por par de regiões antes de mudar o desenho.</p>
+    <p class="fu"><b>Follow-up:</b> trocar ativo-passivo por multi-líder economiza? No modelo, de 2,48 para 1,86 TB por mês, mas troca custo por conflitos.</p>
+    <p class="pit"><b>Erro comum:</b> estimar o custo só pelo volume de dados gravados, sem multiplicar pelo número de regiões que recebem cópia.</p></details>
+  <details><summary>Como testar uma arquitetura multirregião?</summary>
+    <p>Três testes: evacuar uma região inteira com tráfego real e medir tempo, erros e dados para trás; partição entre regiões com cada uma de pé (o cenário 4 mostra quem aceita e quem recusa); e relógios desalinhados em quem usa LWW (cenário 2). Rode os três com verificação de invariantes, não só de disponibilidade.</p>
+    <p class="fu"><b>Follow-up:</b> com que frequência? Com a mesma frequência das mudanças de arquitetura; quem não evacua há meses provavelmente não consegue.</p>
+    <p class="pit"><b>Erro comum:</b> testar desligando um serviço numa região e chamar isso de teste de queda regional.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado e sementes fixas, e a saída é a mesma em toda execução. Três regiões, SP, VA e FR, com RTT SP–VA 120 ms, VA–FR 90 ms, SP–FR 200 ms e 2 ms dentro da região. Cenário 2: 60 s de curtidas. Cenários 3 e 4: queda de VA ou isolamento de FR de t = 60 s a t = 180 s; detecção de 30 s mais promoção de 10 s no ativo-passivo e eleição de 5 s no consenso. Cenário 5: 10.000 disputas de nome. Cenário 7: escritas de 1 KB e 1 bilhão de escritas por mês. São números do modelo, não de um provedor.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/multiregion/MultiRegionDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=62</code>.</p>
 </section>
 

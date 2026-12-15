@@ -31,4 +31,7 @@ public interface Book {
 
     /** Hash do estado inteiro (preços, filas na ordem, quantidades): duas cópias iguais têm o mesmo hash. */
     long hash();
+
+    /** Elementos visitados até agora (níveis, nós da árvore, ordens): o custo contado, não cronometrado. */
+    long steps();
 }

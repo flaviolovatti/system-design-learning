@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06–08, 32, 57, 63).
-   Simulador de um dia (demanda × capacidade por política) no topo; depois ciclo → atraso → CPU saturada → oscilação → custo × SLO → preditivo → drenagem → teto → banco → produção → entrevista.
+   Simulador de um dia (demanda × capacidade por política) no topo; depois ciclo → atraso → CPU saturada → oscilação → custo × SLO → preditivo → drenagem → teto → banco → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Séries do gráfico: --s-dem (demanda, laranja) e --s-cap (capacidade, violeta), o par validado da página 08. */
 :root {
   --bg: #F3F2F8;
@@ -153,6 +153,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -160,6 +173,11 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html">07 · Bulkhead</a>
+    <a href="08-retry-backoff.html">08 · Retry com backoff</a>
+    <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
+    <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
     <a href="63-multi-tenancy.html">63 · Multi-tenancy e isolamento</a>
     <a href="70-autoscaling.html" aria-current="page">70 · Autoscaling</a>
   </nav>
@@ -415,41 +433,160 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
   </div>
 </section>
 
-<section aria-labelledby="prod-h">
-  <h2 id="prod-h">Em produção</h2>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Peça</th><th>O que faz</th><th>Onde aparece aqui</th></tr></thead>
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis jeitos conhecidos de pôr autoscaling em prática. Cada caso aponta para o cenário do demo que mostra o mesmo efeito.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Kubernetes · HPA + Cluster Autoscaler / Karpenter</span><h3>Duas camadas, dois boots</h3>
+      <p><b>Problema:</b> os pods escalam em segundos, mas só se houver nó com espaço. Sem nó, o pod fica <code>Pending</code>.</p>
+      <p><b>Escolha:</b> o HPA calcula <code>desired = ceil(atual × métrica / alvo)</code> a cada 15 s e ignora variações dentro da tolerância de 10%. Quando os pods novos não cabem, o Cluster Autoscaler (por grupos de nós) ou o Karpenter (escolhendo o tipo de máquina para os pods pendentes) cria nós.</p>
+      <p><b>Por quê:</b> separa a decisão "quantas cópias" da decisão "quantas máquinas". O cenário 2 mostra o custo: contêiner com nó já disponível fica 1 min fora do SLO; se o pico também exige nó novo, o atraso vira o de uma VM (4 a 9 min).</p>
+      <p><b>Trade-off:</b> folga de nós custa dinheiro; nenhuma folga soma o boot do nó ao do pod. Muitos times deixam pods de baixa prioridade ocupando espaço como reserva, despejados quando um pod de verdade precisa.</p></div>
+    <div class="case"><span class="who">KEDA · escalar por fila e por lag</span><h3>A métrica que diz o tamanho do trabalho</h3>
+      <p><b>Problema:</b> um consumidor de fila pode estar com a CPU baixa e um atraso de horas, esperando I/O.</p>
+      <p><b>Escolha:</b> o KEDA lê a fonte (tamanho da fila SQS, lag de um grupo Kafka, uma consulta Prometheus), alimenta um HPA para ir de 1 a N e cuida sozinho de ir de 0 a 1 e de volta a 0.</p>
+      <p><b>Por quê:</b> é a política "pela demanda/fila" do cenário 3: ela vê o tamanho do pico e sobe de 19 para 50 de uma vez, enquanto a CPU só diz "100%". Escalar até zero tira o custo de consumidores que passam a maior parte do tempo parados.</p>
+      <p><b>Trade-off:</b> sair do zero tem o atraso do primeiro pod mais o intervalo de consulta da fila. Para trabalho com prazo curto, mantenha um mínimo de 1.</p></div>
+    <div class="case"><span class="who">AWS · EC2 Auto Scaling</span><h3>Target tracking, warmup e warm pools</h3>
+      <p><b>Problema:</b> VMs levam minutos para subir, e a instância recém-criada distorce a média enquanto ainda aquece.</p>
+      <p><b>Escolha:</b> target tracking sobre CPU média ou requisições por alvo no ALB, com <em>instance warmup</em> para não contar quem ainda sobe; warm pools com instâncias já inicializadas e paradas; lifecycle hooks para preparar a entrada e drenar a saída.</p>
+      <p><b>Por quê:</b> o cenário 2 dá o tamanho do ganho: VM de 3 + 2 min fica 4 min fora do SLO; warm pool, 1 min, igual a um contêiner. O cenário 3 mostra o outro lado do warmup: sem ele a frota passa do ponto (pico de 60); com ele sobe em degraus e perde mais (8 min fora do SLO).</p>
+      <p><b>Trade-off:</b> o warm pool paga disco e, no estado "rodando", a instância inteira. O warmup certo é o tempo real até a instância estar estável; chutar curto ou longo dá um dos dois erros do cenário 3.</p></div>
+    <div class="case"><span class="who">Netflix · Scryer (2013)</span><h3>Prever o pico que se repete</h3>
+      <p><b>Problema:</b> o tráfego de streaming tem um ciclo diário forte, e o reativo sempre chega atrasado na subida da noite.</p>
+      <p><b>Escolha:</b> um motor que prevê a demanda a partir do histórico e agenda a capacidade antes, com o autoscaling reativo mantido como piso para o que a previsão não viu.</p>
+      <p><b>Por quê:</b> é o cenário 6: a rampa das 09:00 dobra em 5 min; o reativo fica 3 min fora do SLO e o preditivo, 0, por 2 instâncias-hora a mais. A AWS tem o mesmo conceito no <em>predictive scaling</em>.</p>
+      <p><b>Trade-off:</b> num ciclo suave o preditivo empata com o reativo (cenário 5), e num evento inédito ele não ajuda. Previsão sem piso reativo é uma frota fixa com outro nome.</p></div>
+    <div class="case"><span class="who">AWS Lambda · serverless</span><h3>Escala por requisição, paga o cold start</h3>
+      <p><b>Problema:</b> não ter frota para gerenciar, mas ainda assim aguentar picos.</p>
+      <p><b>Escolha:</b> cada requisição simultânea ocupa um ambiente de execução; a plataforma cria ambientes conforme a concorrência cresce. <em>Reserved concurrency</em> garante e limita a fatia de uma função; <em>provisioned concurrency</em> mantém ambientes já inicializados.</p>
+      <p><b>Por quê:</b> o "boot" do cenário 2 vira o cold start, de milissegundos a segundos, e o teto do cenário 8 vira o limite de concorrência da conta e da função, que devolve throttling quando estoura.</p>
+      <p><b>Trade-off:</b> o limite de concorrência é compartilhado na conta: uma função em pico pode tirar espaço das outras se não houver reserva. E o escalonamento rápido empurra a carga para o banco, o problema do cenário 10.</p></div>
+    <div class="case"><span class="who">Google · Autopilot (EuroSys 2020)</span><h3>Escalar para cima, não para fora</h3>
+      <p><b>Problema:</b> times pedem CPU e memória "por garantia", e a folga reservada e não usada é desperdício em escala de datacenter.</p>
+      <p><b>Escolha:</b> ajustar automaticamente os limites de cada tarefa a partir do uso observado (ajuste vertical), além do número de réplicas. No Kubernetes, a ideia equivalente é o VPA.</p>
+      <p><b>Por quê:</b> o cenário 1 mostra o tamanho da folga com frota fixa: 35% de utilização média e 13% às 04:00. Ajustar o tamanho de cada cópia ataca a mesma folga pelo outro eixo.</p>
+      <p><b>Trade-off:</b> mudar o tamanho de uma cópia costuma exigir reiniciá-la, e memória cortada demais vira OOM. Vertical e horizontal sobre a mesma métrica brigam entre si.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem quando a frota sobe, quanto sobe, quanto espera para descer e como a instância sai. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
     <tbody>
-      <tr><td>AWS Auto Scaling: target tracking</td><td>Mantém uma métrica (CPU, requisições por alvo no ALB) perto de um alvo. Tem <code>instance warmup</code> para não contar instâncias que ainda sobem.</td><td>Cenário 3</td></tr>
-      <tr><td>AWS: step scaling e predictive scaling</td><td>Degraus por faixa de alarme; previsão a partir do histórico, com modo "só prever" para validar antes de agir.</td><td>Cenários 4, 5, 6</td></tr>
-      <tr><td>Warm pools</td><td>Instâncias já inicializadas e paradas, prontas para entrar no grupo em segundos.</td><td>Cenário 2</td></tr>
-      <tr><td>Kubernetes HPA</td><td>Ajusta réplicas por <code>desired = ceil(atual × métrica / alvo)</code>, com janela de estabilização para descer (o cooldown daqui).</td><td>Cenários 3, 4</td></tr>
-      <tr><td>KEDA</td><td>Escala pelo tamanho de fila ou lag de consumidor, inclusive até zero.</td><td>"Pela demanda/fila"</td></tr>
-      <tr><td>Cluster Autoscaler / Karpenter</td><td>Escalam os nós quando faltam recursos para os pods: um segundo boot, de minutos, por baixo do HPA.</td><td>Cenário 2</td></tr>
-      <tr><td>Lifecycle hooks, preStop, deregistration delay</td><td>Tiram a instância do balanceador e esperam as requisições terminarem antes de desligar.</td><td>Cenário 7</td></tr>
+      <tr><td>Kubernetes HPA</td><td class="param"><code>target.averageUtilization</code></td><td>alvo de CPU ou memória em porcentagem do <code>requests</code> do pod (cenário 3)</td><td>sem padrão</td><td>pod sem <code>requests</code> de CPU não escala por CPU; e <code>requests</code> baixo demais faz a utilização passar de 100% e a frota disparar</td></tr>
+      <tr><td>Kubernetes HPA</td><td class="param"><code>behavior.scaleDown.stabilizationWindowSeconds</code></td><td>só desce para o maior valor pedido na janela: o cooldown do cenário 4</td><td>300 s (descer) · 0 s (subir)</td><td>zerar a janela de descida para economizar e reencontrar a oscilação de 1.439 ações</td></tr>
+      <tr><td>Kubernetes HPA</td><td class="param"><code>behavior.scaleUp.policies</code></td><td>quanto pode subir por período (pods ou porcentagem)</td><td>o maior entre 100% e 4 pods a cada 15 s</td><td>limitar a subida para "não assustar o banco" e perder o pico; proteja o banco com pool e teto (cenário 10), não com a subida lenta</td></tr>
+      <tr><td>kube-controller-manager</td><td class="param"><code>--horizontal-pod-autoscaler-sync-period</code> · <code>--horizontal-pod-autoscaler-tolerance</code></td><td>intervalo de decisão e faixa em que o HPA não age</td><td>15 s · 0,1</td><td>esquecer que a métrica também tem atraso de coleta: a reação real é coleta + decisão + boot</td></tr>
+      <tr><td>Kubernetes HPA</td><td class="param"><code>minReplicas</code> · <code>maxReplicas</code></td><td>piso e teto da frota</td><td>mínimo 1 · teto obrigatório</td><td>teto acima do que as dependências aguentam (cenário 10) ou abaixo do evento (cenário 8)</td></tr>
+      <tr><td>Cluster Autoscaler</td><td class="param"><code>--scale-down-utilization-threshold</code> · <code>--scale-down-unneeded-time</code></td><td>quando um nó vira candidato a sair e quanto tempo precisa ficar assim</td><td>0,5 · 10 min</td><td>pod sem <code>PodDisruptionBudget</code> ou com regras que impedem a remoção do nó deixa o cluster grande para sempre</td></tr>
+      <tr><td>Karpenter</td><td class="param"><code>disruption.consolidationPolicy</code> · <code>consolidateAfter</code></td><td>quando juntar pods em menos nós ou em nós mais baratos</td><td>depende da versão</td><td>consolidar agressivo demais reinicia pods o dia todo; é a oscilação do cenário 4 na camada de nós</td></tr>
+      <tr><td>KEDA</td><td class="param"><code>minReplicaCount</code> · <code>pollingInterval</code> · <code>cooldownPeriod</code></td><td>escala até zero, frequência de leitura da fonte e espera antes de voltar a zero</td><td>0 · 30 s · 300 s</td><td>usar o padrão 0 num serviço com prazo curto e pagar o primeiro pod a cada rajada</td></tr>
+      <tr><td>AWS Auto Scaling</td><td class="param"><code>TargetValue</code> + <code>ASGAverageCPUUtilization</code> / <code>ALBRequestCountPerTarget</code></td><td>target tracking por CPU média ou por requisições por instância</td><td>sem padrão</td><td>escalar por CPU uma API que satura em 100%: requisições por alvo não satura (cenário 3)</td></tr>
+      <tr><td>AWS Auto Scaling</td><td class="param"><code>DefaultInstanceWarmup</code></td><td>tempo em que a instância nova não entra nas métricas agregadas</td><td>não definido</td><td>deixar sem valor e ver a frota passar do ponto enquanto as novas sobem (cenário 3, pico de 60)</td></tr>
+      <tr><td>AWS Auto Scaling</td><td class="param"><code>DefaultCooldown</code></td><td>espera depois de uma ação na política simples</td><td>300 s</td><td>achar que ele vale para target tracking e step scaling, que usam warmup</td></tr>
+      <tr><td>AWS predictive scaling</td><td class="param"><code>Mode</code> · <code>SchedulingBufferTime</code></td><td>só prever ou prever e agir; quanto tempo antes lançar as instâncias</td><td><code>ForecastOnly</code></td><td>ligar <code>ForecastAndScale</code> sem comparar a previsão com o real por alguns dias</td></tr>
+      <tr><td>AWS warm pools</td><td class="param"><code>PoolState</code> · <code>MinSize</code></td><td>instâncias paradas, hibernadas ou rodando, já inicializadas (cenário 2)</td><td><code>Stopped</code></td><td>esquecer que a aplicação precisa aguentar parar e voltar: caches e conexões abertas antes da pausa</td></tr>
+      <tr><td>AWS lifecycle hooks</td><td class="param"><code>HeartbeatTimeout</code> · <code>DefaultResult</code></td><td>pausa na entrada ou na saída para preparar ou drenar (cenário 7)</td><td>3.600 s · <code>ABANDON</code></td><td>hook de saída sem drenagem de verdade: a instância espera e sai com as requisições em andamento</td></tr>
+      <tr><td>AWS Lambda</td><td class="param"><code>ReservedConcurrentExecutions</code> · <code>ProvisionedConcurrentExecutions</code></td><td>garante e limita a concorrência de uma função; mantém ambientes já inicializados</td><td>sem reserva</td><td>não reservar nada e ter uma função em pico consumindo o limite da conta inteira</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>terminationGracePeriodSeconds</code></td><td>tempo entre o <code>SIGTERM</code> e o <code>SIGKILL</code> no scale-in</td><td>30 s</td><td>aplicação que ignora o <code>SIGTERM</code> e morre no <code>SIGKILL</code> com requisições em voo (43.748 no cenário 7)</td></tr>
     </tbody>
   </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Escolha a métrica que não satura</h3><p>Requisições por instância, fila ou lag dizem o tamanho do pico; CPU só diz "100%". Use CPU como sinal secundário.</p></div>
-    <div class="note"><h3>Sobe rápido, desce devagar</h3><p>Errar para cima custa algumas instâncias-hora; errar para baixo custa SLO. Por isso a assimetria: scale-out imediato, scale-in com espera.</p></div>
-    <div class="note"><h3>Encurte o boot</h3><p>Imagem pronta, contêiner em vez de VM, warm pool, menos inicialização no startup. É o único jeito de o reativo ficar menos atrasado.</p></div>
-    <div class="note"><h3>Limite o máximo e proteja o teto</h3><p>Máximo que as dependências aguentam, load shedding quando chegar lá e retentativas com orçamento.</p></div>
+    <div class="note"><h3>Escolha a métrica que não satura</h3><p>Requisições por instância, concorrência, fila ou lag dizem o tamanho do pico; CPU só diz "100%". Use CPU como sinal secundário.</p></div>
+    <div class="note"><h3>Sobe rápido, desce devagar</h3><p>Errar para cima custa algumas instâncias-hora; errar para baixo custa SLO. Por isso a assimetria: scale-out imediato, scale-in com espera (17 ações contra 1.439 no cenário 4).</p></div>
+    <div class="note"><h3>Encurte o boot</h3><p>Imagem pronta, contêiner em vez de VM, warm pool, menos inicialização no startup. É o único jeito de o reativo ficar menos atrasado: 1 min contra 9 min fora do SLO no cenário 2.</p></div>
+    <div class="note"><h3>Limite o máximo e proteja o teto</h3><p>Máximo que as dependências aguentam, load shedding quando chegar lá e retentativas com orçamento (exemplos <a href="32-backpressure-load-shedding.html">32</a> e <a href="08-retry-backoff.html">08</a>).</p></div>
+    <div class="note"><h3>Painel de decisão, não só de frota</h3><p>Mostre juntos a métrica que dispara, o alvo, a frota pedida, a frota pronta e as instâncias ainda subindo. A distância entre "pedida" e "pronta" é o atraso que o usuário sente.</p></div>
+    <div class="note"><h3>Evento conhecido é agendado</h3><p>Lançamento, campanha, jogo: agende a capacidade antes (ação programada ou <code>minReplicas</code> maior) e aqueça caches. O reativo é para o que ninguém avisou.</p></div>
+    <div class="note"><h3>Confira cotas antes do pico</h3><p>Limite de instâncias da conta, IPs da sub-rede, conexões do banco, limite de concorrência. O autoscaling pede, mas a nuvem pode dizer não exatamente no pior minuto.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="int-h">
+  <span class="eyebrow">Entrevista</span>
   <h2 id="int-h">Perguntas de entrevista</h2>
   <div>
-    <details><summary>Por que não dimensionar só para o pico e esquecer o autoscaling?</summary><p>Porque o vale é longo: aqui a frota fixa de 23 fica em 35% de utilização média e 13% às 04:00, e custa 552 instâncias-hora contra 337 da frota ideal. E a fixa ainda falha num pico fora do previsto: perdeu 1,16 milhão de requisições no evento. Uma frota que cobre o evento custa 3,4× a reativa.</p></details>
-    <details><summary>Qual métrica você usaria para escalar uma API?</summary><p>Requisições por instância ou concorrência, que não saturam. CPU para em 100% e esconde o tamanho do pico: no cenário 3, o target tracking por CPU subiu em degraus (com warmup) ou passou do ponto até o máximo (sem). Para consumidores de fila, o lag ou o tamanho da fila.</p></details>
-    <details><summary>Um pico de 2,5× chegou e o autoscaling não segurou. O que você olharia?</summary><p>O tempo entre a demanda subir e a capacidade nova atender: intervalo de coleta da métrica, período da decisão, boot e warmup. Com VM de 3 + 2 min são 4 min fora do SLO; com 6 + 4, 9 min. Depois, se a métrica satura e se o máximo cabe o pico. As correções são encurtar o boot, usar warm pool, deixar folga (alvo de 60%, não 80%) e recusar rápido o que não cabe.</p></details>
-    <details><summary>O que é flapping e como evitar?</summary><p>A frota sobe e desce sem parar porque cada ação cruza o limiar de volta. Um limiar único de 60% sem espera fez 1.439 ações num dia. Evita-se com histerese (subir em 70%, descer em 40%), exigir alguns minutos acima do limiar, cooldown entre ações e scale-in mais lento que scale-out: 17 ações no mesmo dia.</p></details>
-    <details><summary>Quando escalonamento preditivo compensa?</summary><p>Quando o padrão se repete e é mais rápido que o boot: a rampa das 09:00, que dobra em 5 min, deu 3 min fora do SLO no reativo e 0 no preditivo, por 2 instâncias-hora a mais. Num ciclo suave ele empata com o reativo, e num evento inédito não ajuda: precisa sempre de um piso reativo.</p></details>
-    <details><summary>O que pode quebrar quando a aplicação escala bem?</summary><p>As dependências. 52 instâncias × 10 conexões = 520 conexões num banco com limite de 200. E no scale-in, desligar sem drenar perdeu 43 mil requisições em andamento. Também retentativas no teto: transformaram 949 mil recusas em 12,5 milhões.</p></details>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>Por que não dimensionar só para o pico e esquecer o autoscaling?</summary>
+      <p>Porque o vale é longo: a frota fixa de 23 fica em 35% de utilização média e 13% às 04:00, e custa 552 instâncias-hora contra 337 de uma frota que acompanhasse a demanda (cenário 1). E a fixa ainda falha num pico fora do previsto: perdeu 1,16 milhão de requisições no evento. Uma frota que cobre o evento (52) custa 1.248 instâncias-hora, 3,4× a reativa (cenário 5).</p>
+      <p class="fu"><b>Follow-up:</b> "Então frota fixa nunca?" Para carga plana, pequena ou com boot muito lento, uma frota fixa com folga pode ser a escolha mais simples. O autoscaling compensa quando o vale é grande e o boot é curto.</p>
+      <p class="pit"><b>Erro comum:</b> achar que a frota fixa é a opção segura. Ela só é segura para o pico que você previu.</p></details>
+    <details><summary>Qual métrica você usaria para escalar uma API?</summary>
+      <p>Requisições por instância ou concorrência, que não saturam. CPU para em 100% e esconde o tamanho do pico: no cenário 3, o target tracking por CPU passou do ponto até 60 instâncias (sem warmup) ou subiu em degraus e ficou 8 min fora do SLO (com warmup); escalar pela demanda foi de 19 para 50 de uma vez. Para consumidores de fila, o lag ou o tamanho da fila.</p>
+      <p class="fu"><b>Follow-up:</b> "E latência?" É o que o usuário sente, mas sobe por muitos motivos (banco lento, dependência travada). Escalar pela latência pode adicionar instâncias que não resolvem nada. Use como alarme e como sinal secundário.</p>
+      <p class="pit"><b>Erro comum:</b> escalar por memória numa aplicação Java: o heap cresce até o máximo e não volta, e a frota nunca desce.</p></details>
+    <details><summary>Escalar vertical ou horizontal?</summary>
+      <p>Horizontal (mais cópias) aguenta picos sem reiniciar o que está rodando e dá redundância, mas exige que o serviço não guarde estado local. Vertical (cópias maiores) serve para o que não se divide fácil, como um banco ou um processo com estado em memória, e para corrigir pedidos de recurso mal calibrados, como o Autopilot do Google e o VPA fazem.</p>
+      <p class="fu"><b>Follow-up:</b> "Posso usar os dois?" Pode, desde que não olhem a mesma métrica: um HPA por CPU e um VPA ajustando a CPU do mesmo pod brigam. É comum o VPA cuidar de memória e o HPA de uma métrica de carga.</p>
+      <p class="pit"><b>Erro comum:</b> tratar o vertical como autoscaling de pico. Ele costuma reiniciar a cópia para mudar o tamanho, o oposto do que se quer no meio de um pico.</p></details>
+    <details><summary>O que é flapping e como evitar?</summary>
+      <p>A frota sobe e desce sem parar porque cada ação cruza o limiar de volta. Um limiar único de 60% sem espera fez 1.439 ações num dia (cenário 4). Evita-se com histerese (subir em 70%, descer em 40%), exigir alguns minutos acima do limiar, cooldown entre ações e scale-in mais lento que scale-out: 17 ações no mesmo dia.</p>
+      <p class="fu"><b>Follow-up:</b> "Se o SLO não sofreu, qual o problema?" Cada ação custa: boots pagos, caches frios, conexões derrubadas no scale-in (cenário 7) e ruído nos alarmes.</p>
+      <p class="pit"><b>Erro comum:</b> aumentar o cooldown de subida para acalmar a oscilação. A espera deve ser na descida; na subida ela só atrasa a reação ao pico.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Um pico de 2,5× chegou e o autoscaling não segurou. O que você olharia?</summary>
+      <p>O tempo entre a demanda subir e a capacidade nova atender: intervalo de coleta da métrica, período da decisão, boot e warmup. Com VM de 3 + 2 min são 4 min fora do SLO; com 6 + 4, 9 min (cenário 2). Depois, se a métrica satura (cenário 3) e se o máximo cabe o pico (cenário 8). As correções são encurtar o boot, usar warm pool, deixar folga (alvo de 60%, não 80%) e recusar rápido o que não cabe.</p>
+      <p class="fu"><b>Follow-up:</b> "Quanto de folga?" O suficiente para a demanda crescer durante um boot inteiro. Se o pico pode crescer 2× em 5 min e o boot leva 5 min, alvo de 80% não basta.</p>
+      <p class="pit"><b>Erro comum:</b> culpar o algoritmo antes de medir o boot. Nenhuma política reativa reage mais rápido que o tempo de subir uma instância.</p></details>
+    <details><summary>Por que contar instâncias que ainda estão subindo muda o resultado?</summary>
+      <p>Porque a média fica errada nos dois sentidos. Se as novas entram na média com 0% de uso, a CPU parece baixa e a frota para de subir cedo demais; se a política ignora quem está subindo e continua vendo 100%, pede de novo a cada minuto. No cenário 3, sem warmup a frota foi a 60 (o máximo) para um pico que pedia ~50; com warmup, subiu em degraus de um boot cada e ficou 8 min fora do SLO.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual o valor certo de warmup?" O tempo real até a instância atender em capacidade cheia, medido, não chutado: boot mais aquecimento de cache e JIT.</p>
+      <p class="pit"><b>Erro comum:</b> deixar o warmup vazio porque "a instância já passa no health check". Passar no health check não é estar aquecida.</p></details>
+    <details><summary>Quando escalonamento preditivo compensa?</summary>
+      <p>Quando o padrão se repete e é mais rápido que o boot: a rampa das 09:00, que dobra em 5 min, deu 3 min fora do SLO no reativo e 0 no preditivo, por 2 instâncias-hora a mais (cenário 6). Num ciclo suave ele empata com o reativo (cenário 5), e num evento inédito não ajuda: precisa sempre de um piso reativo.</p>
+      <p class="fu"><b>Follow-up:</b> "Como você ligaria isso com segurança?" Primeiro só prevendo (como o modo <code>ForecastOnly</code> da AWS), comparando previsão e real por alguns dias; depois agindo, sempre com o reativo por baixo.</p>
+      <p class="pit"><b>Erro comum:</b> usar só o preditivo. Feriado, campanha ou bug no cliente fogem do histórico, e sem piso reativo a frota fica no tamanho de ontem.</p></details>
+    <details><summary>Como fazer scale-in sem perder requisições?</summary>
+      <p>Desregistrar a instância do balanceador, esperar as requisições em andamento terminarem e só então desligar. No cenário 7, as mesmas 245 remoções perdem 43.748 requisições desligando na hora e 0 drenando. Na prática: lifecycle hook ou deregistration delay no balanceador, <code>preStop</code> e um <code>terminationGracePeriodSeconds</code> maior que a requisição mais longa.</p>
+      <p class="fu"><b>Follow-up:</b> "E conexões longas, como WebSocket?" O dreno não termina sozinho: avise o cliente para reconectar, com jitter, em outra instância, e defina um prazo máximo para cortar.</p>
+      <p class="pit"><b>Erro comum:</b> tratar o <code>SIGTERM</code> como <code>SIGKILL</code>: o processo morre na hora e o tempo de graça não serve para nada.</p></details>
+    <details><summary>Como escalar consumidores de fila?</summary>
+      <p>Pelo lag ou pelo tamanho da fila dividido pelo que um consumidor processa no tempo aceitável, não pela CPU, que pode estar baixa enquanto o consumidor espera I/O. É o que o KEDA faz, inclusive indo a zero quando a fila esvazia.</p>
+      <p class="fu"><b>Follow-up:</b> "Mais consumidores sempre ajudam?" Não num log particionado: acima do número de partições, os consumidores extras ficam ociosos (exemplo <a href="../messaging/80-pubsub.html">80</a>). E o destino precisa aguentar a vazão nova (cenário 10).</p>
+      <p class="pit"><b>Erro comum:</b> escalar pelo número de mensagens sem considerar a idade da mais velha: uma fila de 100 mensagens pode ter uma esperando há uma hora.</p></details>
+    <details><summary>O que pode quebrar quando a aplicação escala bem?</summary>
+      <p>As dependências. 52 instâncias × 10 conexões = 520 conexões num banco com limite de 200 (cenário 10). No teto, retentativas transformaram 948.540 recusas em 12.487.770 (cenário 9), e a fila sem limite atendeu 4,8 milhões de requisições depois do timeout (cenário 8).</p>
+      <p class="fu"><b>Follow-up:</b> "Como você protege o banco?" Pool menor por instância (3 caberiam), um pooler na frente (exemplo <a href="../traffic/69-connection-pooling.html">69</a>), réplicas para leitura (exemplo <a href="../partitioning/27-leader-follower-replication.html">27</a>) e um teto de frota que respeite o banco.</p>
+      <p class="pit"><b>Erro comum:</b> definir o máximo de instâncias pelo orçamento e não pelo que as dependências aguentam.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>"Temos uma Black Friday daqui a duas semanas." O que você faz?</summary>
+      <p>Não depende do reativo. Agenda a capacidade antes (ação programada ou piso maior), aquece caches, confere cotas da nuvem e conexões das dependências, faz um teste de carga com o perfil esperado e define o que será recusado primeiro se passar do teto (exemplo <a href="32-backpressure-load-shedding.html">32</a>). O reativo fica para o excesso além do previsto.</p>
+      <p class="fu"><b>Follow-up:</b> "Até quando manter a capacidade extra?" Até depois do pico, descendo devagar; os retornos e reprocessamentos costumam vir depois.</p>
+      <p class="pit"><b>Erro comum:</b> só aumentar o máximo. Um máximo alto não ajuda se o boot leva 9 min e o pico chega em 1.</p></details>
+    <details><summary>"O HPA pediu 40 pods e só 25 rodaram." Por quê?</summary>
+      <p>Os outros ficaram <code>Pending</code>: não havia nó com espaço, e o Cluster Autoscaler ou o Karpenter ainda estava criando nós. Pode ser também cota de instâncias da conta, falta de IPs na sub-rede ou um <code>requests</code> maior que qualquer nó disponível.</p>
+      <p class="fu"><b>Follow-up:</b> "Como reduzir esse atraso?" Folga de nós (pods de baixa prioridade como reserva), imagens menores e já em cache nos nós, e tipos de máquina variados para o provisionador ter opção.</p>
+      <p class="pit"><b>Erro comum:</b> olhar só o número de réplicas pedido e concluir que o autoscaling funcionou.</p></details>
+    <details><summary>"A frota chegou no máximo e o pico continua." E agora?</summary>
+      <p>Escalar não resolve mais. Recuse rápido o excesso (load shedding): no cenário 8, 948.540 recusadas e quem passa tem latência normal; com fila sem limite, a latência chega a 6 s e a fila só zera 19 min depois do evento. Corte retentativas com orçamento (cenário 9) e desligue funções secundárias para sobrar capacidade para o essencial.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não subir o máximo na hora?" Pode subir, se a dependência aguentar e houver cota. Mas a capacidade nova ainda leva um boot inteiro para chegar.</p>
+      <p class="pit"><b>Erro comum:</b> deixar a fila crescer "para não perder ninguém". Todos esperam além do timeout e o trabalho é feito para clientes que já desistiram.</p></details>
+    <details><summary>Como você testaria uma política de autoscaling antes de produção?</summary>
+      <p>Com simulação sobre tráfego real gravado, como esta demo faz com uma curva modelada: mesma demanda, várias políticas, medindo instâncias-hora, minutos fora do SLO e ações (cenário 5). Depois um teste de carga com rampa realista, medindo o tempo de boot de verdade, e só então produção, com alarmes na distância entre frota pedida e frota pronta.</p>
+      <p class="fu"><b>Follow-up:</b> "O que você mediria no teste de carga?" O tempo do pedido até a instância atender cheia, a reação a um degrau de 2,5× e se a frota volta ao tamanho certo depois, sem oscilar.</p>
+      <p class="pit"><b>Erro comum:</b> testar com rampa suave. Toda política parece boa quando a demanda sobe mais devagar que o boot.</p></details>
   </div>
 </section>
 
-<p class="hint">Para rodar: o código está em <code>src/main/java/systemdesign/resilience/autoscaling/AutoscalingDemo.java</code>. Execute <code>./mvnw -q compile exec:java -Dexec.args=70</code>.</p>
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado em minutos, semente fixa (7) e a mesma saída em toda execução. Demanda com ciclo diário de 300 a 1.200 req/s, +10% em 2 dias, ruído de ±5%, evento de 2,5× às 13:00 do dia 2 por 30 min e, no cenário 6, uma rampa às 09:00 que dobra em 5 min. Cada instância atende 100 req/s a 100% de CPU, com boot e warmup conforme o cenário; mínimo 2, máximo 60 (25 nos cenários 8 e 9). Uma decisão por minuto; minuto fora do SLO quando a utilização passa de 85% ou sobra demanda. São números do modelo, não de uma nuvem real.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/autoscaling/AutoscalingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=70</code>.</p>
+</section>
 
 </main>
 <script>

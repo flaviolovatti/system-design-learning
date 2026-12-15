@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17–18).
-   Filtro ao vivo no topo; depois como funciona → código → dimensionamento (gráfico k) → filtro cheio → disco poupado → remoção → união → variantes → produção → entrevista.
+   Filtro ao vivo no topo; depois como funciona → código → dimensionamento (gráfico k) → filtro cheio → disco poupado → remoção → união → variantes → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo.
    Gráfico: teoria (acento) × medido (laranja), paleta validada com o validador do dataviz nas duas superfícies. */
 :root {
   --bg: #F1F4F8;
@@ -197,6 +197,19 @@ summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 details .table-wrap { margin-top: 10px; border: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -206,7 +219,14 @@ details .table-wrap { margin-top: 10px; border: none; }
     <a href="../index.html">Todos os exemplos</a>
     <a href="17-bloom-filter.html" aria-current="page">17 · Bloom filter</a>
     <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
     <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 17 · armazenamento</span>
   <h1>Bloom Filter</h1>
@@ -524,38 +544,148 @@ falso positivo da união: 1,01%</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Cassandra · um filtro por SSTable</span><h3>A taxa é escolhida por tabela</h3>
+      <p><b>Problema:</b> uma leitura pode ter que procurar a chave em várias SSTables imutáveis, e quase todas não têm a chave.</p>
+      <p><b>Escolha:</b> cada SSTable carrega um Bloom filter fora do heap, e a tabela define a taxa com <code>bloom_filter_fp_chance</code>. Só as SSTables que respondem "talvez" são abertas.</p>
+      <p><b>Trade-off:</b> é o cenário 2 em escala: cada 10× a menos de falso positivo custa +4,8 bits por chave, multiplicados por todas as chaves de todas as SSTables do nó. Tabelas que quase só leem chaves existentes ganham pouco com uma taxa baixa.</p></div>
+    <div class="case"><span class="who">RocksDB · LevelDB</span><h3>Filtro opcional, configurado em bits por chave</h3>
+      <p><b>Problema:</b> numa LSM tree, um <code>Get</code> de chave ausente desce todos os níveis.</p>
+      <p><b>Escolha:</b> o filtro não vem ligado; configura-se em bits por chave (10 dá cerca de 1%). O RocksDB oferece ainda o Ribbon filter, que gasta menos memória para a mesma taxa em troca de mais CPU para construir, e a opção de não criar filtro no último nível.</p>
+      <p><b>Trade-off:</b> como no cenário 5, o filtro só poupa leituras de chaves que não existem (de 200.000 para 22.044 leituras). Se quase toda leitura acha a chave, o filtro do último nível é memória gasta à toa.</p></div>
+    <div class="case"><span class="who">HBase · ROW × ROWCOL</span><h3>O que entra no filtro define o que ele acelera</h3>
+      <p><b>Problema:</b> consultas por linha inteira e por linha + coluna têm padrões diferentes.</p>
+      <p><b>Escolha:</b> o filtro de cada família de colunas pode indexar só a linha (<code>ROW</code>) ou a linha com a coluna (<code>ROWCOL</code>).</p>
+      <p><b>Trade-off:</b> <code>ROWCOL</code> põe mais chaves no filtro (mais memória, cenário 2) e só ajuda leituras que informam a coluna. Escolher a chave do filtro é escolher a pergunta que ele responde.</p></div>
+    <div class="case"><span class="who">Google Chrome · Safe Browsing antigo</span><h3>"Talvez" confirmado no servidor</h3>
+      <p><b>Problema:</b> verificar cada URL contra uma lista grande de sites perigosos sem mandar todo o histórico para o servidor.</p>
+      <p><b>Escolha:</b> versões antigas guardavam um Bloom filter local dos prefixos de hash da lista; só um "talvez" gerava consulta ao servidor, como o "talvez → confirma no disco" do cenário 5. Depois foi trocado por um conjunto ordenado e comprimido de prefixos.</p>
+      <p><b>Trade-off:</b> um filtro serve bem a um conjunto que só cresce; uma lista que recebe inclusões e remoções frequentes, por diferenças, pede outra estrutura (cenário 6).</p></div>
+    <div class="case"><span class="who">Bitcoin · BIP 37</span><h3>Falso positivo como privacidade (que não bastou)</h3>
+      <p><b>Problema:</b> carteiras leves querem só as transações delas, sem baixar a cadeia inteira nem revelar seus endereços.</p>
+      <p><b>Escolha:</b> o cliente mandava ao nó um Bloom filter dos seus endereços, com taxa alta de propósito para misturar transações alheias. Análises mostraram que o filtro ainda vazava os endereços, e o modelo foi substituído por filtros por bloco que o próprio cliente baixa e testa (BIP 157/158).</p>
+      <p><b>Trade-off:</b> o filtro esconde pouco: com vários filtros do mesmo cliente, a interseção dos "talvez" revela o conjunto. E quem monta o filtro dita o custo de quem o consulta.</p></div>
+    <div class="case"><span class="who">Parquet · data lakes</span><h3>Pular blocos inteiros num arquivo colunar</h3>
+      <p><b>Problema:</b> uma consulta <code>WHERE id = 'x'</code> em arquivos colunares grandes; estatísticas de mínimo e máximo não ajudam quando os valores são aleatórios.</p>
+      <p><b>Escolha:</b> o formato aceita um filtro opcional por coluna e por grupo de linhas, para pular grupos que certamente não têm o valor. Ver o <a href="../dataprocessing/44-columnar-storage.html">exemplo 44</a>.</p>
+      <p><b>Trade-off:</b> vale para colunas de alta cardinalidade e consultas de igualdade; em colunas com poucos valores, o dicionário já resolve e o filtro só ocupa espaço.</p></div>
+  </div>
+  <p class="hint">Guardar no cache de uma CDN só o que aparece pela segunda vez é outro uso clássico; está no <a href="../caching/76-tinylfu.html">exemplo 76</a>. Contagem aproximada (HyperLogLog, Count-Min) fica no <a href="23-hyperloglog-count-min.html">exemplo 23</a>.</p>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Cassandra</td><td class="param"><code>bloom_filter_fp_chance</code></td><td>taxa de falso positivo do filtro de cada SSTable da tabela</td><td>0,01 na maioria das estratégias de compactação (versões antigas usavam 0,1 com a leveled)</td><td>mudar a taxa só vale para SSTables novas; as antigas mantêm o filtro até serem reescritas (compactação ou <code>nodetool upgradesstables -a</code>)</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>NewBloomFilterPolicy(bits_per_key)</code></td><td>liga o filtro nos arquivos; 10 bits por chave dão cerca de 1%</td><td>sem filtro</td><td>esquecer de configurar e ver cada leitura de chave ausente descer todos os níveis</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>NewRibbonFilterPolicy(...)</code></td><td>mesma pergunta com menos memória que o Bloom para a mesma taxa</td><td>—</td><td>construir custa mais CPU; vale em níveis grandes e frios, onde a memória pesa mais que a compactação</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>optimize_filters_for_hits</code></td><td>não cria filtro no último nível</td><td>false</td><td>ligar quando muitas leituras são de chaves ausentes: elas passam a ler o último nível, o maior</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>cache_index_and_filter_blocks</code></td><td>filtros e índices passam a disputar o block cache em vez de ficar sempre na memória</td><td>false</td><td>ligar sem fixar os do nível 0 (<code>pin_l0_filter_and_index_blocks_in_cache</code>): filtros despejados transformam cada consulta em leitura de disco</td></tr>
+      <tr><td>LevelDB</td><td class="param"><code>options.filter_policy</code></td><td>política de filtro usada ao gravar e ao ler os arquivos</td><td>nenhuma</td><td>reabrir o banco com outra política (ou nenhuma): os filtros gravados são ignorados sem erro</td></tr>
+      <tr><td>HBase</td><td class="param"><code>BLOOMFILTER</code> (<code>NONE</code> · <code>ROW</code> · <code>ROWCOL</code>)</td><td>o que entra no filtro de cada família de colunas</td><td><code>ROW</code></td><td><code>ROWCOL</code> não ajuda scans nem leituras sem coluna e ocupa mais memória</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>BF.RESERVE chave taxa capacidade [EXPANSION n] [NONSCALING]</code></td><td>cria o filtro com taxa e capacidade iniciais; ao encher, empilha um filtro novo maior</td><td>se criado por <code>BF.ADD</code>: taxa 0,01, capacidade 100; expansão 2</td><td>deixar o <code>BF.ADD</code> criar o filtro de milhões de itens: muitas camadas, consulta mais lenta e mais memória</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>BF.INFO</code></td><td>capacidade, itens inseridos e número de filtros empilhados</td><td>—</td><td>não monitorar: com <code>NONSCALING</code>, o filtro lota como no cenário 4 sem avisar</td></tr>
+      <tr><td>Guava</td><td class="param"><code>BloomFilter.create(funnel, expectedInsertions, fpp)</code></td><td>dimensiona m e k pela capacidade e taxa, como no cenário 2</td><td>fpp 3% quando omitida</td><td>não acompanhar <code>approximateElementCount()</code> e <code>expectedFpp()</code>; e mudar o funnel entre versões, invalidando filtros serializados com <code>writeTo</code></td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE INDEX … USING bloom (…) WITH (length, col1, …)</code></td><td>índice com uma assinatura por linha para igualdade em várias colunas</td><td><code>length</code> 80 bits; 2 bits por coluna</td><td>esperar seletividade de B-tree: o índice é lido inteiro e as linhas "talvez" são conferidas na tabela; só serve para igualdade</td></tr>
+      <tr><td>Parquet (parquet-mr)</td><td class="param"><code>parquet.bloom.filter.enabled</code></td><td>grava um filtro por coluna e grupo de linhas</td><td>desligado</td><td>ligar em colunas de baixa cardinalidade, onde o dicionário já resolve</td></tr>
+      <tr><td>Bitcoin Core</td><td class="param"><code>peerbloomfilters</code></td><td>serve filtros BIP 37 a carteiras leves</td><td>desligado desde a 0.19</td><td>tratar a taxa de falso positivo do filtro como garantia de privacidade</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Cassandra, HBase, RocksDB</h3><p>Um filtro por SSTable, consultado antes de abrir o arquivo. No Cassandra, a taxa é configurada por tabela (<code>bloom_filter_fp_chance</code>); no RocksDB, em bits por chave (10 dá cerca de 1%).</p></div>
-    <div class="note"><h3>Redis</h3><p>O módulo RedisBloom (incluído no Redis Stack) oferece <code>BF.RESERVE chave 0.01 1000000</code>, <code>BF.ADD</code> e <code>BF.EXISTS</code>, com expansão automática (filtro escalável) e cuckoo filter (<code>CF.*</code>).</p></div>
-    <div class="note"><h3>Guava</h3><p><code>BloomFilter.create(funnel, n, fpp)</code> dimensiona m e k sozinho e usa o mesmo double hashing desta demo.</p></div>
-    <div class="note"><h3>CDNs e caches</h3><p>A maioria dos objetos pedidos uma vez nunca é pedida de novo. Uma CDN pode guardar no cache só o que aparece pela segunda vez, usando um Bloom filter para lembrar do que já foi visto uma vez, sem gastar disco com ele.</p></div>
-    <div class="note"><h3>PostgreSQL</h3><p>A extensão <code>bloom</code> cria um índice com um filtro por linha, útil para consultas de igualdade em combinações arbitrárias de muitas colunas.</p></div>
-    <div class="note"><h3>Recomendação</h3><p>"Este usuário já viu este artigo?" é uma pergunta com bilhões de pares. Um filtro por usuário responde na memória, e um falso positivo só esconde um artigo que ele não viu, um erro barato.</p></div>
+    <div class="note"><h3>Dimensione para o crescimento</h3><p>O cenário 4 mostra o custo de errar: com o dobro do previsto, o falso positivo vai de 0,98% para 15,59%. Use a capacidade esperada no fim do ciclo de vida do filtro, não a de hoje.</p></div>
+    <div class="note"><h3>Monitore bits ligados e n estimado</h3><p>A fração de bits ligados dá uma estimativa de n (19.937 para 20.000 inseridos no cenário 4). Alerte quando passar da capacidade planejada.</p></div>
+    <div class="note"><h3>Meça a taxa real</h3><p>Conte as respostas "talvez" que não se confirmaram na fonte. No cenário 5, são 1.858 leituras à toa em 180 mil ausentes: é esse número que diz se o filtro está saudável.</p></div>
+    <div class="note"><h3>Reconstrua, não conserte</h3><p>Um filtro lotado ou com remoções não se recupera (cenário 6). Construa um novo a partir da fonte de dados e troque de uma vez, mantendo o antigo até o novo estar pronto.</p></div>
+    <div class="note"><h3>Mesmo m, k e hash em todo lugar</h3><p>A união do cenário 7 só funciona com parâmetros idênticos. Versione o formato serializado e o hash; um filtro lido com outro hash dá falsos negativos.</p></div>
+    <div class="note"><h3>Chaves que vêm de fora</h3><p>Se um usuário controla as chaves, ele pode procurar chaves que caiam nos mesmos bits. Uma semente de hash por processo ou por filtro dificulta isso.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é um Bloom filter e o que ele garante?</summary>
-      <p>Uma estrutura probabilística de pertencimento: um array de m bits e k hashes. Adicionar liga k bits; consultar verifica se os k estão ligados. Garante zero falso negativo ("não está" é sempre verdade) e uma taxa de falso positivo configurável. Não guarda as chaves, só a presença.</p></details>
-    <details><summary>Como dimensionar para n elementos e taxa p?</summary>
-      <p><code>m = −n·ln p / (ln 2)²</code> e <code>k = (m/n)·ln 2</code>. Na prática: cerca de 9,6 bits por elemento e 7 hashes para 1%; cada 10 vezes a menos de falso positivo custa mais 4,8 bits por elemento. O tamanho não depende do tamanho da chave.</p></details>
-    <details><summary>Por que não dá para remover um elemento?</summary>
-      <p>Os bits são compartilhados entre elementos. Desligar os bits de um pode desligar bits de outros e criar falsos negativos, que quebram a única garantia do filtro. Para remover: counting Bloom filter (contadores no lugar de bits, 4 vezes a memória) ou cuckoo filter. Em ambos, só é seguro remover o que foi adicionado.</p></details>
-    <details><summary>O que acontece se entrarem mais elementos do que o previsto?</summary>
-      <p>O falso positivo cresce rápido (com o dobro da capacidade, de 1% para ~15%) e o filtro não avisa. Monitore a fração de bits ligados, estime n a partir dela, e reconstrua o filtro maior a partir da fonte de dados, ou use um filtro escalável.</p></details>
-    <details><summary>Bloom filter ou HashSet? Ou um cache?</summary>
-      <p>HashSet quando o conjunto cabe na memória e não pode haver falso positivo. Bloom filter quando o conjunto é grande demais, a resposta "talvez" pode ser confirmada numa fonte mais lenta e a maioria das consultas é negativa. Um cache guarda valores de chaves que existem; o filtro acelera justamente as que não existem. São complementares.</p></details>
-    <details><summary>Como uma LSM tree usa Bloom filters?</summary>
-      <p>Os dados ficam em várias SSTables imutáveis; uma leitura teria que procurar em todas, do mais novo ao mais antigo. Cada SSTable tem um filtro na memória; só são abertas as que respondem "talvez". Para chaves que não existem, isso evita quase toda leitura de disco.</p></details>
-    <details><summary>Projete: "este nome de usuário está livre?" para 1 bilhão de contas</summary>
-      <p>Um filtro de 1% para 1 bilhão de nomes tem 9,6 bilhões de bits, cerca de 1,2 GB: cabe na memória de cada servidor de API (ou num Redis com RedisBloom). "Não está" responde na hora que o nome está livre; "talvez" confirma no banco. Todo cadastro novo precisa adicionar no filtro, e o filtro é reconstruído periodicamente a partir do banco para acompanhar o crescimento. A confirmação final ainda é a constraint UNIQUE no banco, porque dois cadastros podem passar pelo filtro ao mesmo tempo.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um Bloom filter e o que ele garante?</summary>
+    <p>Uma estrutura probabilística de pertencimento: um array de m bits e k hashes. Adicionar liga k bits; consultar verifica se os k estão ligados. Garante zero falso negativo ("não está" é sempre verdade) e uma taxa de falso positivo configurável. Não guarda as chaves, só a presença. No cenário 1, "hamster" dá "talvez" porque coelho, gato e peixe ligaram os três bits dele.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para listar o que está no filtro?" Não: ele não guarda as chaves, só bits compartilhados.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o filtro "pode errar para os dois lados". O "não está" é certeza; só o "talvez" pode ser coincidência.</p></details>
+  <details><summary>Como dimensionar para n elementos e taxa p?</summary>
+    <p><code>m = −n·ln p / (ln 2)²</code> e <code>k = (m/n)·ln 2</code>. Na prática: cerca de 9,6 bits por elemento e 7 hashes para 1%; cada 10 vezes a menos de falso positivo custa mais 4,8 bits por elemento. No cenário 2, 100 mil e-mails cabem em 117,0 KB a 1%, contra 2,9 MB só dos bytes dos e-mails. O tamanho não depende do tamanho da chave.</p>
+    <p class="fu"><b>Follow-up:</b> "E se n for desconhecido?" Dimensione pelo pior caso, ou use um filtro escalável, que empilha filtros novos com taxas cada vez menores.</p>
+    <p class="pit"><b>Erro comum:</b> achar que chaves maiores (URLs de 2 KB) pedem um filtro maior.</p></details>
+  <details><summary>Por que não dá para remover um elemento?</summary>
+    <p>Os bits são compartilhados entre elementos. Desligar os bits de um desliga bits de outros e cria falsos negativos, que quebram a única garantia do filtro: no cenário 6, remover 1.000 faz 3.613 dos 9.000 que ficaram darem "não está". Para remover: counting Bloom filter (contadores no lugar de bits, 46,8 KB contra 11,7 KB) ou cuckoo filter.</p>
+    <p class="fu"><b>Follow-up:</b> "O counting resolve tudo?" Só para o que foi realmente adicionado: remover um item que nunca entrou (mas dava falso positivo) criou 6 falsos negativos.</p>
+    <p class="pit"><b>Erro comum:</b> "remover" reconstruindo só os bits do item, sem perceber que eles também pertencem a outros.</p></details>
+  <details><summary>Bloom filter ou HashSet? Ou um cache?</summary>
+    <p>HashSet quando o conjunto cabe na memória e não pode haver falso positivo. Bloom filter quando o conjunto é grande demais, a resposta "talvez" pode ser confirmada numa fonte mais lenta e a maioria das consultas é negativa. Um cache guarda valores de chaves que existem; o filtro acelera justamente as que não existem. São complementares.</p>
+    <p class="fu"><b>Follow-up:</b> "E se 90% das consultas forem de chaves que existem?" O filtro quase não ajuda: elas vão ao disco de qualquer jeito (cenário 5).</p>
+    <p class="pit"><b>Erro comum:</b> usar o filtro como cache de valores; ele só diz presença.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece se entrarem mais elementos do que o previsto?</summary>
+    <p>O falso positivo cresce rápido e o filtro não avisa: no cenário 4, um filtro para 10 mil a 1% passa a 15,59% com 20 mil e a 82,98% com 50 mil. Monitore a fração de bits ligados, estime n a partir dela e reconstrua o filtro maior a partir da fonte, ou use um filtro escalável.</p>
+    <p class="fu"><b>Follow-up:</b> "Como estimar n sem contar?" Pela fração de bits ligados: <code>n ≈ −(m/k)·ln(1 − X/m)</code>; no cenário 4, 19.937 para 20.000.</p>
+    <p class="pit"><b>Erro comum:</b> descobrir o problema pela latência da fonte, muito depois de o filtro ter lotado.</p></details>
+  <details><summary>Como uma LSM tree usa Bloom filters?</summary>
+    <p>Os dados ficam em várias SSTables imutáveis; uma leitura teria que procurar em todas, do mais novo ao mais antigo. Cada SSTable tem um filtro na memória; só são abertas as que respondem "talvez". Para chaves que não existem, isso evita quase toda leitura de disco. Ver o <a href="18-lsm-tree.html">exemplo 18</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que o RocksDB deixa desligar o filtro do último nível?" Porque esse nível tem a maioria das chaves; se quase toda leitura acha a chave, o filtro dele é a maior parte da memória e ajuda pouco.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o filtro acelera range scans; ele só responde "esta chave exata pode estar aqui?".</p></details>
+  <details><summary>Quantos hashes usar?</summary>
+    <p>O ótimo é <code>k = (m/n)·ln 2</code>. Poucos hashes deixam bits livres demais; muitos ligam bits demais. No cenário 3, com 8 bits por elemento, k = 1 dá 11,75% e k = 6 dá 2,16%, e no ótimo cerca de metade dos bits fica ligada.</p>
+    <p class="fu"><b>Follow-up:</b> "Passar do ótimo é grave?" Não muito: k = 7 ou 8 dá 2,29% ou 2,55%; o custo maior é CPU por consulta.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar k "para errar menos" sem aumentar m.</p></details>
+  <details><summary>Precisa mesmo de k funções de hash diferentes?</summary>
+    <p>Não. Duas bastam: as posições são <code>h1 + i·h2</code> (double hashing), como no Java desta página e no Guava. Kirsch e Mitzenmacher mostraram, em 2006, que isso mantém a taxa de falso positivo assintoticamente igual à de k hashes independentes.</p>
+    <p class="fu"><b>Follow-up:</b> "Qualquer hash serve?" Precisa ser bem distribuído e rápido; hashes criptográficos são lentos demais e desnecessários, a não ser que as chaves sejam adversariais.</p>
+    <p class="pit"><b>Erro comum:</b> usar <code>String.hashCode()</code> do Java: 32 bits e distribuição fraca para chaves parecidas.</p></details>
+  <details><summary>União e interseção de filtros funcionam?</summary>
+    <p>A união por OR bit a bit é exata: no cenário 7, o OR de dois filtros é igual, bit a bit, ao filtro que recebeu as duas listas, e a taxa fica em 1,01%. A interseção por AND só aproxima: pode dizer "talvez" para itens que estavam em só um dos lados.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual a condição?" Mesmos m, k e hash nos dois filtros.</p>
+    <p class="pit"><b>Erro comum:</b> unir filtros dimensionados para n cada e esquecer que a união tem 2n elementos.</p></details>
+  <details><summary>Counting, cuckoo ou XOR: quando cada um?</summary>
+    <p>Counting quando precisa remover e sobra memória (4×). Cuckoo quando precisa remover e quer gastar menos, aceitando que a inserção pode falhar perto da lotação (será o exemplo 89). XOR ou binary fuse quando o conjunto é estático e construído uma vez, como numa SSTable: menor e mais rápido de consultar.</p>
+    <p class="fu"><b>Follow-up:</b> "E o Bloom comum ainda tem lugar?" Sim: é simples, aceita inserções a qualquer momento e une por OR.</p>
+    <p class="pit"><b>Erro comum:</b> escolher XOR para um conjunto que recebe inserções contínuas: ele precisa ser reconstruído a cada mudança.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Projete: "este nome de usuário está livre?" para 1 bilhão de contas</summary>
+    <p>Um filtro de 1% para 1 bilhão de nomes tem 9,6 bilhões de bits, cerca de 1,2 GB: cabe na memória de cada servidor de API (ou num Redis com RedisBloom). "Não está" responde na hora que o nome está livre; "talvez" confirma no banco. Todo cadastro novo precisa adicionar no filtro, e o filtro é reconstruído periodicamente a partir do banco para acompanhar o crescimento. A confirmação final ainda é a constraint UNIQUE no banco, porque dois cadastros podem passar pelo filtro ao mesmo tempo.</p>
+    <p class="fu"><b>Follow-up:</b> "Um servidor reiniciou e perdeu o filtro." Ele reconstrói a partir do banco ou de um snapshot; até lá, vai direto ao banco.</p>
+    <p class="pit"><b>Erro comum:</b> confiar no filtro como verdade final e pular a constraint UNIQUE.</p></details>
+  <details><summary>Quando dá para não confirmar o "talvez"?</summary>
+    <p>Quando o erro é barato. "Este usuário já viu este artigo?": um falso positivo só esconde um artigo que ele não viu. "Esta URL já foi visitada pelo crawler?": um falso positivo deixa de visitar uma página, a uma taxa conhecida.</p>
+    <p class="fu"><b>Follow-up:</b> "E num sistema de fraude?" Lá o "talvez" tem que ser confirmado: o custo de bloquear um cliente legítimo é alto.</p>
+    <p class="pit"><b>Erro comum:</b> aplicar a mesma regra a todos os usos, sem perguntar quanto custa um falso positivo.</p></details>
+  <details><summary>Dois crawlers precisam saber o que o outro já visitou</summary>
+    <p>Cada um mantém um filtro e eles trocam os filtros, não as URLs: no cenário 7, 117 KB pela rede no lugar de 50 mil URLs, e o OR dá a união exata. Os filtros precisam ter os mesmos parâmetros e ser dimensionados para o total.</p>
+    <p class="fu"><b>Follow-up:</b> "E com 100 crawlers?" Particione as URLs por hash do domínio: cada crawler é dono de uma parte e só ele precisa do filtro dela.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar cada filtro só para a parte local e unir 100 deles.</p></details>
+  <details><summary>A taxa real em produção está bem acima da teórica. Por quê?</summary>
+    <p>As causas usuais: mais elementos do que o planejado (cenário 4), hash fraco ou correlacionado para as chaves reais, filtros unidos com capacidade de um só, ou chaves escolhidas por alguém de fora. Comece medindo bits ligados e n estimado.</p>
+    <p class="fu"><b>Follow-up:</b> "E se n estiver certo?" Teste o hash com as chaves reais: chaves com prefixos longos iguais expõem hashes ruins.</p>
+    <p class="pit"><b>Erro comum:</b> baixar p e reconstruir sem descobrir a causa: o filtro volta a lotar.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: hash FNV-1a de 64 bits com mistura final e double hashing (o mesmo no Java e no JavaScript do simulador); chaves sintéticas com semente fixa; falso positivo medido em 1.000.000 de consultas a chaves ausentes nos cenários 2 e 3; no cenário 5, 100.000 usuários no "disco" e 200.000 consultas, 90% de nomes inexistentes. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/bloomfilter/BloomFilterDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=17</code>.</p>
 </section>
 

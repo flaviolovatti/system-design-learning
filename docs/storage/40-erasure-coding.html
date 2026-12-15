@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30, 40).
-   Fragmentos ao vivo no topo (codificar, perder, reconstruir com o mesmo GF(256) do Java); depois a ideia → de perto → todas as perdas → espaço → LRC → durabilidade → reparo → latência → CPU → quente × frio → produção → entrevista. */
+   Fragmentos ao vivo no topo (codificar, perder, reconstruir com o mesmo GF(256) do Java); depois a ideia → de perto → todas as perdas → espaço → LRC → durabilidade → reparo → latência → CPU → quente × frio → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F1F4F8;
   --surface: #FFFFFF;
@@ -172,6 +172,19 @@ details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 </style>
 
 <main>
@@ -179,9 +192,16 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
     <a href="39-inverted-index.html">39 · Índice invertido</a>
     <a href="40-erasure-coding.html" aria-current="page">40 · Erasure coding × replicação</a>
     <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
   </nav>
   <span class="eyebrow">System design · exemplo 40 · armazenamento</span>
   <h1>Erasure coding × replicação</h1>
@@ -460,7 +480,7 @@ texto reconstruído: "SYSTEMDESIGN"</pre>
   <div class="notes">
     <div class="note"><h3>O pior de 10</h3><p>Com 1% de chance de um nó estar lento, a chance de pelo menos um dos 10 estar lento é ~10%. Esperar os 10 transforma a cauda de um nó (p99) no comportamento comum. Pedir 2 fragmentos a mais e usar os 10 primeiros derruba o p99 de 280 para 9,7 ms, ao custo de 20% mais leituras.</p></div>
     <div class="note"><h3>Leitura degradada</h3><p>Com um nó fora e 11 pedidos, a latência fica igual à de pedir os 10. O custo da leitura degradada é ler paridade e decodificar, que gasta CPU.</p></div>
-    <div class="note"><h3>CPU (medido nesta máquina, varia)</h3><p>Java puro com tabela de multiplicação: 505 MB/s para codificar 64 MB com RS(10,4) e 539 MB/s para reconstruir 4 fragmentos perdidos, com resultado idêntico. Bibliotecas de produção (ISA-L, klauspost/reedsolomon) usam instruções SIMD e passam de GB/s. Replicação não gasta CPU.</p></div>
+    <div class="note"><h3>CPU, contada em multiplicações</h3><p>O cenário 8 conta o trabalho em vez de cronometrar: codificar 64 MB com RS(10,4) faz 268.435.480 multiplicações em GF(256), 4,0 por byte do arquivo (m = 4 paridades, cada uma somando k = 10 termos). Reconstruir 4 fragmentos perdidos lê 10 fragmentos e faz o mesmo tanto, com resultado idêntico. Bibliotecas de produção (ISA-L, klauspost/reedsolomon) fazem essas contas com instruções SIMD. Replicação faz zero: é só copiar.</p></div>
   </div>
 </section>
 
@@ -486,34 +506,148 @@ texto reconstruído: "SYSTEMDESIGN"</pre>
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Parâmetros e versões mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Azure Storage · LRC</span><h3>Reparar lendo metade</h3>
+      <p><b>Problema:</b> com Reed-Solomon, a falha mais comum (um disco, um nó reiniciando) custa ler k fragmentos, e isso pesa no tráfego de reparo e nas leituras degradadas.</p>
+      <p><b>Escolha:</b> o LRC(12,2,2) do artigo "Erasure Coding in Windows Azure Storage" (USENIX ATC 2012): dois grupos de 6 com uma paridade local cada, mais 2 paridades globais, com 1,33× de espaço.</p>
+      <p><b>Trade-off:</b> é o cenário 4. Um fragmento de dados se refaz lendo 6, não 12, mas o código não tolera todas as combinações de 4 perdas (1.555 de 1.820 no demo; 86% com os coeficientes do artigo). Eles aceitaram, porque 4 perdas simultâneas num grupo são raras e 1 perda é o dia a dia.</p></div>
+    <div class="case"><span class="who">Facebook · f4</span><h3>BLOB morno sai da replicação</h3>
+      <p><b>Problema:</b> fotos e vídeos são muito lidos nos primeiros dias e quase nunca depois, mas continuavam no Haystack com fator de replicação efetivo de 3,6×.</p>
+      <p><b>Escolha:</b> o f4 (OSDI 2014) move o BLOB "morno" para volumes com RS(10,4) dentro de um datacenter e um XOR entre dois datacenters, num terceiro. O fator efetivo cai para 2,1×.</p>
+      <p><b>Trade-off:</b> é o cenário 9: quente replicado, frio codificado. A leitura de um fragmento perdido vira reconstrução, e a perda de um datacenter inteiro vira leitura pelo XOR entre regiões, mais lenta. Funciona porque o dado morno quase não é lido.</p></div>
+    <div class="case"><span class="who">HDFS · Hadoop 3</span><h3>Erasure coding por diretório</h3>
+      <p><b>Problema:</b> a replicação 3× padrão triplica o custo de um data lake que é quase todo histórico.</p>
+      <p><b>Escolha:</b> políticas por diretório, como <code>RS-6-3-1024k</code> (a padrão do sistema), <code>RS-10-4-1024k</code>, <code>RS-3-2-1024k</code> e <code>XOR-2-1-1024k</code>, com o arquivo dividido em faixas de 1 MB entre os DataNodes.</p>
+      <p><b>Trade-off:</b> a leitura deixa de ser local (cada faixa está em k nós, como no cenário 7), arquivos pequenos ganham pouco, e o reparo lê k vezes o que perdeu (cenário 6). Costuma ficar para diretórios frios.</p></div>
+    <div class="case"><span class="who">Ceph · pools com EC</span><h3>k, m e o domínio de falha num perfil</h3>
+      <p><b>Problema:</b> guardar objetos e blocos em hardware comum, com o mesmo cluster servindo dado quente e frio.</p>
+      <p><b>Escolha:</b> perfis de erasure code com <code>k</code>, <code>m</code>, o plugin (jerasure, ISA, LRC, Clay) e <code>crush-failure-domain</code>, que manda cada fragmento para um host ou rack diferente. Pools replicados continuam para metadados e dado quente.</p>
+      <p><b>Trade-off:</b> sobrescrita parcial custa ler e regravar a faixa, então só é permitida ligando uma opção; e o perfil não muda num pool existente. Os plugins LRC e Clay existem pelo motivo do cenário 6: reparo mais barato.</p></div>
+    <div class="case"><span class="who">Backblaze · Vaults</span><h3>17 + 3 em 20 servidores</h3>
+      <p><b>Problema:</b> backup e armazenamento de objetos a custo baixo, com discos baratos que falham o tempo todo.</p>
+      <p><b>Escolha:</b> cada arquivo vira 17 fragmentos de dados e 3 de paridade em 20 servidores diferentes de um "vault". A empresa publicou a sua biblioteca Java de Reed-Solomon como código aberto.</p>
+      <p><b>Trade-off:</b> é a linha RS(17,3) dos cenários 3 e 5: 1,18× de espaço e, com reparo de 24 h, mais durável que a replicação 3×. O custo é que cada leitura e cada reparo tocam 17 servidores.</p></div>
+    <div class="case"><span class="who">RAID 5 e 6 · dRAID</span><h3>O caso clássico e o limite dele</h3>
+      <p><b>Problema:</b> RAID 5 é um XOR k+1 dentro de um servidor. Com discos de muitos TB, reconstruir um disco leva horas ou dias, com o conjunto sem margem.</p>
+      <p><b>Escolha:</b> RAID 6 (duas paridades) e, no OpenZFS 2.1, o dRAID, que espalha paridade e espaço de reserva por todos os discos para reconstruir lendo e gravando em paralelo.</p>
+      <p><b>Trade-off:</b> é o cenário 5. A durabilidade depende de m e da velocidade do reparo (reparar 3× mais devagar custa ~3^m), e dentro de um servidor a falha de fonte ou de controladora leva todos os discos juntos. Por isso sistemas grandes espalham os fragmentos por servidores e racks.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>HDFS</td><td class="param"><code>hdfs ec -setPolicy -path … -policy …</code></td><td>liga erasure coding num diretório; arquivos novos gravados ali são codificados</td><td>sem EC: replicação 3× (<code>dfs.replication</code> = 3)</td><td>mudar a política não recodifica o que já existe; é preciso copiar os arquivos (por exemplo, com <code>distcp</code>) para o diretório novo</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.namenode.ec.system.default.policy</code> · <code>hdfs ec -enablePolicy</code></td><td>política usada quando nenhuma é indicada; outras precisam ser habilitadas antes</td><td><code>RS-6-3-1024k</code></td><td>habilitar RS-10-4 num cluster com menos de 14 DataNodes (ou poucos racks): fragmentos acabam juntos e uma falha leva mais de um</td></tr>
+      <tr><td>HDFS</td><td class="param">célula <code>…-1024k</code> no nome da política</td><td>tamanho da faixa gravada em cada DataNode</td><td>1 MB</td><td>arquivos menores que algumas células pagam a paridade quase inteira e ainda criam mais blocos no NameNode; EC é para arquivos grandes</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>ceph osd erasure-code-profile set … k= m= crush-failure-domain=</code></td><td>k, m e onde cada fragmento pode ficar</td><td>domínio <code>host</code></td><td>k + m maior que o número de hosts (ou racks): os grupos não conseguem ficar ativos; e o perfil de um pool não muda depois de criado</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>plugin=</code> (<code>jerasure</code>, <code>isa</code>, <code>lrc</code>, <code>clay</code>)</td><td>família do código: RS comum, RS com SIMD da Intel, reparo local, reparo com menos tráfego</td><td><code>jerasure</code></td><td>escolher pelo espaço e descobrir o custo de reparo depois; trocar de plugin é criar outro pool e migrar</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>min_size</code> do pool</td><td>fragmentos que precisam estar no ar para o pool aceitar leitura e escrita</td><td>k + 1</td><td>baixar para k para "voltar a escrever" durante um incidente: qualquer falha a mais e o dado gravado nessa janela não tem margem nenhuma</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>allow_ec_overwrites</code></td><td>permite sobrescrita parcial (necessária para RBD e CephFS)</td><td><code>false</code></td><td>esquecer que cada sobrescrita pequena vira ler-modificar-gravar a faixa; metadados de RBD e CephFS ficam num pool replicado</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>mon_osd_down_out_interval</code></td><td>quanto tempo um OSD fora espera antes de o cluster começar a reconstruir os dados dele</td><td>600 s</td><td>muito baixo: um reboot ou deploy dispara reparo de terabytes à toa; muito alto: o grupo fica com menos margem por mais tempo</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>osd_deep_scrub_interval</code></td><td>releitura periódica de tudo, conferindo checksums, para achar corrupção silenciosa</td><td>7 dias</td><td>desligar o scrub para ganhar desempenho e descobrir no dia do reparo que um dos k fragmentos "bons" estava corrompido</td></tr>
+      <tr><td>MinIO</td><td class="param"><code>MINIO_STORAGE_CLASS_STANDARD=EC:N</code></td><td>quantos fragmentos de paridade cada objeto ganha no conjunto de discos</td><td>depende do tamanho do conjunto</td><td>mais paridade é menos espaço útil, e a paridade tem limite de metade do conjunto; medir com o número real de discos por conjunto</td></tr>
+      <tr><td>Linux md</td><td class="param"><code>mdadm --level=6</code></td><td>RAID 6: duas paridades por faixa</td><td>(nível escolhido na criação)</td><td>RAID 5 com discos grandes: um erro de leitura durante a reconstrução, com o conjunto sem margem, perde dados</td></tr>
+      <tr><td>Linux md</td><td class="param"><code>dev.raid.speed_limit_min</code> · <code>speed_limit_max</code></td><td>banda mínima e máxima de reconstrução</td><td>1.000 · 200.000 KB/s</td><td>mínimo baixo deixa a reconstrução se arrastar sob carga, e o tempo de reparo manda na durabilidade (cenário 5)</td></tr>
+      <tr><td>OpenZFS</td><td class="param"><code>raidz1/2/3</code> · <code>draid</code></td><td>1, 2 ou 3 paridades; dRAID espalha paridade e reserva por todos os discos (desde a 2.1)</td><td>(escolhido na criação do pool)</td><td>vdev raidz largo demais: cada leitura pequena toca muitos discos e a reconstrução fica longa</td></tr>
+      <tr><td>Bibliotecas</td><td class="param">ISA-L · <code>klauspost/reedsolomon</code> · JavaReedSolomon</td><td>a aritmética em GF(256) com instruções SIMD (as duas primeiras)</td><td>—</td><td>medir com fragmentos minúsculos: o custo fixo por chamada domina e a vazão parece muito pior que a real</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Amazon S3</h3><p>Segundo apresentações públicas da AWS, usa erasure coding com fragmentos espalhados entre zonas de disponibilidade, com meta publicada de 11 noves de durabilidade (99,999999999%) por ano. Os parâmetros exatos não são públicos.</p></div>
-    <div class="note"><h3>Azure Storage</h3><p>Criou o LRC (paper de 2012, valores públicos): LRC(12,2,2) com 1,33× de espaço e reparo de um fragmento lendo 6 em vez de 12.</p></div>
-    <div class="note"><h3>HDFS</h3><p>Desde o Hadoop 3, erasure coding por diretório, com políticas como RS-6-3 e RS-10-4, ao lado da replicação 3× padrão para dados quentes.</p></div>
-    <div class="note"><h3>Ceph, MinIO, Backblaze</h3><p>Ceph tem pools com erasure coding (perfis k e m configuráveis). MinIO codifica cada objeto entre os discos de um conjunto. O Backblaze descreve publicamente vaults de 20 discos com 17 de dados e 3 de paridade.</p></div>
+    <div class="note"><h3>Domínio de falha antes de k e m</h3><p>Os números do cenário 5 supõem discos independentes. Na prática, rack, energia e lote de discos derrubam vários juntos. Primeiro garanta que nenhum domínio (rack, zona) guarda mais fragmentos do que m aguenta perder; só então escolha k e m.</p></div>
+    <div class="note"><h3>Transitório não é permanente</h3><p>A maioria das "falhas" é nó reiniciando ou em manutenção. Espere alguns minutos antes de reconstruir (no Ceph, os 600 s do <code>mon_osd_down_out_interval</code>); reconstruir de imediato gasta k vezes o tamanho do disco em rede para nada.</p></div>
+    <div class="note"><h3>Reparo com prioridade</h3><p>Grupos que já perderam 2 de m = 3 fragmentos reparam antes dos que perderam 1. Limite a banda de reparo para não derrubar as leituras, mas sem deixar o reparo lento: no cenário 5, reparar em 72 h em vez de 24 h deixa o RS(10,4) 81 vezes menos durável.</p></div>
+    <div class="note"><h3>Scrub sempre ligado</h3><p>Corrupção silenciosa só aparece quando alguém lê. Releia e confira checksums periodicamente; senão, no dia do reparo, um dos k fragmentos "bons" pode estar estragado e o grupo tem uma margem a menos do que se pensava.</p></div>
+    <div class="note"><h3>Objeto pequeno não vai sozinho</h3><p>Codificar um objeto de 4 KB em 14 fragmentos é pior que replicar. Agrupe objetos pequenos em volumes grandes antes de codificar (como o f4 faz) ou mantenha-os replicados.</p></div>
+    <div class="note"><h3>Durabilidade é métrica</h3><p>Acompanhe quantos grupos estão com 0, 1, 2… fragmentos faltando e alarme quando algum chegar a m. A meta de "11 noves" é cálculo; o painel de grupos degradados é o que mostra se ela vale hoje. O Amazon S3 publica essa meta de 11 noves com fragmentos espalhados entre zonas, sem divulgar os parâmetros. A arquitetura de um object store está na <a href="58-object-storage.html">58</a>, e RPO/RTO e cópias fora do sistema, na <a href="66-backup-disaster-recovery.html">66</a>.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
-  <div>
-    <details><summary>O que é erasure coding e por que usar em vez de replicação?</summary>
-      <p>Cortar o dado em k fragmentos e calcular m fragmentos de paridade, de forma que quaisquer k dos k+m reconstruam o original. Tolera m perdas com espaço (k+m)/k: RS(10,4) tolera 4 perdas com 1,4×, contra 2 perdas com 3× da replicação. Para petabytes, isso é metade dos discos.</p></details>
-    <details><summary>Qual é o preço?</summary>
-      <p>Reparo: para refazer um fragmento é preciso ler k, então o tráfego de reparo é k vezes maior. Latência: uma leitura espera k nós, e a cauda de um nó vira o comportamento comum (mitigado pedindo alguns a mais). CPU para codificar e decodificar. E escritas pequenas são ruins, porque mudar um pedaço exige recalcular paridade.</p></details>
-    <details><summary>Como funciona o Reed-Solomon, em uma frase?</summary>
-      <p>Cada fragmento de paridade é uma combinação linear dos k fragmentos de dados, com coeficientes escolhidos (por exemplo, numa matriz de Cauchy) para que quaisquer k linhas formem uma matriz invertível; reconstruir é resolver esse sistema linear em GF(256), byte a byte.</p></details>
-    <details><summary>Como estimar a durabilidade?</summary>
-      <p>Modelar o grupo como uma cadeia de Markov: falhas a taxa λ por disco, reparos a taxa μ, perda quando há m+1 falhas ao mesmo tempo. O MTTDL cresce como (μ/λ)^m, então durabilidade depende tanto de m quanto de reparar rápido. Falhas correlacionadas (rack, energia, lote) pioram tudo, por isso os fragmentos vão para domínios de falha diferentes.</p></details>
-    <details><summary>O que são Local Reconstruction Codes?</summary>
-      <p>Um código que divide os dados em grupos com paridade local, além das paridades globais. A falha mais comum, um fragmento, se repara lendo só o grupo (6 em vez de 12 no LRC(12,2,2) do Azure). Em troca, não tolera todas as combinações de m perdas que um RS com o mesmo espaço toleraria.</p></details>
-    <details><summary>Quando ainda faz sentido replicar?</summary>
-      <p>Para dados pequenos, quentes ou que mudam muito: leitura de um nó, escrita simples, reparo barato e latência previsível. Muitos sistemas replicam o dado novo e o recodificam com erasure coding quando ele esfria.</p></details>
-  </div>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é erasure coding e por que usar em vez de replicação?</summary>
+    <p>Cortar o dado em k fragmentos e calcular m fragmentos de paridade, de forma que quaisquer k dos k + m reconstruam o original. Tolera m perdas com espaço (k + m)/k: RS(10,4) tolera 4 perdas com 1,4×, contra 2 perdas com 3× da replicação (cenário 3). Para 1 PB, são 88 discos de 16 TB em vez de 188 (cenário 9).</p>
+    <p class="fu"><b>Follow-up:</b> "Importa quais fragmentos se perdem?" Não, só quantos: no cenário 2, as 84 combinações de 3 perdas do RS(6,3) voltam idênticas e nenhuma das 126 de 4 perdas volta.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que EC "é RAID". RAID 5 é o caso XOR k + 1 dentro de um servidor; o erasure coding de sistemas distribuídos espalha os fragmentos por servidores e racks.</p></details>
+  <details><summary>Qual é o preço?</summary>
+    <p>Reparo: refazer um fragmento lê k fragmentos, então o tráfego de reparo é k vezes maior (160 TB para um disco de 16 TB em RS(10,4), contra 16 TB na replicação, cenário 6). Latência: a leitura espera k nós e a cauda de um vira o normal (cenário 7). CPU para codificar e decodificar (cenário 8). E escritas pequenas são ruins.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual desses dói mais na prática?" Normalmente o reparo, porque disputa rede com o tráfego de usuário justamente quando o sistema está mais frágil.</p>
+    <p class="pit"><b>Erro comum:</b> comparar só o espaço (1,4× × 3×) e tratar EC como economia sem custo.</p></details>
+  <details><summary>Como funciona o Reed-Solomon, em uma frase?</summary>
+    <p>Cada fragmento de paridade é uma combinação linear dos k fragmentos de dados, com coeficientes escolhidos (por exemplo, numa matriz de Cauchy) para que quaisquer k linhas formem uma matriz invertível; reconstruir é resolver esse sistema em GF(256), byte a byte (cenário 1).</p>
+    <p class="fu"><b>Follow-up:</b> "Por que GF(256) e não aritmética comum?" Porque cada byte continua cabendo num byte, soma é XOR e toda multiplicação por não zero tem inversa: o sistema sempre tem solução exata.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a paridade é "um XOR de tudo". Isso só dá m = 1; para m &gt; 1 cada paridade precisa de coeficientes diferentes.</p></details>
+  <details><summary>Quando ainda faz sentido replicar?</summary>
+    <p>Para dados pequenos, quentes ou que mudam muito: leitura de um nó, escrita simples, reparo barato e latência previsível. Muitos sistemas replicam o dado novo e o recodificam quando esfria: 10% quente em 3× e 90% frio em RS(10,4) pedem 98 discos, contra 188 de tudo replicado (cenário 9).</p>
+    <p class="fu"><b>Follow-up:</b> "Quem decide quando esfria?" Uma regra de idade ou de acessos por período, executada em segundo plano, como o f4 faz com os BLOBs.</p>
+    <p class="pit"><b>Erro comum:</b> codificar tudo desde a escrita e descobrir que as atualizações pequenas viram ler-modificar-gravar a faixa inteira.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como estimar a durabilidade?</summary>
+    <p>Modelar o grupo como uma cadeia de Markov: falhas à taxa λ por disco, reparos à taxa μ, perda quando há m + 1 falhas ao mesmo tempo. A durabilidade cresce como (μ/λ)^m: no cenário 5, de 2× para 3× a perda anual vai de 2,2 × 10^-6 para 1,9 × 10^-10, e RS(10,4) com reparo de 24 h chega a 1,9 × 10^-15.</p>
+    <p class="fu"><b>Follow-up:</b> "E os 11 noves que os provedores publicam?" São esse tipo de cálculo com premissas de falhas independentes; falhas correlacionadas e erros operacionais (apagar por engano) não entram, e é por isso que backup continua existindo (<a href="66-backup-disaster-recovery.html">66</a>).</p>
+    <p class="pit"><b>Erro comum:</b> olhar só m e esquecer o tempo de reparo, que entra elevado a m.</p></details>
+  <details><summary>O que são Local Reconstruction Codes?</summary>
+    <p>Um código que divide os dados em grupos com paridade local, além das paridades globais. A falha comum, um fragmento, se repara lendo só o grupo: 6 em vez de 12 no LRC(12,2,2) do Azure, com o mesmo 1,33× do RS(12,4) (cenário 4).</p>
+    <p class="fu"><b>Follow-up:</b> "O que se perde?" Algumas combinações de 4 perdas: as que concentram falhas num grupo, onde sobram menos equações que fragmentos perdidos (1.555 de 1.820 toleradas no demo).</p>
+    <p class="pit"><b>Erro comum:</b> achar que paridade local só "soma tolerância"; ela troca tolerância a combinações raras por reparo barato no caso comum.</p></details>
+  <details><summary>Por que o reparo custa k vezes mais?</summary>
+    <p>Porque nenhum fragmento sobrevivente contém o perdido: ele é recalculado a partir de k outros. No cenário 6, o RS(10,4) reconstrói 102 KB lendo 1.024 KB de um arquivo de 1 MB; num disco de 16 TB, são 160 TB pela rede.</p>
+    <p class="fu"><b>Follow-up:</b> "Como reduzir?" LRC (lê o grupo), códigos de reparo como o Clay do Ceph, reparo distribuído entre muitos nós para dividir a carga, e não reparar falhas transitórias.</p>
+    <p class="pit"><b>Erro comum:</b> dimensionar a rede pelo tráfego de usuário e esquecer que o pior dia (vários discos para reparar) é o que define a banda necessária.</p></details>
+  <details><summary>Por que a leitura com EC tem cauda pior, e como cortar?</summary>
+    <p>A leitura espera k nós, então espera o mais lento deles: no cenário 7, pedir os 10 de dados dá p99 de 280,0 ms. Pedir 12 e usar os 10 primeiros derruba para 9,7 ms, ao custo de 20% mais leituras.</p>
+    <p class="fu"><b>Follow-up:</b> "E se um nó estiver fora?" A leitura degradada pede 11 e decodifica com paridade: a latência fica igual (280,2 ms de p99 pedindo 11), o custo extra é CPU. A técnica de pedir a mais é a mesma da <a href="../traffic/53-tail-latency.html">53</a>.</p>
+    <p class="pit"><b>Erro comum:</b> medir a média e concluir que EC "não muda a latência".</p></details>
+  <details><summary>Como escolher k e m?</summary>
+    <p>m pelo número de falhas simultâneas a aguentar (e, com o tempo de reparo, pela durabilidade). k pelo espaço, (k + m)/k, sabendo que k maior faz cada leitura e cada reparo tocarem mais nós. E k + m precisa caber em domínios de falha distintos.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não RS(50,4)?" Daria 1,08×, mas cada leitura tocaria 50 nós (cauda), cada reparo leria 50 fragmentos e seriam precisos 54 racks; durabilidade também cai, porque há mais discos no grupo para falhar.</p>
+    <p class="pit"><b>Erro comum:</b> escolher k e m numa planilha de espaço sem contar quantos racks ou zonas existem.</p></details>
+  <details><summary>Falha transitória ou permanente: quando reconstruir?</summary>
+    <p>A maioria dos nós "fora" volta em minutos (reboot, deploy, rede). Reconstruir de imediato custa k vezes o disco em tráfego. Por isso há uma espera antes de declarar a perda, como os 600 s do Ceph, e só então o reparo começa, priorizando grupos com menos margem.</p>
+    <p class="fu"><b>Follow-up:</b> "E a durabilidade nesse intervalo?" Fica um pouco menor, porque o grupo passa minutos com uma margem a menos; é uma troca explícita entre tráfego e risco, e por isso a espera é curta.</p>
+    <p class="pit"><b>Erro comum:</b> baixar a espera "para ser mais seguro" e transformar cada deploy num reparo de terabytes.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"Projete o armazenamento de 1 PB de fotos antigas."</summary>
+    <p>Objetos pequenos agrupados em volumes grandes, volumes codificados com RS(10,4) ou parecido, fragmentos em racks diferentes, metadados replicados. Pelo cenário 9, 88 discos de 16 TB em vez de 188; com o dado recente ainda replicado (10%), 98.</p>
+    <p class="fu"><b>Follow-up:</b> "E se perder uma região inteira?" Ou fragmentos espalhados por regiões (mais tráfego entre regiões em toda leitura), ou um XOR de volumes entre regiões, como o f4, ou uma cópia em outro sistema (<a href="66-backup-disaster-recovery.html">66</a>).</p>
+    <p class="pit"><b>Erro comum:</b> codificar cada foto de 200 KB separadamente em 14 fragmentos.</p></details>
+  <details><summary>"Um rack inteiro caiu. Perdemos dados?"</summary>
+    <p>Depende de quantos fragmentos de cada grupo estavam nele. Se a colocação respeita o domínio de falha (no máximo um fragmento por rack), cada grupo perdeu 1 e continua legível; se não, os grupos com mais de m fragmentos no rack ficam inacessíveis até ele voltar, e perdidos se não voltar.</p>
+    <p class="fu"><b>Follow-up:</b> "E o reparo?" Começa pelos grupos com menos margem e precisa de banda: um rack de muitos discos em RS(10,4) é k vezes o seu tamanho em leituras.</p>
+    <p class="pit"><b>Erro comum:</b> responder com a durabilidade do cenário 5, que supõe falhas independentes.</p></details>
+  <details><summary>"As atualizações pequenas ficaram lentas depois que ligamos EC."</summary>
+    <p>Porque mudar 4 KB no meio de uma faixa exige ler os dados da faixa (ou a paridade antiga), recalcular as m paridades e gravar tudo: ler-modificar-gravar. É o motivo de o Ceph exigir <code>allow_ec_overwrites</code> e de os sistemas preferirem escrever só por acréscimo.</p>
+    <p class="fu"><b>Follow-up:</b> "O que fazer?" Manter o dado que muda num pool replicado, juntar escritas num log e codificar depois, ou gravar objetos imutáveis e reescrever inteiro.</p>
+    <p class="pit"><b>Erro comum:</b> culpar o disco ou a rede sem olhar o tamanho das escritas.</p></details>
+  <details><summary>"Como você testaria a implementação?"</summary>
+    <p>Para um código pequeno, testar todas as combinações de perda, como o cenário 2 faz (84 de 84 com 3 perdas, 0 de 126 com 4), e conferir byte a byte. Em produção: scrub periódico, derrubar nós e racks de propósito e medir o tempo de reparo real, que entra na conta da durabilidade.</p>
+    <p class="fu"><b>Follow-up:</b> "E corrupção, não perda?" Checksum por fragmento: o código corrige perdas conhecidas; um fragmento errado e não detectado estraga a reconstrução inteira.</p>
+    <p class="pit"><b>Erro comum:</b> testar só "perde 1, reconstrói" e nunca o caso de m perdas, nem o de m + 1, que tem que falhar de forma clara.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: GF(256) com polinômio 0x11D e coeficientes de Cauchy; arquivos de 1 MB e 64 MB gerados com semente fixa; durabilidade por cadeia de Markov e Monte Carlo com semente fixa, discos independentes, AFR de 2% e reparo de 24 ou 72 h (40% e 20 dias no teste da fórmula); latência simulada com nós de ~5 ms e 1% de chance de +50 a 300 ms; discos de 16 TB. A CPU do cenário 8 é contada em multiplicações, não cronometrada, então a saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/erasurecoding/ErasureCodingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=40</code>.</p>
 </section>
 

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
 /* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplo 25).
-   Chunking e conflitos ao vivo no topo; depois estimativas → arquitetura → chunking → dedup → sync incremental → conflitos → uploads → peças → produção → entrevista. */
+   Chunking e conflitos ao vivo no topo; depois estimativas → arquitetura → chunking → dedup → sync incremental → conflitos → uploads → peças → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
 :root {
   --bg: #F5F2EE;
   --surface: #FFFFFF;
@@ -158,6 +158,20 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 500; }
 details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details p + p { margin-top: 8px; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* ---------- exemplo 59 ---------- */
@@ -189,9 +203,24 @@ details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
 <header style="display:flex;flex-direction:column;gap:14px">
   <nav class="series" aria-label="Exemplos">
     <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
     <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
     <a href="59-file-sync.html" aria-current="page">59 · Sincronização de arquivos</a>
-    <a href="60-order-matching-engine.html">60 · Motor de ordens</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
   </nav>
   <span class="eyebrow">System design · exemplo 59 · estudo de caso</span>
   <h1>Sincronização de arquivos</h1>
@@ -465,33 +494,154 @@ List&lt;Change&gt; changesSince(<span class="k">long</span> cursor) {
   </div>
 </section>
 
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>As peças dos cenários aparecem com nome nos produtos de verdade. O armazenamento dos blocos está no <a href="../storage/58-object-storage.html">58</a> e no <a href="../storage/40-erasure-coding.html">40</a>; árvores de Merkle no <a href="../partitioning/24-merkle-anti-entropy.html">24</a>; version vectors no <a href="../partitioning/28-logical-clocks.html">28</a>. Detalhes internos de produtos comerciais aparecem só onde foram publicados, e mudam com o tempo.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Dropbox</span><h3>Blocos por hash, metadados à parte</h3>
+      <p><b>Problema:</b> milhões de aparelhos editando arquivos e esperando ver a mudança nos outros em segundos, sem reenviar o que o servidor já tem.</p>
+      <p><b>Escolha:</b> descrito publicamente como blocos de até 4 MB identificados por SHA-256, um serviço de metadados separado, sincronização por cursor com long polling e "cópia em conflito" quando dois aparelhos editam o mesmo arquivo. Os bytes saíram do S3 para o armazenamento próprio (Magic Pocket, 2016), e o motor de sincronização do cliente foi reescrito em Rust (Nucleus, blog de 2020).</p>
+      <p><b>Trade-off:</b> bloco grande e fixo deixa o índice pequeno, mas uma inserção desloca os blocos seguintes (cenário 2: 10,00 MB com tamanho fixo contra 9,7 KB com CDC). A cópia em conflito não perde nada, mas joga a decisão para a pessoa (cenário 5: 206 cópias contra 206 edições perdidas).</p></div>
+    <div class="case"><span class="who">rsync · Tridgell e Mackerras, 1996</span><h3>O avô do delta</h3>
+      <p><b>Problema:</b> atualizar um arquivo numa máquina remota quando os dois lados têm versões parecidas, sem saber de antemão onde está a diferença.</p>
+      <p><b>Escolha:</b> o receptor manda um checksum fraco e um forte por bloco; o emissor desliza uma janela byte a byte com o checksum rolante, acha os blocos que o outro lado já tem, mesmo deslocados, e manda só os bytes no meio.</p>
+      <p><b>Trade-off:</b> é ponto a ponto e precisa das duas versões presentes; não serve de deduplicação entre arquivos nem entre usuários. Por padrão compara só tamanho e data de modificação para decidir o que examinar, o que é rápido mas confia no relógio.</p></div>
+    <div class="case"><span class="who">LBFS · SOSP 2001</span><h3>Fronteiras pelo conteúdo</h3>
+      <p><b>Problema:</b> um sistema de arquivos sobre rede lenta, em que reenviar o arquivo inteiro a cada gravação é caro demais.</p>
+      <p><b>Escolha:</b> cortar o arquivo onde um Rabin fingerprint sobre uma janela pequena bate um padrão, com tamanho médio de 8 KB e limites mínimo e máximo, e guardar os pedaços por hash. É a origem do CDC deste exemplo.</p>
+      <p><b>Trade-off:</b> custa CPU para o hash rolante e chunks de tamanho variável (cenário 2: média 10,0 KB, de 2,0 KB a 48,4 KB), mas uma inserção muda só os pedaços perto dela.</p></div>
+    <div class="case"><span class="who">restic · borg</span><h3>Backup deduplicado e cifrado</h3>
+      <p><b>Problema:</b> guardar cópias diárias de uma máquina inteira sem que cada cópia custe o tamanho do disco.</p>
+      <p><b>Escolha:</b> CDC com pedaços grandes (no restic, entre 512 KiB e 8 MiB, média perto de 1 MiB), dedup por hash dentro do repositório e cifragem no cliente antes de subir.</p>
+      <p><b>Trade-off:</b> dedup forte entre versões da mesma máquina (cenário 3: 94,9% com CDC contra 49,0% com tamanho fixo), mas, como a chave é do dono, não há dedup entre pessoas diferentes; é o preço de privacidade do cenário 3.</p></div>
+    <div class="case"><span class="who">Syncthing</span><h3>Sem servidor no meio</h3>
+      <p><b>Problema:</b> sincronizar pastas entre aparelhos da mesma pessoa sem depender de um serviço central.</p>
+      <p><b>Escolha:</b> o Block Exchange Protocol troca listas de blocos com hash entre os pares, cada arquivo leva um version vector, e edições concorrentes viram um arquivo <code>.sync-conflict-…</code> ao lado do original.</p>
+      <p><b>Trade-off:</b> não há journal central para pedir "o que mudou desde o cursor": cada par compara índices com os outros, e detectar concorrência exige o vetor, não um número de versão (<a href="../partitioning/28-logical-clocks.html">28</a>). Sem pares online ao mesmo tempo, nada sincroniza.</p></div>
+    <div class="case"><span class="who">Git</span><h3>Endereçado por conteúdo, sem CDC</h3>
+      <p><b>Problema:</b> guardar o histórico inteiro de um projeto sem repetir arquivos que não mudaram.</p>
+      <p><b>Escolha:</b> cada arquivo, diretório e commit é um objeto identificado pelo hash do conteúdo; arquivos iguais viram o mesmo objeto, e os packfiles comprimem objetos parecidos por delta.</p>
+      <p><b>Trade-off:</b> a unidade é o arquivo inteiro, então um arquivo grande que muda um pouco gera um objeto novo (o delta só aparece ao empacotar). Para arquivos binários grandes, o Git LFS guarda os bytes fora e deixa só um ponteiro, a mesma separação metadados × blocos deste exemplo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa. Upload multipart do object storage está no <a href="../storage/58-object-storage.html">58</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Dropbox API</td><td class="param"><code>list_folder</code> · <code>list_folder/continue</code> · <code>cursor</code></td><td>lista uma vez e depois pede só o que mudou desde o cursor (cenário 4: 37 entradas em vez de 10.000)</td><td>—</td><td>não tratar o erro de cursor inválido: o cliente precisa saber relistar do zero e reconciliar</td></tr>
+      <tr><td>Dropbox API</td><td class="param"><code>list_folder/longpoll</code> · <code>timeout</code></td><td>segura a requisição até algo mudar; a resposta só diz "mudou", o delta vem pelo cursor</td><td>30 s (de 30 a 480)</td><td>ignorar o campo <code>backoff</code> da resposta e voltar a perguntar na hora</td></tr>
+      <tr><td>Dropbox API</td><td class="param"><code>upload_session/start</code> · <code>append_v2</code> · <code>finish</code></td><td>upload em partes para arquivos grandes, retomável por offset (cenário 6)</td><td>upload simples até 150 MB</td><td>subir arquivo grande num pedido só e recomeçar do zero a cada queda (189.071 MB enviados contra 2.061 MB)</td></tr>
+      <tr><td>rsync</td><td class="param"><code>-c</code> / <code>--checksum</code></td><td>decide o que transferir pelo hash do conteúdo, não por tamanho e data</td><td>desligado (tamanho + mtime)</td><td>relógio ou mtime errado faz o rsync pular um arquivo que mudou; ligar <code>-c</code> lê tudo dos dois lados</td></tr>
+      <tr><td>rsync</td><td class="param"><code>-B</code> / <code>--block-size</code></td><td>tamanho do bloco do algoritmo de delta</td><td>calculado pelo tamanho do arquivo</td><td>bloco pequeno demais aumenta a lista de checksums; grande demais reenvia mais bytes por mudança</td></tr>
+      <tr><td>rsync</td><td class="param"><code>--partial</code> · <code>--append-verify</code> · <code>--inplace</code></td><td>guarda o pedaço já recebido numa queda e retoma depois</td><td>desligados</td><td><code>--inplace</code> escreve no arquivo de destino: quem lê no meio vê um arquivo pela metade</td></tr>
+      <tr><td>restic</td><td class="param">chunker · <code>--pack-size</code></td><td>CDC entre 512 KiB e 8 MiB; os pedaços são agrupados em arquivos de pack</td><td>pack de 16 MiB</td><td>trocar o tamanho do pack achando que muda o dedup: o dedup é por pedaço, não por pack</td></tr>
+      <tr><td>borg</td><td class="param"><code>--chunker-params</code></td><td>mínimo, máximo e média do CDC (em potências de 2) e janela do hash</td><td><code>buzhash,19,23,21,4095</code></td><td>mudar os parâmetros num repositório existente: os pedaços novos não casam com os antigos e o dedup cai</td></tr>
+      <tr><td>Syncthing</td><td class="param"><code>maxConflicts</code></td><td>quantas cópias <code>.sync-conflict</code> guardar por arquivo</td><td>10</td><td>pôr 0 e perder em silêncio a versão do outro aparelho</td></tr>
+      <tr><td>Syncthing</td><td class="param"><code>fsWatcherDelayS</code> · <code>rescanIntervalS</code></td><td>espera para juntar eventos do sistema de arquivos · varredura completa periódica</td><td>10 s · 3600 s</td><td>desligar a varredura confiando só nos eventos: um evento perdido vira uma diferença que nunca sincroniza</td></tr>
+      <tr><td>Linux</td><td class="param"><code>fs.inotify.max_user_watches</code></td><td>quantos diretórios um processo pode vigiar</td><td>depende do kernel</td><td>pasta com muitos diretórios estoura o limite e o cliente deixa de ver mudanças sem dar erro claro</td></tr>
+      <tr><td>Qualquer CDC</td><td class="param">mínimo · média · máximo do chunk</td><td>limites que evitam pedaços minúsculos ou enormes (cenário 2: 2,0 KB a 48,4 KB, média 10,0 KB)</td><td>—</td><td>CDC sem mínimo e máximo: dados repetitivos geram milhares de pedaços minúsculos ou um único gigante</td></tr>
+      <tr><td>Qualquer store de blocos</td><td class="param">hash forte por bloco (SHA-256)</td><td>o hash é o nome do bloco; dois blocos com o mesmo hash são tratados como iguais</td><td>—</td><td>usar só o checksum rolante (fraco) como identidade: colisão vira arquivo corrompido</td></tr>
+      <tr><td>Metadados</td><td class="param">commit condicional por versão base</td><td>só aceita o commit se o arquivo ainda está na versão em que o cliente se baseou (<a href="../storage/21-mvcc-isolation.html">21</a>)</td><td>—</td><td>last-write-wins no servidor: 206 edições perdidas no cenário 5</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
 <section aria-labelledby="prod-h">
-  <span class="eyebrow">Onde aparece</span>
+  <span class="eyebrow">Operação</span>
   <h2 id="prod-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Dropbox, Google Drive, OneDrive</h3><p>Todos separam metadados de bytes, sincronizam por mudanças incrementais e criam cópias de conflito quando dois aparelhos editam o mesmo arquivo. O Dropbox descreveu publicamente blocos endereçados por hash e sincronização incremental; os detalhes internos variam e mudam com o tempo.</p></div>
-    <div class="note"><h3>rsync</h3><p>O avô da ideia: um checksum rolante encontra os blocos que o outro lado já tem, mesmo deslocados, e só a diferença viaja.</p></div>
-    <div class="note"><h3>restic, borg, Git</h3><p>Ferramentas de backup como restic e borg usam chunking definido pelo conteúdo e dedup por hash. O Git guarda objetos endereçados pelo hash do conteúdo (sem CDC).</p></div>
+    <div class="note"><h3>Blocos antes, metadado depois</h3><p>O cliente sobe os blocos que faltam e só então faz o commit do metadado que aponta para eles. Assim ninguém vê um arquivo com bloco faltando. Blocos que subiram e nunca foram referenciados viram lixo: um coletor apaga com carência, maior que o upload mais longo.</p></div>
+    <div class="note"><h3>O cursor pode expirar</h3><p>Journal não é infinito. Quando o cursor de um aparelho fica velho demais, o servidor recusa e o cliente precisa relistar tudo e reconciliar. Esse caminho é raro e por isso quebra: teste de propósito.</p></div>
+    <div class="note"><h3>Eventos do sistema de arquivos falham</h3><p>Watchers perdem eventos (limite de inotify, aparelho dormindo, disco de rede). Varredura completa periódica, como o <code>rescanIntervalS</code> do Syncthing, é a rede de segurança.</p></div>
+    <div class="note"><h3>Prioridade e limite de banda</h3><p>O arquivo que a pessoa acabou de salvar vai na frente do vídeo (cenário 7: documentos em 1,0 s em vez de 206 s), e o upload respeita um teto para não derrubar a rede da casa.</p></div>
+    <div class="note"><h3>Dedup é decisão de produto</h3><p>Dedup entre usuários economiza muito (cenário 3: 94,7%), mas revela quem já tem um arquivo e é incompatível com cifragem no cliente. Escolha por escrito: dentro da conta, entre contas, ou nenhuma.</p></div>
+    <div class="note"><h3>Testar com aleatoriedade reprodutível</h3><p>Motores de sincronização quebram em ordens raras de eventos. Gerar sequências aleatórias com semente fixa, rodar contra um modelo simples e comparar o estado final acha os casos que teste escrito à mão não acha; foi a linha que o Dropbox descreveu ao reescrever o motor.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="iv-h">
   <span class="eyebrow">Preparação</span>
   <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
   <div>
     <details><summary>Como sincronizar arquivos grandes sem reenviar tudo a cada edição?</summary>
-      <p>Cortar em chunks, calcular o hash de cada um e subir só os que o servidor não tem. Com tamanho fixo, uma inserção desloca todos os chunks seguintes; com chunking definido pelo conteúdo (hash rolante), as fronteiras se realinham e só os chunks perto da edição mudam.</p></details>
+      <p>Cortar em chunks, calcular o hash de cada um e subir só os que o servidor não tem. Com chunking definido pelo conteúdo (hash rolante), as fronteiras se realinham depois de uma inserção e só os chunks perto da edição mudam: no cenário 2, inserir 1 byte no início de 10 MB manda 9,7 KB em vez de 10,00 MB.</p>
+      <p class="fu"><b>Follow-up:</b> e o resto da conta? Na estimativa do cenário 1, mandar só os chunks novos leva o upload diário de 61 TB para 3,3 TB (18× menos).</p>
+      <p class="pit"><b>Erro comum:</b> propor diff de texto: não serve para binários e exige as duas versões no mesmo lugar.</p></details>
     <details><summary>Por que separar metadados de dados?</summary>
-      <p>As cargas são opostas: os bytes são muitos, imutáveis e raramente lidos (object storage barato); os metadados são pequenos, consultados o tempo todo e precisam de transações, ordem e commits condicionais (banco com sharding por conta).</p></details>
+      <p>As cargas são opostas: os bytes são muitos, imutáveis e raramente lidos (object storage barato, <a href="../storage/58-object-storage.html">58</a>); os metadados são pequenos, consultados o tempo todo e precisam de transações, ordem e commits condicionais (banco com <a href="../partitioning/29-sharding.html">sharding</a> por conta).</p>
+      <p class="fu"><b>Follow-up:</b> qual dos dois escala pior? Os metadados: no cenário 1 são 300 bilhões de entradas e cerca de 2.314 commits por segundo, cada um com ordem e condição.</p>
+      <p class="pit"><b>Erro comum:</b> guardar o arquivo inteiro como blob no mesmo banco das informações dele.</p></details>
     <details><summary>Como um aparelho descobre o que mudou?</summary>
-      <p>O servidor mantém um journal de mudanças com números crescentes. Cada cliente guarda um cursor e pede as mudanças depois dele. Para não fazer polling, uma conexão persistente (long polling ou WebSocket) avisa que algo mudou, e o cliente então pede o delta.</p></details>
-    <details><summary>Como tratar dois aparelhos editando o mesmo arquivo offline?</summary>
-      <p>Commit condicional: cada commit diz a versão em que se baseou. Se o arquivo já está em outra versão, o servidor recusa e o cliente salva uma cópia de conflito. Sem isso, o último a sincronizar apaga a edição do outro sem ninguém perceber.</p></details>
-    <details><summary>Deduplicar entre usuários é sempre bom?</summary>
-      <p>Economiza muito espaço e banda, mas vaza informação: quem envia descobre que alguém já tem aquele arquivo. Com criptografia no cliente, a dedup entre contas deixa de ser possível. Muitos serviços deduplicam só dentro da conta.</p></details>
-    <details><summary>Como fazer upload de arquivos grandes em conexões ruins?</summary>
-      <p>Upload retomável em partes: cada parte confirmada é um ponto de retomada, e o cliente pergunta ao servidor quais partes já chegaram. No cenário 6, recomeçar do zero mandou 189 GB para entregar 2 GB; retomando, 2,06 GB.</p></details>
+      <p>O servidor mantém um journal de mudanças com números crescentes. Cada cliente guarda um cursor e pede as mudanças depois dele: no cenário 4, o notebook que ficou offline pede 37 entradas em vez de listar 10.000. Uma conexão persistente avisa que algo mudou, e o cliente então pede o delta.</p>
+      <p class="fu"><b>Follow-up:</b> e se o cursor for velho demais? O servidor recusa e o cliente relista e reconcilia; esse caminho precisa existir e ser testado.</p>
+      <p class="pit"><b>Erro comum:</b> mandar o conteúdo junto com a notificação: duplica o caminho de entrega e perde mudanças quando a notificação falha.</p></details>
+    <details><summary>Tamanho fixo ou definido pelo conteúdo: quando cada um ganha?</summary>
+      <p>CDC ganha quando há inserção ou remoção no meio (cenário 2: apagar 4 KB custa 6,67 MB com fixo e 23,5 KB com CDC). Fixo ganha por pouco quando a troca é no lugar ou no fim (100 bytes no meio: 8,0 KB contra 17,1 KB), porque o CDC reenvia um ou dois chunks inteiros.</p>
+      <p class="fu"><b>Follow-up:</b> e para dedup entre versões? CDC: no cenário 3, 30 versões de um documento ocupam 3,0 MB com CDC e 30,6 MB com tamanho fixo.</p>
+      <p class="pit"><b>Erro comum:</b> achar que CDC é sempre melhor: arquivos que só crescem no fim, como logs, vão bem com tamanho fixo.</p></details>
   </div>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>Como tratar dois aparelhos editando o mesmo arquivo offline?</summary>
+      <p>Commit condicional: cada commit diz a versão em que se baseou. Se o arquivo já está em outra, o servidor recusa e o cliente salva uma cópia de conflito. No cenário 5, sem versão base são 206 edições perdidas; com ela, 0 perdidas e 206 cópias.</p>
+      <p class="fu"><b>Follow-up:</b> dá para juntar sozinho? Para texto colaborativo, com OT ou CRDT (<a href="52-collaborative-editing.html">52</a>, <a href="../partitioning/26-crdts.html">26</a>); para um arquivo binário qualquer, não há merge genérico.</p>
+      <p class="pit"><b>Erro comum:</b> resolver por timestamp do cliente: relógios divergem e a edição mais nova pode perder.</p></details>
+    <details><summary>Rename e edição ao mesmo tempo: o que acontece?</summary>
+      <p>Se o servidor identifica arquivos pelo caminho, a edição feita no nome antigo recria o arquivo velho e fica fora do renomeado (cenário 5: 100 de 100 casos). Com um id estável por arquivo, nome e conteúdo são campos diferentes do mesmo id: 65 casos se juntam sozinhos e só os 35 em que o rename também editou viram cópia de conflito.</p>
+      <p class="fu"><b>Follow-up:</b> e mover entre pastas compartilhadas? É um rename que muda as permissões; tratar como mudança de metadado, nunca como apagar e criar.</p>
+      <p class="pit"><b>Erro comum:</b> usar o caminho como chave primária no servidor.</p></details>
+    <details><summary>Deduplicar entre usuários é sempre bom?</summary>
+      <p>Economiza muito (cenário 3: 4.917 MB lógicos em 263 MB, e 1.396 uploads que nem saíram do cliente), mas vaza informação: quem envia descobre que alguém já tem aquele arquivo pelo upload que não aconteceu. Com cifragem no cliente, a dedup entre contas deixa de existir.</p>
+      <p class="fu"><b>Follow-up:</b> e criptografia convergente (chave derivada do conteúdo)? Recupera a dedup, mas o vazamento continua para arquivos previsíveis.</p>
+      <p class="pit"><b>Erro comum:</b> ligar dedup global sem perguntar quem pode descobrir o quê.</p></details>
+    <details><summary>Como fazer upload de arquivos grandes em conexões ruins?</summary>
+      <p>Upload retomável em partes: cada parte confirmada é um ponto de retomada, e o cliente pergunta quais já chegaram. No cenário 6, recomeçar do zero mandou 189.071 MB em 335,7 min para entregar 2 GB; retomando com partes de 8 MB, 2.061 MB em 3,6 min. A chance de 2 GB passarem sem nenhuma queda era 0,11%.</p>
+      <p class="fu"><b>Follow-up:</b> de que tamanho a parte? Grande o bastante para o custo por pedido não dominar, pequena o bastante para uma queda perder pouco.</p>
+      <p class="pit"><b>Erro comum:</b> retomar pelo offset sem conferir o hash da parte: um pedaço corrompido vira arquivo corrompido.</p></details>
+    <details><summary>Em que ordem gravar blocos e metadados?</summary>
+      <p>Blocos primeiro, metadado por último. O commit do metadado é o ponto em que a versão nova passa a existir; antes dele, quem lê vê a versão anterior inteira. Blocos que subiram e cujo commit nunca veio são coletados depois, com carência.</p>
+      <p class="fu"><b>Follow-up:</b> e se o coletor apagar um bloco que um upload lento ainda vai referenciar? Por isso a carência é maior que o upload mais longo, e o commit confere que os blocos existem.</p>
+      <p class="pit"><b>Erro comum:</b> gravar o metadado antes "para aparecer rápido" e servir arquivos com pedaço faltando.</p></details>
+    <details><summary>Polling ou long polling?</summary>
+      <p>No cenário 4, com 1.000 clientes por 1 hora: polling a cada 30 s faz 120.000 requisições, 95,1% vazias, com atraso médio de 15,0 s; long polling de 60 s faz 63.601 requisições com atraso médio de 0,05 s (premissa de 50 ms de rede).</p>
+      <p class="fu"><b>Follow-up:</b> e WebSocket? Mesma ideia com uma conexão só nos dois sentidos; o custo passa a ser manter milhões de conexões abertas (<a href="34-chat-presence.html">34</a>).</p>
+      <p class="pit"><b>Erro comum:</b> baixar o intervalo do polling para reduzir o atraso e multiplicar a carga pelo mesmo fator.</p></details>
+  </div>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>Um vídeo de 2 GB está subindo e o documento que acabei de salvar não aparece. Por quê?</summary>
+      <p>Fila única em ordem de chegada: no cenário 7, os 50 documentos esperam o vídeo e chegam em 206 s. Com os pequenos primeiro, chegam em 1,0 s, e o vídeo termina nos mesmos 206 s.</p>
+      <p class="fu"><b>Follow-up:</b> e se o vídeo nunca terminar porque sempre chega coisa pequena? Envelhecimento: quem espera há muito sobe de prioridade.</p>
+      <p class="pit"><b>Erro comum:</b> abrir mais conexões em paralelo: a banda é a mesma, só piora a disputa.</p></details>
+    <details><summary>Estime para 100 milhões de usuários.</summary>
+      <p>Pelas premissas do cenário 1 (20% ativos por dia, 3.000 arquivos de 300 KB, 10 edições por ativo): 92 PB guardados antes de dedup, cerca de 60 TB de metadados, 61 TB/dia de upload reenviando tudo contra 3,3 TB/dia mandando só os chunks novos, e cerca de 2.314 commits de metadado por segundo.</p>
+      <p class="fu"><b>Follow-up:</b> onde está o gargalo? Em não reenviar bytes e nos commits ordenados por conta, não no espaço.</p>
+      <p class="pit"><b>Erro comum:</b> dimensionar pelo espaço total e esquecer a taxa de commits.</p></details>
+    <details><summary>Um aparelho com o relógio errado deixou de sincronizar alterações. Como?</summary>
+      <p>Decidir "mudou?" por data de modificação, como o rsync faz por padrão, falha quando o relógio volta ou um programa preserva a data antiga. A fonte da verdade deve ser o hash do conteúdo e a versão do servidor (<a href="../partitioning/28-logical-clocks.html">28</a>).</p>
+      <p class="fu"><b>Follow-up:</b> então calcular o hash de tudo sempre? Não: data e tamanho servem de filtro rápido, e o hash confirma; a varredura completa periódica pega o resto.</p>
+      <p class="pit"><b>Erro comum:</b> usar o relógio do cliente para ordenar versões no servidor.</p></details>
+    <details><summary>Como você testaria esse sistema?</summary>
+      <p>Um modelo simples (mapa caminho → conteúdo) e o sistema real recebendo a mesma sequência aleatória de edições, renames, quedas e reconexões, com semente fixa; no fim, os dois aparelhos e o modelo precisam bater, e nenhuma edição pode ter sumido sem virar cópia de conflito. Os cenários deste exemplo usam sementes fixas pelo mesmo motivo.</p>
+      <p class="fu"><b>Follow-up:</b> e quando falhar? A semente reproduz a falha; encolher a sequência até o menor caso que ainda quebra.</p>
+      <p class="pit"><b>Erro comum:</b> testar só o caminho feliz de um aparelho por vez.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado e sementes fixas. Cenário 1: estimativas com 100 milhões de usuários, 20% ativos por dia, 3.000 arquivos de 300 KB por usuário e 10 edições por ativo por dia. Cenário 2: arquivo de 10 MB, chunks fixos de 8 KB e CDC com média alvo de 8 KB. Cenário 3: 30 versões de um documento de 2 MB e 1.000 usuários. Cenário 4: 1.000 clientes por 1 hora e 50 ms de rede. Cenário 5: 200 rodadas com 100 arquivos. Cenário 6: 10 MB/s, uma queda a cada cerca de 300 MB e partes de 8 MB. Cenário 7: 10 MB/s, cálculo. A saída do demo é a mesma em toda execução.</p>
   <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/filesync/FileSyncDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=59</code>.</p>
 </section>
 
