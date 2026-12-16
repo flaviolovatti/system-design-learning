@@ -41,6 +41,9 @@ import systemdesign.messaging.twophasecommit.TwoPhaseCommitDemo;
 import systemdesign.observability.logs.LogsDemo;
 import systemdesign.observability.metrics.MetricsDemo;
 import systemdesign.observability.tracing.TracingDemo;
+import systemdesign.partitioning.actors.VirtualActorsDemo;
+import systemdesign.partitioning.bft.BftDemo;
+import systemdesign.partitioning.chainreplication.ChainReplicationDemo;
 import systemdesign.partitioning.clocks.ClocksDemo;
 import systemdesign.partitioning.consistency.ConsistencyDemo;
 import systemdesign.partitioning.consistenthashing.ConsistentHashingDemo;
@@ -56,6 +59,7 @@ import systemdesign.partitioning.quorum.QuorumDemo;
 import systemdesign.partitioning.raft.RaftDemo;
 import systemdesign.partitioning.replication.ReplicationDemo;
 import systemdesign.partitioning.sharding.ShardingDemo;
+import systemdesign.partitioning.snapshot.SnapshotDemo;
 import systemdesign.ratelimiting.distributed.DistributedRateLimitDemo;
 import systemdesign.ratelimiting.leakybucket.LeakyBucketDemo;
 import systemdesign.ratelimiting.slidingwindow.SlidingWindowDemo;
@@ -193,7 +197,11 @@ public final class Launcher {
             new Example("80", "pubsub", "Pub/sub com fan-out e filtros", "messaging/80-pubsub.html", PubSubDemo::main),
             new Example("81", "schema-registry", "Schema registry e evolução de eventos", "messaging/81-schema-registry.html", SchemaRegistryDemo::main),
             new Example("82", "durable-execution", "Execução durável (estilo Temporal)", "messaging/82-durable-execution.html", DurableExecutionDemo::main),
-            new Example("83", "priority-queues", "Filas de prioridade, starvation e aging", "messaging/83-priority-queues.html", PriorityQueueDemo::main)
+            new Example("83", "priority-queues", "Filas de prioridade, starvation e aging", "messaging/83-priority-queues.html", PriorityQueueDemo::main),
+            new Example("84", "chain-replication", "Chain replication (CRAQ)", "partitioning/84-chain-replication.html", ChainReplicationDemo::main),
+            new Example("85", "bft", "Tolerância a falhas bizantinas (PBFT)", "partitioning/85-byzantine-fault-tolerance.html", BftDemo::main),
+            new Example("86", "snapshot", "Snapshot distribuído (Chandy-Lamport)", "partitioning/86-distributed-snapshot.html", SnapshotDemo::main),
+            new Example("87", "actors", "Virtual actors (estilo Orleans)", "partitioning/87-virtual-actors.html", VirtualActorsDemo::main)
     );
 
     private Launcher() {

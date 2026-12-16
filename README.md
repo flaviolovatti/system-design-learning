@@ -113,6 +113,10 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 81 | Schema registry e evolução de eventos | `messaging/schemaregistry`                            | [docs](docs/messaging/81-schema-registry.html) |
 | 82 | Execução durável (estilo Temporal) | `messaging/durableexecution`                          | [docs](docs/messaging/82-durable-execution.html) |
 | 83 | Filas de prioridade, starvation e aging | `messaging/priorityqueue`                             | [docs](docs/messaging/83-priority-queues.html) |
+| 84 | Chain replication (CRAQ)      | `partitioning/chainreplication`                       | [docs](docs/partitioning/84-chain-replication.html) |
+| 85 | Tolerância a falhas bizantinas (PBFT) | `partitioning/bft`                                    | [docs](docs/partitioning/85-byzantine-fault-tolerance.html) |
+| 86 | Snapshot distribuído (Chandy-Lamport) | `partitioning/snapshot`                               | [docs](docs/partitioning/86-distributed-snapshot.html) |
+| 87 | Virtual actors (estilo Orleans) | `partitioning/actors`                                 | [docs](docs/partitioning/87-virtual-actors.html) |
 
 ## Estrutura
 

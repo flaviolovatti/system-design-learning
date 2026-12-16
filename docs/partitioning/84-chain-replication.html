@@ -1,0 +1,954 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chain Replication e CRAQ</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12 (acento verde-azulado, tema particionamento e replicação).
+   Simulador da cadeia no topo; depois a ideia → caminho de uma escrita → latência → vazão → modos de leitura → falhas → leituras sem tail → comparação → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo.
+   Gráfico: --muted × --chart × --moved; o par --chart/--moved foi validado com o validador do dataviz no exemplo 71. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --chart: #008C84;
+  --moved: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { max-width: 100%; font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.95rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Simulador da cadeia ---------- */
+.chainview { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.ncard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--surface); }
+.ncard h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.ncard h3 span { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); font-weight: 400; text-transform: uppercase; letter-spacing: 0.06em; }
+.ncard.head { border-top: 3px solid var(--accent); }
+.ncard.tail { border-bottom: 3px solid var(--accent); }
+.ncard.down { background: var(--bad-soft); border-color: var(--bad); opacity: .8; }
+.ncard.down h3 span { color: var(--bad); }
+.ncard .row2 { font-family: var(--font-mono); font-size: 0.74rem; color: var(--muted); overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 22px; }
+.chip { font-family: var(--font-mono); font-size: 0.72rem; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--accent); }
+.chip.clean { background: var(--accent-soft); }
+.chip.dirty { border-style: dashed; color: var(--warn); border-color: var(--warn); }
+.badge { font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; }
+.badge.clean { color: var(--ok); }
+.badge.dirty { color: var(--warn); }
+.inflight, .evlog { font-family: var(--font-mono); font-size: 0.74rem; background: var(--bg); border-radius: 10px; padding: 10px 12px; min-height: 3.4em; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.inflight b, .evlog b { color: var(--fg); }
+.evlog .lost { color: var(--bad); }
+.evlog .cfg { color: var(--accent); }
+.simbox-h { font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; display: block; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; }
+.check input { accent-color: var(--accent); }
+.bars-chart .lbl { font-family: var(--font-mono); font-size: 11px; fill: var(--fg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 10px; border-radius: 3px; display: inline-block; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
+    <a href="84-chain-replication.html" aria-current="page">84 · Chain replication</a>
+    <a href="85-byzantine-fault-tolerance.html">85 · Tolerância a falhas bizantinas</a>
+    <a href="86-distributed-snapshot.html">86 · Snapshot distribuído</a>
+    <a href="87-virtual-actors.html">87 · Virtual actors</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 84 · particionamento e replicação</span>
+  <h1>Chain replication e CRAQ</h1>
+  <p class="lede">Nos exemplos <a href="27-leader-follower-replication.html">27</a> e <a href="10-quorum-replication.html">10</a>, quem recebe a escrita manda cópias para todas as réplicas de uma vez. Na <strong>chain replication</strong>, as réplicas formam uma fila: a escrita entra no <strong>head</strong>, passa de nó em nó e só é confirmada quando chega ao <strong>tail</strong>, que responde ao cliente e também atende as leituras. Isso torna a consistência forte quase de graça e tolera f falhas com f + 1 nós, mas a latência de escrita cresce com o comprimento e o tail vira o gargalo de leitura. O <strong>CRAQ</strong> resolve o segundo problema deixando qualquer nó responder, desde que o objeto esteja limpo. Esta página mede as duas versões e o que acontece quando cai o head, o meio ou o tail.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Mande escritas e leituras pela cadeia, passo a passo</h2>
+  <p>Cada passo é um salto de rede. Escolha o tamanho da cadeia e o modo de leitura, escreva e leia, derrube um nó e veja o mestre reconfigurar a cadeia dois passos depois. As versões tracejadas estão sujas: o nó já aplicou, mas ainda não recebeu o ack do tail. O simulador segue as mesmas regras da classe <code>Chain</code> da demo em Java, com uma chave só.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="len">nós na cadeia <b id="lenOut">3</b></label><input type="range" id="len" min="3" max="5" value="3"></div>
+      <div><span class="group-label">leituras</span>
+        <select id="mode" aria-label="Modo de leitura">
+          <option value="craq" selected>CRAQ: qualquer nó; sujo consulta o tail</option>
+          <option value="cr">chain replication: só no tail</option>
+        </select></div>
+      <div><span class="group-label">quando o meio cai</span>
+        <label class="check" style="justify-content:flex-start"><input type="checkbox" id="resend" checked> reenviar o sent list ao novo sucessor</label></div>
+    </div>
+    <div class="row">
+      <span class="group-label" style="margin:0">roteiros:</span>
+      <button type="button" id="p1">Leitura suja no CRAQ</button>
+      <button type="button" id="p2">O meio cai com escritas em voo</button>
+      <button type="button" id="p3">O mesmo, sem reenvio</button>
+      <button type="button" id="p4">O tail cai</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="bWrite">Escrever x</button>
+      <label for="readAt" class="group-label" style="margin:0">ler em</label><select id="readAt"></select>
+      <button type="button" class="solid" id="bRead">Ler x</button>
+      <label for="crashAt" class="group-label" style="margin:0">derrubar</label><select id="crashAt"></select>
+      <button type="button" id="bCrash">Derrubar</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="bStep">Próximo passo</button>
+      <button type="button" id="bRun">Rodar até esvaziar</button>
+      <button type="button" id="bReset">Recomeçar</button>
+      <span class="hint" id="clock">t = 0</span>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Escreva x e leia: cada clique em "Próximo passo" entrega as mensagens de um salto.</div>
+    <div class="chainview" id="chain" aria-label="Nós da cadeia"></div>
+    <div class="stage">
+      <div><span class="simbox-h">mensagens em voo (chegam no próximo passo)</span><div class="inflight" id="inflight"></div></div>
+      <div><span class="simbox-h">últimos eventos</span><div class="evlog" id="evlog"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">escritas confirmadas ao cliente</span><span class="n" id="sAck">0</span></div>
+      <div class="stat"><span class="l">leituras respondidas</span><span class="n" id="sRead">0</span></div>
+      <div class="stat"><span class="l">consultas de versão ao tail</span><span class="n" id="sVq">0</span></div>
+      <div class="stat"><span class="l">mensagens perdidas</span><span class="n" id="sLost">0</span></div>
+      <div class="stat"><span class="l">head acha confirmada, tail não tem</span><span class="n" id="sDiv">0</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) "Leitura suja no CRAQ": o n1 ainda não recebeu o ack, então pergunta ao tail qual versão está confirmada e responde a antiga. (2) "O meio cai": o n1 guarda no sent list o que repassou ao n2; quando o mestre liga o n1 ao n3, ele reenvia o que o n3 não tem. (3) "Sem reenvio": a versão 2 some no caminho, mas o ack cumulativo da 3 faz o head achar que a 2 também foi confirmada. (4) "O tail cai": o n2 vira tail e confirma o que já tinha.</p>
+</section>
+
+<section aria-labelledby="idea-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="idea-h">Uma fila de réplicas: escreve no começo, confirma e lê no fim</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 290" role="img" aria-label="O cliente manda a escrita ao head n1, que aplica e repassa ao n2, que repassa ao tail n3. O tail aplica, responde ok ao cliente e manda um ack que volta pelo n2 até o n1. Leituras na chain replication clássica vão ao tail; no CRAQ, qualquer nó responde se a chave estiver limpa. Um mestre externo, ele mesmo um grupo Raft ou ZooKeeper, observa os nós e reconfigura a cadeia quando um cai.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-soft" x="330" y="10" width="260" height="44" rx="10"/><text class="t-title" x="460" y="30" text-anchor="middle">mestre</text><text class="t-small" x="460" y="46" text-anchor="middle">grupo Raft / ZooKeeper (exemplos 11, 48)</text>
+<line class="edge" x1="400" y1="54" x2="275" y2="125" stroke-dasharray="4 4"/><line class="edge" x1="460" y1="54" x2="495" y2="125" stroke-dasharray="4 4"/><line class="edge" x1="530" y1="54" x2="715" y2="125" stroke-dasharray="4 4"/>
+<text class="t-small" x="140" y="84">heartbeats e visão da cadeia</text>
+<rect class="sbox" x="20" y="127" width="110" height="56" rx="10"/><text class="t-title" x="75" y="151" text-anchor="middle">cliente</text><text class="t-small" x="75" y="168" text-anchor="middle">escreve no head</text>
+<rect class="sbox-acc" x="200" y="127" width="150" height="56" rx="10"/><text class="t-title" x="275" y="151" text-anchor="middle">n1 · head</text><text class="t-small" x="275" y="168" text-anchor="middle">ordena (seq) e repassa</text>
+<rect class="sbox" x="420" y="127" width="150" height="56" rx="10"/><text class="t-title" x="495" y="151" text-anchor="middle">n2</text><text class="t-small" x="495" y="168" text-anchor="middle">aplica e repassa</text>
+<rect class="sbox-acc" x="640" y="127" width="150" height="56" rx="10"/><text class="t-title" x="715" y="151" text-anchor="middle">n3 · tail</text><text class="t-small" x="715" y="168" text-anchor="middle">confirma; lê (CR)</text>
+<line class="edge-acc" x1="130" y1="140" x2="198" y2="140" marker-end="url(#a1)"/>
+<line class="edge-acc" x1="350" y1="140" x2="418" y2="140" marker-end="url(#a1)"/>
+<line class="edge-acc" x1="570" y1="140" x2="638" y2="140" marker-end="url(#a1)"/>
+<text class="t-accent" x="384" y="122" text-anchor="middle">seq 7</text><text class="t-accent" x="604" y="122" text-anchor="middle">seq 7</text><text class="t-accent" x="164" y="122" text-anchor="middle">x=5</text>
+<line class="edge" x1="638" y1="172" x2="572" y2="172" marker-end="url(#a2)"/>
+<line class="edge" x1="418" y1="172" x2="352" y2="172" marker-end="url(#a2)"/>
+<text class="t-small" x="604" y="198" text-anchor="middle">ack 7</text><text class="t-small" x="384" y="198" text-anchor="middle">ack 7</text>
+<path class="edge-acc" d="M715 183 L715 240 L75 240 L75 186" marker-end="url(#a1)"/>
+<text class="t-small" x="395" y="232" text-anchor="middle">ok ao cliente: só o tail confirma, porque só ele tem certeza de que todos aplicaram</text>
+<text class="t-small" x="20" y="272">CRAQ: n1 e n2 também respondem leituras. Chave limpa (sem seq acima do último ack): responde local. Chave suja: pergunta ao tail a versão confirmada.</text>
+</svg>
+    </div>
+    <figcaption>Cada nó guarda dois números: até onde aplicou e até onde recebeu ack. O que fica no meio é o <strong>sent list</strong>: escritas repassadas que talvez ainda não tenham chegado ao fim. Como a cadeia é FIFO, o histórico de cada nó é sempre um prefixo do histórico do nó anterior, e o tail tem exatamente o que foi confirmado. Ninguém na cadeia decide quem está vivo: isso é trabalho do mestre.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Chain.java · escrita e ack</span>
+<pre><span class="k">private void</span> afterApply(Node n, Write w) {
+    <span class="k">if</span> (isTail(n)) commit(n, w.seq);
+    <span class="k">else</span> send(succ(n), x -&gt; onForward(x, w));
+}
+
+<span class="k">private void</span> commit(Node t, <span class="k">int</span> seq) {
+    <span class="k">int</span> from = t.lastAcked;
+    t.lastAcked = seq;
+<span class="hl">    <span class="k">for</span> (Write w : t.log.subMap(from, <span class="k">false</span>, seq, <span class="k">true</span>).values())</span>
+<span class="hl">        reply(w.req);                 <span class="c">// o tail responde ao cliente</span></span>
+    send(pred(t), x -&gt; onAck(x, seq)); <span class="c">// ack cumulativo volta</span>
+}
+
+<span class="k">private void</span> onAck(Node n, <span class="k">int</span> seq) {
+    <span class="k">if</span> (seq &lt;= n.lastAcked) <span class="k">return</span>;
+    n.lastAcked = seq;               <span class="c">// sai do sent list</span>
+    send(pred(n), x -&gt; onAck(x, seq));
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Chain.java · leitura no CRAQ (resumido)</span>
+<pre>send(target, n -&gt; {
+    <span class="k">if</span> (mode == TAIL || isTail(n) || !n.dirty(key)) {
+        <span class="c">// limpo: o que este nó tem é o confirmado</span>
+        respond(n.latestValue(key));
+    } <span class="k">else</span> {
+<span class="hl">        versionQueries++;             <span class="c">// sujo: pergunta ao tail</span></span>
+        send(tail(), tt -&gt; {
+            <span class="k">int</span> committed = tt.lastAcked;
+            send(n, back -&gt;
+<span class="hl">                respond(back.valueAt(key, committed)));</span>
+        });
+    }
+});</pre>
+      <p class="hint">O nó sujo guarda todas as versões acima do último ack, então consegue responder a versão que o tail diz estar confirmada, mesmo que já tenha uma mais nova. A consulta é pequena (só um número de versão), mas cai no tail.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s1-h">
+  <span class="eyebrow">Saída real do ChainReplicationDemo · Cenário 1</span>
+  <h2 id="s1-h">Uma escrita e três leituras, evento por evento</h2>
+  <p>Cadeia n1 → n2 → n3, 1 ms por salto. O cliente escreve x = 1 em t = 0 e lê três vezes: no n1 em 0,5 ms (CRAQ), no tail em 4 ms e de novo no n1 em 6 ms.</p>
+<pre>t=  1,0 ms  n1 (head) aplica seq 1 x=1, repassa ao n2
+<span class="hl">t=  1,5 ms  n1: x está sujo (sent list 1), pergunta a versão ao n3</span>
+t=  2,0 ms  n2 aplica seq 1, repassa ao n3
+t=  3,0 ms  n3 (tail) aplica seq 1
+t=  3,0 ms  n3 (tail) confirma até seq 1: responde ao cliente e manda ack ao n2
+<span class="hl">t=  3,5 ms  n1 responde leitura de x = 0 (versão confirmada seq 0)</span>
+t=  4,0 ms  cliente recebe ok da req 1 (4,0 ms)
+t=  4,0 ms  n2 recebe ack até seq 1 (sent list: 0)
+t=  5,0 ms  n3 responde leitura de x = 1
+t=  5,0 ms  n1 recebe ack até seq 1 (sent list: 0)
+<span class="hl">t=  7,0 ms  n1 responde leitura de x = 1 (limpo, local)</span>
+
+escrita confirmada em 4,0 ms = (3 nós + 1) saltos; consultas de versão ao tail: 1
+histórico de cada nó é prefixo do anterior: sim</pre>
+  <div class="notes">
+    <div class="note"><h3>A leitura suja devolve 0, e está certa</h3><p>Em 2,5 ms, quando a consulta chega ao tail, a escrita ainda não foi confirmada (o tail aplica em 3,0 ms). Responder 1 seria mostrar um valor que ainda pode sumir se o n2 e o n3 caírem; responder 0 é o que uma leitura no tail daria naquele instante.</p></div>
+    <div class="note"><h3>A escrita leva N + 1 saltos</h3><p>Cliente → n1 → n2 → n3 → cliente: 4 saltos, 4,0 ms. No primário-backup seriam cliente → primário, primário ↔ backups em paralelo e primário → cliente, também 4 saltos, mas com o pior backup decidindo. O cenário 2 compara com latências sorteadas.</p></div>
+    <div class="note"><h3>Limpo de novo em 5,0 ms</h3><p>O ack volta pelo caminho inverso: o n2 limpa em 4,0 ms e o n1 em 5,0 ms. A partir daí o n1 responde sozinho, sem falar com o tail. Quanto mais longe do tail, mais tempo o nó fica sujo depois de cada escrita: 2·(N − 1 − i) saltos para o nó i.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="lat-h">
+  <span class="eyebrow">Saída real do ChainReplicationDemo · Cenário 2</span>
+  <h2 id="lat-h">A latência de escrita soma os saltos, inclusive os lentos</h2>
+  <p>200 mil escritas com a latência de cada mensagem sorteada: 0,5 ms fixos, mais uma exponencial de média 0,2 ms, mais 1% de chance de um soluço de 10 ms (pausa de GC, retransmissão TCP). Na cadeia os saltos estão em série; no primário-backup, os backups recebem em paralelo e o primário espera todos; no quórum, o líder espera a maioria.</p>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Cadeia</th><th>Saltos</th><th>p50</th><th>p99</th><th>p99,9</th></tr></thead>
+        <tbody>
+          <tr><td>1 nó</td><td>2</td><td>1,34 ms</td><td>11,34 ms</td><td>11,97 ms</td></tr>
+          <tr><td>2 nós</td><td>3</td><td>2,05 ms</td><td>12,19 ms</td><td>12,96 ms</td></tr>
+          <tr class="us"><td>3 nós</td><td>4</td><td>2,75 ms</td><td>13,03 ms</td><td>13,93 ms</td></tr>
+          <tr><td>4 nós</td><td>5</td><td>3,46 ms</td><td>13,87 ms</td><td>15,54 ms</td></tr>
+          <tr><td>5 nós</td><td>6</td><td>4,17 ms</td><td>14,69 ms</td><td><span class="pill warn">23,86 ms</span></td></tr>
+          <tr><td>6 nós</td><td>7</td><td>4,88 ms</td><td>15,54 ms</td><td>24,82 ms</td></tr>
+          <tr><td>7 nós</td><td>8</td><td>5,59 ms</td><td>16,36 ms</td><td>25,73 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Tolerar f falhas</th><th>Nós</th><th>p50</th><th>p99</th><th>p99,9</th></tr></thead>
+        <tbody>
+          <tr class="us"><td>f = 1 · cadeia</td><td>2</td><td>2,05 ms</td><td>12,19 ms</td><td>12,96 ms</td></tr>
+          <tr><td>f = 1 · primário-backup</td><td>2</td><td>2,75 ms</td><td>13,03 ms</td><td>13,93 ms</td></tr>
+          <tr><td>f = 1 · quórum</td><td>3</td><td>2,61 ms</td><td>12,59 ms</td><td>13,30 ms</td></tr>
+          <tr class="us"><td>f = 2 · cadeia</td><td>3</td><td>2,75 ms</td><td>13,03 ms</td><td>13,93 ms</td></tr>
+          <tr><td>f = 2 · primário-backup</td><td>3</td><td>2,92 ms</td><td>13,24 ms</td><td>22,24 ms</td></tr>
+          <tr><td>f = 2 · quórum</td><td>5</td><td>2,65 ms</td><td>12,63 ms</td><td>13,32 ms</td></tr>
+          <tr class="us"><td>f = 3 · cadeia</td><td>4</td><td>3,46 ms</td><td>13,87 ms</td><td>15,54 ms</td></tr>
+          <tr><td>f = 3 · primário-backup</td><td>4</td><td>3,03 ms</td><td>13,38 ms</td><td>22,62 ms</td></tr>
+          <tr><td>f = 3 · quórum</td><td>7</td><td><span class="pill ok">2,66 ms</span></td><td><span class="pill ok">12,64 ms</span></td><td>13,30 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Cada nó a mais custa um salto</h3><p>O p50 sobe cerca de 0,7 ms por nó, o custo médio de um salto. Com 5 nós ou mais, duas mensagens lentas na mesma escrita deixam de ser raras e o p99,9 pula de 15,54 para 23,86 ms: são 6 chances de 1% de soluço em série.</p></div>
+    <div class="note"><h3>Com f pequeno, a cadeia ganha</h3><p>Com f = 1, a cadeia de 2 nós faz 3 saltos (o tail responde direto ao cliente) e o primário-backup faz 4: 2,05 contra 2,75 ms no p50. Com f = 3, a cadeia de 4 nós já perde para o primário-backup no p50 (3,46 contra 3,03 ms).</p></div>
+    <div class="note"><h3>O quórum ignora o mais lento</h3><p>O líder espera f dos 2f seguidores, então um seguidor lento não atrasa a escrita: o p50 fica em 2,6 ms para qualquer f, e o p99,9 em 13,3 ms. O preço é usar 2f + 1 nós em vez de f + 1 (<a href="10-quorum-replication.html">10</a>, <a href="11-raft-consensus.html">11</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="tp-h">
+  <span class="eyebrow">Saída real do ChainReplicationDemo · Cenário 3</span>
+  <h2 id="tp-h">Vazão: o tail é o gargalo, e o CRAQ espalha as leituras</h2>
+  <p>Premissa de custo: cada nó faz 100 mil operações por segundo; uma escrita custa 1 em cada nó (todos aplicam), uma leitura custa 1 no nó que responde e uma consulta de versão custa 1 no tail. A vazão máxima é a carga em que o nó mais ocupado chega ao limite. A fração de leituras sujas sai da simulação, com 0,5 ms por salto, e é recalculada até o ponto fixo.</p>
+  <figure>
+    <div class="chart bars-chart">
+      <svg id="tpChart" viewBox="0 0 640 280" role="img" aria-label="Vazão máxima com 5 nós por fração de escritas. Chain replication clássica: 100 mil por segundo em todos os casos. CRAQ com 10 mil chaves: 500, 410, 271 e 164 mil por segundo com 0, 5, 20 e 50 por cento de escritas. CRAQ com uma chave quente: 500 mil com 0 por cento de escritas e 100 mil nos outros casos."></svg>
+    </div>
+    <div class="legend"><span><i style="background:var(--muted)"></i>chain replication (lê só no tail)</span><span><i style="background:var(--chart)"></i>CRAQ, 10.000 chaves</span><span><i style="background:var(--moved)"></i>CRAQ, 1 chave quente</span></div>
+    <figcaption>Cadeia de 5 nós. Sem escritas, o CRAQ lê nos 5 nós e chega a 500 mil/s; a chain replication clássica fica nos 100 mil/s do tail. Com uma chave quente, quase toda leitura encontra a chave suja (99,74% com 5% de escritas) e vira consulta ao tail: o CRAQ cai para o mesmo teto da versão clássica.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10.000 chaves uniformes</th><th>Escritas</th><th>CR (tail)</th><th>CRAQ</th><th>Leituras sujas</th><th>Teto sem consulta</th></tr></thead>
+      <tbody>
+        <tr><td>3 nós</td><td>5%</td><td>100 mil/s</td><td>272 mil/s</td><td>0,21%</td><td>273 mil/s</td></tr>
+        <tr><td>3 nós</td><td>20%</td><td>100 mil/s</td><td>213 mil/s</td><td>0,66%</td><td>214 mil/s</td></tr>
+        <tr><td>3 nós</td><td>50%</td><td>100 mil/s</td><td>149 mil/s</td><td>1,04%</td><td>150 mil/s</td></tr>
+        <tr class="us"><td>5 nós</td><td>5%</td><td>100 mil/s</td><td>410 mil/s</td><td>0,49%</td><td>417 mil/s</td></tr>
+        <tr><td>5 nós</td><td>20%</td><td>100 mil/s</td><td>271 mil/s</td><td>1,33%</td><td>278 mil/s</td></tr>
+        <tr><td>7 nós</td><td>5%</td><td>100 mil/s</td><td>518 mil/s</td><td>0,89%</td><td>538 mil/s</td></tr>
+        <tr><td>7 nós</td><td>20%</td><td>100 mil/s</td><td>304 mil/s</td><td>2,14%</td><td>318 mil/s</td></tr>
+        <tr><td>7 nós</td><td>50%</td><td>100 mil/s</td><td>171 mil/s</td><td>2,97%</td><td>175 mil/s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>"Teto sem consulta" é a vazão de ler em qualquer nó sem nunca perguntar ao tail: o máximo possível, mas sem consistência forte (cenário 4). Com chaves bem espalhadas o CRAQ fica a menos de 4% desse teto. As escritas continuam limitando tudo: cada uma custa em todos os nós, então com 50% de escritas nem 7 nós passam de 171 mil/s. Ler em vários nós não ajuda a escrever mais; para isso, divida as chaves em várias cadeias (<a href="29-sharding.html">29</a>).</p>
+</section>
+
+<section aria-labelledby="rd-h">
+  <span class="eyebrow">Saída real do ChainReplicationDemo · Cenário 4</span>
+  <h2 id="rd-h">O que cada jeito de ler devolve</h2>
+  <p>3 nós, 20 mil operações por segundo, 20% de escritas e só 10 chaves, para haver disputa. Em 159.830 leituras, conta-se: versão não confirmada (ainda não chegou ao tail quando a leitura termina), versão desatualizada (mais velha que a confirmada no tail quando a leitura começa) e volta no tempo (mais velha que a de uma leitura da mesma chave que já tinha terminado).</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Modo de leitura</th><th>No tail</th><th>Consultas</th><th>Não confirmada</th><th>Desatualizada</th><th>Volta no tempo</th></tr></thead>
+      <tbody>
+        <tr><td>Só no tail (chain replication)</td><td>100,0%</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+        <tr class="us"><td>CRAQ (limpo local, sujo consulta)</td><td>33,2%</td><td>47.149</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td></tr>
+        <tr><td>Qualquer nó, última versão aplicada</td><td>33,2%</td><td>0</td><td><span class="pill bad">27.428</span></td><td>0</td><td><span class="pill bad">6.250</span></td></tr>
+        <tr><td>Qualquer nó, última versão limpa</td><td>33,2%</td><td>0</td><td>0</td><td><span class="pill bad">27.447</span></td><td><span class="pill bad">6.106</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Nós antes do tail estão adiantados</h3><p>Na cadeia, ninguém está atrasado em relação ao tail: o head sempre tem mais. Ler a última versão aplicada num nó do meio devolve escritas que o tail ainda não confirmou (27.428 vezes). Se depois o cliente ler no tail, recebe uma versão mais velha: 6.250 voltas no tempo.</p></div>
+    <div class="note"><h3>Só a versão limpa é tarde demais</h3><p>Responder a última versão que recebeu ack, sem perguntar, evita mostrar algo não confirmado, mas o ack demora a voltar: 27.447 leituras ficaram mais velhas que o tail, e 6.106 voltaram no tempo.</p></div>
+    <div class="note"><h3>O CRAQ paga com consultas</h3><p>Com 10 chaves disputadas, 47.149 das cerca de 107 mil leituras fora do tail encontraram a chave suja e consultaram o tail. Zero anomalias, mas o tail fica com mais trabalho; é o efeito da chave quente do cenário 3. O CRAQ também tem um modo de leitura eventual, que aceita a versão suja local em troca de consistência mais fraca.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="fail-h">
+  <span class="eyebrow">Saída real do ChainReplicationDemo · Cenário 5</span>
+  <h2 id="fail-h">Quando cai o head, o meio ou o tail</h2>
+  <p>Cadeia n1 → n2 → n3 → n4, 1 ms por salto, 200 escritas (uma a cada 2 ms, 50 chaves). O nó cai em 101 ms; o mestre percebe em 100 ms e reconfigura. O cliente reenvia a escrita após 30 ms sem resposta, ao head que o mestre anuncia, e o head descarta reenvios cujo id de requisição já viu (dedup), exceto onde indicado.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 210" role="img" aria-label="O n2 cai. O n1 tem no sent list as escritas 51 a 53, que repassou ao n2 sem receber ack. O n3 só tem até a 51. O mestre liga o n1 ao n3 e o n1 reenvia a 52 e a 53. Sem reenvio, a 52 e a 53 faltariam no n3 e no n4, mas o ack cumulativo da 54 faria o n1 achar que elas foram confirmadas.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-acc" x="20" y="30" width="200" height="70" rx="10"/><text class="t-title" x="120" y="52" text-anchor="middle">n1 · head</text><text class="t-mono" x="120" y="72" text-anchor="middle">aplicou até 53</text><text class="t-mono" x="120" y="90" text-anchor="middle">ack até 50 · sent 51–53</text>
+<rect class="sbox" x="260" y="30" width="150" height="70" rx="10" stroke-dasharray="5 4"/><text class="t-bad" x="335" y="58" text-anchor="middle">n2 caiu</text><text class="t-small" x="335" y="78" text-anchor="middle">51 a 53 recebidas,</text><text class="t-small" x="335" y="93" text-anchor="middle">só a 51 repassada</text>
+<rect class="sbox" x="450" y="30" width="190" height="70" rx="10"/><text class="t-title" x="545" y="52" text-anchor="middle">n3</text><text class="t-mono" x="545" y="72" text-anchor="middle">aplicou até 51</text><text class="t-mono" x="545" y="90" text-anchor="middle">diz ao mestre: tenho 51</text>
+<rect class="sbox-acc" x="690" y="30" width="190" height="70" rx="10"/><text class="t-title" x="785" y="52" text-anchor="middle">n4 · tail</text><text class="t-mono" x="785" y="72" text-anchor="middle">confirmou até 51</text>
+<line class="edge" x1="640" y1="65" x2="688" y2="65"/>
+<path class="edge-acc" d="M120 100 L120 150 L545 150 L545 102" marker-end="url(#b1)"/>
+<text class="t-accent" x="332" y="142" text-anchor="middle">REENVIA 52 E 53 (O QUE O N3 NÃO TEM)</text>
+<text class="t-small" x="20" y="185">Sem reenvio: a 54 chega ao n3 com um buraco, o tail confirma a 54 e o ack cumulativo "até 54" faz o n1 tirar 52 e 53 do sent list.</text>
+<text class="t-small" x="20" y="202">O head passa a responder "já confirmada" a quem reenviar a 52, e o tail nunca a teve.</text>
+</svg>
+    </div>
+    <figcaption>O sent list é o que torna a queda do meio segura: o predecessor sabe o que repassou sem confirmação e reenvia a diferença. O ack precisa ser cumulativo e o sucessor precisa avisar até onde tem; os dois juntos fecham o buraco.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Caso</th><th>Confirmadas</th><th>Perdidas</th><th>Duplicadas</th><th>Reenvios do cliente</th><th>Reenvio do sent list</th><th>p50</th><th>Máx.</th><th>Head ≠ tail</th><th>Réplicas</th></tr></thead>
+      <tbody>
+        <tr><td>Sem falha</td><td>200</td><td>0</td><td>0</td><td>0</td><td>0</td><td>5,0 ms</td><td>5,0 ms</td><td>0</td><td>iguais</td></tr>
+        <tr><td>Head (n1) cai</td><td>200</td><td>0</td><td>0</td><td>114</td><td>0</td><td>5,0 ms</td><td>124,0 ms</td><td>0</td><td>iguais</td></tr>
+        <tr class="us"><td>Meio (n2) cai, reenvio do sent list</td><td>200</td><td>0</td><td>0</td><td>69</td><td>50</td><td>5,0 ms</td><td>104,0 ms</td><td>0</td><td>iguais</td></tr>
+        <tr><td>Meio (n2) cai, sem reenvio</td><td>200</td><td><span class="pill bad">50</span></td><td>0</td><td>119</td><td>0</td><td>5,0 ms</td><td>122,0 ms</td><td><span class="pill bad">50</span></td><td><span class="pill bad">divergem</span></td></tr>
+        <tr><td>Meio cai, reenvio, sem dedup</td><td>200</td><td>0</td><td><span class="pill warn">69</span></td><td>69</td><td>110</td><td>5,0 ms</td><td>104,0 ms</td><td>0</td><td>iguais</td></tr>
+        <tr><td>Tail (n4) cai</td><td>200</td><td>0</td><td>0</td><td>69</td><td>0</td><td>4,0 ms</td><td>104,0 ms</td><td>0</td><td>iguais</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Perdidas: confirmadas ao cliente e ausentes do tail no fim. Head ≠ tail: escritas que o head considera confirmadas (recebeu ack) e o tail não tem. O p50 de 4,0 ms na queda do tail é porque, depois da reconfiguração, a cadeia tem 3 nós.</p>
+  <div class="notes">
+    <div class="note"><h3>Head: as escritas param até o mestre agir</h3><p>Escritas que chegam ao head morto se perdem; o cliente reenvia a cada 30 ms, ao head que conhece, até o mestre anunciar o n2. Foram 114 reenvios e a pior escrita levou 124 ms. Nenhuma confirmada se perdeu: o que o n1 não repassou também não foi confirmado.</p></div>
+    <div class="note"><h3>Meio: reenviar o que o sucessor não tem</h3><p>O n1 tinha 50 escritas no sent list que o n3 não recebeu; reenviou as 50 e a cadeia voltou igual. Sem o reenvio, 50 escritas sumiram do tail e o ack cumulativo fez o head achar que estavam confirmadas: quando o cliente reenviou, o head respondeu "já confirmada". São 50 confirmações falsas.</p></div>
+    <div class="note"><h3>Dedup não é opcional</h3><p>Com reenvio do sent list e sem dedup, os 69 reenvios do cliente entraram como escritas novas, e o tail ficou com 69 duplicatas. O id da requisição precisa ir junto com a escrita pela cadeia, para que um head novo também reconheça o reenvio (<a href="../messaging/14-exactly-once.html">14</a>).</p></div>
+    <div class="note"><h3>Tail: o anterior já tem tudo</h3><p>Quando o tail cai, o n3 vira tail e confirma o próprio sent list: tudo o que ele tem já está em todos os nós antes dele. As escritas pararam por 100 ms (máximo de 104 ms) e nenhuma se perdeu.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="tr-h">
+  <span class="eyebrow">Saída real do ChainReplicationDemo · Cenário 6</span>
+  <h2 id="tr-h">Leituras enquanto o tail está fora</h2>
+  <p>Mesma cadeia e mesmas escritas, mais uma leitura por milissegundo durante 400 ms. O tail cai em 101 ms e volta a haver tail em 201 ms.</p>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Modo</th><th>Leituras</th><th>Respondidas</th><th>Falharam</th><th>Consultas ao tail</th></tr></thead>
+        <tbody>
+          <tr><td>Só no tail, sem falha</td><td>400</td><td>400</td><td>0</td><td>0</td></tr>
+          <tr><td>Só no tail, tail cai</td><td>400</td><td>298</td><td><span class="pill bad">102</span></td><td>0</td></tr>
+          <tr><td>CRAQ, sem falha</td><td>400</td><td>400</td><td>0</td><td>12</td></tr>
+          <tr class="us"><td>CRAQ, tail cai</td><td>400</td><td>337</td><td><span class="pill warn">63</span></td><td>47</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Na versão clássica, o tail é a disponibilidade de leitura</h3><p>Todas as leituras do intervalo sem tail falharam (102). Um timeout de detecção menor encurta a janela, mas aumenta o risco de tirar da cadeia um nó que só estava lento.</p></div>
+      <div class="note"><h3>No CRAQ, falha só o que está sujo</h3><p>Leituras de chaves limpas nos outros nós continuaram respondendo. Falharam 63: as que o rodízio mandou ao próprio tail morto e as de chaves sujas, que precisavam perguntar a ele. Com o tail fora, as escritas param no n3 sem ack, e cada chave escrita no intervalo fica suja.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Saída real do ChainReplicationDemo · Cenário 7</span>
+  <h2 id="cmp-h">Cadeia, primário-backup ou quórum</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Desenho</th><th>Nós para tolerar f</th><th>Escrita, f = 2 (p50 / p99)</th><th>Quem atende leitura forte</th><th>Quem decide a reconfiguração</th><th>Ponto fraco</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>Chain replication</td><td>f + 1</td><td>2,75 / 13,03 ms</td><td>o tail</td><td>mestre externo</td><td>tail é gargalo de leitura; latência soma os saltos</td></tr>
+        <tr class="us"><td>CRAQ</td><td>f + 1</td><td>2,75 / 13,03 ms</td><td>todos (sujo consulta o tail)</td><td>mestre externo</td><td>chave quente volta a depender do tail</td></tr>
+        <tr><td>Primário-backup, espera todos (<a href="27-leader-follower-replication.html">27</a>)</td><td>f + 1</td><td>2,92 / 13,24 ms</td><td>o primário</td><td>mestre externo</td><td>o backup mais lento decide a latência</td></tr>
+        <tr><td>Quórum / Raft (<a href="10-quorum-replication.html">10</a>, <a href="11-raft-consensus.html">11</a>)</td><td>2f + 1</td><td>2,65 / 12,63 ms</td><td>o líder (com lease) ou um quórum de leitura</td><td>o próprio grupo (eleição)</td><td>mais nós e mais tráfego por escrita</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A cadeia tolera f falhas com f + 1 nós porque não precisa de maioria para decidir nada: ela confia num mestre que diz quem está na cadeia. Esse mestre precisa ele mesmo ser tolerante a falhas, então é um grupo Raft ou Paxos de 2f + 1 nós (<a href="48-coordination-service.html">48</a>), mas um grupo pequeno que só guarda a configuração e serve muitas cadeias. Se o mestre errar e dois nós acharem que são head, a cadeia perde a garantia; por isso a visão da cadeia tem número de época e os nós recusam mensagens de época velha (o mesmo papel do fencing token do <a href="12-distributed-lock.html">12</a>).</p>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>A ideia de cadeia aparece em dois lugares: em armazenamentos que querem consistência forte com poucas réplicas e em pipelines de escrita de dados grandes, onde passar o dado adiante usa melhor a rede do que o primário mandar N cópias.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Van Renesse e Schneider · OSDI 2004</span><h3>A proposta original</h3>
+      <p><b>Problema:</b> serviços de armazenamento que precisam de alta vazão e disponibilidade sem abrir mão de consistência forte.</p>
+      <p><b>Escolha:</b> o artigo "Chain Replication for Supporting High Throughput and Availability" define o head, o tail, o sent list e as regras de reconfiguração por um mestre externo. Escritas descem a cadeia; leituras e confirmações ficam no tail.</p>
+      <p><b>Trade-off:</b> consistência forte com f + 1 nós e protocolo simples, pagando com o tail como único ponto de leitura (100 mil/s em qualquer comprimento, cenário 3).</p></div>
+    <div class="case"><span class="who">Terrace e Freedman · USENIX ATC 2009</span><h3>CRAQ: leitura em qualquer nó</h3>
+      <p><b>Problema:</b> cargas de leitura pesada desperdiçam as réplicas que não são o tail.</p>
+      <p><b>Escolha:</b> cada nó guarda as versões sujas e a última limpa; leituras de objetos limpos respondem local, e as de objetos sujos perguntam ao tail a versão confirmada. O artigo também discute modos de consistência mais fraca e cadeias espalhadas por datacenters.</p>
+      <p><b>Trade-off:</b> vazão de leitura perto de N vezes maior com chaves espalhadas (410 contra 100 mil/s com 5 nós e 5% de escritas), mas uma chave quente traz tudo de volta ao tail.</p></div>
+    <div class="case"><span class="who">Apache Hadoop · HDFS</span><h3>Pipeline de escrita de blocos</h3>
+      <p><b>Problema:</b> gravar blocos grandes em 3 DataNodes sem que o cliente mande 3 cópias pela própria rede.</p>
+      <p><b>Escolha:</b> o NameNode escolhe os DataNodes e o cliente monta um pipeline: manda pacotes ao primeiro, que repassa ao segundo, que repassa ao terceiro; os acks voltam pelo mesmo caminho. Se um DataNode falha, o cliente reconstrói o pipeline com os que sobraram e, conforme a configuração, pede um substituto.</p>
+      <p><b>Trade-off:</b> cada nó envia o dado uma vez, como na cadeia; a latência de cada pacote soma os saltos (cenário 2), compensada por manter vários pacotes em voo.</p></div>
+    <div class="case"><span class="who">FAWN-KV · SOSP 2009</span><h3>Cadeias sobre um anel de nós fracos</h3>
+      <p><b>Problema:</b> um armazenamento chave-valor sobre muitos nós pequenos e econômicos em energia, com réplicas.</p>
+      <p><b>Escolha:</b> as chaves são distribuídas por consistent hashing (<a href="04-consistent-hashing.html">04</a>) e cada faixa é replicada por uma cadeia formada pelos nós seguintes no anel. O front-end conhece a cadeia de cada faixa.</p>
+      <p><b>Trade-off:</b> muitas cadeias curtas espalham head e tail por todos os nós, e assim nenhum nó vira o gargalo de todas as leituras.</p></div>
+    <div class="case"><span class="who">Hibari</span><h3>Chave-valor com cadeias, em Erlang</h3>
+      <p><b>Problema:</b> um armazenamento chave-valor de código aberto com consistência forte por chave.</p>
+      <p><b>Escolha:</b> o Hibari divide as chaves em "bricks" agrupados em cadeias; escritas entram no head e leituras vão ao tail, com um serviço administrativo cuidando da reconfiguração.</p>
+      <p><b>Trade-off:</b> o mesmo do artigo original: leituras fortes simples, com o tail de cada cadeia como teto.</p></div>
+    <div class="case"><span class="who">Ceph · RADOS</span><h3>Primário em vez de cadeia</h3>
+      <p><b>Problema:</b> replicar objetos em vários OSDs com consistência forte.</p>
+      <p><b>Escolha:</b> o artigo do RADOS (2007) discute replicação primary-copy, em cadeia e uma híbrida; o Ceph replica pelo OSD primário do placement group, que manda a escrita às réplicas em paralelo e responde depois de todas.</p>
+      <p><b>Trade-off:</b> é o primário-backup do cenário 2: menos saltos em série para cadeias de 3, ao custo de o primário enviar todas as cópias e de esperar pela réplica mais lenta.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Os do líder e dos quóruns estão em <a href="10-quorum-replication.html">10</a>, <a href="11-raft-consensus.html">11</a> e <a href="27-leader-follower-replication.html">27</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>HDFS</td><td class="param"><code>dfs.replication</code></td><td>quantos DataNodes entram no pipeline de cada bloco</td><td>3</td><td>arquivos criados com 1 em teste continuam com 1 em produção: o fator é por arquivo</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.client.block.write.replace-datanode-on-failure.enable</code></td><td>pede um DataNode substituto quando um do pipeline falha</td><td>true</td><td>em clusters de 3 nós não há substituto e a escrita falha; é o caso típico para mudar a política</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>…replace-datanode-on-failure.policy</code></td><td>quando substituir: DEFAULT, ALWAYS ou NEVER</td><td>DEFAULT</td><td>NEVER segue com menos réplicas sem avisar: o bloco fica com a durabilidade de uma cadeia mais curta</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>…replace-datanode-on-failure.best-effort</code></td><td>se não achar substituto, continua com o pipeline menor em vez de falhar</td><td>false</td><td>ligar sem monitorar blocos sub-replicados</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.namenode.replication.min</code></td><td>réplicas mínimas para o bloco ser considerado completo</td><td>1</td><td>achar que a escrita só termina com as 3 réplicas: o restante pode ser recuperado depois</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.client-write-packet-size</code></td><td>tamanho do pacote que desce o pipeline; os acks são por pacote</td><td>65536 (64 KB)</td><td>pacotes grandes demais aumentam a latência de cada ack; pequenos demais, o overhead</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.client.socket-timeout</code></td><td>quanto o cliente espera por dados de um DataNode antes de considerá-lo com problema</td><td>60000 ms</td><td>é o "timeout de detecção" do pipeline: alto demais trava a escrita, baixo demais derruba nós lentos</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.datanode.socket.write.timeout</code></td><td>quanto um DataNode espera para conseguir escrever ao próximo</td><td>480000 ms</td><td>um nó travado no meio segura o pipeline por esse tempo</td></tr>
+      <tr><td>HDFS</td><td class="param"><code>dfs.heartbeat.interval</code> · <code>dfs.namenode.heartbeat.recheck-interval</code></td><td>batimentos do DataNode e reavaliação no NameNode; morto após cerca de 2 × recheck + 10 × intervalo</td><td>3 s · 300000 ms (≈ 10,5 min)</td><td>confundir "fora do pipeline" (rápido, pelo cliente) com "morto para o NameNode" (minutos)</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>osd_pool_default_size</code></td><td>réplicas por placement group (primary-copy)</td><td>3</td><td>comparar com a cadeia sem lembrar que o primário espera a réplica mais lenta</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>osd_pool_default_min_size</code></td><td>réplicas vivas abaixo das quais o PG para de aceitar escritas</td><td>size − size/2 (2 com size 3)</td><td>baixar para 1 para "manter no ar" e aceitar escritas com uma cópia só</td></tr>
+      <tr><td>Ceph</td><td class="param"><code>osd_heartbeat_grace</code></td><td>tempo sem batimento até um OSD ser reportado como fora</td><td>20 s</td><td>reduzir em rede instável gera trocas de configuração em cascata</td></tr>
+      <tr><td>ZooKeeper (mestre)</td><td class="param"><code>tickTime</code> · timeout de sessão</td><td>unidade de tempo e prazo para perder a sessão (entre 2 e 20 ticks)</td><td>2000 ms</td><td>é o que define quanto a cadeia demora para saber que um nó caiu (cenário 5: 100 ms)</td></tr>
+      <tr><td>etcd (mestre)</td><td class="param"><code>--heartbeat-interval</code> · <code>--election-timeout</code></td><td>batimentos e eleição do grupo que guarda a configuração</td><td>100 ms · 1000 ms</td><td>o mestre também precisa de maioria: com 3 nós, tolera 1 falha, não 2</td></tr>
+      <tr><td>Qualquer cadeia</td><td class="param">comprimento</td><td>f + 1 nós toleram f falhas</td><td>—</td><td>alongar para durabilidade e esquecer que cada nó soma um salto na escrita (cenário 2)</td></tr>
+      <tr><td>Qualquer cadeia</td><td class="param">timeout de detecção do mestre</td><td>janela em que escritas param (head, meio) ou leituras falham (tail)</td><td>—</td><td>baixo demais tira da cadeia nós só lentos, e cada saída custa uma recópia para repor a réplica</td></tr>
+      <tr><td>Qualquer cadeia</td><td class="param">id da requisição na escrita</td><td>deixa qualquer head reconhecer reenvios do cliente</td><td>—</td><td>guardar o id só no head: o head novo não reconhece e duplica (cenário 5: 69 duplicatas)</td></tr>
+      <tr><td>Qualquer cadeia</td><td class="param">número de época da configuração</td><td>nós recusam mensagens de uma visão antiga da cadeia</td><td>—</td><td>sem época, um head antigo que volta da pausa pode continuar aceitando escritas</td></tr>
+      <tr><td>CRAQ</td><td class="param">modo de leitura</td><td>forte (consulta o tail quando sujo) ou eventual (responde a versão local)</td><td>—</td><td>usar o eventual achando que é forte: devolve versões não confirmadas e volta no tempo (cenário 4)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Muitas cadeias, não uma</h3><p>Uma cadeia só limita escrita e leitura forte a um tail. Divida as chaves em muitas cadeias curtas (por shard ou por faixa do anel) e espalhe head e tail por nós diferentes, como no FAWN-KV.</p></div>
+    <div class="note"><h3>Repor a réplica é a parte cara</h3><p>Depois de uma queda, a cadeia fica com um nó a menos. O nó novo entra no fim: copia o estado do tail atual, recebe as escritas novas enquanto copia e só então vira tail. Até lá, a tolerância a falhas está reduzida.</p></div>
+    <div class="note"><h3>Monitore o sent list</h3><p>Um sent list que só cresce em algum nó indica que o sucessor parou de responder ou de mandar ack. É o primeiro sinal de um nó lento no meio, antes de o mestre tirá-lo da cadeia.</p></div>
+    <div class="note"><h3>O mestre é a peça crítica</h3><p>Ele guarda a visão da cadeia com número de época num grupo Raft/Paxos ou num ZooKeeper/etcd. Teste o que acontece com uma pausa longa num head antigo: ele precisa ser recusado pelos outros, não continuar recebendo escritas.</p></div>
+    <div class="note"><h3>Cuidado com chaves quentes no CRAQ</h3><p>Se uma chave recebe escritas sem parar, ela fica quase sempre suja e toda leitura dela vai ao tail (99,74% no cenário 3). Cache na frente, ou leitura eventual para essa chave, se o produto aceitar.</p></div>
+    <div class="note"><h3>Latência entre datacenters</h3><p>Numa cadeia que atravessa regiões, cada salto custa dezenas de milissegundos e a escrita soma todos. Mantenha a cadeia dentro de uma região, ou ordene os nós para minimizar os saltos longos (<a href="62-multi-region.html">62</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como funciona chain replication?</summary>
+    <p>As réplicas formam uma fila. A escrita entra no head, que dá a ela um número de sequência, aplica e repassa; cada nó aplica e repassa ao próximo; o tail aplica, responde ao cliente e manda um ack que volta pela cadeia. Leituras vão ao tail. Numa cadeia de 3 nós com 1 ms por salto, a escrita leva 4 ms (cenário 1).</p>
+    <p class="fu"><b>Follow-up:</b> "Por que o tail, e não o head, responde?" Porque só quando a escrita chega ao tail todos os nós a têm; responder antes seria confirmar algo que a queda de um nó ainda poderia apagar.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o head confirma a escrita. Ele só ordena; quem confirma é o tail.</p></details>
+  <details><summary>Por que ler no tail dá consistência forte?</summary>
+    <p>O tail só tem escritas que já estão em todos os nós, e as aplica na ordem do head. Toda leitura no tail vê exatamente o conjunto de escritas confirmadas até aquele instante, e nenhuma leitura posterior pode ver menos. No cenário 4, ler só no tail deu zero versões não confirmadas, desatualizadas ou voltas no tempo.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu ler num nó do meio?" Ele está adiantado: tem escritas que o tail ainda não confirmou. Foram 27.428 leituras com versão não confirmada e 6.250 voltas no tempo.</p>
+    <p class="pit"><b>Erro comum:</b> achar que réplicas do meio estão atrasadas em relação ao tail. Na cadeia é o contrário.</p></details>
+  <details><summary>Quantos nós para tolerar f falhas?</summary>
+    <p>f + 1 na cadeia, contra 2f + 1 num quórum ou no Raft. A cadeia não decide nada por maioria: um mestre externo diz quem está nela. O mestre, sim, é um grupo de 2f + 1 nós, mas guarda só a configuração e pode servir muitas cadeias.</p>
+    <p class="fu"><b>Follow-up:</b> "Então a cadeia é mais barata que o Raft?" Em réplicas de dados, sim; em coordenação, ela depende de um Raft ou ZooKeeper (<a href="48-coordination-service.html">48</a>).</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o mestre ao contar os nós ou ao analisar falhas.</p></details>
+  <details><summary>O que o CRAQ muda?</summary>
+    <p>Deixa qualquer nó responder leituras. Cada nó guarda a última versão limpa e as sujas (aplicadas, ainda sem ack). Se a chave está limpa, responde local; se está suja, pergunta ao tail qual versão está confirmada e devolve essa. Com 5 nós, 5% de escritas e chaves espalhadas, a vazão vai de 100 para 410 mil/s (cenário 3), sem nenhuma anomalia (cenário 4).</p>
+    <p class="fu"><b>Follow-up:</b> "A consulta ao tail não traz o gargalo de volta?" Só para chaves sujas. Com uma chave quente, sim: 99,74% das leituras viram consulta.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o nó sujo devolve a versão mais nova. Ele devolve a confirmada, que pode ser mais velha que a que ele tem.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que é o sent list e quando ele é usado?</summary>
+    <p>É o conjunto de escritas que um nó já repassou e ainda não recebeu ack: entre o último ack e a última aplicada. Quando o nó seguinte cai, o mestre liga o nó ao sucessor do morto, e ele reenvia a parte do sent list que o sucessor não tem. No cenário 5 foram 50 escritas reenviadas; sem isso, 50 escritas sumiram do tail.</p>
+    <p class="fu"><b>Follow-up:</b> "Como saber o que o sucessor não tem?" Ele informa a última seq que aplicou; como a cadeia é FIFO, o que tem é um prefixo.</p>
+    <p class="pit"><b>Erro comum:</b> descartar a escrita do buffer assim que ela é repassada, e não quando chega o ack.</p></details>
+  <details><summary>O que acontece quando cai o head? E o tail?</summary>
+    <p>Head: o sucessor vira head; o que o head morto não tinha repassado também não tinha sido confirmado, então o cliente simplesmente reenvia (114 reenvios, pior escrita em 124 ms). Tail: o anterior vira tail e confirma o próprio sent list, porque tudo o que ele tem já está nos nós antes dele (pior escrita em 104 ms). Nos dois, zero escritas confirmadas perdidas.</p>
+    <p class="fu"><b>Follow-up:</b> "E as leituras quando o tail cai?" Na versão clássica, todas falham até a reconfiguração (102 no cenário 6); no CRAQ, 63: as que iam ao próprio tail e as de chaves sujas, que precisavam dele.</p>
+    <p class="pit"><b>Erro comum:</b> achar que a queda do tail perde as últimas escritas. Ele era o último a recebê-las, não o único.</p></details>
+  <details><summary>Por que a latência de escrita é um problema?</summary>
+    <p>Os saltos estão em série, então a escrita soma todos, inclusive os lentos. Cada nó custa cerca de 0,7 ms no p50 do cenário 2, e com 5 nós o p99,9 pula para 23,86 ms porque dois soluços na mesma escrita deixam de ser raros. Um quórum espera só a maioria e fica em 2,6 ms no p50 com qualquer f.</p>
+    <p class="fu"><b>Follow-up:</b> "Como o HDFS lida com isso?" Mantendo vários pacotes em voo no pipeline: a latência de cada pacote é alta, mas a vazão não espera um pacote terminar para mandar o próximo.</p>
+    <p class="pit"><b>Erro comum:</b> alongar a cadeia por durabilidade sem medir o p99 da escrita.</p></details>
+  <details><summary>Quando o CRAQ não ajuda?</summary>
+    <p>Com chave quente ou escrita frequente na mesma chave: ela fica suja quase o tempo todo, e toda leitura dela consulta o tail. No cenário 3, com uma chave só e 5% de escritas, o CRAQ caiu de 500 para 100 mil/s, igual à versão clássica. E escritas custam em todos os nós: com 50% de escritas, 7 nós ficam em 171 mil/s.</p>
+    <p class="fu"><b>Follow-up:</b> "O que fazer então?" Cache na frente da chave quente, leitura eventual se o produto aceitar, ou dividir em mais cadeias para as escritas.</p>
+    <p class="pit"><b>Erro comum:</b> prometer vazão de leitura N vezes maior sem olhar a distribuição das chaves.</p></details>
+  <details><summary>Por que não ler a versão limpa local sem perguntar a ninguém?</summary>
+    <p>Porque o ack demora a voltar: o nó pode ter só a versão antiga marcada como limpa enquanto o tail já confirmou outra. No cenário 4, isso deu 27.447 leituras desatualizadas e 6.106 voltas no tempo. A consulta de versão do CRAQ existe exatamente para os nós sujos.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o nó estiver limpo?" Aí a versão limpa dele é a confirmada mais recente: limpo quer dizer que não há nada acima do último ack.</p>
+    <p class="pit"><b>Erro comum:</b> tratar "limpa" e "mais recente confirmada" como sinônimos para um nó sujo.</p></details>
+  <details><summary>Por que a cadeia precisa de um mestre externo?</summary>
+    <p>Porque os nós não têm como decidir sozinhos, sem maioria, quem saiu. Se cada nó decidisse por timeout local, uma partição criaria dois heads. O mestre, replicado por consenso, mantém a visão da cadeia com número de época e avisa os nós e os clientes.</p>
+    <p class="fu"><b>Follow-up:</b> "E se um head antigo pausado voltar?" Ele ainda acha que é head; a época impede que os outros nós aceitem o que ele mandar, como um fencing token (<a href="12-distributed-lock.html">12</a>).</p>
+    <p class="pit"><b>Erro comum:</b> confiar só em timeouts entre vizinhos para reconfigurar.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Depois de uma falha, o tail tem a mesma escrita duas vezes. Por quê?</summary>
+    <p>O cliente reenviou porque não teve resposta a tempo, e o head tratou o reenvio como escrita nova. No cenário 5, sem dedup, 69 reenvios viraram 69 duplicatas. O id da requisição precisa viajar com a escrita, para que qualquer nó que vire head reconheça o reenvio e, se a escrita já estiver confirmada, responda de novo.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a operação for idempotente?" Um set de valor fixo tolera a duplicata; um incremento não.</p>
+    <p class="pit"><b>Erro comum:</b> guardar os ids vistos só em memória do head.</p></details>
+  <details><summary>Como colocar um nó novo na cadeia?</summary>
+    <p>No fim: ele copia o estado do tail atual enquanto o tail continua confirmando; o tail passa a repassar a ele as escritas novas; quando ele alcança, o mestre o anuncia como tail. Até a cópia terminar, a cadeia continua com a tolerância reduzida. A demo não simula essa etapa.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não no meio?" Dá, mas o predecessor precisa repassar a ele tanto o histórico quanto as novas, e o protocolo fica mais complicado; no fim, quem fornece o estado é o tail, que só tem o que está confirmado.</p>
+    <p class="pit"><b>Erro comum:</b> pôr o nó novo como tail antes de ele ter todo o estado: leituras passam a ver dados faltando.</p></details>
+  <details><summary>A cadeia atravessa dois datacenters. O que muda?</summary>
+    <p>A escrita soma os saltos, e um salto entre regiões vale dezenas de milissegundos; no cenário 2, cada salto custava menos de 1 ms. Ponha os nós de uma região juntos na cadeia, para cruzar a fronteira uma vez só, e use o CRAQ para que cada região leia local quando a chave está limpa.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a região do tail ficar isolada?" Leituras de chaves sujas na outra região falham ou esperam; é o mesmo trade-off do <a href="62-multi-region.html">62</a>.</p>
+    <p class="pit"><b>Erro comum:</b> alternar regiões ao longo da cadeia e pagar vários saltos longos por escrita.</p></details>
+  <details><summary>Para um armazenamento chave-valor novo, cadeia ou Raft?</summary>
+    <p>Cadeia (com CRAQ) se o ambiente já tem um serviço de coordenação, a carga é de leitura e o custo de réplicas importa: f + 1 nós e leitura em todos. Raft se você quer o grupo decidindo sozinho, latência de escrita que ignora o nó mais lento (2,65 ms no p50 com f = 2) e menos peças. Os dois dão consistência forte.</p>
+    <p class="fu"><b>Follow-up:</b> "E o primário-backup?" Também f + 1 com mestre externo, mas o primário espera o backup mais lento e manda todas as cópias sozinho (<a href="27-leader-follower-replication.html">27</a>).</p>
+    <p class="pit"><b>Erro comum:</b> escolher pela contagem de nós e ignorar o mestre e a latência de cauda.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: rede e relógio simulados, sem rede de verdade. Cenários 1, 5 e 6: 1 ms por salto, mensagens a um nó caído se perdem, as já enviadas por um nó que cai ainda chegam, o mestre percebe a queda em 100 ms e o cliente reenvia após 30 ms. Cenário 2: latência por mensagem sorteada (0,5 ms + exponencial de média 0,2 ms + 1% de chance de 10 ms) com semente fixa, 200 mil escritas. Cenários 3 e 4: 0,5 ms por salto, chegadas sorteadas com semente fixa, 200 mil operações, custo declarado de 1 unidade por escrita em cada nó, por leitura no nó que responde e por consulta de versão no tail, e 100 mil unidades por segundo por nó. A saída é a mesma em toda execução. O simulador do topo usa uma chave e passos inteiros, com as mesmas regras da classe <code>Chain</code>.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/chainreplication/ChainReplicationDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=84</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const D = 2; // passos até o mestre perceber a queda
+  let t, nodes, view, msgs, reconf, script, events, nextVal, stats, mode, resend;
+
+  const role = (n) => !n.up ? "caiu" : view[0] === n && view[view.length - 1] === n ? "head e tail" : view[0] === n ? "head" : view[view.length - 1] === n ? "tail" : view.includes(n) ? "meio" : "fora";
+  const isTail = (n) => view[view.length - 1] === n;
+  const succ = (n) => { const i = view.indexOf(n); return i >= 0 && i + 1 < view.length ? view[i + 1] : null; };
+  const pred = (n) => { const i = view.indexOf(n); return i > 0 ? view[i - 1] : null; };
+  const dirty = (n) => n.la > n.lk;
+  const ev = (txt, cls) => events.push({ t, txt, cls: cls || "" });
+  const name = (x) => x === "cliente" ? "cliente" : x.name;
+
+  function send(from, to, kind, data, label) { msgs.push({ from, to, kind, data, at: t + 1, label }); }
+
+  function reset(presetScript) {
+    const len = +$("len").value;
+    mode = $("mode").value; resend = $("resend").checked;
+    t = 0; nextVal = 1; msgs = []; reconf = []; events = [];
+    nodes = Array.from({ length: len }, (_, i) => ({ name: "n" + (i + 1), up: true, la: 0, lk: 0, log: {} }));
+    view = [...nodes];
+    stats = { ack: 0, read: 0, vq: 0, lost: 0, acked: new Set() };
+    script = presetScript || [];
+    runScript();
+    say("idle", presetScript ? "Roteiro carregado. Clique em \"Próximo passo\" ou em \"Rodar até esvaziar\"." : "Escreva x e leia: cada clique em \"Próximo passo\" entrega as mensagens de um salto.");
+    render();
+  }
+
+  // ---------------- ações do cliente
+  function write() {
+    const v = nextVal++;
+    send("cliente", view[0], "write", { v }, `escrita x=${v}`);
+    ev(`cliente pede escrita x=${v} ao ${view[0].name}`);
+  }
+  function read(i) {
+    const target = mode === "cr" ? view[view.length - 1] : view[Math.min(i, view.length - 1)];
+    send("cliente", target, "read", {}, "leitura de x");
+    ev(`cliente pede leitura de x ao ${target.name}`);
+  }
+  function crash(i) {
+    const n = view[Math.min(i, view.length - 1)];
+    if (!n || !n.up) return;
+    if (view.length <= 1) { say("idle", "Sobrou só um nó: não há para onde reconfigurar."); return; }
+    n.up = false;
+    reconf.push({ at: t + D, node: n });
+    ev(`${n.name} CAI (o mestre percebe em t=${t + D})`, "lost");
+  }
+  function runScript() {
+    for (const a of script.filter((a) => a.at === t)) {
+      if (a.do === "w") write(); else if (a.do === "r") read(a.i); else if (a.do === "x") crash(a.i);
+    }
+  }
+
+  // ---------------- regras da cadeia (as mesmas da classe Chain)
+  function apply(n, seq, v) { n.log[seq] = v; n.la = seq; }
+  function afterApply(n, seq) {
+    if (isTail(n)) commit(n, seq);
+    else send(n, succ(n), "fwd", { seq, v: n.log[seq] }, `repassa seq ${seq}`);
+  }
+  function commit(n, seq) {
+    const from = n.lk; n.lk = seq;
+    for (let s = from + 1; s <= seq; s++) if (n.log[s] !== undefined) send(n, "cliente", "reply", { seq: s, v: n.log[s] }, `ok seq ${s}`);
+    ev(`${n.name} (tail) confirma até seq ${seq}`);
+    const p = pred(n); if (p) send(n, p, "ack", { seq }, `ack até ${seq}`);
+  }
+  function valueAt(n, upTo) { for (let s = upTo; s >= 1; s--) if (n.log[s] !== undefined) return n.log[s]; return 0; }
+
+  function deliver(m) {
+    if (m.to !== "cliente" && !m.to.up) { stats.lost++; ev(`perdida: ${m.label} para ${m.to.name} (caiu)`, "lost"); return; }
+    const n = m.to;
+    switch (m.kind) {
+      case "write": {
+        if (view[0] !== n) { stats.lost++; ev(`perdida: ${n.name} não é mais head`, "lost"); return; }
+        const seq = n.la + 1; apply(n, seq, m.data.v);
+        ev(`${n.name} (head) aplica seq ${seq} x=${m.data.v}`);
+        afterApply(n, seq); break;
+      }
+      case "fwd": {
+        if (m.data.seq <= n.la) return;
+        const gap = m.data.seq !== n.la + 1;
+        apply(n, m.data.seq, m.data.v);
+        ev(`${n.name} aplica seq ${m.data.seq}${gap ? " (com buraco: faltam seqs antes)" : ""}`, gap ? "lost" : "");
+        afterApply(n, m.data.seq); break;
+      }
+      case "ack": {
+        if (m.data.seq <= n.lk) return;
+        n.lk = m.data.seq;
+        ev(`${n.name} recebe ack até ${m.data.seq}`);
+        const p = pred(n); if (p) send(n, p, "ack", { seq: m.data.seq }, `ack até ${m.data.seq}`);
+        break;
+      }
+      case "reply":
+        if (!stats.acked.has(m.data.seq)) { stats.acked.add(m.data.seq); stats.ack++; }
+        ev(`cliente recebe ok: x=${m.data.v} confirmada`); break;
+      case "read": {
+        if (mode === "cr" || isTail(n) || !dirty(n)) {
+          const v = isTail(n) ? valueAt(n, n.lk) : valueAt(n, n.la);
+          send(n, "cliente", "resp", { v }, `x = ${v}`);
+          ev(`${n.name} responde x=${v}${mode === "craq" && !isTail(n) ? " (limpo, local)" : ""}`);
+        } else {
+          stats.vq++;
+          const tl = view[view.length - 1];
+          send(n, tl, "vq", { node: n }, "qual versão está confirmada?");
+          ev(`${n.name}: x está sujo, pergunta a versão ao ${tl.name}`);
+        }
+        break;
+      }
+      case "vq": send(n, m.data.node, "vr", { c: n.lk }, `confirmada: seq ${n.lk}`); break;
+      case "vr": {
+        const v = valueAt(n, m.data.c);
+        send(n, "cliente", "resp", { v }, `x = ${v}`);
+        ev(`${n.name} responde x=${v} (versão confirmada seq ${m.data.c})`); break;
+      }
+      case "resp": stats.read++; ev(`cliente lê x = ${m.data.v}`); break;
+    }
+  }
+
+  function reconfigure(dead) {
+    const p = pred(dead), s = succ(dead);
+    view = view.filter((x) => x !== dead);
+    if (!p) ev(`mestre: ${dead.name} saiu; ${view[0].name} é o novo head`, "cfg");
+    else if (!s) {
+      const tl = view[view.length - 1];
+      ev(`mestre: ${dead.name} saiu; ${tl.name} é o novo tail e confirma o sent list`, "cfg");
+      if (tl.la > tl.lk) commit(tl, tl.la);
+    } else {
+      const missing = []; for (let q = s.la + 1; q <= p.la; q++) if (p.log[q] !== undefined) missing.push(q);
+      ev(`mestre: ${dead.name} saiu; ${p.name} → ${s.name}. ${s.name} tem até seq ${s.la}` + (resend ? (missing.length ? `; ${p.name} reenvia ${missing.join(", ")}` : "; nada a reenviar") : "; sem reenvio"), "cfg");
+      if (resend) for (const q of missing) send(p, s, "fwd", { seq: q, v: p.log[q] }, `reenvia seq ${q}`);
+      send(s, p, "ack", { seq: s.lk }, `ack até ${s.lk}`);
+    }
+  }
+
+  function step() {
+    t++;
+    const now = msgs.filter((m) => m.at === t); msgs = msgs.filter((m) => m.at !== t);
+    for (const m of now) deliver(m);
+    for (const r of reconf.filter((r) => r.at === t)) reconfigure(r.node);
+    reconf = reconf.filter((r) => r.at !== t);
+    runScript();
+  }
+  const busy = () => msgs.length || reconf.length || script.some((a) => a.at > t);
+
+  // ---------------- tela
+  function say(cls, html) { $("msg").className = "msg " + cls; $("msg").innerHTML = html; }
+  function divergence() {
+    const h = view[0], tl = view[view.length - 1]; let c = 0;
+    for (let s = 1; s <= h.lk; s++) if (h.log[s] !== undefined && tl.log[s] === undefined) c++;
+    return c;
+  }
+  function render() {
+    $("lenOut").textContent = nodes.length;
+    $("clock").textContent = "t = " + t;
+    $("chain").innerHTML = nodes.map((n) => {
+      const r = role(n), seqs = Object.keys(n.log).map(Number).sort((a, b) => a - b);
+      const chips = seqs.map((s) => `<span class="chip ${s <= n.lk ? "clean" : "dirty"}" title="seq ${s}">s${s}: x=${n.log[s]}</span>`).join("");
+      const sent = seqs.filter((s) => s > n.lk);
+      const cls = ["ncard", !n.up ? "down" : "", r === "head" || r === "head e tail" ? "head" : "", r === "tail" || r === "head e tail" ? "tail" : ""].join(" ");
+      return `<div class="${cls}"><h3>${n.name}<span>${r}</span></h3>
+        <div class="chips">${chips || '<span class="row2">vazio</span>'}</div>
+        <div class="row2">aplicou ${n.la} · ack ${n.lk}</div>
+        <div class="row2">sent list: ${sent.length ? sent.join(", ") : "—"}</div>
+        ${n.up ? `<span class="badge ${dirty(n) ? "dirty" : "clean"}">${dirty(n) ? "x sujo" : "x limpo"}</span>` : ""}</div>`;
+    }).join("");
+    $("inflight").innerHTML = msgs.length ? msgs.map((m) => `<span>${name(m.from)} → <b>${name(m.to)}</b>: ${m.label}</span>`).join("") : "<span>nenhuma</span>";
+    const last = events.slice(-9);
+    $("evlog").innerHTML = last.length ? last.map((e) => `<span class="${e.cls}">t=${e.t} ${e.txt}</span>`).join("") : "<span>nada ainda</span>";
+    $("sAck").textContent = stats.ack; $("sRead").textContent = stats.read; $("sVq").textContent = stats.vq; $("sLost").textContent = stats.lost;
+    const dv = divergence(); $("sDiv").textContent = dv;
+    const opts = view.map((n, i) => `<option value="${i}">${n.name} (${role(n)})</option>`).join("");
+    const keepR = $("readAt").value, keepC = $("crashAt").value;
+    $("readAt").innerHTML = opts; $("crashAt").innerHTML = opts;
+    if (keepR !== "" && +keepR < view.length) $("readAt").value = keepR;
+    if (keepC !== "" && +keepC < view.length) $("crashAt").value = keepC;
+    $("readAt").disabled = mode === "cr";
+    if (dv) say("bad", `O head acha que ${dv} escrita(s) foram confirmadas, mas o tail não as tem: o ack cumulativo passou por cima do buraco.`);
+    else if (!busy() && events.length) say("ok", `Cadeia parada em t=${t}: ${stats.ack} escrita(s) confirmada(s), ${stats.read} leitura(s), ${stats.vq} consulta(s) de versão ao tail.`);
+  }
+
+  // ---------------- roteiros
+  const presets = {
+    p1: { len: 3, mode: "craq", resend: true, s: [{ at: 0, do: "w" }, { at: 0, do: "r", i: 0 }, { at: 6, do: "r", i: 0 }] },
+    p2: { len: 4, mode: "craq", resend: true, s: [{ at: 0, do: "w" }, { at: 1, do: "w" }, { at: 2, do: "x", i: 1 }, { at: 5, do: "w" }] },
+    p3: { len: 4, mode: "craq", resend: false, s: [{ at: 0, do: "w" }, { at: 1, do: "w" }, { at: 2, do: "x", i: 1 }, { at: 5, do: "w" }] },
+    p4: { len: 3, mode: "cr", resend: true, s: [{ at: 0, do: "w" }, { at: 1, do: "w" }, { at: 3, do: "x", i: 2 }, { at: 3, do: "r", i: 0 }, { at: 6, do: "r", i: 0 }] },
+  };
+  function loadPreset(id) {
+    const p = presets[id];
+    $("len").value = p.len; $("mode").value = p.mode; $("resend").checked = p.resend;
+    reset(p.s);
+  }
+  Object.keys(presets).forEach((id) => $(id).addEventListener("click", () => loadPreset(id)));
+  $("bWrite").addEventListener("click", () => { write(); render(); });
+  $("bRead").addEventListener("click", () => { read(+$("readAt").value); render(); });
+  $("bCrash").addEventListener("click", () => { crash(+$("crashAt").value); render(); });
+  $("bStep").addEventListener("click", () => { step(); render(); });
+  $("bRun").addEventListener("click", () => { let k = 0; while (busy() && k++ < 60) step(); render(); });
+  $("bReset").addEventListener("click", () => reset());
+  ["len", "mode", "resend"].forEach((id) => $(id).addEventListener("input", () => reset()));
+  reset();
+  window.chainSim = {
+    preset: loadPreset, step: () => { step(); render(); }, run: () => $("bRun").click(), write: () => $("bWrite").click(),
+    state: () => ({ t, ack: stats.ack, read: stats.read, vq: stats.vq, lost: stats.lost, div: divergence(), view: view.map((n) => n.name),
+      nodes: nodes.map((n) => ({ n: n.name, la: n.la, lk: n.lk, seqs: Object.keys(n.log).join(",") })), last: events.slice(-4).map((e) => e.txt) }),
+  };
+
+  // ---------------- gráfico do cenário 3 (5 nós)
+  const data = [
+    { w: "0%", v: [100, 500, 500] }, { w: "5%", v: [100, 410, 100] }, { w: "20%", v: [100, 271, 100] }, { w: "50%", v: [100, 164, 100] },
+  ];
+  const colors = ["var(--muted)", "var(--chart)", "var(--moved)"];
+  const W = 640, H = 280, L = 48, B = 236, top = 20, max = 550;
+  const y = (v) => B - (v / max) * (B - top);
+  let svg = "";
+  for (const g of [0, 100, 200, 300, 400, 500]) svg += `<line class="grid" x1="${L}" x2="${W - 8}" y1="${y(g)}" y2="${y(g)}"/><text class="axis-t" x="${L - 6}" y="${y(g) + 4}" text-anchor="end">${g}</text>`;
+  svg += `<text class="axis-t" x="${L}" y="12">mil op/s</text>`;
+  const gw = (W - L - 16) / data.length, bw = Math.min(36, gw / 4);
+  data.forEach((d, gi) => {
+    const x0 = L + 8 + gi * gw + (gw - bw * 3 - 8) / 2;
+    d.v.forEach((v, si) => {
+      const x = x0 + si * (bw + 4);
+      svg += `<rect x="${x}" y="${y(v)}" width="${bw}" height="${B - y(v)}" rx="3" fill="${colors[si]}"><title>${["chain replication", "CRAQ, 10.000 chaves", "CRAQ, 1 chave quente"][si]}, ${d.w} de escritas: ${v} mil/s</title></rect>`;
+      svg += `<text class="lbl" x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle">${v}</text>`;
+    });
+    svg += `<text class="axis-t" x="${x0 + (bw * 3 + 8) / 2}" y="${B + 18}" text-anchor="middle">${d.w} de escritas</text>`;
+  });
+  $("tpChart").innerHTML = svg;
+})();
+</script>

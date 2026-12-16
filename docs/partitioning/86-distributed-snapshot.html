@@ -1,0 +1,955 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Snapshot Distribuído Chandy-Lamport</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12 (acento verde-azulado, tema particionamento e replicação).
+   Simulador do banco no topo; depois ingênuo → Chandy-Lamport → sem FIFO e Lai-Yang → custo → concorrentes → barreiras do Flink → recuperação → comparação → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo.
+   Gráfico: --chart × --moved; o par foi validado com o validador do dataviz no exemplo 71. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --chart: #008C84;
+  --moved: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { max-width: 100%; font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.95rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+
+
+/* ---------- Simulador do banco ---------- */
+.nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.ncard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--surface); }
+.ncard h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.ncard h3 span { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); font-weight: 400; text-transform: uppercase; letter-spacing: 0.06em; }
+.ncard.rec { border-top: 3px solid var(--accent); }
+.ncard .bal { font-family: var(--font-mono); font-size: 0.82rem; display: flex; justify-content: space-between; gap: 8px; }
+.ncard .bal b { font-weight: 600; }
+.chans { display: flex; flex-direction: column; gap: 3px; }
+.chan { font-family: var(--font-mono); font-size: 0.74rem; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.chan.open { border-color: var(--warn); border-style: dashed; }
+.chan.done { border-color: var(--ok); background: var(--ok-soft); }
+.evlog { font-family: var(--font-mono); font-size: 0.74rem; background: var(--bg); border-radius: 10px; padding: 10px 12px; min-height: 3.4em; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.evlog .mkl { color: var(--accent); }
+.evlog .red { color: var(--bad); }
+.simbox-h { font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; display: block; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; }
+.check input { accent-color: var(--accent); }
+.bars-chart .lbl { font-family: var(--font-mono); font-size: 11px; fill: var(--fg); }
+svg .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.formula.rules div { font-family: var(--font-body); font-size: 0.95rem; }
+table.num td { white-space: nowrap; }
+table.num.t2 td:nth-child(2), table.num.t2 th:nth-child(2) { text-align: left; font-family: var(--font-body); font-size: 0.88rem; }
+.bars-chart svg { max-width: 720px; margin: 0 auto; }
+main ul { margin: 0; padding-left: 1.2em; max-width: 68ch; display: flex; flex-direction: column; gap: 6px; }
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
+    <a href="84-chain-replication.html">84 · Chain replication</a>
+    <a href="85-byzantine-fault-tolerance.html">85 · Tolerância a falhas bizantinas</a>
+    <a href="86-distributed-snapshot.html" aria-current="page">86 · Snapshot distribuído</a>
+    <a href="87-virtual-actors.html">87 · Virtual actors</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 86 · particionamento e replicação</span>
+  <h1>Snapshot distribuído com Chandy-Lamport</h1>
+  <p class="lede">Para gravar o estado de um sistema distribuído sem parar o tráfego, não basta cada nó gravar o próprio estado "ao mesmo tempo". Enquanto isso acontece, há mensagens <strong>em trânsito</strong> nos canais, e elas também fazem parte do estado. O algoritmo de <strong>Chandy e Lamport</strong> (1985) resolve isso com <strong>marcadores</strong>: o nó grava o próprio estado ao ver o primeiro marcador e grava cada canal de entrada até o marcador daquele canal chegar. É a ideia por trás dos checkpoints do Flink. Esta página mede o erro do snapshot ingênuo, mostra o algoritmo passo a passo e o que acontece sem canais FIFO. Também mede o custo e compara as barreiras alinhadas com as não alinhadas, até a volta ao checkpoint depois de uma queda.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Tire uma foto de um banco com dinheiro viajando</h2>
+  <p>Três nós, A, B e C, começam com 100 cada; o total é sempre 300. Quatro transferências roteirizadas viajam pelos canais com atrasos diferentes. Escolha como tirar a foto e avance evento a evento. O snapshot está certo se a soma do que foi gravado (saldos + canais) der exatamente 300. O simulador segue as mesmas regras da classe <code>Bank</code> da demo em Java e, com os valores padrão, reproduz os eventos dos cenários 1 a 3.</p>
+  <div class="sim">
+    <div class="params">
+      <div><span class="group-label">algoritmo</span>
+        <select id="algo" aria-label="Algoritmo de snapshot">
+          <option value="NAIVE">ingênuo (mesmo instante)</option>
+          <option value="CL">Chandy-Lamport</option>
+          <option value="LY">Lai-Yang</option>
+        </select>
+        <label class="check" style="justify-content:flex-start;margin-top:8px"><input type="checkbox" id="fifo" checked> canais FIFO</label></div>
+      <div><span class="group-label">iniciador</span>
+        <select id="ini" aria-label="Nó que inicia o snapshot"><option value="0">A</option><option value="1">B</option><option value="2">C</option></select></div>
+      <div><label for="at">instante do snapshot <b id="atV">2,0 ms</b></label>
+        <input type="range" id="at" min="0.5" max="7.5" step="0.5" value="2"></div>
+      <div><label for="md">atraso do marcador <b id="mdV">2,0 ms</b></label>
+        <input type="range" id="md" min="0.5" max="6" step="0.5" value="2"></div>
+    </div>
+    <div class="row">
+      <span class="group-label" style="margin:0">roteiros:</span>
+      <button type="button" data-p="naive">Ingênuo</button>
+      <button type="button" data-p="cl">Chandy-Lamport</button>
+      <button type="button" data-p="clnf">Chandy-Lamport sem FIFO</button>
+      <button type="button" data-p="ly">Lai-Yang sem FIFO</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="bStep">Próximo evento</button>
+      <button type="button" id="bRun">Rodar até o fim</button>
+      <button type="button" id="bReset">Recomeçar</button>
+      <span class="hint" id="clock">t = 0,000 ms</span>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Clique em "Próximo evento".</div>
+    <div class="nodes" id="nodes" aria-label="Nós"></div>
+    <div class="stage">
+      <div><span class="simbox-h">mensagens nos canais (ainda não entregues)</span><div class="evlog" id="flight"></div></div>
+      <div><span class="simbox-h">últimos eventos</span><div class="evlog" id="evlog"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">saldos gravados</span><span class="n" id="sBal">—</span></div>
+      <div class="stat"><span class="l">gravado nos canais</span><span class="n" id="sChan">—</span></div>
+      <div class="stat"><span class="l">total do snapshot</span><span class="n" id="sTot">—</span></div>
+      <div class="stat"><span class="l">marcadores enviados</span><span class="n" id="sMk">0</span></div>
+      <div class="stat"><span class="l">esperado</span><span class="n">300</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) "Ingênuo": todos gravam em 2 ms e o total dá 250, porque 30 e 20 estavam viajando. (2) "Chandy-Lamport": o marcador A → B espera atrás da transferência de 30 (FIFO); a transferência de 10, que C enviou antes de gravar, chega em A antes do marcador de C e entra no canal C → A. Total: 300. (3) "Chandy-Lamport sem FIFO": os marcadores passam à frente das transferências de 30 e de 10 e o total dá 260. (4) "Lai-Yang sem FIFO": o marcador leva quantas mensagens brancas foram enviadas no canal, e o destino espera até receber todas: 300 de novo. Depois mude o instante, o iniciador ou o atraso do marcador. Com FIFO, o Chandy-Lamport sempre fecha em 300.</p>
+</section>
+
+<section aria-labelledby="naive-h">
+  <span class="eyebrow">Saída real do SnapshotDemo · Cenário 1</span>
+  <h2 id="naive-h">O snapshot ingênuo erra mesmo com relógios perfeitos</h2>
+  <p>A ideia mais simples: combinar um instante e cada nó grava o próprio saldo quando o relógio dele chega lá. No roteiro do simulador, com todos gravando em t = 2 ms, sai A = 70, B = 80 e C = 100: <strong>250 em vez de 300</strong>. Os 30 de A para B e os 20 de B para C já tinham saído de um saldo e ainda não tinham chegado no outro. Não é um problema de relógio, e sim de não olhar os canais.</p>
+  <p>No banco aleatório (4 nós, 1000 cada, transferências de 1 a 50 a cada ~1 ms por nó, atraso de 1 ms mais uma exponencial de média 2 ms), a demo rodou 200 snapshots por linha:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Desvio de relógio</th><th>Totais errados</th><th>Erro médio |x|</th><th>Maior falta</th><th>Maior sobra</th><th>Órfãs / snapshot</th><th>Em trânsito / snapshot</th></tr></thead>
+      <tbody>
+        <tr><td>0 (relógios perfeitos)</td><td>200 de 200</td><td>363,1</td><td>−816</td><td>0</td><td>0,00</td><td>14,52</td></tr>
+        <tr><td>± 0,5 ms</td><td>200 de 200</td><td>365,1</td><td>−853</td><td>0</td><td>0,00</td><td>14,62</td></tr>
+        <tr><td>± 2 ms</td><td>200 de 200</td><td>378,5</td><td>−721</td><td>0</td><td>0,26</td><td>15,18</td></tr>
+        <tr><td>± 10 ms</td><td>200 de 200</td><td>389,2</td><td>−1040</td><td>+65</td><td>7,76</td><td>23,16</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Dois erros diferentes aparecem. A <strong>falta</strong> é dinheiro em trânsito que ninguém gravou: em média 14,5 transferências por foto, mesmo com relógios perfeitos. A <strong>sobra</strong> vem de mensagens <strong>órfãs</strong>: com relógios desalinhados, o remetente grava cedo e o destino grava tarde. Uma transferência enviada depois do corte do remetente e recebida antes do corte do destino é contada nos dois saldos. Com ± 10 ms, houve 7,76 órfãs por snapshot e um total 65 acima do certo.</p>
+  <p>Um <strong>corte</strong> é o conjunto de instantes em que cada nó gravou. Ele é <strong>consistente</strong> se não tem órfã: tudo o que foi recebido antes do corte foi enviado antes do corte. Um snapshot correto é um corte consistente mais o conteúdo dos canais que o cruzam. A demo verifica as duas coisas em toda execução, classificando cada transferência pelo lado do corte em que foi enviada e recebida.</p>
+</section>
+
+<section aria-labelledby="cl-h">
+  <span class="eyebrow">Saída real do SnapshotDemo · Cenário 2</span>
+  <h2 id="cl-h">Chandy-Lamport: o marcador separa o antes do depois</h2>
+  <p>Hipóteses: os canais são <strong>FIFO</strong> e confiáveis, e todo nó alcança todos os outros. As regras são só duas:</p>
+  <div class="formula rules">
+    <div>Ao iniciar, ou ao receber o 1º marcador (por um canal c): grave o próprio estado, marque o canal c como vazio, comece a gravar os outros canais de entrada e mande um marcador por cada canal de saída.</div>
+    <div>Ao receber um marcador por um canal já gravando: pare de gravar aquele canal. O estado dele é o que chegou entre a gravação do nó e o marcador.</div>
+    <span>O snapshot termina quando todo nó recebeu um marcador por cada canal de entrada.</span>
+  </div>
+  <p>Num canal FIFO, tudo o que chega antes do marcador foi enviado antes de o remetente gravar, e tudo o que chega depois foi enviado depois. O marcador é a fronteira do corte dentro do canal. Por isso nenhuma mensagem fica órfã e nenhuma em trânsito se perde.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 960 320" role="img" aria-label="Diagrama espaço-tempo do cenário 2. Três linhas do tempo, A, B e C. A inicia em 2 ms e grava 70. O marcador de A para C chega em 4 ms e C grava 110. O marcador de A para B, por ser FIFO, espera a transferência de 30 que chega em 5 ms, e B grava 110 em 5,001 ms. A transferência de 10, enviada por C em 3,5 ms antes de gravar, chega em A em 7,5 ms, antes do marcador de C, e é gravada no canal C para A. A transferência de 5, que A envia em 6 ms depois de gravar, fica fora do snapshot. Total: 70 + 110 + 110 + 10 = 300.">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arM" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path style="fill:var(--moved)" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <!-- linhas do tempo: x = 70 + 100·t(ms) -->
+  <g class="t-title"><text x="20" y="74">A</text><text x="20" y="164">B</text><text x="20" y="254">C</text></g>
+  <line class="edge" x1="60" y1="70" x2="930" y2="70" style="stroke:var(--line);stroke-width:2"/>
+  <line class="edge" x1="60" y1="160" x2="930" y2="160" style="stroke:var(--line);stroke-width:2"/>
+  <line class="edge" x1="60" y1="250" x2="930" y2="250" style="stroke:var(--line);stroke-width:2"/>
+  <!-- eixo -->
+  <g class="axis-t">
+    <text x="70" y="300" text-anchor="middle">0</text><text x="170" y="300" text-anchor="middle">1</text><text x="270" y="300" text-anchor="middle">2</text><text x="370" y="300" text-anchor="middle">3</text><text x="470" y="300" text-anchor="middle">4</text><text x="570" y="300" text-anchor="middle">5</text><text x="670" y="300" text-anchor="middle">6</text><text x="770" y="300" text-anchor="middle">7</text><text x="870" y="300" text-anchor="middle">8 ms</text>
+  </g>
+  <!-- corte -->
+  <polyline points="270,52 270,70 570,160 470,250 470,270" style="fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:2 4"/>
+  <text class="t-accent" x="276" y="46">CORTE</text>
+  <!-- transferências -->
+  <line class="edge" x1="70" y1="70" x2="566" y2="157" marker-end="url(#ar)"/>
+  <text class="t-mono halo" x="150" y="96">30</text>
+  <line class="edge" x1="170" y1="160" x2="366" y2="246" marker-end="url(#ar)"/>
+  <text class="t-mono halo" x="236" y="222">20</text>
+  <line x1="420" y1="250" x2="816" y2="74" marker-end="url(#arM)" style="stroke:var(--moved);stroke-width:2.4"/>
+  <text class="t-mono halo" x="828" y="106" style="fill:var(--moved)">10 → canal C→A</text>
+  <line class="edge" x1="670" y1="70" x2="866" y2="246" marker-end="url(#ar)"/>
+  <text class="t-mono" x="880" y="232">5</text>
+  <text class="t-small halo" x="826" y="214" text-anchor="end">depois do corte</text>
+  <!-- marcadores -->
+  <g style="stroke:var(--accent);stroke-width:1.6;stroke-dasharray:6 4;fill:none">
+    <line x1="270" y1="70" x2="566" y2="158" marker-end="url(#arA)"/>
+    <line x1="270" y1="70" x2="466" y2="246" marker-end="url(#arA)"/>
+    <line x1="470" y1="250" x2="817" y2="74" marker-end="url(#arA)"/>
+    <line x1="470" y1="250" x2="666" y2="163" marker-end="url(#arA)"/>
+    <line x1="570" y1="160" x2="766" y2="73" marker-end="url(#arA)"/>
+    <line x1="570" y1="160" x2="766" y2="247" marker-end="url(#arA)"/>
+  </g>
+  <!-- pontos de gravação -->
+  <circle cx="270" cy="70" r="7" class="sbox-acc"/><text class="t-mono" x="262" y="34" text-anchor="end">A grava 70</text>
+  <circle cx="570" cy="160" r="7" class="sbox-acc"/><text class="t-mono halo" x="584" y="186">B grava 110</text>
+  <circle cx="470" cy="250" r="7" class="sbox-acc"/><text class="t-mono" x="462" y="278" text-anchor="end">C grava 110</text>
+</svg>
+    </div>
+    <figcaption>Linha tracejada verde: marcadores. O marcador A → B sai em 2 ms, mas no canal FIFO espera atrás dos 30 e só chega em 5,001 ms. A transferência de 10 (laranja) foi enviada por C antes de C gravar e chega em A depois de A gravar: atravessa o corte e entra no estado do canal C → A. A de 5 sai de A depois do corte e não entra. Total gravado: 70 + 110 + 110 + 10 = 300.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/partitioning/snapshot/Bank.java · marcador</span>
+<pre><code><span class="k">if</span> (m.marker) {
+    Rec r = rec[s][j];
+<span class="hl">    <span class="k">if</span> (!r.recorded) record(j, s, <span class="c">"1º marcador"</span>);</span>
+<span class="hl">    close(j, s, i);   <span class="c">// canal i → j: para de gravar</span></span>
+    <span class="k">return</span>;
+}
+<span class="c">// transferência comum</span>
+<span class="k">if</span> (r.recorded &amp;&amp; r.recording[i])
+    r.chan.get(i).add(m);   <span class="c">// estado do canal</span>
+bal[j] += m.amount;</code></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Bank.java · record</span>
+<pre><code>r.recorded = <span class="k">true</span>;
+r.balance = bal[j];       <span class="c">// estado local</span>
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; n; i++)
+    <span class="k">if</span> (isIncoming(i, j)) r.recording[i] = <span class="k">true</span>;
+<span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; n; k++) {
+    <span class="k">if</span> (!isIncoming(j, k)) <span class="k">continue</span>;
+<span class="hl">    transmit(marker(j, k, s), delay);</span>
+}</code></pre>
+    </div>
+  </div>
+  <p>No banco aleatório com 4 nós, A iniciando em t = 50 ms, 200 snapshots: <strong>0 totais errados, 0 órfãs</strong> e, nos 200, os canais gravados foram exatamente as transferências que estavam em trânsito no corte. Cada snapshot gravou em média 15,17 mensagens nos canais, com 386,2 de dinheiro. É isso que faltaria se só os saldos fossem gravados. A duração média foi de 10,94 ms (maior: 19,58 ms), o tempo de os marcadores atravessarem todos os canais.</p>
+  <p>O estado gravado nem sempre existiu de fato num instante único: no roteiro, nunca houve um momento real com A = 70, B = 110, C = 110 e 10 no canal. O que o algoritmo garante é que esse estado é <strong>possível</strong>: dá para chegar nele a partir do início com os mesmos eventos em outra ordem compatível com a causalidade, e dele chegar ao estado final. Para verificar propriedades estáveis (deadlock, término, "o total é 300"), isso basta. Para entender a causalidade por trás de "antes" e "depois", veja os relógios lógicos (<a href="28-logical-clocks.html">28</a>).</p>
+</section>
+
+<section aria-labelledby="fifo-h">
+  <span class="eyebrow">Saída real do SnapshotDemo · Cenário 3</span>
+  <h2 id="fifo-h">Sem FIFO o marcador ultrapassa a mensagem</h2>
+  <p>Se o canal não garante ordem, o marcador pode chegar antes de uma mensagem que foi enviada antes dele. O destino fecha o canal cedo e a mensagem fica fora. No roteiro, o marcador A → B (2 ms) passa à frente da transferência de 30 (5 ms) e o marcador C → A passa à frente da de 10: o total dá <strong>260</strong>. Também pode acontecer o contrário: uma mensagem enviada depois do marcador chega antes dele num nó que ainda não gravou e é contada duas vezes, como órfã.</p>
+  <p><strong>Lai-Yang</strong> (1987) funciona sem FIFO. Cada mensagem leva a cor do remetente: <strong>branca</strong> se foi enviada antes de ele gravar, <strong>vermelha</strong> depois. Um nó que recebe uma vermelha antes de gravar grava primeiro e só então aplica a mensagem. O estado do canal são as brancas que chegam depois de o destino gravar. Para saber quando um canal acabou, o marcador leva quantas brancas foram enviadas por ele (uma variação com contadores, na linha de Mattern). O destino fecha o canal quando recebeu essa quantidade.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Sem FIFO, 200 execuções</th><th>Totais errados</th><th>Erro médio |x|</th><th>Maior falta</th><th>Maior sobra</th><th>Órfãs (soma)</th><th>Completos</th></tr></thead>
+      <tbody>
+        <tr><td>Chandy-Lamport</td><td>198 de 200</td><td>78,4</td><td>−255</td><td>+238</td><td>165</td><td>200</td></tr>
+        <tr class="us"><td>Lai-Yang</td><td>0 de 200</td><td>0,0</td><td>0</td><td>0</td><td>0</td><td>200</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>No roteiro, Lai-Yang grava A = 70, B = 80, C = 110 e 40 nos canais (os 30 em A → B e os 10 em C → A): 300. Note que B gravou 80, não 110 como no FIFO. Os dois snapshots são corretos e diferentes, porque o corte depende de quando cada marcador chegou. O preço: um bit de cor em cada mensagem e um contador por canal. Na prática, quem tem canais TCP entre pares (ou partições ordenadas, como as de um log, <a href="../messaging/22-partitioned-log.html">22</a>) já tem FIFO por canal e pode usar o algoritmo original.</p>
+</section>
+
+<section aria-labelledby="cost-h">
+  <span class="eyebrow">Saída real do SnapshotDemo · Cenário 4</span>
+  <h2 id="cost-h">O custo: um marcador por canal e o tempo de atravessar a rede</h2>
+  <p>Cada canal recebe exatamente um marcador, então são n(n − 1) num grafo completo. A duração é o tempo até o último marcador chegar, que cresce com o diâmetro da rede e com as filas. As mensagens gravadas crescem com o tráfego. Médias de 50 execuções, snapshot em t = 50 ms:</p>
+  <figure>
+    <div class="chart bars-chart">
+      <svg id="costChart" viewBox="0 0 640 280" role="img" aria-label="Marcadores por transferência enviada em 100 ms, grafo completo: 3,0% com 4 nós, 7,0% com 8, 15,0% com 16 e 31,1% com 32. Anel de 16 nós: 1,0%."></svg>
+    </div>
+    <figcaption>Marcadores de um snapshot em relação às transferências de 100 ms de tráfego. Num grafo completo eles crescem com n², e o tráfego, com n.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Topologia</th><th>Nós</th><th>Canais</th><th>Marcadores</th><th>Transf. / 100 ms</th><th>Marcadores / transf.</th><th>Msgs gravadas</th><th>Duração média</th><th>Maior</th></tr></thead>
+      <tbody>
+        <tr><td>completo</td><td>4</td><td>12</td><td>12</td><td>399</td><td>3,0%</td><td>13,8</td><td>11,34 ms</td><td>19,36 ms</td></tr>
+        <tr><td>completo</td><td>8</td><td>56</td><td>56</td><td>802</td><td>7,0%</td><td>25,1</td><td>13,16 ms</td><td>20,71 ms</td></tr>
+        <tr><td>completo</td><td>16</td><td>240</td><td>240</td><td>1595</td><td>15,0%</td><td>51,3</td><td>15,15 ms</td><td>19,71 ms</td></tr>
+        <tr><td>completo</td><td>32</td><td>992</td><td>992</td><td>3191</td><td>31,1%</td><td>96,4</td><td>18,21 ms</td><td>25,98 ms</td></tr>
+        <tr><td>anel</td><td>16</td><td>16</td><td>16</td><td>1601</td><td>1,0%</td><td>54,3</td><td>65,84 ms</td><td>82,58 ms</td></tr>
+        <tr><td>completo, 2× tráfego</td><td>8</td><td>56</td><td>56</td><td>1597</td><td>3,5%</td><td>56,8</td><td>13,10 ms</td><td>18,96 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Três leituras. No grafo completo, a duração quase não muda com n (de 11,3 para 18,2 ms), porque o marcador chega a todos em um salto. Já os marcadores explodem: com 32 nós, um snapshot custa 992 mensagens extras, quase um terço de 100 ms de tráfego. No anel há só 16 marcadores, mas o último nó só grava depois de o marcador dar a volta: 65,8 ms de duração média. Dobrar o tráfego não muda os marcadores, mas mais que dobra o que fica gravado nos canais (25,1 → 56,8 mensagens), porque cada canal tem mais mensagens em voo. Sistemas reais seguem o grafo de fluxo de dados, não um grafo completo, e por isso o número de marcadores é o número de arestas do job.</p>
+</section>
+
+<section aria-labelledby="conc-h">
+  <span class="eyebrow">Saída real do SnapshotDemo · Cenário 5</span>
+  <h2 id="conc-h">Vários iniciadores e snapshots sobrepostos</h2>
+  <p>Nada no algoritmo exige um único iniciador. Se dois nós começam o <strong>mesmo</strong> snapshot (mesmo identificador), cada nó grava uma vez só, no primeiro gatilho que vir, e o resultado continua consistente. Snapshots <strong>diferentes</strong> só precisam de marcadores com identificador: cada nó mantém um conjunto de gravações por snapshot.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>8 nós, total 8000</th><th>Snapshots</th><th>Corretos</th><th>Marcadores</th><th>Transferências</th><th>Marcadores / transf.</th><th>Maior duração</th></tr></thead>
+      <tbody>
+        <tr><td>A e E iniciam o mesmo snapshot em 50 ms</td><td>1</td><td>1</td><td>56</td><td>818</td><td>6,8%</td><td>12,19 ms</td></tr>
+        <tr><td>snapshot 1 por A em 50 ms, snapshot 2 por D em 51 ms</td><td>2</td><td>2</td><td>112</td><td>814</td><td>13,8%</td><td>15,13 ms</td></tr>
+        <tr><td>um a cada 10 ms, iniciador em rodízio</td><td>9</td><td>9</td><td>504</td><td>835</td><td>60,4%</td><td>19,65 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Todos deram 8000, sem órfãs e com os canais exatos. Os dois iniciadores simultâneos não custaram marcadores a mais (56, um por canal). Snapshots sobrepostos custam o dobro, e um a cada 10 ms com duração de até 19,65 ms deixa sempre dois em andamento, com marcadores equivalentes a 60% das transferências. É a mesma conta do Flink: o intervalo entre checkpoints precisa ser bem maior que a duração de um checkpoint, ou eles se acumulam. Por isso existem o limite de checkpoints concorrentes e a pausa mínima entre eles (tabela abaixo).</p>
+</section>
+
+<section aria-labelledby="flink-h">
+  <span class="eyebrow">Saída real do SnapshotDemo · Cenário 6</span>
+  <h2 id="flink-h">No fluxo de dados: barreiras alinhadas × não alinhadas</h2>
+  <p>O Flink aplica a mesma ideia a um job de streaming: as fontes gravam o offset que estão lendo e injetam uma <strong>barreira</strong> (o marcador) no fluxo. Cada operador grava o próprio estado quando a barreira passa. A diferença está no operador com mais de uma entrada:</p>
+  <ul>
+    <li><strong>Alinhado</strong>: ao ler a barreira por uma entrada, o operador para de ler aquela entrada até a barreira chegar pelas outras. Assim, o estado do canal é sempre vazio, porque tudo o que veio antes da barreira já foi processado e o que veio depois espera.</li>
+    <li><strong>Não alinhado</strong>: a barreira passa à frente dos registros que estão nos buffers. O operador grava o estado na hora e guarda junto os registros em voo. É o Chandy-Lamport com estado de canal.</li>
+  </ul>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 960 380" role="img" aria-label="Duas linhas. Alinhado: S1 manda registros para J por um buffer; a barreira de S1 já foi lida e J parou de ler S1, então 800 registros de S1 esperam. S2 tem o buffer cheio com 2000 registros antes da barreira; J lê só S2 até chegar à barreira, 20 ms, e então grava o estado. Não alinhado: as barreiras passam à frente dos buffers, J grava o estado na hora e os 2000 registros em voo vão junto para o armazenamento do checkpoint.">
+  <defs>
+    <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ar2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <text class="t-accent" x="20" y="24">ALINHADO</text>
+  <!-- S1 -->
+  <rect class="sbox" x="20" y="40" width="80" height="44" rx="8"/><text class="t-title" x="60" y="67" text-anchor="middle">S1</text>
+  <rect class="sbox" x="20" y="120" width="80" height="44" rx="8"/><text class="t-title" x="60" y="147" text-anchor="middle">S2</text>
+  <!-- buffers -->
+  <g class="sbox-soft"><rect x="130" y="46" width="360" height="32" rx="6"/><rect x="130" y="126" width="360" height="32" rx="6"/></g>
+  <g style="fill:var(--warn-soft);stroke:var(--warn)"><rect x="300" y="50" width="186" height="24" rx="4"/></g>
+  <text class="t-mono" x="393" y="66" text-anchor="middle">800 de S1 esperam</text>
+  <g style="fill:var(--code-bg);stroke:var(--line)"><rect x="134" y="130" width="334" height="24" rx="4"/></g>
+  <text class="t-mono" x="300" y="146" text-anchor="middle">2000 registros antes da barreira</text>
+  <rect x="472" y="128" width="8" height="28" rx="2" style="fill:var(--accent)"/>
+  <text class="t-small" x="300" y="104" text-anchor="middle">a barreira de S1 já passou: entrada S1 parada</text>
+  <!-- J -->
+  <rect class="sbox-acc" x="560" y="70" width="140" height="64" rx="10"/><text class="t-title" x="630" y="98" text-anchor="middle">J</text>
+  <text class="t-small" x="630" y="118" text-anchor="middle">só lê S2 por 20 ms</text>
+  <line class="edge" x1="490" y1="62" x2="556" y2="88" marker-end="url(#ar2)" style="stroke-dasharray:3 4"/>
+  <line class="edge" x1="490" y1="142" x2="556" y2="116" marker-end="url(#ar2)"/>
+  <line class="edge" x1="100" y1="62" x2="126" y2="62" marker-end="url(#ar2)"/>
+  <line class="edge" x1="100" y1="142" x2="126" y2="142" marker-end="url(#ar2)"/>
+  <rect class="sbox" x="760" y="74" width="180" height="56" rx="8"/><text class="t-title" x="850" y="98" text-anchor="middle">checkpoint</text>
+  <text class="t-small" x="850" y="118" text-anchor="middle">offsets + estado de J</text>
+  <line class="edge-acc" x1="700" y1="102" x2="756" y2="102" marker-end="url(#ar2a)"/>
+
+  <line x1="20" y1="200" x2="940" y2="200" style="stroke:var(--line)"/>
+  <text class="t-accent" x="20" y="226">NÃO ALINHADO</text>
+  <rect class="sbox" x="20" y="240" width="80" height="44" rx="8"/><text class="t-title" x="60" y="267" text-anchor="middle">S1</text>
+  <rect class="sbox" x="20" y="320" width="80" height="44" rx="8"/><text class="t-title" x="60" y="347" text-anchor="middle">S2</text>
+  <g class="sbox-soft"><rect x="130" y="246" width="360" height="32" rx="6"/><rect x="130" y="326" width="360" height="32" rx="6"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--line)"><rect x="134" y="330" width="352" height="24" rx="4"/></g>
+  <text class="t-mono" x="310" y="346" text-anchor="middle">2000 registros em voo</text>
+  <text class="t-small" x="310" y="300" text-anchor="middle">barreiras pulam os buffers e chegam a J na hora</text>
+  <rect class="sbox-acc" x="560" y="270" width="140" height="64" rx="10"/><text class="t-title" x="630" y="298" text-anchor="middle">J</text>
+  <text class="t-small" x="630" y="318" text-anchor="middle">grava em 0 ms</text>
+  <line class="edge" x1="490" y1="262" x2="556" y2="288" marker-end="url(#ar2)"/>
+  <line class="edge" x1="490" y1="342" x2="556" y2="316" marker-end="url(#ar2)"/>
+  <line class="edge" x1="100" y1="262" x2="126" y2="262" marker-end="url(#ar2)"/>
+  <line class="edge" x1="100" y1="342" x2="126" y2="342" marker-end="url(#ar2)"/>
+  <rect class="sbox" x="760" y="266" width="180" height="72" rx="8"/><text class="t-title" x="850" y="290" text-anchor="middle">checkpoint</text>
+  <text class="t-small" x="850" y="308" text-anchor="middle">offsets + estado de J</text>
+  <text class="t-small" x="850" y="326" text-anchor="middle">+ 2000 registros em voo</text>
+  <line class="edge-acc" x1="700" y1="302" x2="756" y2="302" marker-end="url(#ar2a)"/>
+  <path class="edge-acc" d="M 486 372 C 600 378, 760 372, 840 342" marker-end="url(#ar2a)" style="stroke-dasharray:5 4"/>
+</svg>
+    </div>
+    <figcaption>Buffer de 2000 registros por entrada, S1 a 40 mil/s, S2 a 100 mil/s e J processando 100 mil/s em rodízio. Os números são da linha "com backpressure, 2000" da tabela abaixo.</figcaption>
+  </figure>
+  <p>Na demo, J processa 100 mil registros/s (10 µs cada) e lê as duas entradas em rodízio. S1 manda 40 mil/s; S2 tenta 100 mil/s, mas só recebe os 60 mil/s que sobram. O buffer de S2 enche e S2 fica freado (backpressure, veja <a href="../resilience/32-backpressure-load-shedding.html">32</a>). Checkpoint em t = 300 ms:</p>
+  <div class="table-wrap">
+    <table class="num t2">
+      <thead><tr><th>Carga e buffer</th><th>Modo</th><th>Duração do checkpoint</th><th>Registros em voo gravados</th><th>Maior fila parada</th><th>Latência máx. de S1: antes</th><th>durante</th></tr></thead>
+      <tbody>
+        <tr><td>backpressure, 500</td><td>alinhado</td><td>5,00 ms</td><td>0</td><td>200</td><td>0,01 ms</td><td>5,00 ms</td></tr>
+        <tr class="us"><td>backpressure, 500</td><td>não alinhado</td><td>0,00 ms</td><td>500</td><td>0</td><td>0,01 ms</td><td>0,01 ms</td></tr>
+        <tr><td>backpressure, 2000</td><td>alinhado</td><td>20,00 ms</td><td>0</td><td>800</td><td>0,01 ms</td><td>20,00 ms</td></tr>
+        <tr class="us"><td>backpressure, 2000</td><td>não alinhado</td><td>0,00 ms</td><td>2000</td><td>0</td><td>0,01 ms</td><td>0,01 ms</td></tr>
+        <tr><td>backpressure, 8000</td><td>alinhado</td><td>80,00 ms</td><td>0</td><td>3200</td><td>0,01 ms</td><td>80,00 ms</td></tr>
+        <tr class="us"><td>backpressure, 8000</td><td>não alinhado</td><td>0,00 ms</td><td>8000</td><td>0</td><td>0,01 ms</td><td>0,01 ms</td></tr>
+        <tr><td>sem backpressure, 2000</td><td>alinhado</td><td>0,00 ms</td><td>0</td><td>0</td><td>0,01 ms</td><td>0,01 ms</td></tr>
+        <tr><td>sem backpressure, 2000</td><td>não alinhado</td><td>0,00 ms</td><td>0</td><td>0</td><td>0,01 ms</td><td>0,01 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com backpressure, o alinhado leva o tempo de drenar o buffer cheio de S2 (buffer × 10 µs: 5, 20 e 80 ms). Durante esse tempo, a entrada de S1 fica parada: até 3200 registros de S1 esperam e a latência deles sobe de 0,01 ms para 80 ms. O não alinhado termina na hora, mas grava o buffer inteiro: 8000 registros a mais no checkpoint. Sem backpressure, os buffers estão quase vazios e os dois modos são iguais. Por isso o Flink oferece o não alinhado (e um alinhado que vira não alinhado depois de um tempo) para jobs com backpressure, onde o checkpoint alinhado demora justamente quando mais se precisa dele. A demo não modela o tempo de escrever o checkpoint: a duração "0,00 ms" não conta a gravação dos registros em voo no armazenamento.</p>
+</section>
+
+<section aria-labelledby="rec-h">
+  <span class="eyebrow">Saída real do SnapshotDemo · Cenário 7</span>
+  <h2 id="rec-h">Voltar ao checkpoint depois de uma queda</h2>
+  <p>O snapshot só tem valor se dá para recomeçar dele. Na demo, o mesmo fluxo (buffer 2000) manda 20 mil registros por S1 e 40 mil por S2. O checkpoint é tirado em 300 ms e o operador cai em 400 ms, com reinício instantâneo. J guarda a soma dos valores; o certo é somar cada registro uma vez: 330000.</p>
+  <div class="table-wrap">
+    <table class="num t2">
+      <thead><tr><th>Modo</th><th>Recuperação</th><th>Soma final</th><th>Diferença</th><th>Reprocessados</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>alinhado</td><td>estado + offsets do checkpoint</td><td>330000</td><td>0</td><td>8000</td></tr>
+        <tr class="us"><td>não alinhado</td><td>estado + offsets + registros em voo gravados</td><td>330000</td><td>0</td><td>10000</td></tr>
+        <tr><td>não alinhado</td><td>estado + offsets, sem os registros em voo</td><td>319000</td><td>−11000</td><td>8000</td></tr>
+        <tr><td>alinhado</td><td>estado do checkpoint, fontes desde o offset 0</td><td>506000</td><td>+176000</td><td>40000</td></tr>
+        <tr><td>alinhado</td><td>sem checkpoint: estado zerado, fontes desde 0</td><td>330000</td><td>0</td><td>40000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Restaurar o estado e reler as fontes a partir dos offsets gravados dá a soma exata e só refaz o trabalho feito desde o checkpoint: 8000 registros no alinhado, que completou em 320 ms (depois de 20 ms de alinhamento), e 10000 no não alinhado, que completou em 300 ms. No não alinhado, os 2000 registros em voo precisam voltar para os buffers antes de tudo; sem eles, faltam 11000. Misturar estado do checkpoint com fontes relidas do começo conta tudo duas vezes. Recomeçar do zero também acerta, mas refaz tudo. Duas condições ficam fora do snapshot: a fonte precisa permitir <strong>reler</strong> a partir de um offset (um log como o Kafka, <a href="../messaging/22-partitioned-log.html">22</a>), e o que já saiu do sistema entre o checkpoint e a queda (e-mails, gravações num banco) se repete, a não ser que a saída seja transacional ou idempotente (<a href="../messaging/14-exactly-once.html">14</a>). O exactly-once do Flink com Kafka faz isso com transações que só são confirmadas quando o checkpoint completa.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Formas de gravar um estado global</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Abordagem</th><th>Para o tráfego?</th><th>Exige FIFO?</th><th>Grava canais?</th><th>Correto?</th><th>Custo típico</th></tr></thead>
+      <tbody>
+        <tr><td>Parar tudo e gravar</td><td>sim, até drenar os canais</td><td>não</td><td>não precisa (canais vazios)</td><td><span class="pill ok">sim</span></td><td>pausa proporcional ao tráfego em voo</td></tr>
+        <tr><td>Cada nó grava por relógio</td><td>não</td><td>não</td><td>não</td><td><span class="pill bad">não</span></td><td>nenhum, e o total sai errado (cenário 1)</td></tr>
+        <tr class="us"><td>Chandy-Lamport</td><td>não</td><td>sim</td><td>sim, até o marcador</td><td><span class="pill ok">sim</span></td><td>1 marcador por canal + mensagens em voo</td></tr>
+        <tr><td>Lai-Yang (com contadores)</td><td>não</td><td>não</td><td>sim, brancas depois de gravar</td><td><span class="pill ok">sim</span></td><td>cor em cada mensagem, contador por canal</td></tr>
+        <tr><td>Barreira alinhada (Flink)</td><td>só a entrada que já viu a barreira</td><td>sim</td><td>não (canal sempre vazio)</td><td><span class="pill ok">sim</span></td><td>espera proporcional ao buffer sob backpressure</td></tr>
+        <tr><td>Barreira não alinhada (Flink)</td><td>não</td><td>sim</td><td>sim, os buffers</td><td><span class="pill ok">sim</span></td><td>checkpoint maior, sem espera</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Fora do snapshot global, há outra família: cada parte guarda o próprio estado de forma independente, com um log de mudanças, e a consistência entre as partes vem de transações ou de reprocessar a partir de um log, como no Kafka Streams. Funciona bem quando o estado de cada tarefa depende só da própria entrada. Para reparar réplicas que divergem, a ferramenta é outra: comparar árvores de hashes (<a href="24-merkle-anti-entropy.html">24</a>), e não fotografar o sistema.</p>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <div class="cases">
+    <div class="case"><span class="who">Chandy e Lamport · 1985</span><h3>Distributed Snapshots</h3>
+      <p>O artigo define o problema com a metáfora de fotografar um céu cheio de pássaros com várias câmeras: nenhuma foto pega tudo no mesmo instante, mas dá para montar uma imagem coerente. Introduz os marcadores em canais FIFO e prova que o estado gravado é <b>alcançável</b>, o que basta para detectar propriedades estáveis.</p></div>
+    <div class="case"><span class="who">Apache Flink</span><h3>Checkpoints com barreiras</h3>
+      <p>O mecanismo de tolerância a falhas do Flink é descrito pelos autores como uma variante do Chandy-Lamport para grafos de fluxo de dados (<b>asynchronous barrier snapshotting</b>, Carbone et al., 2015). As barreiras alinhadas foram o padrão por anos; os <b>checkpoints não alinhados</b> chegaram depois, para jobs com backpressure.</p></div>
+    <div class="case"><span class="who">Flink + Kafka</span><h3>Exactly-once de ponta a ponta</h3>
+      <p>As fontes Kafka guardam os offsets no checkpoint e o sink Kafka escreve dentro de uma <b>transação</b> que só é confirmada quando o checkpoint completa (commit em duas fases, <a href="../messaging/20-two-phase-commit.html">20</a>). Consumidores com <code>read_committed</code> não veem o que foi escrito depois do último checkpoint.</p></div>
+    <div class="case"><span class="who">Hazelcast Jet</span><h3>Snapshots distribuídos no motor de streaming</h3>
+      <p>O motor de streaming do Hazelcast (antes Jet) também tira snapshots periódicos do estado dos processadores com uma variante do Chandy-Lamport e oferece garantias <b>at-least-once</b> ou <b>exactly-once</b> por job, escolhidas na configuração.</p></div>
+    <div class="case"><span class="who">Kafka Streams · Spark</span><h3>O contraste: sem marcador global</h3>
+      <p>O Kafka Streams guarda o estado de cada tarefa num tópico de changelog e usa transações para amarrar offsets e saída, sem snapshot global. O Spark Structured Streaming processa em <b>micro-lotes</b>: a fronteira do lote já é um corte consistente, gravado no diretório de checkpoint.</p></div>
+    <div class="case"><span class="who">HPC e depuração</span><h3>Checkpoint coordenado e propriedades estáveis</h3>
+      <p>Aplicações paralelas longas (MPI) usam <b>checkpoint coordenado</b> para recomeçar depois de uma falha sem perder dias de cálculo. Na teoria de sistemas distribuídos, os snapshots também servem para detectar <b>deadlock</b> e <b>término</b>, que uma vez verdadeiros continuam verdadeiros.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Valores padrão estão indicados só onde são estáveis e bem conhecidos; onde dependem da versão, está escrito "varia". No Flink, vários nomes de chave mudaram entre versões: confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.interval</code></td><td>de quanto em quanto tempo um checkpoint é iniciado</td><td>desligado (sem valor)</td><td>esquecer de ligar e descobrir, na primeira queda, que o job recomeça do zero</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.mode</code></td><td><code>EXACTLY_ONCE</code> alinha barreiras; <code>AT_LEAST_ONCE</code> não alinha (registros depois da barreira entram no estado e se repetem na recuperação)</td><td><code>EXACTLY_ONCE</code></td><td>trocar para at-least-once "por desempenho" num job que soma valores</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.timeout</code></td><td>quanto um checkpoint pode durar antes de ser abortado</td><td>10 min</td><td>backpressure + alinhamento: checkpoints passam a expirar e nenhum completa</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.min-pause</code></td><td>pausa mínima entre o fim de um checkpoint e o início do próximo</td><td>0</td><td>intervalo menor que a duração: checkpoints emendados, como os 60% de marcadores do cenário 5</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.max-concurrent-checkpoints</code></td><td>quantos checkpoints podem estar em andamento ao mesmo tempo</td><td>1</td><td>aumentar sem necessidade multiplica barreiras e escrita no armazenamento</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.unaligned</code> (nome varia por versão)</td><td>liga as barreiras não alinhadas</td><td>false</td><td>ligar sem medir o tamanho: os buffers em voo entram em todo checkpoint (8000 registros no cenário 6)</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.aligned-checkpoint-timeout</code></td><td>começa alinhado e passa a não alinhado se o alinhamento demorar mais que isso</td><td>varia</td><td>achar que vale sem o não alinhado ligado</td></tr>
+      <tr><td>Flink</td><td class="param"><code>execution.checkpointing.tolerable-failed-checkpoints</code></td><td>quantas falhas seguidas de checkpoint o job aguenta antes de falhar</td><td>varia</td><td>deixar em 0 com armazenamento instável: o job reinicia por causa de um checkpoint perdido</td></tr>
+      <tr><td>Flink</td><td class="param"><code>state.backend.type</code></td><td>onde o estado vive: memória (<code>hashmap</code>) ou disco local (<code>rocksdb</code>)</td><td><code>hashmap</code></td><td>estado de dezenas de GB na memória do heap: GC longo e checkpoint lento</td></tr>
+      <tr><td>Flink</td><td class="param">checkpoint incremental (RocksDB)</td><td>envia só os arquivos novos desde o último checkpoint</td><td>false</td><td>checkpoint completo de um estado enorme a cada minuto</td></tr>
+      <tr><td>Flink</td><td class="param"><code>state.checkpoints.dir</code></td><td>armazenamento durável dos checkpoints (S3, HDFS…)</td><td>sem valor</td><td>usar disco local do TaskManager: some junto com a máquina</td></tr>
+      <tr><td>Flink</td><td class="param">retenção de checkpoint externalizado</td><td>mantém ou apaga o último checkpoint quando o job é cancelado</td><td>varia</td><td>cancelar o job para um deploy e perder o ponto de retomada; para deploy, use savepoint</td></tr>
+      <tr><td>Flink</td><td class="param"><code>taskmanager.network.memory.buffers-per-channel</code> · <code>floating-buffers-per-gate</code></td><td>quantos buffers de rede cada canal tem: é o "em voo" dos cenários 6 e 7</td><td>2 · 8</td><td>aumentar buffers para vazão e ver o alinhamento (e o checkpoint não alinhado) crescer junto</td></tr>
+      <tr><td>Flink</td><td class="param"><code>taskmanager.network.memory.buffer-debloat.enabled</code></td><td>ajusta os buffers ao tráfego para limitar o tempo de dados em voo</td><td>false</td><td>ignorar quando o alinhamento é lento por causa de buffers grandes</td></tr>
+      <tr><td>Kafka (produtor)</td><td class="param"><code>transaction.timeout.ms</code></td><td>quanto uma transação pode ficar aberta</td><td>60000</td><td>intervalo de checkpoint maior que o timeout: a transação expira antes do commit e o dado se perde</td></tr>
+      <tr><td>Kafka (broker)</td><td class="param"><code>transaction.max.timeout.ms</code></td><td>teto para o timeout pedido pelos produtores</td><td>900000 (15 min)</td><td>produtor pedindo mais que o teto: falha ao iniciar a transação</td></tr>
+      <tr><td>Kafka (consumidor)</td><td class="param"><code>isolation.level</code></td><td><code>read_committed</code> só entrega o que foi confirmado</td><td><code>read_uncommitted</code></td><td>consumidor a jusante lendo dados de checkpoints que depois foram descartados</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>processing.guarantee</code></td><td><code>at_least_once</code> ou <code>exactly_once_v2</code> (transações em vez de snapshot global)</td><td><code>at_least_once</code></td><td>supor que o estado é exato depois de uma queda sem ligar exactly-once</td></tr>
+      <tr><td>Kafka Streams</td><td class="param"><code>commit.interval.ms</code></td><td>de quanto em quanto tempo offsets e estado são confirmados</td><td>30000 (100 com exactly-once)</td><td>intervalo longo: mais trabalho refeito depois de uma queda</td></tr>
+      <tr><td>Spark Structured Streaming</td><td class="param"><code>checkpointLocation</code></td><td>onde ficam offsets e estado de cada micro-lote</td><td>sem valor</td><td>reaproveitar o diretório depois de mudar a consulta de forma incompatível</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça a duração, não só o sucesso</h3><p>A métrica que importa é a duração do checkpoint e, no alinhado, o tempo de alinhamento. Se ela se aproxima do intervalo, os checkpoints se acumulam (cenário 5) e a recuperação fica mais cara.</p></div>
+    <div class="note"><h3>Backpressure aparece primeiro no checkpoint</h3><p>Um checkpoint alinhado que leva muito mais que o normal é sintoma de buffers cheios em algum operador lento. Investigue o gargalo antes de trocar para não alinhado.</p></div>
+    <div class="note"><h3>Checkpoint × savepoint</h3><p>Checkpoint é para recuperação automática e pode ser apagado. Para deploy, mudança de paralelismo ou migração, tire um savepoint, que é retido e portável entre versões do job.</p></div>
+    <div class="note"><h3>Fonte que relê e saída que não repete</h3><p>O snapshot só garante o estado interno. A fonte precisa reler a partir de um offset e a saída precisa ser transacional ou idempotente (<a href="../messaging/14-exactly-once.html">14</a>); senão, "exactly-once" vale só dentro do job.</p></div>
+    <div class="note"><h3>Estado grande pede incremental</h3><p>Com dezenas de GB de estado, copiar tudo a cada intervalo satura a rede e o armazenamento. Checkpoint incremental envia só o que mudou; a recuperação lê a cadeia de arquivos.</p></div>
+    <div class="note"><h3>Teste a recuperação</h3><p>Derrube um TaskManager de propósito e confira a soma depois (como no cenário 7). Muitos jobs "com checkpoint" nunca recuperaram de verdade até o dia da primeira queda.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que não basta pedir a todos os nós que gravem o estado no mesmo horário?</summary>
+    <p>Porque o estado global inclui as mensagens em trânsito, e nenhum nó as tem. Mesmo com relógios perfeitos, o snapshot ingênuo errou o total nas 200 execuções do cenário 1 (faltaram em média 14,5 transferências). Com relógios desalinhados aparece o erro oposto: mensagens órfãs contadas duas vezes.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu parar todo o tráfego antes de gravar?" Funciona, mas é preciso esperar os canais esvaziarem, e o sistema fica parado durante a foto.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o problema é só sincronizar relógios (NTP, PTP).</p></details>
+  <details><summary>O que é um corte consistente?</summary>
+    <p>É um conjunto de pontos de gravação, um por nó, em que nenhuma mensagem foi recebida antes do corte e enviada depois dele. Um snapshot correto é um corte consistente mais o conteúdo dos canais que o cruzam (enviadas antes, recebidas depois).</p>
+    <p class="fu"><b>Follow-up:</b> "Como você verifica isso num teste?" Classifique cada mensagem pelo lado do corte em que foi enviada e recebida, como a demo faz: órfãs precisam ser zero e as que cruzam o corte precisam estar exatamente nos canais gravados.</p>
+    <p class="pit"><b>Erro comum:</b> definir consistência por horário ("todos gravaram dentro de 1 ms").</p></details>
+  <details><summary>Como funciona o algoritmo de Chandy-Lamport?</summary>
+    <p>O iniciador grava o próprio estado e manda um marcador por cada canal de saída. Um nó que recebe o primeiro marcador grava o estado, marca aquele canal como vazio, passa a gravar os outros canais de entrada e repassa marcadores. Cada canal para de ser gravado quando o marcador dele chega. No roteiro, deu 70 + 110 + 110 + 10 no canal C → A = 300.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando o snapshot termina?" Quando todo nó recebeu um marcador por cada canal de entrada. Juntar as partes num lugar só é um passo à parte, que o algoritmo não especifica.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer de gravar os canais e guardar só os estados locais.</p></details>
+  <details><summary>Por que o algoritmo exige canais FIFO?</summary>
+    <p>Porque o marcador é a fronteira do corte dentro do canal: o que chega antes dele foi enviado antes de o remetente gravar. Sem FIFO, ele ultrapassa mensagens: no cenário 3, 198 de 200 snapshots erraram o total, com faltas e sobras.</p>
+    <p class="fu"><b>Follow-up:</b> "E se minha rede não garante ordem?" Use uma variante como Lai-Yang (cor em cada mensagem e contador de mensagens brancas por canal), que acertou 200 de 200, ou numere as mensagens por canal para reordenar no destino.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que TCP resolve sempre. Resolve dentro de uma conexão; se o "canal" lógico usa várias conexões ou reconecta, a ordem pode quebrar.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Quanto custa um snapshot?</summary>
+    <p>Um marcador por canal (n(n − 1) num grafo completo: 992 com 32 nós), mais o espaço das mensagens em voo e o tempo para o marcador atravessar a rede. No grafo completo, a duração ficou entre 11 e 18 ms para 4 a 32 nós; no anel de 16, 65,8 ms, porque o marcador dá a volta (cenário 4).</p>
+    <p class="fu"><b>Follow-up:</b> "E num job de streaming?" Os canais são as arestas do grafo do job, então o número de barreiras é proporcional a elas, não a n².</p>
+    <p class="pit"><b>Erro comum:</b> ignorar que dobrar o tráfego mais que dobra o que é gravado nos canais (25,1 → 56,8 mensagens).</p></details>
+  <details><summary>O estado gravado existiu de verdade em algum instante?</summary>
+    <p>Não necessariamente. O algoritmo garante que ele é alcançável: há uma ordem dos mesmos eventos, compatível com a causalidade, que passa por ele. No roteiro, nunca houve um instante real com A = 70 e B = 110 ao mesmo tempo, mas a soma e as relações causais estão certas.</p>
+    <p class="fu"><b>Follow-up:</b> "Então para que serve?" Para propriedades estáveis (deadlock, término, invariantes como o total) e para recuperação: recomeçar de um estado possível é tão bom quanto de um estado real.</p>
+    <p class="pit"><b>Erro comum:</b> usar o snapshot para responder "qual era o saldo de A às 12:00".</p></details>
+  <details><summary>Como o Flink aplica essa ideia?</summary>
+    <p>As fontes gravam os offsets e injetam barreiras no fluxo. Cada operador grava o estado quando a barreira passa e repassa a barreira. Com várias entradas, o modo alinhado bloqueia a entrada que já viu a barreira até ela chegar pelas outras. O checkpoint completa quando todos os operadores confirmaram ao coordenador (JobManager).</p>
+    <p class="fu"><b>Follow-up:</b> "Por que alinhar?" Para não precisar gravar canais: o que chegou depois da barreira espera e o que veio antes já está no estado.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o Flink "pausa o job" durante o checkpoint. Só a entrada alinhada espera, e a gravação do estado é assíncrona.</p></details>
+  <details><summary>Barreira alinhada ou não alinhada?</summary>
+    <p>Sem backpressure, dá no mesmo (cenário 6, 0 ms nos dois). Com backpressure, o alinhado espera o buffer cheio drenar (20 ms com 2000 registros, 80 ms com 8000) e trava a outra entrada, enquanto o não alinhado termina na hora, mas grava os buffers (2000 ou 8000 registros a mais). Escolha pelo que dói mais: checkpoints que expiram ou checkpoints maiores.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para ter os dois?" Sim: começar alinhado e passar a não alinhado depois de um tempo de alinhamento.</p>
+    <p class="pit"><b>Erro comum:</b> ligar o não alinhado para "consertar" o backpressure. Ele só faz o checkpoint passar; o operador lento continua lento.</p></details>
+  <details><summary>Como a recuperação dá exactly-once no estado?</summary>
+    <p>Restaurando o estado de cada operador, devolvendo os registros em voo (no não alinhado) e relendo as fontes a partir dos offsets do mesmo checkpoint. No cenário 7, isso deu a soma exata e refez só 8000 registros; sem os registros em voo, faltaram 11000; com as fontes desde o começo, a soma ficou 176000 acima.</p>
+    <p class="fu"><b>Follow-up:</b> "E a saída para fora do job?" Precisa de sink transacional (commit quando o checkpoint completa) ou idempotente; senão, o que saiu entre o checkpoint e a queda sai de novo.</p>
+    <p class="pit"><b>Erro comum:</b> chamar de exactly-once um job que grava no banco a cada registro sem chave de idempotência.</p></details>
+  <details><summary>Dá para ter vários iniciadores ou snapshots ao mesmo tempo?</summary>
+    <p>Sim. Vários iniciadores do mesmo snapshot funcionam porque cada nó grava uma vez só, no primeiro gatilho (56 marcadores, como com um iniciador). Snapshots diferentes levam identificador no marcador e estado separado por snapshot: os 9 snapshots a cada 10 ms deram todos certo (cenário 5).</p>
+    <p class="fu"><b>Follow-up:</b> "Qual o problema então?" Custo: com intervalo próximo da duração, há sempre vários em andamento (504 marcadores para 835 transferências).</p>
+    <p class="pit"><b>Erro comum:</b> usar o mesmo identificador para snapshots diferentes e misturar as gravações.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>E se um nó cair no meio do snapshot?</summary>
+    <p>Aquele snapshot não completa, porque faltam o estado do nó e os marcadores dos canais dele. Ele é abortado (no Flink, por falha ou por timeout) e o sistema recomeça do último checkpoint completo. Por isso um checkpoint só vale depois de confirmado por todos.</p>
+    <p class="fu"><b>Follow-up:</b> "E se os checkpoints falharem várias vezes seguidas?" O job fica sem ponto de retomada recente; há uma configuração de quantas falhas tolerar antes de reiniciar o job.</p>
+    <p class="pit"><b>Erro comum:</b> recuperar de um checkpoint parcial "porque a maioria dos operadores gravou".</p></details>
+  <details><summary>Por que não usar relógios lógicos em vez de marcadores?</summary>
+    <p>Dá para definir um corte consistente por relógio de Lamport ("todos gravam no tempo lógico T"), mas cada nó precisa saber quando já recebeu tudo com carimbo menor que T, e isso exige ordem e confirmação por canal, que é o que o marcador entrega de graça. Veja <a href="28-logical-clocks.html">28</a> para a relação entre causalidade e cortes.</p>
+    <p class="fu"><b>Follow-up:</b> "E relógio físico com incerteza limitada?" Ajuda a escolher um instante, mas não grava os canais: o cenário 1 errou mesmo com relógios perfeitos.</p>
+    <p class="pit"><b>Erro comum:</b> confundir "corte consistente" com "instante simultâneo".</p></details>
+  <details><summary>O checkpoint ficou grande e lento. O que você faz?</summary>
+    <p>Primeiro meça onde está o tempo: alinhamento (backpressure), escrita do estado ou envio ao armazenamento. Depois: checkpoint incremental para estado grande, menos buffers em voo (ou ajuste automático) para alinhar mais rápido, não alinhado se o problema é o alinhamento, e intervalo com pausa mínima para não emendar checkpoints.</p>
+    <p class="fu"><b>Follow-up:</b> "E o custo da recuperação?" Intervalo maior refaz mais trabalho depois de uma queda: no cenário 7, os 80 ms entre o checkpoint alinhado e a queda viraram 8000 registros reprocessados.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o timeout do checkpoint até "parar de falhar" sem olhar a causa.</p></details>
+  <details><summary>O Kafka Streams não tira snapshot global. Como ele recupera?</summary>
+    <p>Cada tarefa tem o próprio estado local, copiado num tópico de changelog, e lê partições próprias. Como o estado de uma tarefa só depende da entrada dela, não é preciso um corte entre tarefas: com exactly-once, offsets, changelog e saída são confirmados juntos numa transação por tarefa.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando isso não basta?" Quando o estado de um operador depende de várias entradas que precisam ser vistas no mesmo ponto, que é o caso que as barreiras resolvem.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que todo sistema de streaming com exactly-once usa Chandy-Lamport.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: rede e relógio simulados, em microssegundos; canais confiáveis, sem perda nem duplicata. Sorteios com semente fixa (SplitMix64), então a saída é a mesma em toda execução. Banco aleatório: cada nó começa com 1000 e transfere de 1 a 50 a cada intervalo exponencial de média 1 ms (até 100 ms). Cada mensagem, inclusive o marcador, leva 1 ms mais uma exponencial de média 2 ms. Com FIFO, uma mensagem nunca é entregue antes da anterior do mesmo canal. Cenário 1: o desvio de cada relógio é uniforme no intervalo indicado. Cenário 4: média de 50 execuções por linha. Cenários 6 e 7: modelo em passos de 1 µs; J processa um registro a cada 10 µs, lendo as entradas em rodízio. A barreira não alinhada chega a J no mesmo instante em que é injetada. O tempo de escrever o checkpoint e o de reiniciar depois da queda não são modelados. O simulador do topo é uma tradução das regras de <code>Bank</code> para JavaScript, só com o roteiro de 3 nós.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/snapshot/SnapshotDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=86</code>.</p>
+</section>
+
+</main>
+
+<script>
+// Porta em JS do Bank.java (só o roteiro de 3 nós), para o simulador da página.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const N = ["A", "B", "C"];
+  // [instante µs, de, para, valor, atraso µs]: o mesmo roteiro de SnapshotDemo.script()
+  const SCRIPT = [[0, 0, 1, 30, 5000], [1000, 1, 2, 20, 2000], [3500, 2, 0, 10, 4000], [6000, 0, 2, 5, 2000]];
+  const SEND = 0, DELIVER = 1, INIT = 2;
+  const fmt = (us) => (us / 1000).toFixed(3).replace(".", ",");
+
+  function makeBank(cfg) {
+    const n = 3;
+    const S = { cfg, now: 0, seq: 0, q: [], bal: [100, 100, 100], logs: [], transfers: [], markers: 0, nextId: 0, events: 0 };
+    S.rec = [0, 1, 2].map(() => ({ recorded: false, balance: 0, at: 0, doneAt: -1, recording: [false, false, false], closed: [false, false, false], chan: [[], [], []], expect: [-1, -1, -1], closedCount: 0 }));
+    S.whiteSent = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    S.whiteRecv = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    S.last = [[-Infinity, -Infinity, -Infinity], [-Infinity, -Infinity, -Infinity], [-Infinity, -Infinity, -Infinity]];
+    const push = (t, kind, m, node) => S.q.push({ t, seq: S.seq++, kind, m, node });
+    const incoming = (from, to) => from !== to;
+    const mask = (j) => (S.rec[j].recorded ? 1 : 0);
+    const log = (s) => S.logs.push(`t = ${fmt(S.now).padStart(6)} ms  ${s}`);
+
+    if (cfg.algo === "NAIVE") for (let j = 0; j < n; j++) push(cfg.at, INIT, null, j);
+    else push(cfg.at, INIT, null, cfg.ini);
+    for (const [at, from, to, amount, delay] of SCRIPT) push(at, SEND, { from, to, amount, delay }, from);
+
+    function transmit(m, delay) {
+      m.id = S.nextId++;
+      m.sendT = S.now;
+      let t = S.now + delay;
+      if (cfg.fifo) { t = Math.max(t, S.last[m.from][m.to] + 1); S.last[m.from][m.to] = t; }
+      push(t, DELIVER, m, m.to);
+    }
+    function doSend(e) {
+      const m = e.m, i = e.node;
+      if (S.bal[i] < m.amount) return;
+      S.bal[i] -= m.amount;
+      m.sentMask = mask(i);
+      if (!S.rec[i].recorded) S.whiteSent[i][m.to]++;
+      S.transfers.push(m);
+      transmit(m, m.delay);
+      log(`${N[i]} envia ${m.amount} a ${N[m.to]} (saldo ${S.bal[i]})`);
+    }
+    function record(j, why) {
+      const r = S.rec[j];
+      r.recorded = true; r.balance = S.bal[j]; r.at = S.now;
+      if (cfg.algo === "NAIVE") { r.doneAt = S.now; log(`${N[j]} grava saldo ${S.bal[j]} (relógio local)`); return; }
+      for (let i = 0; i < n; i++) if (incoming(i, j)) r.recording[i] = true;
+      let out = "";
+      for (let k = 0; k < n; k++) {
+        if (!incoming(j, k)) continue;
+        const mk = { from: j, to: k, marker: true, whiteCount: S.whiteSent[j][k], sentMask: mask(j) };
+        S.markers++;
+        transmit(mk, cfg.md);
+        out += (out ? ", " : "") + N[k];
+        if (cfg.algo === "LY") out += ` [brancas: ${mk.whiteCount}]`;
+      }
+      log(`${N[j]} grava saldo ${S.bal[j]}${why}; marcador para ${out}`);
+    }
+    function close(j, i) {
+      const r = S.rec[j];
+      if (r.closed[i]) return;
+      r.closed[i] = true; r.recording[i] = false; r.closedCount++;
+      const c = r.chan[i];
+      const sum = c.reduce((a, m) => a + m.amount, 0);
+      log(`${N[j]} fecha canal ${N[i]}→${N[j]}: ${c.length ? `${c.length} msg, ${sum}` : "vazio"}`);
+      if (r.closedCount === n - 1) r.doneAt = S.now;
+    }
+    function checkComplete(j, i) {
+      const r = S.rec[j];
+      if (!r.closed[i] && r.expect[i] >= 0 && S.whiteRecv[j][i] === r.expect[i]) close(j, i);
+    }
+    function deliver(e) {
+      const m = e.m, j = m.to, i = m.from, r = S.rec[j];
+      m.recvT = S.now;
+      if (m.marker) {
+        log(`${N[j]} recebe marcador de ${N[i]}`);
+        if (!r.recorded) record(j, ` (1º marcador, de ${N[i]})`);
+        if (cfg.algo === "CL") close(j, i);
+        else { r.expect[i] = m.whiteCount; checkComplete(j, i); }
+        return;
+      }
+      if (cfg.algo === "LY" && m.sentMask === 1 && !r.recorded) record(j, ` (mensagem vermelha de ${N[i]} antes de aplicar)`);
+      m.recvMask = mask(j);
+      if (cfg.algo === "CL" && r.recorded && r.recording[i]) r.chan[i].push(m);
+      if (cfg.algo === "LY" && m.sentMask === 0) { S.whiteRecv[j][i]++; if (r.recorded) r.chan[i].push(m); }
+      S.bal[j] += m.amount;
+      const inChan = r.chan[i].includes(m);
+      log(`${N[j]} recebe ${m.amount} de ${N[i]} (saldo ${S.bal[j]})${inChan ? " → gravada no canal" : ""}`);
+      if (cfg.algo === "LY" && r.recorded) checkComplete(j, i);
+    }
+    S.step = () => {
+      if (!S.q.length) return false;
+      let bi = 0;
+      for (let k = 1; k < S.q.length; k++) {
+        const a = S.q[k], b = S.q[bi];
+        if (a.t < b.t || (a.t === b.t && a.seq < b.seq)) bi = k;
+      }
+      const e = S.q.splice(bi, 1)[0];
+      S.now = e.t;
+      S.events++;
+      if (e.kind === SEND) doSend(e);
+      else if (e.kind === DELIVER) deliver(e);
+      else if (!S.rec[e.node].recorded) record(e.node, cfg.algo === "NAIVE" ? "" : " (iniciador)");
+      return true;
+    };
+    S.result = () => {
+      let bal = 0, chan = 0;
+      const recorded = new Set();
+      S.rec.forEach((r) => { if (r.recorded) bal += r.balance; r.chan.forEach((c) => c.forEach((m) => { chan += m.amount; recorded.add(m); })); });
+      const lost = [], orphans = [];
+      for (const m of S.transfers) {
+        if (m.recvT === undefined) continue;
+        const sent = m.sentMask === 1, recv = m.recvMask === 1;
+        if (sent === recv) continue;
+        if (!sent) { if (!recorded.has(m)) lost.push(m); } else orphans.push(m);
+      }
+      return { bal, chan, total: bal + chan, lost, orphans, done: !S.q.length, complete: S.rec.every((r) => r.recorded && r.doneAt >= 0) };
+    };
+    return S;
+  }
+
+  let S;
+  const cfg = () => ({ algo: $("algo").value, fifo: $("fifo").checked, ini: +$("ini").value, at: Math.round(+$("at").value * 1000), md: Math.round(+$("md").value * 1000) });
+  const ms1 = (v) => (+v).toFixed(1).replace(".", ",") + " ms";
+
+  function render() {
+    const c = S.cfg;
+    $("clock").textContent = `t = ${fmt(S.now)} ms`;
+    let html = "";
+    for (let j = 0; j < 3; j++) {
+      const r = S.rec[j];
+      const role = c.algo !== "NAIVE" && j === c.ini ? "iniciador" : r.recorded ? `gravou em ${fmt(r.at)} ms` : "não gravou";
+      let chans = "";
+      if (c.algo === "NAIVE") chans = `<div class="chan">canais não são gravados</div>`;
+      else {
+        for (let i = 0; i < 3; i++) {
+          if (i === j) continue;
+          const list = r.chan[i].map((m) => m.amount).join(", ");
+          const name = `${N[i]}→${N[j]}`;
+          if (!r.recorded) chans += `<div class="chan">${name}: —</div>`;
+          else if (r.closed[i]) chans += `<div class="chan done">${name}: fechado, ${list ? "[" + list + "]" : "vazio"}</div>`;
+          else chans += `<div class="chan open">${name}: gravando ${list ? "[" + list + "]" : "[]"}${c.algo === "LY" && r.expect[i] >= 0 ? ` · espera ${r.expect[i]} branca(s), recebeu ${S.whiteRecv[j][i]}` : ""}</div>`;
+        }
+      }
+      html += `<div class="ncard${r.recorded ? " rec" : ""}"><h3>${N[j]}<span>${role}</span></h3>
+        <div class="bal"><span>saldo atual <b>${S.bal[j]}</b></span><span>gravado <b>${r.recorded ? r.balance : "—"}</b></span></div>
+        <div class="chans">${chans}</div></div>`;
+    }
+    $("nodes").innerHTML = html;
+    const pend = S.q.filter((e) => e.kind === DELIVER).sort((a, b) => a.t - b.t || a.seq - b.seq);
+    $("flight").innerHTML = pend.length ? pend.map((e) => {
+      const m = e.m;
+      const what = m.marker ? `marcador${c.algo === "LY" ? ` [brancas: ${m.whiteCount}]` : ""}` : `${m.amount}${c.algo === "LY" ? (m.sentMask ? " vermelha" : " branca") : ""}`;
+      return `<div class="${m.marker ? "mkl" : ""}">${N[m.from]}→${N[m.to]} ${what} · chega ${fmt(e.t)} ms</div>`;
+    }).join("") : "<div>nenhuma</div>";
+    const logs = S.logs.slice(-9);
+    $("evlog").innerHTML = logs.length ? logs.map((l) => `<div class="${/marcador/.test(l) ? "mkl" : ""}">${l}</div>`).join("") : "<div>—</div>";
+    const res = S.result();
+    const any = S.rec.some((r) => r.recorded);
+    $("sBal").textContent = any ? res.bal : "—";
+    $("sChan").textContent = any && c.algo !== "NAIVE" ? res.chan : "—";
+    $("sTot").textContent = res.done && any ? res.total : any ? "em andamento" : "—";
+    $("sMk").textContent = S.markers;
+  }
+
+  function conclude() {
+    const res = S.result(), el = $("msg");
+    if (!res.done) return;
+    const lost = res.lost.map((m) => `${m.amount} de ${N[m.from]} para ${N[m.to]}`).join(", ");
+    const orph = res.orphans.map((m) => `${m.amount} de ${N[m.from]} para ${N[m.to]}`).join(", ");
+    if (res.total === 300) {
+      el.className = "msg ok";
+      el.textContent = `Snapshot correto: ${res.bal} nos saldos + ${res.chan} nos canais = 300. ${S.markers ? S.markers + " marcadores, um por canal." : "Nada estava em trânsito no instante escolhido."}`;
+    } else {
+      el.className = "msg bad";
+      let t = `Snapshot errado: ${res.total} em vez de 300.`;
+      if (lost) t += ` Em trânsito no corte e não gravado: ${lost}.`;
+      if (orph) t += ` Contado duas vezes (órfã: enviada depois do corte, recebida antes): ${orph}.`;
+      el.textContent = t;
+    }
+  }
+
+  function describe() {
+    const el = $("msg");
+    const l = S.logs[S.logs.length - 1] || "";
+    el.className = "msg idle";
+    el.textContent = l ? l.replace(/^t = +/, "t = ") : "Clique em \"Próximo evento\".";
+  }
+
+  function step() { if (S.step()) { render(); describe(); conclude(); } }
+  function runAll() { let g = 0; while (S.step() && g++ < 500); render(); describe(); conclude(); }
+  function reset() {
+    $("atV").textContent = ms1($("at").value);
+    $("mdV").textContent = ms1($("md").value);
+    $("ini").disabled = $("algo").value === "NAIVE";
+    $("md").disabled = $("algo").value === "NAIVE";
+    S = makeBank(cfg());
+    render();
+    $("msg").className = "msg idle";
+    $("msg").textContent = $("algo").value === "NAIVE"
+      ? "Clique em \"Próximo evento\": cada nó vai gravar o saldo quando o relógio dele chegar ao instante escolhido."
+      : "Clique em \"Próximo evento\": o iniciador grava o saldo no instante escolhido e manda marcadores.";
+  }
+  const PRESETS = { naive: ["NAIVE", true], cl: ["CL", true], clnf: ["CL", false], ly: ["LY", false] };
+  function preset(p) {
+    const [algo, fifo] = PRESETS[p];
+    $("algo").value = algo; $("fifo").checked = fifo; $("ini").value = "0"; $("at").value = "2"; $("md").value = "2";
+    document.querySelectorAll("[data-p]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.p === p)));
+    reset();
+  }
+  $("bStep").onclick = step;
+  $("bRun").onclick = runAll;
+  $("bReset").onclick = reset;
+  ["algo", "fifo", "ini", "at", "md"].forEach((id) => ($(id).oninput = () => { document.querySelectorAll("[data-p]").forEach((b) => b.setAttribute("aria-pressed", "false")); reset(); }));
+  document.querySelectorAll("[data-p]").forEach((b) => (b.onclick = () => preset(b.dataset.p)));
+  window.snapSim = { preset, step, runAll, reset, get state() { return S; }, makeBank };
+  preset("cl");
+
+  // ---------------- gráfico do cenário 4
+  const data = [["4 nós", 3.0, "var(--chart)"], ["8 nós", 7.0, "var(--chart)"], ["16 nós", 15.0, "var(--chart)"], ["32 nós", 31.1, "var(--chart)"], ["anel, 16", 1.0, "var(--moved)"]];
+  const W = 640, H = 280, L = 48, B = 236, top = 24, max = 35;
+  const y = (v) => B - (v / max) * (B - top);
+  let svg = "";
+  for (const g of [0, 10, 20, 30]) svg += `<line class="grid" x1="${L}" x2="${W - 8}" y1="${y(g)}" y2="${y(g)}"/><text class="axis-t" x="${L - 6}" y="${y(g) + 4}" text-anchor="end">${g}%</text>`;
+  svg += `<text class="axis-t" x="${L}" y="12">marcadores de um snapshot ÷ transferências em 100 ms</text>`;
+  const gw = (W - L - 16) / data.length, bw = Math.min(56, gw * 0.55);
+  data.forEach(([lbl, v, col], i) => {
+    const x = L + 8 + i * gw + (gw - bw) / 2;
+    const txt = v.toFixed(1).replace(".", ",") + "%";
+    svg += `<rect x="${x}" y="${y(v)}" width="${bw}" height="${B - y(v)}" rx="3" fill="${col}"><title>${lbl}: ${txt}</title></rect>`;
+    svg += `<text class="lbl" x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle">${txt}</text>`;
+    svg += `<text class="axis-t" x="${x + bw / 2}" y="${B + 18}" text-anchor="middle">${lbl}</text>`;
+  });
+  $("costChart").innerHTML = svg;
+})();
+</script>

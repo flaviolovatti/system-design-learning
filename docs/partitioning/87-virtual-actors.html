@@ -1,0 +1,1008 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Atores Virtuais Orleans</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12 (acento verde-azulado, tema particionamento e replicação).
+   Simulador de atores no topo; depois turnos → reentrância → arquitetura do diretório → ativação e ociosidade → placement → ativação única em falhas → ator quente → timer × reminder → silo novo → comparação → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo.
+   Gráfico: só --chart, cor validada com o validador do dataviz no exemplo 71. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --chart: #008C84;
+  --moved: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { max-width: 100%; font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.95rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+
+
+
+/* ---------- Simulador de atores ---------- */
+.actors { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.acard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--surface); }
+.acard h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.acard.on { border-top: 3px solid var(--accent); }
+.acard.boot { border-top: 3px dashed var(--warn); }
+.acard .kv { font-family: var(--font-mono); font-size: 0.8rem; display: flex; justify-content: space-between; gap: 8px; }
+.acard .kv b { font-weight: 600; }
+.mbox { display: flex; flex-wrap: wrap; gap: 4px; min-height: 1.6em; }
+.mbox span { font-family: var(--font-mono); font-size: 0.72rem; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); }
+.mbox em { font-size: 0.78rem; color: var(--muted); font-style: normal; }
+.pill.idle { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.evlog { font-family: var(--font-mono); font-size: 0.74rem; background: var(--bg); border-radius: 10px; padding: 10px 12px; min-height: 3.4em; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.evlog .new { color: var(--accent); font-weight: 600; }
+.evlog .red { color: var(--bad); }
+.simbox-h { font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; display: block; }
+.bars-chart .lbl { font-family: var(--font-mono); font-size: 11px; fill: var(--fg); }
+.bars-chart svg { max-width: 720px; margin: 0 auto; }
+svg .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+svg .band { fill: var(--bad-soft); }
+svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.8; stroke-dasharray: 5 4; }
+.formula.rules div { font-family: var(--font-body); font-size: 0.95rem; }
+table.num td { white-space: nowrap; }
+table.num.t2 td:nth-child(2) { text-align: left; font-family: var(--font-body); font-size: 0.88rem; }
+table.num.t2 th:nth-child(2) { text-align: left; }
+main ul { margin: 0; padding-left: 1.2em; max-width: 68ch; display: flex; flex-direction: column; gap: 6px; }
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
+    <a href="84-chain-replication.html">84 · Chain replication</a>
+    <a href="85-byzantine-fault-tolerance.html">85 · Tolerância a falhas bizantinas</a>
+    <a href="86-distributed-snapshot.html">86 · Snapshot distribuído</a>
+    <a href="87-virtual-actors.html" aria-current="page">87 · Virtual actors</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 87 · particionamento e replicação</span>
+  <h1>Atores virtuais, no estilo do Orleans</h1>
+  <p class="lede">Um <strong>ator</strong> é um pedaço de estado com uma caixa de entrada, e as mensagens dela são processadas uma de cada vez. Um ator <strong>virtual</strong> vai além: ele "existe sempre". Ninguém cria nem destrói o ator. O runtime o <strong>ativa</strong> na primeira mensagem, escolhe em que servidor (silo) ele vai morar, carrega o estado e o tira da memória quando fica ocioso. Quem chama só sabe o id (<code>jogador/42</code>). Esta página mede o que isso compra e o que custa: estado sem lock, o deadlock e a intercalação da reentrância, a memória × a latência da ativação, o placement e o diretório, o ator duplicado numa partição, o ator quente, timer × reminder e a entrada de um silo novo.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Mande mensagens a atores que ainda não existem</h2>
+  <p>Escolha um roteiro e avance evento a evento. Os atores começam <strong>inativos</strong>: a primeira mensagem dispara a ativação (5 ms para carregar o estado) e só depois o turno começa. Cada mensagem leva 0,5 ms de rede. O simulador é uma tradução para JavaScript da classe <code>Runtime</code> da demo em Java e reproduz, linha a linha, os roteiros dos cenários 1 e 2.</p>
+  <div class="sim">
+    <div class="params">
+      <div><span class="group-label">roteiro</span>
+        <select id="script" aria-label="Roteiro">
+          <option value="counter">contador: 3 incrementos</option>
+          <option value="cycle">ciclo: A chama B, que chama A</option>
+          <option value="withdraw">saque: 2 × 80 com saldo 100</option>
+        </select></div>
+      <div><span class="group-label">modo do ator</span>
+        <select id="mode" aria-label="Modo do ator">
+          <option value="NON_REENTRANT">não reentrante (padrão)</option>
+          <option value="REENTRANT">reentrante</option>
+          <option value="REENTRANT_RESERVE">reentrante, reserva antes de esperar</option>
+        </select></div>
+    </div>
+    <div class="row">
+      <span class="group-label" style="margin:0">roteiros prontos:</span>
+      <button type="button" data-p="counter:NON_REENTRANT">Contador · turno único</button>
+      <button type="button" data-p="counter:REENTRANT">Contador · reentrante</button>
+      <button type="button" data-p="cycle:NON_REENTRANT">Ciclo · deadlock</button>
+      <button type="button" data-p="cycle:REENTRANT">Ciclo · reentrante</button>
+      <button type="button" data-p="withdraw:REENTRANT">Saque · reentrante</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="bStep">Próximo evento</button>
+      <button type="button" id="bRun">Rodar até o fim</button>
+      <button type="button" id="bReset">Recomeçar</button>
+      <span class="hint" id="clock">t = 0,000 ms</span>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Clique em "Próximo evento".</div>
+    <div class="actors" id="actors" aria-label="Atores"></div>
+    <div><span class="simbox-h">últimos eventos</span><div class="evlog" id="evlog"></div></div>
+    <div class="stats">
+      <div class="stat"><span class="l">mensagens enviadas</span><span class="n" id="sMsg">0</span></div>
+      <div class="stat"><span class="l">ativações</span><span class="n" id="sAct">0</span></div>
+      <div class="stat"><span class="l">resultado</span><span class="n" id="sRes">—</span></div>
+      <div class="stat"><span class="l">esperado</span><span class="n" id="sExp">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) "Contador · turno único": o segundo incremento só começa quando o primeiro grava, e o valor final é 3. (2) "Contador · reentrante": os três turnos leem 0 antes de alguém gravar e o final é 1. É o mesmo erro de um objeto compartilhado sem lock. (3) "Ciclo · deadlock": A espera B, B espera A, e A.pong fica na caixa de entrada até a chamada expirar em 30 s. (4) "Ciclo · reentrante": A.pong entra enquanto A.start espera e tudo termina em 13 ms. (5) "Saque · reentrante": os dois saques passam na checagem antes de algum debitar, e o saldo fica em −60. Troque o modo para "reserva antes de esperar" e veja o segundo ser recusado.</p>
+</section>
+
+<section aria-labelledby="turn-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 1</span>
+  <h2 id="turn-h">Um turno por vez: o estado do ator não precisa de lock</h2>
+  <p>Um ator nunca roda dois trechos de código ao mesmo tempo. Cada trecho entre dois <code>await</code> é um <strong>turno</strong>. No modo padrão (não reentrante), o próximo pedido só começa quando o atual responde, mesmo que ele esteja parado esperando o banco. Por isso o ator lê, espera e grava sem lock e sem perder incremento. No roteiro do simulador, os três clientes recebem 1, 2 e 3.</p>
+  <p>Em carga, 50 clientes em laço fechado mandam 20 incrementos cada (1000 no total), com 1 a 3 ms de E/S no meio do turno:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Modo</th><th>Valor final</th><th>Perdidos</th><th>Duração</th><th>Pedidos/s</th><th>p50</th><th>p99</th></tr></thead>
+      <tbody>
+        <tr><td>sem turno (await intercalado)</td><td>30</td><td>970</td><td>68,860 ms</td><td>14522</td><td>3,056 ms</td><td>8,324 ms</td></tr>
+        <tr class="us"><td>1 ator (turno único)</td><td>1000</td><td>0</td><td>2.007,532 ms</td><td>498</td><td>99,583 ms</td><td>109,366 ms</td></tr>
+        <tr><td>10 atores, 1 por chave</td><td>1000</td><td>0</td><td>216,000 ms</td><td>4630</td><td>10,043 ms</td><td>14,559 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Três leituras. Sem turno, 970 dos 1000 incrementos se perdem: cada um lê um valor velho e grava por cima. Com turno único, todos estão lá, mas um ator só faz um pedido por vez: 498 por segundo, porque cada turno inclui os ~2 ms de E/S, e a fila de 50 clientes leva o p50 a 99,6 ms. O modelo escala com <strong>muitos atores</strong>, não com um ator rápido: com 10 contadores, um por chave, a vazão sobe para 4630 por segundo. É o mesmo raciocínio do sharding (<a href="29-sharding.html">29</a>), só que a unidade é o ator.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/partitioning/actors/Runtime.java</span>
+<pre><code><span class="c">// roda o que estiver pronto, um trecho por vez</span>
+<span class="k">private void</span> pump(Actor a) {
+    <span class="k">if</span> (!a.status.equals(<span class="k">"ativo"</span>)) <span class="k">return</span>;
+    <span class="k">while</span> (<span class="k">true</span>) {
+        <span class="k">if</span> (now &lt; a.busyUntil) { schedulePumpAt(a, a.busyUntil); <span class="k">return</span>; }
+        <span class="k">if</span> (!a.conts.isEmpty()) { a.conts.poll().run(); <span class="k">continue</span>; }
+<span class="hl">        <span class="k">if</span> (!a.mailbox.isEmpty() &amp;&amp; (a.reentrant || a.inFlight == 0)) {</span>
+            Req r = a.mailbox.poll();
+            a.inFlight++;
+            a.handler.handle(a, <span class="k">new</span> Ctx(a, r), r.msg, r.arg);
+            <span class="k">continue</span>;
+        }
+        <span class="k">return</span>;
+    }
+}</code></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">TurnScenarios.java · o turno do contador</span>
+<pre><code>(self, ctx, msg, arg) -&gt; {
+    <span class="k">long</span> v = self.state;           <span class="c">// lê</span>
+    ctx.await(io, () -&gt; {          <span class="c">// espera o banco</span>
+        self.state = v + <span class="k">1</span>;        <span class="c">// grava</span>
+        ctx.reply(self.state);
+    });
+}
+<span class="c">// não reentrante: o próximo inc espera o reply</span>
+<span class="c">// reentrante: o próximo inc lê v enquanto este espera</span></code></pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="re-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 2</span>
+  <h2 id="re-h">Reentrância: deadlock em ciclo × intercalação que quebra invariantes</h2>
+  <p>O turno único tem um preço: se A chama B e B chama A de volta, A não aceita a chamada, porque ainda está no pedido que fez a chamada a B. Nada avança até a chamada expirar. A demo usa um timeout de chamada de 30 s, o mesmo valor do <code>ResponseTimeout</code> padrão do Orleans (veja a tabela de configurações):</p>
+  <div class="table-wrap">
+    <table class="num t2">
+      <thead><tr><th>Roteiro</th><th>Modo de A</th><th>Resultado</th><th>Tempo até a resposta</th></tr></thead>
+      <tbody>
+        <tr><td>A → B → A</td><td>não reentrante</td><td><span class="pill bad">TIMEOUT</span></td><td>30.006,000 ms</td></tr>
+        <tr><td>A → B → A</td><td>reentrante</td><td><span class="pill ok">7</span></td><td>13,000 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Reentrância resolve o ciclo, mas devolve o problema que o turno tinha resolvido: enquanto um pedido espera, outro pode entrar e mudar o estado. No saque, o turno confere o saldo, espera a checagem de fraude (5 ms) e debita. Reentrante, os dois saques de 80 passam na conferência antes de qualquer débito e o saldo termina em <strong>−60</strong>. Em carga, 1000 contas com 100 de saldo, cada uma com 2 a 4 saques de 30 a 80 em 20 ms:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Modo</th><th>Saques</th><th>Recusados</th><th>Contas negativas</th><th>Menor saldo</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>não reentrante</td><td>2982</td><td>1526</td><td>0</td><td>0</td></tr>
+        <tr><td>reentrante (confere, espera, debita)</td><td>2982</td><td>546</td><td>716</td><td>−187</td></tr>
+        <tr><td>reentrante (reserva antes de esperar)</td><td>2982</td><td>1526</td><td>0</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com reentrância, 716 das 1000 contas ficaram negativas. A correção não é voltar ao lock, e sim tratar cada <code>await</code> como um ponto em que o estado pode mudar: decidir e aplicar a mudança <strong>no mesmo turno</strong> (reservar antes de esperar, desfazer se a checagem falhar). Por isso o padrão do Orleans é não reentrante, com reentrância ligada por classe ou por método (<code>[Reentrant]</code>, <code>[AlwaysInterleave]</code>, <code>[ReadOnly]</code>). Ciclos de chamada entre atores são, em geral, sinal de desenho a rever.</p>
+  <div class="formula rules">
+    <div>Não reentrante: correto por construção, mas ciclos (A → B → A) travam até o timeout e um pedido lento segura a fila.</div>
+    <div>Reentrante: sem deadlock e com mais vazão, mas cada <code>await</code> é uma fronteira em que outro pedido pode mudar o estado.</div>
+    <span>Regra prática: não reentrante por padrão; reentrância só em métodos de leitura ou em código revisado para intercalação.</span>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">Como uma mensagem acha o ator</h2>
+  <p>Quem chama só tem o id. O silo que recebe a chamada precisa descobrir em que silo o ator está ativo. Essa informação fica num <strong>diretório</strong> distribuído: a entrada de cada id mora num silo escolhido por hash do id (a demo usa rendezvous, do exemplo <a href="71-rendezvous-jump-hash.html">71</a>). Se ninguém tem o ator ativo, a estratégia de <strong>placement</strong> escolhe um silo, o ator é registrado no diretório e o estado é carregado do banco.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 960 360" role="img" aria-label="Fluxo de uma chamada a jogador/42. O cliente chama o silo 1, que é o gateway. O silo 1 olha o cache de localização; sem a informação, pergunta ao silo 2, dono da entrada de diretório de jogador/42 pelo hash do id. O silo 2 responde que o ator está no silo 3, ou, se não está ativo em lugar nenhum, o placement escolhe um silo e a entrada é registrada. O silo 1 manda a mensagem ao silo 3, onde a ativação de jogador/42 processa uma mensagem por vez. O silo 3 carrega o estado do banco ao ativar e grava com ETag.">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <rect class="sbox-soft" x="20" y="150" width="120" height="60" rx="10"/>
+  <text class="t-title" x="80" y="177" text-anchor="middle">Cliente</text>
+  <text class="t-small" x="80" y="195" text-anchor="middle">só sabe o id</text>
+
+  <rect class="sbox" x="220" y="120" width="190" height="120" rx="12"/>
+  <text class="t-title" x="315" y="146" text-anchor="middle">Silo 1 · gateway</text>
+  <rect class="sbox-soft" x="240" y="160" width="150" height="58" rx="8"/>
+  <text class="t-mono" x="315" y="183" text-anchor="middle">cache de localização</text>
+  <text class="t-small" x="315" y="203" text-anchor="middle">jogador/42 → ?</text>
+
+  <rect class="sbox" x="500" y="16" width="230" height="96" rx="12"/>
+  <text class="t-title" x="615" y="42" text-anchor="middle">Silo 2 · dono da entrada</text>
+  <text class="t-mono" x="615" y="66" text-anchor="middle">diretório: jogador/42 → silo 3</text>
+  <text class="t-small" x="615" y="88" text-anchor="middle">dono = hash(id) entre os silos vivos</text>
+
+  <rect class="sbox" x="500" y="220" width="230" height="124" rx="12"/>
+  <text class="t-title" x="615" y="246" text-anchor="middle">Silo 3</text>
+  <rect class="sbox-acc" x="520" y="260" width="190" height="66" rx="8"/>
+  <text class="t-mono" x="615" y="284" text-anchor="middle">jogador/42 · ativo</text>
+  <text class="t-small" x="615" y="306" text-anchor="middle">caixa de entrada, 1 turno por vez</text>
+
+  <rect class="sbox-soft" x="800" y="240" width="140" height="84" rx="10"/>
+  <text class="t-title" x="870" y="270" text-anchor="middle">Banco</text>
+  <text class="t-small" x="870" y="290" text-anchor="middle">estado + ETag</text>
+
+  <line class="edge-acc" x1="140" y1="180" x2="216" y2="180" marker-end="url(#arA)"/>
+  <text class="t-accent halo" x="178" y="170" text-anchor="middle">①</text>
+
+  <path class="edge" d="M410,150 C460,150 460,70 496,70" marker-end="url(#ar)"/>
+  <text class="t-small halo" x="436" y="98" text-anchor="end">② onde está?</text>
+  <path class="edge" d="M500,96 C470,110 450,170 414,172" marker-end="url(#ar)"/>
+  <text class="t-small halo" x="472" y="134" text-anchor="start">③ silo 3</text>
+
+  <path class="edge-acc" d="M410,215 C455,215 455,290 516,290" marker-end="url(#arA)"/>
+  <text class="t-accent halo" x="440" y="262" text-anchor="middle">④</text>
+
+  <line class="edge" x1="730" y1="270" x2="796" y2="270" marker-end="url(#ar)"/>
+  <line class="edge" x1="796" y1="300" x2="734" y2="300" marker-end="url(#ar)"/>
+  <text class="t-small" x="765" y="262" text-anchor="middle">grava</text>
+  <text class="t-small" x="765" y="318" text-anchor="middle">carrega</text>
+
+  <text class="t-small" x="20" y="290">Sem entrada no diretório:</text>
+  <text class="t-small" x="20" y="308">placement escolhe o silo,</text>
+  <text class="t-small" x="20" y="326">registra e carrega o estado.</text>
+  <text class="t-small" x="20" y="344">Ocioso: grava e sai da memória.</text>
+</svg>
+    </div>
+    <figcaption>① a chamada chega a qualquer silo; ② e ③ o silo pergunta ao dono da entrada de diretório (ou acha no cache) onde o ator está; ④ a mensagem vai ao silo da ativação. Na primeira chamada não há entrada: o placement escolhe o silo, a entrada é registrada e o estado vem do banco.</figcaption>
+  </figure>
+</section>
+<section aria-labelledby="life-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 3</span>
+  <h2 id="life-h">Ativar sob demanda e desativar por ociosidade: memória × cauda</h2>
+  <p>Como o ator sai da memória quando fica ocioso, o cluster só guarda quem está em uso, e a lista de "todos os atores possíveis" pode ser enorme (todos os usuários, todos os dispositivos). O custo aparece na primeira chamada depois de uma desativação: registrar no diretório e carregar o estado. A demo simula 20.000 atores com popularidade Zipf (s = 1), 200 pedidos/s por 2 horas. Ator quente: 2 ms. Ator frio: mais 1 ms de diretório e a carga do estado (5 ms mais uma exponencial de média 5 ms). Cada ativação ocupa 50 KB (premissa).</p>
+  <figure>
+    <div class="chart bars-chart">
+      <svg id="lifeChart" viewBox="0 0 640 280" role="img" aria-label="Pedidos que encontram o ator frio, por tempo de ociosidade: 28,70% com 30 s, 16,37% com 2 min, 3,47% com 15 min, 1,41% com 1 h e 1,39% sem desativar. Memória média: 111, 294, 767, 902 e 905 MB."></svg>
+    </div>
+    <figcaption>Porcentagem de pedidos que pagaram a ativação, com a memória média das ativações em cima de cada barra.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Ociosidade</th><th>Pedidos</th><th>Frios</th><th>Cargas de estado</th><th>Na memória (média)</th><th>Pico</th><th>Memória</th><th>p50</th><th>p99</th><th>p99,9</th></tr></thead>
+      <tbody>
+        <tr><td>30 s</td><td>1441621</td><td>28,70%</td><td>413693</td><td>2279</td><td>2406</td><td>111 MB</td><td>2,000 ms</td><td>24,769 ms</td><td>36,464 ms</td></tr>
+        <tr><td>2 min</td><td>1441621</td><td>16,37%</td><td>236044</td><td>6014</td><td>6208</td><td>294 MB</td><td>2,000 ms</td><td>21,939 ms</td><td>33,655 ms</td></tr>
+        <tr class="us"><td>15 min</td><td>1441621</td><td>3,47%</td><td>50014</td><td>15702</td><td>16448</td><td>767 MB</td><td>2,000 ms</td><td>14,189 ms</td><td>25,866 ms</td></tr>
+        <tr><td>1 h</td><td>1441621</td><td>1,41%</td><td>20371</td><td>18482</td><td>19900</td><td>902 MB</td><td>2,000 ms</td><td>9,768 ms</td><td>21,043 ms</td></tr>
+        <tr><td>nunca</td><td>1441621</td><td>1,39%</td><td>19999</td><td>18527</td><td>19999</td><td>905 MB</td><td>2,000 ms</td><td>9,674 ms</td><td>20,929 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O p50 é sempre 2 ms, porque os atores populares nunca esfriam. A diferença está na cauda e na memória: com 30 s de ociosidade, 28,7% dos pedidos carregam estado e o p99 vai a 24,8 ms, mas a memória cai para 111 MB. Com 15 min, só 3,47% são frios, a um custo de 767 MB. Entre 1 hora e "nunca" quase não há diferença: os 1,39% que sobram são as primeiras chamadas de cada ator, que nenhuma ociosidade evita. A escolha depende de quanto custa a carga do estado e de quanta memória sobra. Num banco lento, ociosidade curta vira tempestade de leituras: com 30 s foram 413.693 cargas em 2 horas, contra 50.014 com 15 min.</p>
+</section>
+
+<section aria-labelledby="pl-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 4</span>
+  <h2 id="pl-h">Placement e diretório: onde ativar e como achar</h2>
+  <p>O placement decide o silo de cada ativação. A demo tem 8 silos, 400 partidas e 8.000 jogadores (20 por partida). Cada jogador recebe 1 mensagem/s do cliente, pelo gateway em que o cliente está conectado, e manda 1 mensagem/s à partida. "Remoto" é uma mensagem que atravessa a rede entre silos; carga é o total de mensagens/s tratadas por silo (média 2000). Três distribuições de clientes: aleatória, por partida (o matchmaking conecta os jogadores de uma partida no mesmo gateway) e desigual (o balanceador manda 30% das conexões a um silo).</p>
+  <div class="table-wrap">
+    <table class="num t2">
+      <thead><tr><th>Placement</th><th>Gateways</th><th>Cliente → jogador remoto</th><th>Jogador → partida remoto</th><th>Carga máx</th><th>Ativações máx / média</th></tr></thead>
+      <tbody>
+        <tr><td>aleatório</td><td>aleatórios</td><td>87,5%</td><td>87,1%</td><td>2173 (1,09×)</td><td>1,07×</td></tr>
+        <tr><td>preferir local</td><td>aleatórios</td><td>0,0%</td><td>83,6%</td><td>2157 (1,08×)</td><td>1,05×</td></tr>
+        <tr><td>hash do id</td><td>aleatórios</td><td>87,7%</td><td>88,3%</td><td>2273 (1,14×)</td><td>1,04×</td></tr>
+        <tr><td>menos ativações de 2</td><td>aleatórios</td><td>87,6%</td><td>87,4%</td><td>2210 (1,11×)</td><td>1,00×</td></tr>
+        <tr class="us"><td>preferir local</td><td>por partida</td><td>0,0%</td><td>0,0%</td><td>2000 (1,00×)</td><td>1,00×</td></tr>
+        <tr><td>aleatório</td><td>por partida</td><td>87,9%</td><td>86,9%</td><td>2116 (1,06×)</td><td>1,07×</td></tr>
+        <tr><td>preferir local</td><td>desiguais</td><td>0,0%</td><td>80,6%</td><td>4713 (2,36×)</td><td>2,39×</td></tr>
+        <tr><td>menos ativações de 2</td><td>desiguais</td><td>86,9%</td><td>87,9%</td><td>2134 (1,07×)</td><td>1,00×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com 8 silos, qualquer placement que ignore quem chama deixa cerca de 7/8 das mensagens remotas. <strong>Preferir local</strong> só zera as duas pernas quando quem conversa já chega pelo mesmo gateway (por partida). Com clientes aleatórios, ele zera a perna cliente → jogador, mas a partida fica no silo do primeiro jogador e 83,6% das mensagens à partida continuam remotas. Com gateways desiguais, o silo que recebe 30% das conexões fica com 2,36× a carga média. <strong>Menos ativações entre 2 silos sorteados</strong> (a ideia do P2C do <a href="../traffic/05-load-balancer.html">05</a>) equilibra as ativações em 1,00×, mas a carga ainda varia porque uma partida pesa 20 vezes um jogador.</p>
+  <p>O diretório também custa. Com 16.000 chamadas/s e a entrada de cada id num silo escolhido por hash, 14.025 consultas por segundo (87,7%) seriam remotas sem cache. Com um cache de localização em cada silo, bastaram 10.971 consultas para aquecer e depois nenhuma. O preço do cache é ficar velho: depois de uma desativação ou migração, a mensagem vai ao silo errado, que a devolve ou a reencaminha, e o cache é corrigido. O dono de entrada mais carregado tinha 1,07× a média.</p>
+</section>
+
+<section aria-labelledby="fo-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 5</span>
+  <h2 id="fo-h">Ativação única quando um silo cai ou fica isolado</h2>
+  <p>O runtime tenta manter <strong>uma ativação por ator</strong>, mas isso depende de todos concordarem sobre quem está vivo. A demo tem 5 silos, 1000 contadores e 2000 incrementos/s por 120 s, cada pedido por um gateway aleatório. Na <strong>queda</strong>, o silo 2 morre em 20 s e é declarado morto em 30 s. Na <strong>partição</strong>, o silo 4 perde contato com os outros em 40 s. Os outros o declaram morto em 50 s e reativam os atores dele, mas o silo 4 só descobre em 55 s, quando lê a tabela de membros, e para. Os tempos de detecção são premissas.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 960 250" role="img" aria-label="Linha do tempo da partição. Em 40 s o silo 4 fica isolado: pedidos dos outros silos aos atores dele falham por falta de contato. Em 50 s os silos 0 a 3 declaram o silo 4 morto e reativam os atores dele. Entre 50 e 55 s, o silo 4 continua servindo os clientes conectados nele: 184 atores ficam com duas ativações. Em 55 s o silo 4 descobre que foi declarado morto e para.">
+  <rect class="band" x="500" y="40" width="150" height="150" rx="6"/>
+  <text class="t-bad" x="575" y="32" text-anchor="middle">184 atores com duas ativações</text>
+  <line class="grid" x1="60" y1="205" x2="920" y2="205"/>
+  <g class="axis-t">
+    <text x="100" y="225" text-anchor="middle">35 s</text>
+    <text x="200" y="225" text-anchor="middle">40 s</text>
+    <text x="500" y="225" text-anchor="middle">50 s</text>
+    <text x="650" y="225" text-anchor="middle">55 s</text>
+    <text x="880" y="225" text-anchor="middle">60 s</text>
+  </g>
+  <text class="t-title" x="60" y="78">silo 4</text>
+  <line class="edge-acc" x1="120" y1="90" x2="650" y2="90"/>
+  <line class="edge-bad" x1="650" y1="90" x2="900" y2="90"/>
+  <text class="t-small halo" x="335" y="110" text-anchor="middle">isolado: ainda atende os clientes conectados nele</text>
+  <text class="t-small halo" x="775" y="110" text-anchor="middle">parado</text>
+  <text class="t-title" x="60" y="158">silos 0–3</text>
+  <line class="edge" x1="120" y1="170" x2="900" y2="170"/>
+  <text class="t-small halo" x="345" y="190" text-anchor="middle">pedidos aos atores do silo 4 falham</text>
+  <text class="t-small halo" x="775" y="160" text-anchor="middle">atores do silo 4 reativados aqui</text>
+  <line class="grid" x1="200" y1="44" x2="200" y2="200" style="stroke-dasharray:4 4"/>
+  <line class="grid" x1="500" y1="44" x2="500" y2="200" style="stroke-dasharray:4 4"/>
+  <line class="grid" x1="650" y1="44" x2="650" y2="200" style="stroke-dasharray:4 4"/>
+  <text class="t-small" x="204" y="56">partição</text>
+  <text class="t-small" x="504" y="56">declaram 4 morto</text>
+  <text class="t-small" x="654" y="56">4 descobre e para</text>
+</svg>
+    </div>
+    <figcaption>A janela de ativação dupla é o intervalo entre "os outros me declararam morto" e "eu descobri". Ela não some com detecção mais rápida; só fica menor.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num t2">
+      <thead><tr><th>Falha</th><th>Persistência</th><th>Aceitos</th><th>Gateway fora</th><th>Ator inalcançável</th><th>Conflitos</th><th>Perdidos</th><th>Atores duplos</th><th>Reativações</th></tr></thead>
+      <tbody>
+        <tr><td>queda</td><td>grava a cada pedido, com ETag</td><td>197158</td><td>40111</td><td>3196</td><td>0</td><td>0</td><td>0</td><td>203</td></tr>
+        <tr><td>queda</td><td>grava a cada 10 s, com ETag</td><td>197158</td><td>40111</td><td>3196</td><td>0</td><td>4176</td><td>0</td><td>203</td></tr>
+        <tr class="us"><td>partição</td><td>grava a cada pedido, com ETag</td><td>206109</td><td>26114</td><td>7966</td><td>276</td><td>0</td><td>184</td><td>388</td></tr>
+        <tr><td>partição</td><td>grava a cada pedido, sem ETag</td><td>206385</td><td>26114</td><td>7966</td><td>0</td><td>302</td><td>184</td><td>184</td></tr>
+        <tr><td>partição</td><td>grava a cada 10 s, com ETag</td><td>206385</td><td>26114</td><td>7966</td><td>0</td><td>354</td><td>184</td><td>184</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>"Perdidos" são incrementos confirmados ao cliente que não estão no banco no fim. Na queda, quem grava a cada pedido não perde nada. Os 40.111 pedidos que chegaram pelo gateway morto falharam na conexão, e os 3196 pedidos a atores do silo morto falharam na janela de 10 s entre a morte e a detecção; depois dela, houve 203 reativações em outros silos, com o estado lido do banco. Gravando a cada 10 s, os 4176 incrementos feitos desde a última gravação morreram com o silo. Na partição, 184 atores tiveram duas ativações ao mesmo tempo. Sem ETag, as duas gravam por cima uma da outra e 302 incrementos confirmados somem. Com <strong>ETag</strong> (concorrência otimista na gravação), a segunda ativação a gravar recebe conflito, recusa o pedido, sai da memória e recarrega. São 276 pedidos recusados e nenhum perdido. O ETag não salva quem grava só de vez em quando: com 10 s, a ativação do silo 4 simplesmente parou em 55 s com 354 incrementos não gravados.</p>
+  <p>O ponto central: em atores virtuais, ativação única é uma <strong>otimização forte, não uma garantia</strong> em falhas. A garantia de correção vem do armazenamento (ETag, transação, versão). É a mesma lição do fencing token do lock distribuído (<a href="12-distributed-lock.html">12</a>) e da escolha de membros do serviço de coordenação (<a href="48-coordination-service.html">48</a>).</p>
+</section>
+
+<section aria-labelledby="hot-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 6</span>
+  <h2 id="hot-h">Ator quente: um ator só faz um turno por vez</h2>
+  <p>Um ator é serial por definição. Se cada pedido custa 1 ms de CPU, a capacidade de um ator é 1000 pedidos/s, não importa quantos silos o cluster tenha. Chegadas de Poisson por 10 s:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Configuração</th><th>Pedidos/s</th><th>Atendidos/s</th><th>p50</th><th>p99</th><th>Fila máx</th><th>Leituras extra</th></tr></thead>
+      <tbody>
+        <tr><td>1 ator</td><td>400</td><td>399,9</td><td>2,000 ms</td><td>4,526 ms</td><td>4</td><td>—</td></tr>
+        <tr><td>1 ator</td><td>800</td><td>805,5</td><td>3,219 ms</td><td>10,518 ms</td><td>13</td><td>—</td></tr>
+        <tr><td>1 ator</td><td>950</td><td>953,8</td><td>7,356 ms</td><td>38,080 ms</td><td>44</td><td>—</td></tr>
+        <tr><td>1 ator</td><td>1200</td><td>999,1</td><td>1.042,383 ms</td><td>2.032,231 ms</td><td>2054</td><td>—</td></tr>
+        <tr><td>1 ator</td><td>2000</td><td>999,2</td><td>5.028,839 ms</td><td>9.905,346 ms</td><td>9999</td><td>—</td></tr>
+        <tr class="us"><td>stateless worker, 4 cópias</td><td>2000</td><td>1998,9</td><td>2,000 ms</td><td>5,445 ms</td><td>7</td><td>—</td></tr>
+        <tr class="us"><td>contador em 8 pedaços + agregador</td><td>2000</td><td>1983,5</td><td>2,000 ms</td><td>3,768 ms</td><td>6</td><td>80</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Até 80% de uso a fila é curta; a 95%, o p99 já é 38 ms. Acima de 1000/s, a vazão trava em 999 e a fila só cresce: com 2000/s, o p99 passa de 9,9 s em 10 s de teste. Há duas saídas. Se o trabalho <strong>não tem estado</strong> (validar, transformar), o runtime pode criar várias ativações locais do mesmo ator: é o <code>[StatelessWorker]</code> do Orleans. Se tem estado, ele precisa ser <strong>dividido</strong>: o contador vira 8 pedaços, cada pedido soma num pedaço sorteado e um agregador lê os 8 a cada segundo. Custa 80 leituras em 10 s e a leitura fica até 1 s atrasada. É a mesma técnica da chave quente com sal (<a href="../casestudies/75-ad-click-aggregation.html">75</a>) e do CRDT de contador (<a href="26-crdts.html">26</a>).</p>
+</section>
+
+<section aria-labelledby="rem-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 7</span>
+  <h2 id="rem-h">Timer × reminder para uma tarefa diária</h2>
+  <p>Um <strong>timer</strong> vive na ativação: some quando o ator é desativado ou o silo cai. Um <strong>reminder</strong> é gravado numa tabela e disparado pelo runtime, que ativa o ator se for preciso. A demo tem 1000 atores em 4 silos, cada um com uma tarefa diária num horário próprio, por 3 dias (3000 execuções esperadas). Cada ator recebe uma chamada a cada 6 h em média e sai da memória depois de 15 min ocioso. Em 36 h o silo 1 cai e a detecção leva 10 s.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Abordagem</th><th>Executadas</th><th>Perdidas</th><th>Antes da 1ª chamada</th><th>Atrasadas</th><th>Ativações frias</th><th>Na memória (média)</th></tr></thead>
+      <tbody>
+        <tr><td>timer</td><td>128</td><td>2872</td><td>246</td><td>0</td><td>0</td><td>41</td></tr>
+        <tr><td>timer + nunca desativar</td><td>2699</td><td>301</td><td>246</td><td>0</td><td>0</td><td>899</td></tr>
+        <tr class="us"><td>reminder</td><td>3000</td><td>0</td><td>0</td><td>0</td><td>2872</td><td>51</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com timer, só rodam as tarefas que caem enquanto o ator por acaso está ativo: 128 de 3000. Manter todos na memória sobe para 2699, mas ainda perde 246 tarefas que vencem antes de o ator ser chamado pela primeira vez (ninguém registrou o timer) e 55 do silo que caiu, até a próxima chamada. Ao mesmo tempo, mantém 899 ativações em vez de 41. O reminder executa as 3000 com 51 ativações em média; o custo são 2872 ativações frias causadas pelo próprio reminder. Nenhuma tarefa caiu nos 10 s de detecção, então "atrasadas" ficou em 0 neste sorteio. Use timer para coisas de curto prazo enquanto o ator está ativo (agrupar escritas, heartbeat) e reminder para o que precisa acontecer mesmo sem ninguém chamar. Para fluxos longos de vários passos, um motor de execução durável (<a href="../messaging/82-durable-execution.html">82</a>) dá mais garantias do que um reminder.</p>
+</section>
+
+<section aria-labelledby="ns-h">
+  <span class="eyebrow">Saída real do VirtualActorsDemo · Cenário 8</span>
+  <h2 id="ns-h">Um silo novo entra: diretório e ativações</h2>
+  <p>Quando um silo entra, duas coisas mudam. A primeira é o diretório: parte das entradas passa a ter outro dono. Com rendezvous, mudaram 8054 de 40.000 entradas (20,1%, perto do 1/5 ideal); com hash mod N teriam mudado 31.851 (79,6%), como no exemplo <a href="71-rendezvous-jump-hash.html">71</a>. A segunda são as ativações: elas <strong>não migram sozinhas</strong>. O silo novo começa vazio e só recebe ativações novas. A demo tem 4 silos com 10.000 ativações cada; a cada minuto, 1/15 delas sai por ociosidade e é substituída por uma nova, colocada pela estratégia:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Placement das novas</th><th>1 min</th><th>5 min</th><th>15 min</th><th>30 min</th><th>60 min</th><th>Até ≤ 1,10×</th><th>Ativações frias extra</th></tr></thead>
+      <tbody>
+        <tr><td>aleatório</td><td>1,23×</td><td>1,18×</td><td>1,10×</td><td>1,05×</td><td>1,01×</td><td>16 min</td><td>0</td></tr>
+        <tr class="us"><td>menos ativações de 2</td><td>1,22×</td><td>1,12×</td><td>1,00×</td><td>1,00×</td><td>1,00×</td><td>7 min</td><td>0</td></tr>
+        <tr><td>forçado (desativa o excesso)</td><td>1,00×</td><td>1,00×</td><td>1,00×</td><td>1,00×</td><td>1,00×</td><td>0 min</td><td>8000</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A razão é silo mais carregado / média. Com placement aleatório, o equilíbrio leva 16 minutos para chegar a 1,10×, no ritmo da rotatividade natural. Escolher o menos carregado de dois sorteados leva 7. Forçar (desativar o excesso dos silos antigos para que reative no novo) equilibra na hora, mas custa 8000 ativações frias de uma vez, que é o pico de cargas de estado do cenário 3 concentrado num minuto. Por isso o Akka Cluster Sharding limita quantos shards rebalanceia por rodada. Em atores sem rotatividade (sempre chamados), o placement sozinho nunca equilibra, e alguma migração é necessária.</p>
+</section>
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Atores virtuais e parentes próximos</h2>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap">
+    <table style="min-width:900px">
+      <thead><tr><th>Modelo</th><th>Quem cria</th><th>Quem decide o lugar</th><th>Uma instância por id</th><th>Concorrência</th><th>Estado durável</th><th>Agendamento durável</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>Orleans (grains)</td><td>o runtime, na 1ª mensagem</td><td>placement por classe + diretório distribuído</td><td>na operação normal; pode duplicar em falhas</td><td>turno único; reentrância opcional</td><td>provedores de armazenamento com ETag</td><td>reminders</td></tr>
+        <tr><td>Dapr actors</td><td>o runtime, na 1ª mensagem</td><td>serviço de placement com tabela de hash</td><td>na operação normal</td><td>turno único; reentrância opcional</td><td>state store configurado</td><td>reminders</td></tr>
+        <tr><td>Service Fabric Reliable Actors</td><td>o runtime, na 1ª mensagem</td><td>partição do serviço de atores</td><td>sim, pela partição primária</td><td>turnos; reentrância pela cadeia de chamadas</td><td>state provider replicado</td><td>reminders</td></tr>
+        <tr><td>Akka Cluster Sharding</td><td>a região do shard, na 1ª mensagem</td><td>coordenador aloca shards a nós</td><td>sim, se a partição for resolvida (downing)</td><td>uma mensagem por vez, sem await no meio</td><td>Akka Persistence (eventos)</td><td>não embutido</td></tr>
+        <tr><td>Cloudflare Durable Objects</td><td>a plataforma, no 1º pedido ao id</td><td>perto de onde veio o 1º pedido</td><td>sim, no mundo todo</td><td>um thread, com portões de entrada e saída</td><td>armazenamento transacional embutido</td><td>um alarm por objeto</td></tr>
+        <tr><td>Processos Erlang/OTP</td><td>o código, com spawn</td><td>o código</td><td>só com registro (nome global)</td><td>uma mensagem por vez</td><td>não embutido</td><td>não embutido</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A diferença que dá nome ao modelo é a primeira coluna: num ator "clássico" (Erlang, Akka sem sharding), alguém precisa criar o ator, supervisionar e saber o endereço dele. No virtual, quem chama só tem o id e o runtime cuida do resto. Isso troca controle por simplicidade: você não escolhe quando o ator vive, não pode contar com estado só na memória e precisa aceitar a primeira chamada mais lenta.</p>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <div class="cases">
+    <div class="case"><span class="who">Microsoft Research · 2014</span><h3>Orleans e o termo "ator virtual"</h3>
+      <p>O artigo <b>Orleans: Distributed Virtual Actors for Programmability and Scalability</b> apresentou o modelo: atores que existem sempre, ativados sob demanda, com localização transparente e turnos sem lock. O Orleans virou projeto de código aberto para .NET.</p></div>
+    <div class="case"><span class="who">Halo · 343 Industries</span><h3>Serviços de nuvem de jogo</h3>
+      <p>O caso mais citado do Orleans são os serviços de nuvem do <b>Halo</b>, como presença e estatísticas de jogadores: cada jogador e cada partida vira um ator, ativado quando alguém joga e desativado depois, sem que o serviço precise saber quantos jogadores existem.</p></div>
+    <div class="case"><span class="who">Dapr</span><h3>Atores virtuais em qualquer linguagem</h3>
+      <p>O Dapr oferece atores como um dos blocos do sidecar, chamados por HTTP ou gRPC. O modelo segue o Orleans: ativação sob demanda, turno único, <b>timers e reminders</b>, estado num state store configurável e um serviço de placement que distribui os tipos de ator entre as instâncias.</p></div>
+    <div class="case"><span class="who">Cloudflare</span><h3>Durable Objects</h3>
+      <p>Cada id corresponde a <b>um único objeto no mundo</b>, com armazenamento próprio e um thread. É usado para salas de chat, edição colaborativa e contadores com coordenação forte. O objeto é criado perto de onde veio o primeiro pedido e pode agendar um <b>alarm</b> para acordar sozinho.</p></div>
+    <div class="case"><span class="who">Akka</span><h3>Cluster Sharding</h3>
+      <p>Na JVM, o Akka Cluster Sharding distribui entidades por shards entre os nós. A entidade é iniciada na primeira mensagem e <b>passivada</b> quando ociosa, como num ator virtual. A diferença é que o desenvolvedor escolhe a função de shard e o estado durável costuma vir do Akka Persistence (event sourcing, <a href="../messaging/16-cqrs-event-sourcing.html">16</a>).</p></div>
+    <div class="case"><span class="who">Azure Service Fabric</span><h3>Reliable Actors</h3>
+      <p>O Service Fabric traz o padrão de ator virtual sobre os seus serviços replicados: os atores ficam em partições, o estado é replicado pela própria plataforma e há timers e reminders. O Service Fabric é a base de vários serviços do próprio Azure; os Reliable Actors são uma das formas de programar sobre ele.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Valores padrão estão indicados só onde são estáveis e bem conhecidos; onde dependem da versão, está escrito "varia". Os nomes mudam entre versões do Orleans e do Akka: confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Orleans</td><td class="param"><code>GrainCollectionOptions.CollectionAge</code></td><td>quanto tempo ocioso até a ativação ser coletada (cenário 3)</td><td>varia</td><td>valor curto para "economizar memória" e uma tempestade de cargas de estado no banco</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>[CollectionAgeLimit]</code></td><td>sobrescreve a ociosidade para uma classe de grain</td><td>usa o global</td><td>esquecer que atores com timer morrem com a ativação</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>GrainCollectionOptions.CollectionQuantum</code></td><td>de quanto em quanto tempo o coletor procura ativações ociosas</td><td>varia</td><td>achar que a desativação acontece exatamente no limite de ociosidade</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>SiloMessagingOptions.ResponseTimeout</code></td><td>tempo máximo de espera de uma chamada entre grains</td><td>30 s</td><td>ciclo A → B → A num grain não reentrante: o pedido fica 30 s parado (cenário 2)</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>[Reentrant]</code> · <code>[AlwaysInterleave]</code> · <code>[ReadOnly]</code></td><td>liga a intercalação para a classe, para um método ou para leituras</td><td>não reentrante</td><td>ligar <code>[Reentrant]</code> numa classe que confere e depois debita (−60 no saque)</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>[StatelessWorker]</code></td><td>várias ativações locais do mesmo grain, sem diretório</td><td>até uma por núcleo (varia)</td><td>usar em grain com estado: cada cópia tem o seu e nenhuma tem o total</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>[RandomPlacement]</code> · <code>[PreferLocalPlacement]</code> · <code>[HashBasedPlacement]</code> · <code>[ActivationCountBasedPlacement]</code></td><td>estratégia de placement por classe (cenário 4)</td><td>varia por versão</td><td>preferir local com gateways desiguais: um silo com 2,36× a carga</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>IPersistentState&lt;T&gt;.WriteStateAsync</code></td><td>grava o estado com ETag; conflito lança <code>InconsistentStateException</code></td><td>com ETag</td><td>capturar a exceção e seguir com o estado velho na memória</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>ClusterMembershipOptions</code> (<code>ProbeTimeout</code>, <code>NumMissedProbesLimit</code>, <code>NumVotesForDeathDeclaration</code>)</td><td>quanto tempo até um silo ser declarado morto (cenário 5)</td><td>varia</td><td>detecção agressiva com pausas de GC longas: silo saudável declarado morto e atores reativados à toa</td></tr>
+      <tr><td>Orleans</td><td class="param"><code>RegisterOrUpdateReminder(nome, dueTime, period)</code></td><td>agenda durável numa tabela de reminders</td><td>período mínimo varia</td><td>usar reminder para algo de segundos; para isso serve timer</td></tr>
+      <tr><td>Dapr</td><td class="param"><code>actorIdleTimeout</code></td><td>ociosidade até desativar o ator</td><td>60m</td><td>ator com estado grande reativado a cada hora no pico da manhã</td></tr>
+      <tr><td>Dapr</td><td class="param"><code>actorScanInterval</code></td><td>de quanto em quanto tempo procura atores ociosos</td><td>30s</td><td>esperar desativação exata no minuto 60</td></tr>
+      <tr><td>Dapr</td><td class="param"><code>drainOngoingCallTimeout</code> · <code>drainRebalancedActors</code></td><td>espera chamadas em andamento antes de mover atores num rebalanceamento</td><td>60s · true</td><td>desligar a drenagem e perder chamadas no meio de um deploy</td></tr>
+      <tr><td>Dapr</td><td class="param"><code>reentrancy.enabled</code> · <code>maxStackDepth</code></td><td>liga a reentrância e limita a profundidade da cadeia</td><td>false · 32</td><td>ligar para "resolver" um deadlock sem revisar os <code>await</code></td></tr>
+      <tr><td>Akka</td><td class="param">passivação por ociosidade (<code>akka.cluster.sharding.passivation…</code>)</td><td>tira da memória a entidade ociosa</td><td>varia por versão</td><td>entidade com timer passivada: o timer some junto</td></tr>
+      <tr><td>Akka</td><td class="param"><code>akka.cluster.sharding.remember-entities</code></td><td>reinicia as entidades de um shard depois de rebalanceamento ou queda</td><td>off</td><td>ligar com milhões de entidades e pagar a reativação de todas</td></tr>
+      <tr><td>Akka</td><td class="param"><code>least-shard-allocation-strategy</code> (limites de rebalanceamento)</td><td>quantos shards se movem por rodada (cenário 8)</td><td>varia</td><td>limite alto: todas as entidades de vários shards reiniciam de uma vez</td></tr>
+      <tr><td>Akka</td><td class="param"><code>akka.cluster.downing-provider-class</code> (Split Brain Resolver)</td><td>decide quem sai do cluster numa partição</td><td>sem valor</td><td>sem downing, nó inalcançável nunca sai; com downing ingênuo, dois lados viram donos do mesmo shard</td></tr>
+      <tr><td>Cloudflare DO</td><td class="param"><code>state.storage.setAlarm()</code></td><td>agenda o objeto para acordar sozinho</td><td>um alarm por objeto</td><td>tentar ter vários alarms: guarde a fila de tarefas no storage e agende só a próxima</td></tr>
+      <tr><td>Cloudflare DO</td><td class="param"><code>blockConcurrencyWhile()</code></td><td>bloqueia outros eventos enquanto roda (inicialização, migração de estado)</td><td>—</td><td>usar em todo pedido e transformar o objeto num gargalo serial ainda mais lento</td></tr>
+      <tr><td>Service Fabric</td><td class="param"><code>ActorGarbageCollectionSettings</code></td><td>ociosidade e intervalo de varredura para desativar atores</td><td>varia</td><td>mesma troca de memória × ativação fria do cenário 3</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça ativações por segundo</h3><p>Ativações e cargas de estado por segundo dizem se a ociosidade está curta demais. Um pico delas depois de um deploy ou de uma queda é esperado; um nível alto e constante é configuração errada (cenário 3).</p></div>
+    <div class="note"><h3>Fila por ator, não só por silo</h3><p>Um silo com CPU baixa pode ter um ator com milhares de mensagens na caixa de entrada. Exponha a fila e a latência por tipo de ator para achar o ator quente (cenário 6).</p></div>
+    <div class="note"><h3>Conflito de ETag é sinal, não ruído</h3><p>Em operação normal, conflitos devem ser zero. Se aparecem, há ativação dupla (falha, partição) ou alguém escrevendo no estado por fora. Recarregue e registre, não engula.</p></div>
+    <div class="note"><h3>Estado pequeno ativa rápido</h3><p>O tempo de ativação é o tempo de carregar o estado. Ator com megabytes de estado deixa a primeira chamada lenta; separe o que é quente do histórico, que pode ir para outro ator ou para o banco.</p></div>
+    <div class="note"><h3>Evite ciclos de chamada</h3><p>A → B → A trava até o timeout num ator não reentrante. Desenhe o fluxo como árvore (quem coordena chama, ninguém chama de volta) ou use mensagens de mão única.</p></div>
+    <div class="note"><h3>Detecção × pausas</h3><p>Detecção de falhas rápida diminui a indisponibilidade (cenário 5), mas uma pausa de GC longa pode declarar morto um silo saudável e reativar todos os atores dele. Calibre com o que o gossip e o phi accrual ensinam (<a href="19-gossip.html">19</a>).</p></div>
+    <div class="note"><h3>Consultas sobre "todos os atores"</h3><p>Não dá para varrer atores: muitos nem estão na memória. Para listar ou agregar ("jogadores online"), publique eventos dos atores e mantenha uma projeção num banco (<a href="../messaging/16-cqrs-event-sourcing.html">16</a>).</p></div>
+    <div class="note"><h3>Deploy com drenagem</h3><p>Ao desligar um silo, pare de aceitar ativações novas, deixe as chamadas em andamento terminarem e grave o estado antes de desativar. Sem isso, cada deploy vira o cenário de queda.</p></div>
+  </div>
+</section>
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um ator virtual e como ele difere de um ator do Erlang ou do Akka?</summary>
+    <p>É um ator que existe sempre do ponto de vista de quem chama: ninguém o cria nem o destrói. O runtime o ativa na primeira mensagem, escolhe o silo, carrega o estado e o desativa quando ocioso. No Erlang ou no Akka sem sharding, o código cria o processo, guarda o endereço e decide quando ele morre.</p>
+    <p class="fu"><b>Follow-up:</b> "O que você ganha?" Não há ciclo de vida para gerenciar nem endereço para descobrir; o id basta. "O que perde?" Controle sobre onde e quando o ator vive, e a primeira chamada fica mais lenta.</p>
+    <p class="pit"><b>Erro comum:</b> guardar estado importante só na memória do ator, como se ele vivesse para sempre.</p></details>
+  <details><summary>Por que o estado de um ator não precisa de lock?</summary>
+    <p>Porque o runtime nunca roda dois trechos do mesmo ator ao mesmo tempo. No modo padrão, o próximo pedido só começa quando o atual responde. No cenário 1, os 1000 incrementos chegaram ao banco; com o mesmo código sem turno, ficaram 30.</p>
+    <p class="fu"><b>Follow-up:</b> "Então é um lock global?" É um lock por ator, gratuito e sem deadlock entre recursos, porque cada ator só protege o próprio estado. A vazão escala com o número de atores (4630/s com 10 contadores contra 498/s com 1).</p>
+    <p class="pit"><b>Erro comum:</b> compartilhar um objeto mutável entre atores (um cache estático, por exemplo) e achar que o turno protege.</p></details>
+  <details><summary>O que acontece na primeira chamada a um ator que não está na memória?</summary>
+    <p>O silo consulta o diretório, não acha ativação, o placement escolhe um silo, a entrada é registrada, o estado é carregado e só então o turno começa. No cenário 3 isso somou de 6 a algumas dezenas de ms ao pedido; no simulador, os 5 ms de carga aparecem antes do primeiro turno.</p>
+    <p class="fu"><b>Follow-up:</b> "E se dois silos tentarem ativar o mesmo ator ao mesmo tempo?" O registro no diretório decide: quem registra primeiro fica, e o outro descarta a própria ativação e encaminha a mensagem.</p>
+    <p class="pit"><b>Erro comum:</b> medir só o p50 e não ver a cauda que a ativação cria.</p></details>
+  <details><summary>Quando o ator é desativado e o que se perde?</summary>
+    <p>Depois de um tempo ocioso configurável, ou num deploy, ou numa queda. Perde-se tudo o que estava só na memória: estado não gravado e timers. Por isso o estado durável precisa ser gravado no turno que o muda ou ao desativar, e uma queda não chama o código de desativação.</p>
+    <p class="fu"><b>Follow-up:</b> "Gravar a cada pedido não é caro?" É a troca do cenário 5: gravando a cada 10 s, uma queda perdeu 4176 incrementos confirmados.</p>
+    <p class="pit"><b>Erro comum:</b> gravar o estado só em <code>OnDeactivate</code>, que não roda quando o silo morre.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que o padrão é não reentrante? Quando ligar a reentrância?</summary>
+    <p>Porque não reentrante é correto por construção: o estado não muda entre o <code>await</code> e a linha seguinte. O preço é o deadlock em ciclo (30 s até o timeout no cenário 2) e a fila atrás de um pedido lento. Reentrante resolve o ciclo, mas cada <code>await</code> vira um ponto de intercalação: 716 contas ficaram negativas no saque.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para ligar só em parte?" Sim: em métodos de leitura (<code>[ReadOnly]</code>) ou num método específico (<code>[AlwaysInterleave]</code>), e reescrevendo a escrita para decidir e aplicar no mesmo turno (reservar antes de esperar).</p>
+    <p class="pit"><b>Erro comum:</b> ligar <code>[Reentrant]</code> na classe inteira para "consertar" um timeout.</p></details>
+  <details><summary>Como o runtime garante uma só ativação por ator? Quando isso falha?</summary>
+    <p>Registrando cada ativação no diretório distribuído: a entrada do id tem um dono, e quem chega depois usa a ativação registrada. Falha quando os silos discordam de quem está vivo. Na partição do cenário 5, 184 atores ficaram com duas ativações entre "os outros me declararam morto" e "eu descobri".</p>
+    <p class="fu"><b>Follow-up:</b> "Como evitar o dano?" Com concorrência otimista no armazenamento: com ETag, os conflitos viraram 276 pedidos recusados e nenhum incremento perdido; sem ETag, 302 incrementos sumiram.</p>
+    <p class="pit"><b>Erro comum:</b> tratar ativação única como garantia e usar o ator como lock distribuído.</p></details>
+  <details><summary>Como você escolhe a estratégia de placement?</summary>
+    <p>Pelo padrão de comunicação e pela carga. Se quem conversa chega pelo mesmo silo, preferir local zera as mensagens remotas (cenário 4, gateway por partida). Se não, quase tudo é remoto de qualquer jeito, e vale mais equilibrar: menos ativações entre dois silos sorteados deu 1,00× de ativações.</p>
+    <p class="fu"><b>Follow-up:</b> "E o hash do id?" Dá um lugar previsível, mas não olha a carga (1,14× aqui) e move ativações quando o número de silos muda.</p>
+    <p class="pit"><b>Erro comum:</b> preferir local com o balanceador desigual: o silo com 30% das conexões ficou com 2,36× a carga.</p></details>
+  <details><summary>Um ator recebe mais pedidos do que consegue atender. O que fazer?</summary>
+    <p>Primeiro reconhecer o limite: 1 ms de turno dá no máximo 1000/s, e com 2000/s a fila cresceu até 9999 e o p99 passou de 9,9 s (cenário 6). Sem estado, use várias cópias locais (stateless worker). Com estado, divida o ator: o contador em 8 pedaços com agregador atendeu 1983,5/s com p99 de 3,8 ms.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual o custo da divisão?" A leitura do total fica atrasada (até 1 s aqui) e custa uma leitura por pedaço.</p>
+    <p class="pit"><b>Erro comum:</b> adicionar silos para resolver um ator quente. Um ator roda num silo só.</p></details>
+  <details><summary>Timer ou reminder?</summary>
+    <p>Timer vive na ativação, é barato e serve para coisas de curto prazo enquanto o ator está ativo. Reminder é gravado numa tabela e dispara mesmo com o ator inativo. No cenário 7, o timer executou 128 de 3000 tarefas diárias; o reminder, 3000, com 2872 ativações frias causadas por ele.</p>
+    <p class="fu"><b>Follow-up:</b> "E manter o ator sempre ativo com timer?" Executou 2699 e ocupou 899 ativações em vez de 51, e ainda perdeu as tarefas de antes da primeira chamada e as do silo que caiu.</p>
+    <p class="pit"><b>Erro comum:</b> usar reminder de segundos para heartbeat: ele grava na tabela a cada disparo.</p></details>
+  <details><summary>Por que um cache de localização, e qual o problema dele?</summary>
+    <p>Porque sem cache quase toda chamada consulta um diretório remoto: 14.025 consultas por segundo no cenário 4. Com cache, 10.971 consultas aquecem tudo e depois nenhuma. O problema é ficar velho: depois de uma desativação, queda ou migração, a mensagem vai ao silo errado.</p>
+    <p class="fu"><b>Follow-up:</b> "Como corrigir?" O silo que recebe uma mensagem para um ator que não tem ativado responde com a localização nova ou encaminha, e quem mandou atualiza o cache.</p>
+    <p class="pit"><b>Erro comum:</b> confundir o cache de localização com o diretório e achar que ele garante ativação única.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Entrou um silo novo. O que muda e quanto tempo leva para equilibrar?</summary>
+    <p>O diretório muda de dono só para parte das entradas: 20,1% com rendezvous contra 79,6% com mod N. As ativações não migram: o silo novo só recebe as novas. No cenário 8, com 1/15 das ativações trocando por minuto, o equilíbrio a 1,10× levou 16 minutos com placement aleatório e 7 com o menos carregado de dois.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu não puder esperar?" Desativar o excesso nos silos antigos equilibra na hora, mas gera 8000 ativações frias de uma vez; limite quantos atores se movem por rodada.</p>
+    <p class="pit"><b>Erro comum:</b> esperar que atores sempre ativos se redistribuam sozinhos.</p></details>
+  <details><summary>Preciso transferir dinheiro entre duas contas, cada uma um ator. Como?</summary>
+    <p>Duas chamadas a dois atores não são atômicas. As saídas são as de sempre: uma saga com compensação (<a href="../messaging/15-saga.html">15</a>), um ator coordenador com estado durável, ou transações entre atores quando o framework oferece (o Orleans tem um recurso opcional de transações).</p>
+    <p class="fu"><b>Follow-up:</b> "E se a conta A chamar B e B chamar A para confirmar?" É o ciclo do cenário 2: em não reentrante, trava até o timeout.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o turno único de cada ator torna a operação entre dois atores atômica.</p></details>
+  <details><summary>Como respondo "quais jogadores estão online agora"?</summary>
+    <p>Não perguntando aos atores. Não existe lista de atores ativos para consultar de forma barata, e varrer ids ativaria todos. Cada ator publica eventos (entrou, saiu) e uma projeção mantém a resposta num banco ou num índice.</p>
+    <p class="fu"><b>Follow-up:</b> "E um ator 'diretório de online' que recebe todos os eventos?" Vira o ator quente do cenário 6; divida por região ou por faixa de id.</p>
+    <p class="pit"><b>Erro comum:</b> fazer fan-out de chamadas para milhares de atores a cada consulta.</p></details>
+  <details><summary>Atores virtuais ou execução durável para um processo de vários dias?</summary>
+    <p>Ator virtual é bom para entidades com estado e muitas chamadas curtas (jogador, dispositivo, carrinho). Para um fluxo de vários passos que precisa retomar exatamente de onde parou, com retries e timers longos, um motor de execução durável (<a href="../messaging/82-durable-execution.html">82</a>) guarda o histórico e refaz o código; com ator, você escreve essa máquina de estados e os reminders à mão.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para combinar?" Sim: o ator representa a entidade e dispara workflows para os processos longos dela.</p>
+    <p class="pit"><b>Erro comum:</b> encadear reminders e flags de estado para imitar um workflow e perder passos numa queda.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tudo roda num thread só, com relógio simulado em microssegundos, e os sorteios usam semente fixa (SplitMix64), então a saída é a mesma em toda execução. Cenários 1, 2 e 6: rede de 0,5 ms por mensagem, ativação de 5 ms, timeout de chamada de 30 s. Cenário 3: 20.000 atores, Zipf s = 1, 200 pedidos/s por 2 h, 50 KB por ativação, ociosidade exata (sem varredura periódica). Cenário 4: modelo estático de quem chama quem, sem filas. Cenário 5: processamento instantâneo, banco sempre alcançável, detecção de 10 s e descoberta de 5 s como premissas; numa queda, os pedidos ao silo morto falham sem retry. Cenário 7: os reminders nunca falham, só atrasam durante a detecção. Cenário 8: rotatividade fixa de 1/15 por minuto. O simulador do topo é uma tradução da classe <code>Runtime</code> para JavaScript e reproduz os roteiros dos cenários 1 e 2.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/actors/VirtualActorsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=87</code>.</p>
+</section>
+
+</main>
+
+<script>
+// Porta em JS do Runtime.java + os três roteiros do VirtualActorsDemo (cenários 1 e 2).
+const TIMEOUT = "TIMEOUT", REJECTED = "REJECTED";
+function fmtMs(us) {
+  return (us / 1000).toLocaleString("pt-BR", { minimumFractionDigits: 3, maximumFractionDigits: 3 }) + " ms";
+}
+class Runtime {
+  constructor() {
+    this.now = 0; this.seq = 0; this.q = []; this.actors = new Map();
+    this.net = 500; this.activation = 5000; this.idle = Infinity; this.callTimeout = 30000000;
+    this.log = []; this.messages = 0;
+  }
+  define(id, reentrant, state, handler) {
+    const a = { id, reentrant, handler, state, stored: state, status: "inativo", inFlight: 0, busyUntil: 0,
+      mailbox: [], conts: [], lastUsed: 0, activations: 0, deactivations: 0, pumpScheduled: false, pumpAt: -1 };
+    this.actors.set(id, a); return a;
+  }
+  at(t, fn) {
+    const e = { t, s: this.seq++, fn };
+    let lo = 0, hi = this.q.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; const x = this.q[m]; if (x.t < t || (x.t === t && x.s < e.s)) lo = m + 1; else hi = m; }
+    this.q.splice(lo, 0, e);
+  }
+  step() { const e = this.q.shift(); if (!e) return false; this.now = e.t; e.fn(); return true; }
+  trace(s) { this.log.push({ t: this.now, s }); }
+  send(target, msg, arg, from, onReply) {
+    this.messages++;
+    const r = { msg, arg, from, onReply, answered: false };
+    this.at(this.now + this.net, () => this.deliver(this.actors.get(target), r));
+  }
+  deliver(a, r) {
+    a.mailbox.push(r);
+    if (a.status === "inativo") {
+      a.status = "ativando"; a.activations++;
+      this.trace(a.id + ": ativando (carrega o estado)");
+      this.at(this.now + this.activation, () => {
+        a.state = a.stored; a.status = "ativo"; a.lastUsed = this.now;
+        this.trace(a.id + ": ativo, estado = " + a.state);
+        this.pump(a);
+      });
+    } else if (a.status === "ativo") this.pump(a);
+  }
+  continueOn(a, fn) { a.conts.push(fn); this.pump(a); }
+  schedulePump(a) {
+    if (a.pumpScheduled) return; a.pumpScheduled = true;
+    this.at(this.now, () => { a.pumpScheduled = false; this.pump(a); });
+  }
+  schedulePumpAt(a, t) { if (a.pumpAt === t) return; a.pumpAt = t; this.at(t, () => this.pump(a)); }
+  pump(a) {
+    if (a.status !== "ativo") return;
+    for (;;) {
+      if (this.now < a.busyUntil) { this.schedulePumpAt(a, a.busyUntil); return; }
+      if (a.conts.length) { a.conts.shift()(); continue; }
+      if (a.mailbox.length && (a.reentrant || a.inFlight === 0)) {
+        const r = a.mailbox.shift(); a.inFlight++;
+        this.trace(a.id + ": começa " + r.msg + (r.from == null ? "" : " de " + r.from));
+        a.handler(a, this.ctx(a, r), r.msg, r.arg);
+        continue;
+      }
+      return;
+    }
+  }
+  ctx(self, req) {
+    const rt = this;
+    return {
+      call(target, msg, arg, then) {
+        rt.trace(self.id + " chama " + target + "." + msg);
+        let done = false;
+        rt.send(target, msg, arg, self.id, v => { if (done) return; done = true; rt.continueOn(self, () => then(v)); });
+        rt.at(rt.now + rt.callTimeout, () => {
+          if (done) return; done = true;
+          rt.trace(self.id + ": chamada a " + target + "." + msg + " expirou");
+          rt.continueOn(self, () => then(TIMEOUT));
+        });
+      },
+      await(us, then) { rt.at(rt.now + us, () => rt.continueOn(self, then)); },
+      work(us, then) { self.busyUntil = rt.now + us; rt.at(rt.now + us, () => rt.continueOn(self, then)); },
+      reply(v) {
+        if (req.answered) return; req.answered = true; self.inFlight--; self.lastUsed = rt.now;
+        if (req.onReply) { const r = req.onReply; rt.at(rt.now + rt.net, () => r(v)); }
+        rt.schedulePump(self); rt.scheduleIdleCheck(self);
+      }
+    };
+  }
+  scheduleIdleCheck(a) {
+    if (this.idle === Infinity) return;
+    const stamp = a.lastUsed;
+    this.at(this.now + this.idle, () => {
+      if (a.status === "ativo" && a.lastUsed === stamp && a.inFlight === 0 && !a.mailbox.length && !a.conts.length) {
+        a.stored = a.state; a.status = "inativo"; a.deactivations++;
+        this.trace(a.id + ": desativado por ociosidade (estado " + a.state + " salvo)");
+      }
+    });
+  }
+}
+// ---- roteiros (iguais a TurnScenarios.java)
+function counterScript(reentrant) {
+  const rt = new Runtime(); rt.idle = 20000; rt.kind = "counter";
+  rt.define("C", reentrant, 0, (self, ctx) => {
+    const v = self.state;
+    rt.trace("C: lê " + v + ", espera o banco (2 ms)");
+    ctx.await(2000, () => { self.state = v + 1; rt.trace("C: grava " + self.state); ctx.reply(self.state); });
+  });
+  for (let i = 0; i < 3; i++) {
+    const c = i + 1;
+    rt.at(i * 200, () => { rt.trace("cliente " + c + " manda inc"); rt.send("C", "inc", 0, null, v => rt.trace("cliente " + c + " recebe " + v)); });
+  }
+  return rt;
+}
+function cycleScript(reentrantA) {
+  const rt = new Runtime(); rt.kind = "cycle";
+  rt.define("A", reentrantA, 0, (self, ctx, msg) => {
+    if (msg === "start") ctx.call("B", "ping", 0, v => ctx.reply(v)); else ctx.reply(7);
+  });
+  rt.define("B", false, 0, (self, ctx) => ctx.call("A", "pong", 0, v => ctx.reply(v)));
+  rt.at(0, () => {
+    rt.trace("cliente manda A.start");
+    rt.send("A", "start", 0, null, v => { rt.result = v; rt.trace("cliente recebe " + v); });
+  });
+  return rt;
+}
+function withdrawScript(mode) { // "NON_REENTRANT" | "REENTRANT" | "REENTRANT_RESERVE"
+  const rt = new Runtime(); rt.kind = "withdraw";
+  const id = "Conta";
+  rt.define(id, mode !== "NON_REENTRANT", 100, (self, ctx, msg, amount) => {
+    if (self.state < amount) { rt.trace(id + ": saldo " + self.state + " < " + amount + ", recusa"); ctx.reply(REJECTED); return; }
+    if (mode === "REENTRANT_RESERVE") {
+      self.state -= amount;
+      rt.trace(id + ": reserva " + amount + ", saldo " + self.state + ", checa fraude");
+      ctx.await(5000, () => ctx.reply(self.state));
+    } else {
+      rt.trace(id + ": saldo " + self.state + " ≥ " + amount + ", checa fraude");
+      ctx.await(5000, () => { self.state -= amount; rt.trace(id + ": debita " + amount + ", saldo " + self.state); ctx.reply(self.state); });
+    }
+  });
+  for (let i = 0; i < 2; i++) {
+    const c = i + 1;
+    rt.at(i * 1000, () => {
+      rt.trace("cliente " + c + " pede saque de 80");
+      rt.send(id, "saque", 80, null, v => rt.trace("cliente " + c + " recebe " + (v === REJECTED ? "recusado" : "ok, saldo " + v)));
+    });
+  }
+  return rt;
+}
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const EXPECT = {
+    counter: { NON_REENTRANT: "3", REENTRANT: "1", REENTRANT_RESERVE: "1" },
+    cycle: { NON_REENTRANT: "TIMEOUT", REENTRANT: "7", REENTRANT_RESERVE: "7" },
+    withdraw: { NON_REENTRANT: "20", REENTRANT: "−60", REENTRANT_RESERVE: "20" }
+  };
+  let rt, script, mode, shown = 0, finished = false;
+  const fmtNum = (v) => (typeof v === "number" && v < 0 ? "−" + Math.abs(v) : String(v));
+
+  function build() {
+    script = $("script").value; mode = $("mode").value;
+    if (script === "counter") rt = counterScript(mode !== "NON_REENTRANT");
+    else if (script === "cycle") rt = cycleScript(mode !== "NON_REENTRANT");
+    else rt = withdrawScript(mode);
+    shown = 0; finished = false;
+    $("msg").className = "msg idle"; $("msg").textContent = 'Clique em "Próximo evento".';
+    render([]);
+  }
+  function stepVisible() {
+    const before = rt.log.length;
+    while (rt.log.length === before) { if (!rt.step()) { finished = true; break; } }
+    if (!rt.q.length) finished = true;
+    return rt.log.slice(before);
+  }
+  function result() {
+    if (script === "counter") return String(rt.actors.get("C").state);
+    if (script === "cycle") return rt.result === undefined ? "—" : String(rt.result);
+    return fmtNum(rt.actors.get("Conta").state);
+  }
+  function outcome() {
+    const r = result();
+    const good = script === "cycle" ? r === "7" : (script === "counter" ? r === "3" : r === "20");
+    $("msg").className = "msg " + (good ? "ok" : "bad");
+    if (script === "counter") $("msg").textContent = good ? "Os três incrementos chegaram: o turno único serializou ler → esperar → gravar." : `Valor final ${r} de 3: os turnos leram o mesmo valor antes de alguém gravar.`;
+    else if (script === "cycle") {
+      const t = fmtMs(rt.log.filter(l => l.s.startsWith("cliente recebe"))[0].t);
+      $("msg").textContent = good ? `A.pong entrou enquanto A.start esperava; o cliente recebeu 7 em ${t}.` : `A.pong esperou A.start terminar, e A.start esperava B: a chamada expirou e o cliente recebeu TIMEOUT em ${t}.`;
+    }
+    else $("msg").textContent = good ? "Saldo 20: o segundo saque foi recusado." : `Saldo ${r}: os dois saques passaram na checagem antes de qualquer débito.`;
+  }
+  function render(fresh) {
+    const box = $("actors"); box.innerHTML = "";
+    for (const a of rt.actors.values()) {
+      const cls = a.status === "ativo" ? "acard on" : a.status === "ativando" ? "acard boot" : "acard";
+      const pill = a.status === "ativo" ? "ok" : a.status === "ativando" ? "warn" : "idle";
+      const mb = a.mailbox.length ? a.mailbox.map(r => `<span>${r.msg}${r.from ? " ← " + r.from : ""}</span>`).join("") : "<em>vazia</em>";
+      const div = document.createElement("div");
+      div.className = cls;
+      div.innerHTML = `<h3>${a.id}<span class="pill ${pill}">${a.status}</span></h3>
+        <div class="kv"><span>estado</span><b>${fmtNum(a.state)}</b></div>
+        <div class="kv"><span>${a.reentrant ? "reentrante" : "não reentrante"}</span><span>em andamento: <b>${a.inFlight}</b></span></div>
+        <div class="kv"><span>ativações</span><b>${a.activations}</b></div>
+        <div><span class="simbox-h">caixa de entrada</span><div class="mbox">${mb}</div></div>`;
+      box.appendChild(div);
+    }
+    const lines = rt.log.slice(-12);
+    const firstFresh = rt.log.length - fresh.length;
+    $("evlog").innerHTML = lines.length ? lines.map((l, i) => {
+      const idx = rt.log.length - lines.length + i;
+      const red = /expirou|TIMEOUT|-\d|recusa/.test(l.s) ? " red" : "";
+      return `<div class="${idx >= firstFresh ? "new" : ""}${red}">${fmtMs(l.t).padStart(10, " ")}  ${l.s}</div>`;
+    }).join("") : "<div>—</div>";
+    // no fim, mostra o instante do último evento visível (timeouts já sem efeito ficam na fila)
+    $("clock").textContent = "t = " + fmtMs(finished && rt.log.length ? rt.log[rt.log.length - 1].t : rt.now);
+    $("sMsg").textContent = rt.messages;
+    let acts = 0; for (const a of rt.actors.values()) acts += a.activations;
+    $("sAct").textContent = acts;
+    $("sRes").textContent = finished ? result() : "—";
+    $("sExp").textContent = EXPECT[script][mode];
+    if (finished) outcome();
+  }
+  $("bStep").addEventListener("click", () => { if (finished) return; render(stepVisible()); });
+  $("bRun").addEventListener("click", () => {
+    if (finished) return;
+    const before = rt.log.length;
+    while (rt.step()); finished = true;
+    render(rt.log.slice(before));
+  });
+  $("bReset").addEventListener("click", build);
+  $("script").addEventListener("change", build);
+  $("mode").addEventListener("change", build);
+  for (const b of document.querySelectorAll("[data-p]")) b.addEventListener("click", () => {
+    const [s, m] = b.dataset.p.split(":");
+    $("script").value = s; $("mode").value = m; build();
+  });
+  build();
+  window.actorSim = { run(s, m) { $("script").value = s; $("mode").value = m; build(); $("bRun").click(); return { result: result(), now: rt.now, messages: rt.messages, msg: $("msg").textContent }; } };
+})();
+
+// ---- gráfico do cenário 3
+(() => {
+  const svg = document.getElementById("lifeChart");
+  const data = [["30 s", 28.70, 111], ["2 min", 16.37, 294], ["15 min", 3.47, 767], ["1 h", 1.41, 902], ["nunca", 1.39, 905]];
+  const W = 640, H = 280, L = 52, R = 16, T = 30, B = 40, max = 36;
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (n, a, txt) => { const e = document.createElementNS(ns, n); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+  for (let v = 0; v <= max; v += 10) {
+    const y = T + (H - T - B) * (1 - v / max);
+    el("line", { x1: L, x2: W - R, y1: y, y2: y, class: "grid" });
+    el("text", { x: L - 8, y: y + 4, "text-anchor": "end", class: "axis-t" }, v + "%");
+  }
+  const bw = (W - L - R) / data.length;
+  data.forEach(([lab, pct, mb], i) => {
+    const h = (H - T - B) * pct / max, x = L + i * bw + bw * 0.2, y = H - B - h;
+    el("rect", { x, y, width: bw * 0.6, height: Math.max(h, 1), rx: 4, fill: "var(--chart)" });
+    el("text", { x: x + bw * 0.3, y: y - 18, "text-anchor": "middle", class: "lbl" }, pct.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) + "%");
+    el("text", { x: x + bw * 0.3, y: y - 5, "text-anchor": "middle", class: "axis-t" }, mb + " MB");
+    el("text", { x: x + bw * 0.3, y: H - B + 18, "text-anchor": "middle", class: "axis-t" }, lab);
+  });
+  el("text", { x: L, y: 14, class: "axis-t" }, "pedidos frios (%) · memória média em cima");
+})();
+</script>

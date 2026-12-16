@@ -1,0 +1,1253 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PBFT e Falhas Bizantinas</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família do exemplo 04/10–12 (acento verde-azulado, tema particionamento e replicação).
+   Simulador PBFT no topo; depois 3f + 1 → três fases → custo → equivocação → resposta mentirosa → troca de visão → checkpoint → comparação → como o mercado usa → tecnologias e configurações → produção → entrevista → rodando o exemplo.
+   Gráfico: --muted × --chart × --moved; o par --chart/--moved foi validado com o validador do dataviz no exemplo 71. */
+:root {
+  --bg: #F1F4F6;
+  --surface: #FFFFFF;
+  --fg: #15212B;
+  --muted: #586775;
+  --line: #D2DBE1;
+  --accent: #0E7C78;
+  --accent-soft: #D3EEEC;
+  --chart: #008C84;
+  --moved: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF1;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+    --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1519; --surface: #152027; --fg: #E2E9EC; --muted: #92A2AD; --line: #283842;
+  --accent: #3CC6BF; --accent-soft: #0F2E2D; --chart: #2AB3AC; --moved: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10191E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+select { max-width: 100%; font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Gráfico ---------- */
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 8px; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.95rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+
+/* ---------- Simulador PBFT ---------- */
+.repview { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.rcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: var(--surface); }
+.rcard h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.rcard h3 span { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); font-weight: 400; text-transform: uppercase; letter-spacing: 0.06em; }
+.rcard.prim { border-top: 3px solid var(--accent); }
+.rcard.down { background: var(--bad-soft); border-color: var(--bad); opacity: .8; }
+.rcard.evil { border-color: var(--bad); border-style: dashed; }
+.rcard .row2 { font-family: var(--font-mono); font-size: 0.74rem; color: var(--muted); overflow-wrap: anywhere; }
+.slots { display: flex; flex-direction: column; gap: 3px; }
+.slot { font-family: var(--font-mono); font-size: 0.74rem; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.slot b { color: var(--muted); font-weight: 600; margin-right: 4px; }
+.slot.pre { border-color: var(--warn); border-style: dashed; }
+.slot.prep { border-color: var(--accent); background: var(--accent-soft); }
+.slot.done { border-color: var(--ok); background: var(--ok-soft); }
+.evlog { font-family: var(--font-mono); font-size: 0.74rem; background: var(--bg); border-radius: 10px; padding: 10px 12px; min-height: 3.4em; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.evlog b { color: var(--fg); }
+.evlog .cfg { color: var(--accent); }
+.evlog .okl { color: var(--ok); }
+.simbox-h { font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; display: block; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; }
+.check input { accent-color: var(--accent); }
+.check input:disabled + * , .check:has(input:disabled) { opacity: .55; }
+.bars-chart .lbl { font-family: var(--font-mono); font-size: 11px; fill: var(--fg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 10px; border-radius: 3px; display: inline-block; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="04-consistent-hashing.html">04 · Consistent hashing</a>
+    <a href="10-quorum-replication.html">10 · Replicação com quórum</a>
+    <a href="11-raft-consensus.html">11 · Consenso com Raft</a>
+    <a href="12-distributed-lock.html">12 · Lock distribuído</a>
+    <a href="19-gossip.html">19 · Gossip e detecção de falhas</a>
+    <a href="24-merkle-anti-entropy.html">24 · Merkle tree e anti-entropy</a>
+    <a href="26-crdts.html">26 · CRDTs</a>
+    <a href="27-leader-follower-replication.html">27 · Replicação líder-seguidor</a>
+    <a href="28-logical-clocks.html">28 · Relógios lógicos</a>
+    <a href="29-sharding.html">29 · Sharding e resharding</a>
+    <a href="47-paxos.html">47 · Paxos</a>
+    <a href="48-coordination-service.html">48 · Serviço de coordenação</a>
+    <a href="54-consistency-models.html">54 · Modelos de consistência</a>
+    <a href="62-multi-region.html">62 · Multi-região ativo-ativo</a>
+    <a href="71-rendezvous-jump-hash.html">71 · Rendezvous e jump hash</a>
+    <a href="84-chain-replication.html">84 · Chain replication</a>
+    <a href="85-byzantine-fault-tolerance.html" aria-current="page">85 · Tolerância a falhas bizantinas</a>
+    <a href="86-distributed-snapshot.html">86 · Snapshot distribuído</a>
+    <a href="87-virtual-actors.html">87 · Virtual actors</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 85 · particionamento e replicação</span>
+  <h1>Tolerância a falhas bizantinas com PBFT</h1>
+  <p class="lede">O Raft (<a href="11-raft-consensus.html">11</a>) e o Paxos (<a href="47-paxos.html">47</a>) supõem que uma réplica com defeito <strong>para</strong>: some, atrasa, perde mensagens, mas nunca mente. Uma falha <strong>bizantina</strong> é qualquer outra coisa: uma réplica com bug, memória corrompida ou um operador malicioso que manda valores diferentes a vizinhos diferentes, responde errado ao cliente ou finge votos. O <strong>PBFT</strong> (Castro e Liskov, 1999) tolera f réplicas assim com <strong>3f + 1</strong> nós, quóruns de <strong>2f + 1</strong> e três fases de mensagens em que cada réplica fala com todas. Esta página mede por que esses números, o custo em mensagens, e o que acontece com uma primária que equivoca, uma réplica que mente e uma troca de visão.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Rode um pedido por quatro réplicas, uma delas com defeito</h2>
+  <p>Escolha o comportamento de cada réplica (n = 4, f = 1) e avance evento a evento. Cada mensagem leva 1 ms; o timeout de um backup é 50 ms. A réplica r0 é a primária da visão 0; na troca de visão, a primária passa para a r1. O simulador segue as mesmas regras da classe <code>Pbft</code> da demo em Java e reproduz os mesmos eventos dos cenários 2 e 4.</p>
+  <div class="sim">
+    <div class="params">
+      <div><span class="group-label">r0 (primária da visão 0)</span>
+        <select id="k0" aria-label="Comportamento da r0">
+          <option value="HONEST">honesta</option><option value="CRASH">calada (caiu)</option>
+          <option value="EQUIVOCATE">equivoca (A→r1, B→r2, r3)</option>
+        </select></div>
+      <div><span class="group-label">r1</span>
+        <select id="k1" aria-label="Comportamento da r1"><option value="HONEST">honesta</option><option value="CRASH">calada (caiu)</option><option value="LIAR">mente na resposta</option></select></div>
+      <div><span class="group-label">r2</span>
+        <select id="k2" aria-label="Comportamento da r2"><option value="HONEST">honesta</option><option value="CRASH">calada (caiu)</option><option value="LIAR">mente na resposta</option></select></div>
+      <div><span class="group-label">r3</span>
+        <select id="k3" aria-label="Comportamento da r3"><option value="HONEST">honesta</option><option value="CRASH">calada (caiu)</option><option value="LIAR">mente na resposta</option></select></div>
+      <div><span class="group-label">mensagens</span>
+        <label class="check" style="justify-content:flex-start"><input type="checkbox" id="auth" checked> autenticadas (MAC/assinatura)</label>
+        <label class="check" style="justify-content:flex-start"><input type="checkbox" id="forge"> primária forja votos dos outros</label></div>
+    </div>
+    <div class="row">
+      <span class="group-label" style="margin:0">roteiros:</span>
+      <button type="button" data-p="normal">Caso normal</button>
+      <button type="button" data-p="silent">Um backup calado</button>
+      <button type="button" data-p="equiv">Primária equivoca</button>
+      <button type="button" data-p="crash">Primária cai</button>
+      <button type="button" data-p="liar">Réplica mente</button>
+      <button type="button" data-p="forge">Sem autenticação</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="bStep">Próximo evento</button>
+      <button type="button" id="bRun">Rodar até o fim</button>
+      <button type="button" id="bReset">Recomeçar</button>
+      <span class="hint" id="clock">t = 0,0 ms</span>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Clique em "Próximo evento": o cliente manda o pedido às quatro réplicas.</div>
+    <div class="repview" id="reps" aria-label="Réplicas"></div>
+    <div class="stage">
+      <div><span class="simbox-h">cliente(s): respostas recebidas</span><div class="evlog" id="cli"></div></div>
+      <div><span class="simbox-h">últimos eventos</span><div class="evlog" id="evlog"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">mensagens enviadas</span><span class="n" id="sMsg">0</span></div>
+      <div class="stat"><span class="l">PREPARE + COMMIT</span><span class="n" id="sPc">0</span></div>
+      <div class="stat"><span class="l">visão instalada</span><span class="n" id="sView">0</span></div>
+      <div class="stat"><span class="l">forjadas descartadas</span><span class="n" id="sRej">0</span></div>
+      <div class="stat"><span class="l">honestas divergentes</span><span class="n" id="sViol">0</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) "Caso normal": 32 mensagens para um pedido. (2) "Um backup calado": as três restantes bastam, porque o quórum é 3. (3) "Primária equivoca": r2 e r3 confirmam B; r1 recebeu A e fica sem quórum; o timeout troca a primária e a nova repropõe B na seq 1, porque é o que tem certificado. (4) "Primária cai": 50 ms parados até a troca de visão. (5) "Réplica mente": o cliente vê uma resposta 1001, mas só aceita com 2 iguais. (6) "Sem autenticação": a primária forja os votos e as réplicas honestas executam valores diferentes na mesma posição. Marque r1 e r2 caladas ao mesmo tempo para ver o que acontece com mais de f falhas.</p>
+</section>
+
+<section aria-labelledby="idea-h">
+  <span class="eyebrow">Saída real do BftDemo · Cenário 1</span>
+  <h2 id="idea-h">Por que 3f + 1 réplicas e quóruns de 2f + 1</h2>
+  <p>Duas exigências definem o tamanho. Para <strong>andar</strong> com f réplicas caladas, o quórum não pode passar de n − f. Para ser <strong>seguro</strong>, dois quóruns quaisquer precisam ter em comum pelo menos uma réplica honesta, porque é ela que se recusa a votar em dois valores para a mesma posição. Com crash basta ter alguém em comum, já que ninguém mente: 2f + 1 nós e maioria f + 1. Com falhas bizantinas, a interseção precisa ter <strong>f + 1</strong> nós, para que nem todos sejam faltosos. Juntando as duas: (n − f) + (n − f) − n ≥ f + 1, ou seja, n ≥ 3f + 1.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 280" role="img" aria-label="À esquerda, 3 réplicas com quórum de 2: os quóruns r0 r1 e r1 r2 se cruzam só em r1, que pode ser a faltosa e dizer sim aos dois. À direita, 4 réplicas com quórum de 3: os quóruns r0 r1 r2 e r1 r2 r3 se cruzam em r1 e r2; mesmo que um deles seja faltoso, sobra um honesto que viu os dois e não vota em valores conflitantes.">
+<text x="20" y="30" class="t-title">n = 3f = 3, quórum 2f = 2</text>
+<rect x="16" y="88" width="168" height="84" rx="16" fill="none" stroke="var(--accent)" stroke-width="2"/>
+<text x="20" y="80" class="t-accent">QUÓRUM 1</text>
+<rect x="122" y="108" width="156" height="84" rx="16" fill="none" stroke="var(--moved)" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="278" y="208" text-anchor="end" class="t-small" style="fill:var(--moved)">quórum 2</text>
+<circle cx="50" cy="140" r="20" class="sbox"/>
+<text x="50" y="144" text-anchor="middle" class="t-mono">r0</text>
+<circle cx="150" cy="140" r="20" fill="var(--bad-soft)" stroke="var(--bad)" stroke-width="2"/>
+<text x="150" y="144" text-anchor="middle" class="t-mono">r1</text>
+<circle cx="250" cy="140" r="20" class="sbox"/>
+<text x="250" y="144" text-anchor="middle" class="t-mono">r2</text>
+<text x="150" y="172" text-anchor="middle" class="t-bad" style="font-size:11px">faltosa</text>
+<text x="20" y="236" class="t-bad">interseção = {r1}, só a faltosa</text>
+<text x="20" y="256" class="t-small">ela diz sim a A no quórum 1 e a B no quórum 2</text>
+<line x1="455" y1="20" x2="455" y2="260" stroke="var(--line)"/>
+<text x="490" y="30" class="t-title">n = 3f + 1 = 4, quórum 2f + 1 = 3</text>
+<rect x="486" y="88" width="268" height="84" rx="16" fill="none" stroke="var(--accent)" stroke-width="2"/>
+<text x="490" y="80" class="t-accent">QUÓRUM 1</text>
+<rect x="592" y="108" width="256" height="84" rx="16" fill="none" stroke="var(--moved)" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="848" y="208" text-anchor="end" class="t-small" style="fill:var(--moved)">quórum 2</text>
+<circle cx="520" cy="140" r="20" class="sbox"/>
+<text x="520" y="144" text-anchor="middle" class="t-mono">r0</text>
+<circle cx="620" cy="140" r="20" fill="var(--bad-soft)" stroke="var(--bad)" stroke-width="2"/>
+<text x="620" y="144" text-anchor="middle" class="t-mono">r1</text>
+<circle cx="720" cy="140" r="20" class="sbox"/>
+<text x="720" y="144" text-anchor="middle" class="t-mono">r2</text>
+<circle cx="820" cy="140" r="20" class="sbox"/>
+<text x="820" y="144" text-anchor="middle" class="t-mono">r3</text>
+<text x="620" y="172" text-anchor="middle" class="t-bad" style="font-size:11px">faltosa</text>
+<text x="490" y="236" class="t-ok">interseção = {r1, r2}: sobra r2, honesta</text>
+<text x="490" y="256" class="t-small">r2 viu A no quórum 1 e não vota em B</text>
+</svg>
+    </div>
+    <figcaption>Com 3 réplicas e f = 1, a interseção de dois quóruns de 2 pode ser só a réplica faltosa, que vota A num e B no outro: dois valores "decididos" na mesma posição. Com 4 réplicas e quórum de 3, a interseção tem 2 nós, e pelo menos um é honesto.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Modelo</th><th>f</th><th>n</th><th>Quórum</th><th>Menor interseção</th><th>Pares</th><th>Pares perigosos</th><th>Anda com f calados</th></tr></thead>
+      <tbody>
+        <tr><td>crash (Raft)</td><td>1</td><td>3</td><td>2</td><td>1</td><td>6</td><td>0</td><td>sim</td></tr>
+        <tr><td>bizantino</td><td>1</td><td>3</td><td>2</td><td>1</td><td>6</td><td>3</td><td>sim</td></tr>
+        <tr><td>bizantino</td><td>1</td><td>4</td><td>2</td><td>0</td><td>21</td><td>15</td><td>sim</td></tr>
+        <tr class="us"><td>bizantino</td><td>1</td><td>4</td><td>3</td><td>2</td><td>10</td><td>0</td><td>sim</td></tr>
+        <tr><td>crash (Raft)</td><td>2</td><td>5</td><td>3</td><td>1</td><td>55</td><td>0</td><td>sim</td></tr>
+        <tr><td>bizantino</td><td>2</td><td>6</td><td>4</td><td>2</td><td>120</td><td>45</td><td>sim</td></tr>
+        <tr><td>bizantino</td><td>2</td><td>7</td><td>4</td><td>1</td><td>630</td><td>385</td><td>sim</td></tr>
+        <tr class="us"><td>bizantino</td><td>2</td><td>7</td><td>5</td><td>3</td><td>231</td><td>0</td><td>sim</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A demo enumera todos os pares de quóruns. "Perigoso" é um par cuja interseção cabe inteira nos f faltosos (no crash, interseção vazia). Só as linhas destacadas zeram os pares perigosos e ainda andam com f réplicas caladas. Adicionar nós sem aumentar o quórum piora: com 4 nós e quórum de 2, 15 dos 21 pares são perigosos.</p>
+</section>
+
+<section aria-labelledby="s2-h">
+  <span class="eyebrow">Saída real do BftDemo · Cenário 2</span>
+  <h2 id="s2-h">Três fases: ordenar, concordar com a ordem, confirmar</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="Diagrama espaço-tempo de um pedido no PBFT com 4 réplicas. O cliente manda o pedido a todas. A primária r0 difunde PRE-PREPARE aos três backups. Cada backup difunde PREPARE às outras três réplicas: 9 mensagens. Cada réplica preparada difunde COMMIT às outras três: 12 mensagens. Cada réplica executa e responde ao cliente, que aceita com 2 respostas iguais. Cinco saltos de rede ao todo.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker></defs>
+<text x="20" y="64" class="t-mono">cliente</text>
+<line x1="170" y1="60" x2="810" y2="60" stroke="var(--line)" stroke-width="1.5"/>
+<text x="20" y="114" class="t-mono">r0 · primária</text>
+<line x1="170" y1="110" x2="810" y2="110" stroke="var(--line)" stroke-width="1.5"/>
+<text x="20" y="164" class="t-mono">r1</text>
+<line x1="170" y1="160" x2="810" y2="160" stroke="var(--line)" stroke-width="1.5"/>
+<text x="20" y="214" class="t-mono">r2</text>
+<line x1="170" y1="210" x2="810" y2="210" stroke="var(--line)" stroke-width="1.5"/>
+<text x="20" y="264" class="t-mono">r3</text>
+<line x1="170" y1="260" x2="810" y2="260" stroke="var(--line)" stroke-width="1.5"/>
+<text x="230.0" y="26" text-anchor="middle" class="t-accent">REQUEST</text>
+<text x="230.0" y="300" text-anchor="middle" class="t-small">4 msgs</text>
+<text x="350.0" y="26" text-anchor="middle" class="t-accent">PRE-PREPARE</text>
+<text x="350.0" y="300" text-anchor="middle" class="t-small">3 msgs</text>
+<text x="470.0" y="26" text-anchor="middle" class="t-accent">PREPARE</text>
+<text x="470.0" y="300" text-anchor="middle" class="t-small">9 msgs</text>
+<text x="590.0" y="26" text-anchor="middle" class="t-accent">COMMIT</text>
+<text x="590.0" y="300" text-anchor="middle" class="t-small">12 msgs</text>
+<text x="710.0" y="26" text-anchor="middle" class="t-accent">REPLY</text>
+<text x="710.0" y="300" text-anchor="middle" class="t-small">4 msgs</text>
+<line x1="170" y1="40" x2="170" y2="275" stroke="var(--line)" stroke-dasharray="3 4"/>
+<line x1="290" y1="40" x2="290" y2="275" stroke="var(--line)" stroke-dasharray="3 4"/>
+<line x1="410" y1="40" x2="410" y2="275" stroke="var(--line)" stroke-dasharray="3 4"/>
+<line x1="530" y1="40" x2="530" y2="275" stroke="var(--line)" stroke-dasharray="3 4"/>
+<line x1="650" y1="40" x2="650" y2="275" stroke="var(--line)" stroke-dasharray="3 4"/>
+<line x1="770" y1="40" x2="770" y2="275" stroke="var(--line)" stroke-dasharray="3 4"/>
+<line x1="170" y1="60" x2="288" y2="110" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<line x1="170" y1="60" x2="288" y2="160" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<line x1="170" y1="60" x2="288" y2="210" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<line x1="170" y1="60" x2="288" y2="260" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<line x1="290" y1="110" x2="408" y2="160" class="edge-acc" stroke-width="1.2" opacity="1.0" marker-end="url(#a2)"/>
+<line x1="290" y1="110" x2="408" y2="210" class="edge-acc" stroke-width="1.2" opacity="1.0" marker-end="url(#a2)"/>
+<line x1="290" y1="110" x2="408" y2="260" class="edge-acc" stroke-width="1.2" opacity="1.0" marker-end="url(#a2)"/>
+<line x1="410" y1="160" x2="528" y2="110" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="160" x2="528" y2="210" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="160" x2="528" y2="260" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="210" x2="528" y2="110" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="210" x2="528" y2="160" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="210" x2="528" y2="260" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="260" x2="528" y2="110" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="260" x2="528" y2="160" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="410" y1="260" x2="528" y2="210" class="edge" stroke-width="1.2" opacity="0.55" marker-end="url(#a1)"/>
+<line x1="530" y1="110" x2="648" y2="160" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="110" x2="648" y2="210" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="110" x2="648" y2="260" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="160" x2="648" y2="110" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="160" x2="648" y2="210" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="160" x2="648" y2="260" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="210" x2="648" y2="110" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="210" x2="648" y2="160" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="210" x2="648" y2="260" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="260" x2="648" y2="110" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="260" x2="648" y2="160" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="530" y1="260" x2="648" y2="210" class="edge-acc" stroke-width="1.2" opacity="0.55" marker-end="url(#a2)"/>
+<line x1="650" y1="110" x2="768" y2="60" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<line x1="650" y1="160" x2="768" y2="60" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<line x1="650" y1="210" x2="768" y2="60" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<line x1="650" y1="260" x2="768" y2="60" class="edge" stroke-width="1.2" opacity="0.7" marker-end="url(#a1)"/>
+<text x="818" y="46" class="t-ok">aceita com</text>
+<text x="818" y="62" class="t-ok">f + 1 = 2 iguais</text>
+<text x="530" y="286" text-anchor="middle" class="t-small">todas preparadas</text>
+<text x="650" y="286" text-anchor="middle" class="t-small">todas executam</text>
+<text x="460" y="322" text-anchor="middle" class="t-small">1 ms por mensagem: pedido aceito em 5 ms, 32 mensagens (cenário 2)</text>
+</svg>
+    </div>
+    <figcaption>Pre-prepare: a primária propõe o número de sequência. Prepare: cada backup conta a todos que aceitou essa proposta; com o pre-prepare e 2f prepares iguais, a réplica está <em>preparada</em>, e nenhuma honesta pode estar preparada com outro valor na mesma posição e visão. Commit: com 2f + 1 commits iguais, a ordem sobrevive a uma troca de visão, e a réplica executa e responde.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">saída do cenário 2 (n = 4, 1 ms por mensagem)</span>
+<pre>t=  1,0 ms  r0 PRE-PREPARE v0 s1 c0#1:+1
+t=  3,0 ms  r2 preparada  v0 s1 c0#1:+1 → COMMIT
+t=  3,0 ms  r3 preparada  v0 s1 c0#1:+1 → COMMIT
+t=  3,0 ms  r0 preparada  v0 s1 c0#1:+1 → COMMIT
+t=  3,0 ms  r1 preparada  v0 s1 c0#1:+1 → COMMIT
+t=  4,0 ms  r0 confirmada v0 s1 c0#1:+1
+t=  4,0 ms  r1 confirmada v0 s1 c0#1:+1
+t=  4,0 ms  r2 confirmada v0 s1 c0#1:+1
+t=  4,0 ms  r3 confirmada v0 s1 c0#1:+1
+
+<span class="c">cliente aceitou com f + 1 = 2 respostas iguais em 5,0 ms</span>
+<span class="c">REQUEST 4, PRE-PREPARE 3, PREPARE 9, COMMIT 12, REPLY 4 → 32</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/partitioning/bft/Pbft.java</span>
+<pre><span class="k">boolean</span> isPrepared(<span class="k">int</span> v, <span class="k">int</span> seq, String req) {
+    String p = pp.get(key(v, seq));
+    <span class="k">if</span> (p == <span class="k">null</span> || !p.equals(req)) <span class="k">return false</span>;
+    Set&lt;Integer&gt; s = prepares.get(v + "|" + seq + "|" + req);
+<span class="hl">    <span class="k">return</span> s != <span class="k">null</span> &amp;&amp; s.size() &gt;= 2 * f;</span>
+}
+
+<span class="k">void</span> check(<span class="k">int</span> v, <span class="k">int</span> seq, String req) {
+    <span class="k">if</span> (!isPrepared(v, seq, req)) <span class="k">return</span>;
+    <span class="c">// guarda o certificado: vai junto no VIEW-CHANGE</span>
+    Cert c = prepared.get(seq);
+    <span class="k">if</span> (c == <span class="k">null</span> || c.view &lt; v) prepared.put(seq, <span class="k">new</span> Cert(v, req));
+    <span class="k">if</span> (commitSent.add(pk)) broadcast(T.COMMIT, v, seq, req, <span class="k">null</span>);
+    Set&lt;Integer&gt; cs = commits.get(pk);
+<span class="hl">    <span class="k">if</span> (cs != <span class="k">null</span> &amp;&amp; cs.size() &gt;= 2 * f + 1 &amp;&amp; seq &gt; lastExec) {</span>
+        committed.put(seq, req);
+        executeReady();   <span class="c">// executa em ordem de seq e responde</span>
+    }
+}</pre>
+    </div>
+  </div>
+  <p>Trecho simplificado: no código, <code>pk</code> é a chave visão|seq|pedido e o log de cada passo foi omitido. O prepare da primária não conta (ela já falou pelo pre-prepare), por isso são 2f prepares de backups, e a própria réplica conta o seu. Cinco saltos até o cliente, contra quatro no Raft: a fase a mais é o preço de não confiar no líder.</p>
+</section>
+
+<section aria-labelledby="cost-h">
+  <span class="eyebrow">Saída real do BftDemo · Cenário 3</span>
+  <h2 id="cost-h">O custo cresce com n²</h2>
+  <p>No PBFT, todo backup difunde PREPARE e toda réplica difunde COMMIT: são (n − 1) + (n − 1)² + n(n − 1) mensagens entre réplicas por pedido. A demo mediu isso no simulador com 100 pedidos em sequência. Para comparar, Raft e HotStuff básico foram contados pelo desenho das fases: Raft com líder → seguidores → líder; HotStuff com 4 fases do líder e 3 rodadas de votos, todas passando por ele.</p>
+  <figure>
+    <div class="chart bars-chart">
+      <svg id="costChart" viewBox="0 0 640 290" role="img" aria-label="Mensagens entre réplicas por pedido, por f. Raft: 4, 8, 12 e 16. PBFT: 24, 84, 180 e 312. HotStuff básico: 21, 42, 63 e 84."></svg>
+    </div>
+    <div class="legend"><span><i style="background:var(--muted)"></i>Raft, 2f + 1 nós (só crash)</span><span><i style="background:var(--chart)"></i>PBFT, 3f + 1 nós (medido)</span><span><i style="background:var(--moved)"></i>HotStuff básico, 3f + 1 nós (contado)</span></div>
+    <figcaption>Com f = 4 (13 réplicas), o PBFT troca 312 mensagens por pedido, contra 84 do HotStuff. É por isso que sistemas com dezenas ou centenas de validadores usam variantes lineares ou agregam assinaturas.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Protocolo</th><th>f</th><th>Nós</th><th>Entre réplicas / pedido</th><th>Recebidas pela mais carregada</th><th>Latência</th></tr></thead>
+      <tbody>
+        <tr><td>Raft (crash)</td><td>1</td><td>3</td><td>4</td><td>2</td><td>4,0 ms</td></tr>
+        <tr class="us"><td>PBFT (medido)</td><td>1</td><td>4</td><td>24</td><td>6</td><td>5,0 ms</td></tr>
+        <tr><td>HotStuff básico</td><td>1</td><td>4</td><td>21</td><td>9</td><td>9,0 ms</td></tr>
+        <tr><td>Raft (crash)</td><td>2</td><td>5</td><td>8</td><td>4</td><td>4,0 ms</td></tr>
+        <tr class="us"><td>PBFT (medido)</td><td>2</td><td>7</td><td>84</td><td>12</td><td>5,0 ms</td></tr>
+        <tr><td>HotStuff básico</td><td>2</td><td>7</td><td>42</td><td>18</td><td>9,0 ms</td></tr>
+        <tr class="us"><td>PBFT (medido)</td><td>4</td><td>13</td><td>312</td><td>24</td><td>5,0 ms</td></tr>
+        <tr><td>HotStuff básico</td><td>4</td><td>13</td><td>84</td><td>36</td><td>9,0 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Duas leituras: no PBFT a carga se espalha (cada réplica recebe cerca de 2n mensagens por pedido), e a latência fica em 5 saltos para qualquer n. No HotStuff o total é linear, mas o líder recebe 3(n − 1) votos e são 9 saltos; a versão encadeada sobrepõe as fases de pedidos seguidos e recupera boa parte dessa latência em vazão. A demo não implementa o HotStuff: os números dele são contagem do desenho, não medição.</p>
+</section>
+
+<section aria-labelledby="eq-h">
+  <span class="eyebrow">Saída real do BftDemo · Cenário 4</span>
+  <h2 id="eq-h">Primária que equivoca: duas propostas na mesma posição</h2>
+  <p>A primária da visão 0 recebe os pedidos A (do cliente c0) e B (do c1) e, na seq 1, manda A a alguns backups e B a outros. A demo testa as 8 divisões possíveis entre os 3 backups, combinadas com 4 jeitos de a primária mandar COMMIT (nenhum, só A, só B, os dois), e verifica em cada execução se duas réplicas honestas executaram pedidos diferentes na mesma posição.</p>
+  <div class="stats">
+    <div class="stat"><span class="l">execuções</span><span class="n">32</span></div>
+    <div class="stat"><span class="l">violações de segurança</span><span class="n">0</span></div>
+    <div class="stat"><span class="l">os 2 clientes atendidos</span><span class="n">32</span></div>
+    <div class="stat"><span class="l">precisaram trocar de visão</span><span class="n">32</span></div>
+    <div class="stat"><span class="l">seq 1 ficou A · ficou B</span><span class="n">16 · 16</span></div>
+    <div class="stat"><span class="l">último cliente atendido</span><span class="n">59,1 ms</span></div>
+  </div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">saída do cenário 4: r1 recebe A, r2 e r3 recebem B</span>
+<pre>t=  1,1 ms  r0 PRE-PREPARE v0 s1 com valores diferentes:
+            r1←A r2←B r3←B e vota COMMIT em A e B
+t=  3,1 ms  r3 preparada  v0 s1 c1#1:+1 → COMMIT
+t=  3,1 ms  r2 preparada  v0 s1 c1#1:+1 → COMMIT
+t=  4,1 ms  r2 confirmada v0 s1 c1#1:+1
+t=  4,1 ms  r3 confirmada v0 s1 c1#1:+1
+t= 51,0 ms  r1 timeout esperando c0#1:+1 → VIEW-CHANGE v1
+t= 51,0 ms  r2 timeout esperando c0#1:+1 → VIEW-CHANGE v1
+t= 51,0 ms  r3 timeout esperando c0#1:+1 → VIEW-CHANGE v1
+<span class="hl">t= 52,0 ms  r1 NEW-VIEW v1 (minS=0, reproposta {1=c1#1:+1})</span>
+t= 52,0 ms  r1 PRE-PREPARE v1 s2 c0#1:+1
+<span class="c">  … as três preparam e confirmam s1 = B e s2 = A</span>
+t= 55,0 ms  r1 confirmada v1 s1 c1#1:+1
+t= 55,0 ms  r1 confirmada v1 s2 c0#1:+1</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Pbft.java · a nova primária monta o NEW-VIEW</span>
+<pre><span class="k">for</span> (<span class="k">int</span> s = minS + 1; s &lt;= maxS; s++) {
+    Cert best = <span class="k">null</span>;
+    <span class="k">for</span> (VcBody b : v.values()) {   <span class="c">// 2f + 1 VIEW-CHANGE</span>
+        Cert c = b.p.get(s);
+<span class="hl">        <span class="k">if</span> (c != <span class="k">null</span> &amp;&amp; (best == <span class="k">null</span> || c.view &gt; best.view)) best = c;</span>
+    }
+    <span class="c">// sem certificado: a posição vira um pedido nulo</span>
+    out.put(s, best == <span class="k">null</span> ? NULL_REQ : best.req);
+}</pre>
+    </div>
+  </div>
+  <p>A r1 tinha o pre-prepare de A, mas só o próprio prepare; r2 e r3 juntaram 2 prepares de B e, com o COMMIT que a primária mandou, confirmaram B. Quando o timeout da r1 dispara, os três VIEW-CHANGE levam os certificados de "preparado". O de B está em dois deles, então a nova primária repropõe B na seq 1, e a r1, que nunca executou A ali, executa B. O valor que ficou em cada posição dependeu da divisão (16 vezes A, 16 vezes B), mas nunca houve dois. Toda execução precisou de troca de visão porque a primária maliciosa nunca propôs o segundo pedido.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Variante</th><th>Divisões testadas</th><th>Execuções com honestas divergentes</th><th>Mensagens forjadas descartadas</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>PBFT, mensagens autenticadas, primária forja votos</td><td>8</td><td>0</td><td>96</td></tr>
+        <tr><td>PBFT, sem autenticação, primária forja votos</td><td>8</td><td>6</td><td>0</td></tr>
+        <tr><td>Protocolo de crash (n = 3, maioria 2), líder equivoca</td><td>4</td><td>2</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A interseção de quóruns só protege se cada voto for de quem diz ser. Sem autenticação, a primária manda a cada backup PREPARE e COMMIT "assinados" pelos outros, e cada um executa o valor que recebeu: 6 das 8 divisões (as que não mandam o mesmo valor a todos) terminam com réplicas honestas divergentes. A demo modela a autenticação sem criptografia: a rede conhece o remetente real e a réplica descarta a mensagem cujo remetente declarado é outro. Num protocolo de crash com líder que equivoca, a mesma coisa acontece sem precisar forjar nada: o líder conta o próprio voto e um ack.</p>
+</section>
+
+<section aria-labelledby="liar-h">
+  <span class="eyebrow">Saída real do BftDemo · Cenário 5</span>
+  <h2 id="liar-h">Réplica que mente na resposta: o cliente espera f + 1 iguais</h2>
+  <p>Aqui o protocolo corre certo, mas uma ou duas réplicas devolvem ao cliente um resultado errado (o correto + 1000). Rede com variação: 0,5 ms mais uma exponencial de média 0,3 ms por mensagem; 4 clientes, 250 pedidos cada.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Regra do cliente</th><th>n</th><th>Mentirosas</th><th>Pedidos</th><th>Aceitou errado</th><th>p50</th><th>p99</th></tr></thead>
+      <tbody>
+        <tr><td>primeira resposta</td><td>4</td><td>1</td><td>1000</td><td>226</td><td>3,45 ms</td><td>4,75 ms</td></tr>
+        <tr class="us"><td>f + 1 = 2 iguais</td><td>4</td><td>1</td><td>1000</td><td>0</td><td>3,71 ms</td><td>5,08 ms</td></tr>
+        <tr><td>primeira resposta</td><td>7</td><td>2</td><td>1000</td><td>265</td><td>3,57 ms</td><td>4,77 ms</td></tr>
+        <tr><td>2 iguais (menos que f + 1)</td><td>7</td><td>2</td><td>1000</td><td>142</td><td>3,72 ms</td><td>4,86 ms</td></tr>
+        <tr class="us"><td>f + 1 = 3 iguais</td><td>7</td><td>2</td><td>1000</td><td>0</td><td>3,87 ms</td><td>5,12 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Aceitar a primeira resposta errou em 22,6% dos pedidos com n = 4: é a chance de a mentirosa ser a mais rápida. Com f mentirosas combinando o mesmo valor, qualquer número de respostas iguais abaixo de f + 1 pode ser só delas (142 erros com 2 iguais e f = 2). Esperar f + 1 custou cerca de 0,3 ms no p50, porque o cliente espera a segunda ou a terceira resposta em vez da primeira. Não é preciso esperar 2f + 1: a ordem já foi decidida por quórum; o cliente só precisa saber que pelo menos uma honesta executou.</p>
+</section>
+
+<section aria-labelledby="vc-h">
+  <span class="eyebrow">Saída real do BftDemo · Cenário 6</span>
+  <h2 id="vc-h">Troca de visão: o timeout decide quando a primária é trocada</h2>
+  <p>Um backup que conhece um pedido e não o vê executado em T liga o alarme e manda VIEW-CHANGE para a visão seguinte, com seus certificados de "preparado". A primária da nova visão (v mod n) espera 2f + 1 VIEW-CHANGE, monta o NEW-VIEW e as réplicas voltam ao caso normal. Duas regras evitam travar: quem recebe f + 1 VIEW-CHANGE para visões acima da sua entra também, e se o NEW-VIEW não chega, o timeout da troca dobra e se tenta a visão seguinte. Nos cenários 6 e 7, checkpoint a cada 100 pedidos; sem ele, o NEW-VIEW reproporia o histórico inteiro.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Falha</th><th>Pedidos em 1 s</th><th>Maior parada</th><th>Visão final</th><th>VIEW-CHANGE</th><th>NEW-VIEW</th><th>Pior latência</th></tr></thead>
+      <tbody>
+        <tr><td>n = 4, primária cai em 200 ms</td><td>894</td><td>53,6 ms</td><td>1</td><td>9</td><td>3</td><td>56,8 ms</td></tr>
+        <tr><td>n = 7, r0 e r1 caem em 200 ms</td><td>729</td><td>156,5 ms</td><td>2</td><td>60</td><td>6</td><td>159,8 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com n = 7, a primária da visão 1 também está morta: o NEW-VIEW da visão 1 não vem, o timeout de 2T vence e as réplicas vão para a visão 2. A parada triplicou (50 ms até perceber, mais 100 ms esperando a visão 1). Nenhuma das duas execuções violou segurança. Agora o outro lado: com 1% das mensagens atrasando 30 ms, qual timeout escolher?</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Timeout</th><th>VIEW-CHANGE iniciados (sem falha)</th><th>Visão final</th><th>Réplica-ms fora do caso normal</th><th>Pedidos em 2 s</th><th>p99</th><th>Primária cai: maior parada</th></tr></thead>
+      <tbody>
+        <tr><td>5 ms</td><td>223</td><td>56</td><td>901</td><td>1814</td><td>11,77 ms</td><td>45,3 ms</td></tr>
+        <tr><td>10 ms</td><td>179</td><td>45</td><td>715</td><td>1780</td><td>16,20 ms</td><td>73,7 ms</td></tr>
+        <tr><td>20 ms</td><td>128</td><td>32</td><td>729</td><td>1662</td><td>26,17 ms</td><td>94,3 ms</td></tr>
+        <tr><td>50 ms</td><td>4</td><td>1</td><td>711</td><td>1384</td><td>34,12 ms</td><td>54,2 ms</td></tr>
+        <tr class="us"><td>200 ms</td><td>0</td><td>0</td><td>0</td><td>1781</td><td>33,44 ms</td><td>204,2 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Sem falha nenhuma, um timeout de 5 ms trocou de primária 56 vezes em 2 segundos. Com 50 ms houve só 4 alarmes, mas o pior efeito: um backup entrou em troca de visão sozinho, ninguém o acompanhou (eram menos de f + 1), e ele ficou fora do caso normal por cerca de 700 ms; com uma réplica a menos, todo pedido passou a depender das outras três, inclusive da mais lenta, e a vazão caiu para 1384. Com 200 ms, zero trocas em vão, mas a queda real da primária para tudo por 204 ms. Leia os números com a premissa: no modelo, a troca de visão só custa mensagens; numa implementação real ela também custa verificar certificados e, por isso, timeouts curtos costumam sair ainda mais caros do que aqui. É a mesma tensão do <a href="19-gossip.html">19</a>: detectar rápido × acusar inocentes.</p>
+</section>
+
+<section aria-labelledby="ck-h">
+  <span class="eyebrow">Saída real do BftDemo · Cenário 7</span>
+  <h2 id="ck-h">Checkpoint: o log não pode crescer para sempre</h2>
+  <p>Cada réplica guarda as mensagens de cada posição (1 pre-prepare, 3 prepares e 4 commits com n = 4) porque podem ser pedidas numa troca de visão. A cada K pedidos, todas difundem CHECKPOINT com o digest do estado; com 2f + 1 iguais, o checkpoint fica <em>estável</em> e tudo abaixo dele é descartado. A primária só atribui sequências dentro da janela [h, h + L], aqui com L = 2K.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Intervalo K</th><th>Mensagens guardadas (pico, 1 réplica)</th><th>CHECKPOINT enviadas</th><th>% do tráfego</th><th>Tempo para 2000 pedidos</th></tr></thead>
+      <tbody>
+        <tr><td>sem checkpoint</td><td>16000</td><td>0</td><td>0,0%</td><td>1847,0 ms</td></tr>
+        <tr><td>500</td><td>4012</td><td>48</td><td>0,1%</td><td>1856,0 ms</td></tr>
+        <tr class="us"><td>100</td><td>822</td><td>240</td><td>0,4%</td><td>1859,7 ms</td></tr>
+        <tr><td>50</td><td>422</td><td>477</td><td>0,7%</td><td>1870,2 ms</td></tr>
+        <tr><td>10</td><td>104</td><td>2397</td><td>3,6%</td><td>1866,9 ms</td></tr>
+        <tr><td>2</td><td>57</td><td>11940</td><td>15,7%</td><td>1934,1 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Sem checkpoint, as 8 mensagens por pedido se acumulam: 16 mil para 2 mil pedidos, e o NEW-VIEW de uma troca de visão teria de carregar tudo. Com K = 100, o pico cai para 822 com 0,4% de mensagens a mais. Com K = 2, o tráfego extra passa de 15% e a janela fica tão curta que a primária para de atribuir sequências enquanto espera o checkpoint ficar estável. O checkpoint estável também serve para recuperar uma réplica atrasada: em vez de refazer o log, ela copia o estado certificado (<a href="24-merkle-anti-entropy.html">24</a> mostra como comparar estados grandes sem copiar tudo).</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Raft, PBFT, HotStuff e Tendermint</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Protocolo</th><th>Falhas</th><th>Nós para f</th><th>Mensagens por decisão</th><th>Troca de líder</th><th>Onde aparece</th></tr></thead>
+      <tbody>
+        <tr><td>Raft / Paxos</td><td>crash</td><td>2f + 1</td><td>linear (líder ↔ seguidores)</td><td>eleição por timeout com termo</td><td>bancos, etcd, ZooKeeper, filas (<a href="11-raft-consensus.html">11</a>, <a href="47-paxos.html">47</a>)</td></tr>
+        <tr class="us"><td>PBFT</td><td>bizantina</td><td>3f + 1</td><td>quadrática (todos com todos)</td><td>view change com certificados, protocolo próprio</td><td>base de quase todos os sucessores; grupos pequenos</td></tr>
+        <tr><td>HotStuff</td><td>bizantina</td><td>3f + 1</td><td>linear, votos agregados pelo líder</td><td>rotação de líder embutida no caso normal</td><td>blockchains permissionadas (família DiemBFT)</td></tr>
+        <tr><td>Tendermint</td><td>bizantina</td><td>3f + 1 (por poder de voto)</td><td>gossip de propose, prevote, precommit</td><td>rodadas com proponente rotativo e timeouts crescentes</td><td>CometBFT, ecossistema Cosmos</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A pergunta de projeto não é "qual é melhor", e sim "quem pode mentir?". Dentro de um só domínio de confiança (seus servidores, seu time), falhas bizantinas são raras o bastante para pagar 2f + 1 nós e um protocolo de crash; o resto se resolve com checksums, testes e isolamento. BFT entra quando as réplicas pertencem a partes que não confiam umas nas outras, ou quando um erro silencioso custa muito mais do que réplicas e mensagens extras.</p>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>BFT aparece onde não há um dono único das réplicas, ou onde o erro silencioso de um computador é inaceitável. Fora disso, a maioria dos sistemas de produção fica com protocolos de crash.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Lamport, Shostak e Pease · 1982</span><h3>Os generais bizantinos</h3>
+      <p><b>Problema:</b> computadores redundantes de controle de voo precisam concordar mesmo que um deles produza valores errados e diferentes para cada vizinho.</p>
+      <p><b>Escolha:</b> o artigo "The Byzantine Generals Problem" formaliza o problema e prova que, só com mensagens não assinadas, é preciso mais de 3f participantes; o trabalho nasceu da pesquisa em computadores tolerantes a falhas para aviação.</p>
+      <p><b>Trade-off:</b> o limite de 3f + 1 do cenário 1 vem daqui: tolerar mentira custa uma réplica a mais por falha do que tolerar parada.</p></div>
+    <div class="case"><span class="who">Castro e Liskov · OSDI 1999</span><h3>PBFT: BFT prático em rede assíncrona</h3>
+      <p><b>Problema:</b> os algoritmos bizantinos anteriores eram lentos demais ou supunham rede síncrona.</p>
+      <p><b>Escolha:</b> três fases, autenticação por MACs no caso normal, checkpoints e view change; segurança sem depender de tempo, vivacidade com sincronia eventual. O artigo replica um serviço de arquivos NFS com pouca perda de desempenho.</p>
+      <p><b>Trade-off:</b> prático com poucas réplicas; o custo quadrático do cenário 3 limita o tamanho do grupo.</p></div>
+    <div class="case"><span class="who">Tendermint · CometBFT</span><h3>Consenso de blockchains do ecossistema Cosmos</h3>
+      <p><b>Problema:</b> validadores de organizações diferentes, cada um com poder de voto, precisam fechar blocos com finalidade imediata.</p>
+      <p><b>Escolha:</b> rodadas de propose, prevote e precommit com proponente rotativo; um bloco é final com mais de 2/3 do poder de voto em precommit. Os timeouts crescem a cada rodada sem decisão.</p>
+      <p><b>Trade-off:</b> finalidade sem reorganização de blocos, mas a rede para se mais de 1/3 do poder de voto ficar fora: escolhe segurança em vez de disponibilidade.</p></div>
+    <div class="case"><span class="who">HotStuff · DiemBFT</span><h3>BFT linear com líder rotativo</h3>
+      <p><b>Problema:</b> grupos de dezenas de validadores tornam caro o todos-com-todos do PBFT.</p>
+      <p><b>Escolha:</b> o HotStuff (2019) faz os votos passarem pelo líder, que os agrega num certificado, e embute a troca de líder no caso normal; o DiemBFT, do projeto Diem, foi construído sobre ele.</p>
+      <p><b>Trade-off:</b> mensagens lineares (84 contra 312 com f = 4) em troca de mais fases em série, compensadas pelo encadeamento de blocos.</p></div>
+    <div class="case"><span class="who">Hyperledger Fabric</span><h3>Serviço de ordenação</h3>
+      <p><b>Problema:</b> uma blockchain permissionada entre empresas precisa ordenar transações de forma que todos aceitem.</p>
+      <p><b>Escolha:</b> o Fabric separa execução e ordenação; o serviço de ordenação usou Raft (tolerância a crash) por muito tempo e as versões 3.x adicionaram um ordenador BFT.</p>
+      <p><b>Trade-off:</b> é o próprio dilema desta página: com Raft, os ordenadores precisam ser de confiança; com BFT, aceita-se o custo extra para tolerar um ordenador malicioso.</p></div>
+    <div class="case"><span class="who">BFT-SMaRt</span><h3>Biblioteca de replicação BFT em Java</h3>
+      <p><b>Problema:</b> pesquisadores e projetos precisavam de uma implementação BFT reutilizável, sem escrever o protocolo do zero.</p>
+      <p><b>Escolha:</b> uma biblioteca de replicação de máquina de estados que tolera f faltosas com 3f + 1 réplicas, com troca de líder, checkpoints, transferência de estado e reconfiguração; serviu de base a protótipos de ordenação BFT para blockchains.</p>
+      <p><b>Trade-off:</b> resolve o protocolo, mas não a parte difícil da operação: as réplicas precisam falhar de forma independente (código, chaves e operadores diferentes).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Valores padrão estão indicados só onde são estáveis e bem conhecidos; onde dependem da versão ou do arquivo de exemplo, está escrito "varia". Confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Qualquer BFT</td><td class="param">n e f</td><td>quantas réplicas faltosas o grupo tolera</td><td>n = 3f + 1</td><td>usar n = 3f (cenário 1: 3 de 6 pares perigosos com n = 3) ou n par "para sobrar uma"</td></tr>
+      <tr><td>Qualquer BFT</td><td class="param">tamanho do quórum</td><td>quantos votos iguais fecham uma fase</td><td>2f + 1</td><td>aumentar n sem aumentar o quórum: com n = 4 e quórum 2, 15 de 21 pares perigosos</td></tr>
+      <tr><td>Qualquer BFT</td><td class="param">respostas iguais no cliente</td><td>quando o cliente acredita no resultado</td><td>f + 1</td><td>aceitar a primeira resposta (22,6% de erro com uma mentirosa, cenário 5)</td></tr>
+      <tr><td>Qualquer BFT</td><td class="param">autenticação das mensagens</td><td>impede uma réplica de votar em nome de outra</td><td>—</td><td>desligar "por desempenho": 6 de 8 divisões divergem no cenário 4</td></tr>
+      <tr><td>PBFT</td><td class="param">timeout da troca de visão</td><td>quanto um backup espera um pedido ser executado antes de acusar a primária</td><td>—</td><td>curto demais troca de primária sem falha (56 trocas em 2 s com 5 ms, cenário 6)</td></tr>
+      <tr><td>PBFT</td><td class="param">intervalo de checkpoint K</td><td>a cada quantos pedidos o log é cortado</td><td>—</td><td>K grande demais: log e NEW-VIEW enormes; K pequeno: tráfego extra (15,7% com K = 2)</td></tr>
+      <tr><td>PBFT</td><td class="param">janela L (marca d'água alta)</td><td>até onde a primária pode atribuir sequências além do checkpoint estável</td><td>—</td><td>L ≤ K: a primária para a cada checkpoint esperando ele estabilizar</td></tr>
+      <tr><td>PBFT</td><td class="param">MAC × assinatura</td><td>MACs por par são baratos; assinaturas provam a terceiros e servem para certificados</td><td>MACs no caso normal (no artigo)</td><td>assinar toda mensagem num grupo grande: CPU vira o gargalo antes da rede</td></tr>
+      <tr><td>CometBFT</td><td class="param"><code>consensus.timeout_propose</code></td><td>quanto esperar a proposta do bloco na rodada</td><td>3s (varia por versão)</td><td>baixar em rede com validadores distantes gera rodadas sem bloco</td></tr>
+      <tr><td>CometBFT</td><td class="param"><code>consensus.timeout_propose_delta</code></td><td>quanto o timeout de proposta cresce a cada rodada sem decisão</td><td>500ms (varia por versão)</td><td>zerar o incremento: numa rede lenta, todas as rodadas falham do mesmo jeito</td></tr>
+      <tr><td>CometBFT</td><td class="param"><code>consensus.timeout_prevote</code> · <code>timeout_precommit</code></td><td>espera por votos depois de ver mais de 2/3 de votos mistos</td><td>1s cada (varia por versão)</td><td>confundir com tempo de bloco: eles só valem quando os votos não convergem</td></tr>
+      <tr><td>CometBFT</td><td class="param"><code>consensus.timeout_commit</code></td><td>pausa depois de fechar um bloco, para juntar mais votos e transações</td><td>1s (varia por versão)</td><td>é o maior componente do tempo de bloco; reduzir sem medir a rede aumenta rodadas falhas</td></tr>
+      <tr><td>CometBFT</td><td class="param"><code>consensus.create_empty_blocks</code></td><td>fecha blocos mesmo sem transações</td><td>true</td><td>desligar e esquecer que a altura (e o "relógio" da aplicação) para de andar sem tráfego</td></tr>
+      <tr><td>CometBFT</td><td class="param">poder de voto dos validadores</td><td>o quórum é mais de 2/3 do poder, não do número de nós</td><td>—</td><td>concentrar mais de 1/3 do poder num operador: ele sozinho para a rede</td></tr>
+      <tr><td>Hyperledger Fabric</td><td class="param"><code>OrdererType</code></td><td>tipo do serviço de ordenação: <code>etcdraft</code> (crash) ou <code>BFT</code> (3.x)</td><td>varia</td><td>usar Raft entre organizações que não confiam umas nas outras</td></tr>
+      <tr><td>Hyperledger Fabric</td><td class="param"><code>BatchTimeout</code> · <code>BatchSize</code></td><td>quanto tempo e quantas transações até cortar um bloco</td><td>varia (configtx.yaml)</td><td>lotes pequenos multiplicam rodadas de consenso, que no BFT custam n² mensagens</td></tr>
+      <tr><td>BFT-SMaRt</td><td class="param"><code>system.servers.num</code> · <code>system.servers.f</code></td><td>tamanho do grupo e falhas toleradas</td><td>varia (system.config)</td><td>valores incoerentes com 3f + 1</td></tr>
+      <tr><td>BFT-SMaRt</td><td class="param"><code>system.totalordermulticast.timeout</code></td><td>espera antes de suspeitar do líder e trocá-lo</td><td>varia (system.config)</td><td>mesma armadilha do timeout do PBFT</td></tr>
+      <tr><td>BFT-SMaRt</td><td class="param"><code>system.totalordermulticast.checkpoint_period</code></td><td>intervalo de checkpoint</td><td>varia (system.config)</td><td>mesma troca do cenário 7: log curto × tráfego</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Falhas precisam ser independentes</h3><p>3f + 1 só protege se no máximo f réplicas falharem ao mesmo tempo. Quatro cópias do mesmo binário com o mesmo bug, ou com as chaves no mesmo cofre, falham juntas. Diversidade de implementação, de operador e de infraestrutura é parte do protocolo.</p></div>
+    <div class="note"><h3>As chaves são o ativo</h3><p>Quem tem a chave de uma réplica pode votar por ela. Guarde em HSM ou serviço de chaves, faça rotação e tenha um processo para tirar do grupo uma réplica comprometida.</p></div>
+    <div class="note"><h3>Monitore trocas de visão</h3><p>Trocas frequentes sem queda são sinal de timeout curto, rede ruim ou uma primária lenta de propósito (dentro do timeout, sem ser trocada). Alarme por taxa de trocas e por réplicas presas em VIEW-CHANGE.</p></div>
+    <div class="note"><h3>Primária lenta é ataque também</h3><p>Uma primária maliciosa pode ficar logo abaixo do timeout, atrasando tudo sem nunca ser trocada. Variantes posteriores ao PBFT monitoram a vazão da primária e a trocam se ela ficar abaixo do esperado.</p></div>
+    <div class="note"><h3>Grupo pequeno, muitos grupos</h3><p>O custo n² recomenda grupos de 4 a poucas dezenas. Para escalar dados, divida em vários grupos BFT (<a href="29-sharding.html">29</a>), como faria com vários grupos Raft.</p></div>
+    <div class="note"><h3>Determinismo na aplicação</h3><p>Réplicas honestas só chegam ao mesmo estado se a execução for determinística: sem relógio local, sem aleatório sem semente comum, sem iterar mapas em ordem indefinida. Senão, réplicas honestas parecem bizantinas umas para as outras.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Qual a diferença entre falha de crash e falha bizantina?</summary>
+    <p>Crash: a réplica para ou perde mensagens, mas tudo o que diz é verdade. Bizantina: qualquer comportamento, inclusive mandar valores diferentes a vizinhos diferentes, votar em dois lados ou responder errado. Um protocolo de crash quebra com uma única réplica bizantina: no cenário 4, um líder que equivoca deixou réplicas honestas divergentes em 2 das 4 divisões, sem forjar nada.</p>
+    <p class="fu"><b>Follow-up:</b> "Bug de software é bizantino?" Pode ser: um bug que corrompe estado e continua respondendo é exatamente uma falha bizantina; um que derruba o processo é crash.</p>
+    <p class="pit"><b>Erro comum:</b> achar que BFT é só para atacantes. Ele também cobre corrupção silenciosa e bugs.</p></details>
+  <details><summary>Por que 3f + 1 nós?</summary>
+    <p>O quórum precisa caber em n − f (para andar com f caladas) e dois quóruns precisam se cruzar em f + 1 nós (para sobrar um honesto). Isso dá n ≥ 3f + 1, com quórum 2f + 1. A demo enumerou: com n = 4 e quórum 3, 0 de 10 pares de quóruns perigosos; com n = 3, 3 de 6.</p>
+    <p class="fu"><b>Follow-up:</b> "E se eu tiver 5 nós com f = 1?" Funciona com quórum de 4 (n − f), mas não tolera uma segunda falha; você pagou um nó a mais sem ganhar f = 2, que exige 7.</p>
+    <p class="pit"><b>Erro comum:</b> responder "2f + 1, maioria", que é a conta do crash.</p></details>
+  <details><summary>Quais são as fases do PBFT?</summary>
+    <p>Pre-prepare (a primária atribui o número de sequência), prepare (cada backup conta a todos que aceitou; com 2f prepares iguais a réplica está preparada) e commit (com 2f + 1 commits a ordem está fixada e a réplica executa). O cliente aceita com f + 1 respostas iguais. Com n = 4, são 32 mensagens e 5 saltos por pedido (cenário 2).</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não basta o prepare?" Preparado garante que nenhuma honesta aceite outro valor naquela visão; o commit garante que a decisão sobreviva à troca de visão, porque 2f + 1 réplicas já guardaram o certificado.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o commit é "a primária confirmando". Todas as réplicas mandam commit a todas.</p></details>
+  <details><summary>Por que o cliente espera f + 1 respostas iguais e não 2f + 1?</summary>
+    <p>A ordem já foi decidida por quórum dentro do grupo; o cliente só precisa ter certeza de que pelo menos uma honesta executou. Entre f + 1 respostas iguais, no máximo f são de faltosas. Com f = 2 e 2 mentirosas combinadas, aceitar 2 iguais errou 142 vezes em 1000; 3 iguais, nenhuma (cenário 5).</p>
+    <p class="fu"><b>Follow-up:</b> "E o custo em latência?" Cerca de 0,3 ms no p50 da demo: o cliente espera a segunda resposta em vez da primeira.</p>
+    <p class="pit"><b>Erro comum:</b> aceitar a primeira resposta porque "o protocolo já garantiu". O protocolo garante a ordem, não a honestidade de quem responde.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que acontece se a primária mandar valores diferentes a backups diferentes?</summary>
+    <p>No máximo um valor junta 2f prepares numa posição, porque dois conjuntos preparados se cruzariam numa honesta que não prepara dois valores. Os backups que ficaram sem quórum disparam o timeout, a troca de visão leva os certificados e a nova primária repropõe o valor certificado. Nas 32 execuções do cenário 4, zero violações; todas precisaram trocar de visão.</p>
+    <p class="fu"><b>Follow-up:</b> "Quem fica com qual valor?" Depende da divisão: deu A em 16 execuções e B em 16. O protocolo garante um só, não qual.</p>
+    <p class="pit"><b>Erro comum:</b> achar que as réplicas "detectam" a equivocação comparando mensagens. Elas só não juntam quórum; quem resolve é o timeout.</p></details>
+  <details><summary>Como funciona a troca de visão?</summary>
+    <p>Backups que esperam demais mandam VIEW-CHANGE com o último checkpoint estável e os certificados de "preparado". A nova primária (v mod n) junta 2f + 1, escolhe para cada posição o certificado de maior visão (ou um pedido nulo) e envia NEW-VIEW, que qualquer réplica pode verificar recalculando. Com n = 4 e a primária caída, a parada foi de 53,6 ms com timeout de 50 ms (cenário 6).</p>
+    <p class="fu"><b>Follow-up:</b> "E se a nova primária também estiver morta?" O timeout da troca dobra e tenta-se a visão seguinte: com n = 7 e duas primárias mortas, 156,5 ms de parada.</p>
+    <p class="pit"><b>Erro comum:</b> deixar a nova primária escolher livremente o que repropor. É o NEW-VIEW verificável que impede uma primária maliciosa de reescrever decisões.</p></details>
+  <details><summary>Por que a autenticação das mensagens é essencial?</summary>
+    <p>O argumento de interseção supõe que cada voto é de quem diz ser. Sem autenticação, uma faltosa manda a cada backup votos "dos outros" e fabrica quóruns: 6 das 8 divisões do cenário 4 terminaram com honestas divergentes. Com autenticação, as 96 mensagens forjadas foram descartadas.</p>
+    <p class="fu"><b>Follow-up:</b> "MAC ou assinatura?" MACs por par são baratos e bastam no caso normal; assinaturas são necessárias quando uma réplica precisa provar a uma terceira o que recebeu, como nos certificados da troca de visão.</p>
+    <p class="pit"><b>Erro comum:</b> confiar em TLS e achar que resolve. TLS autentica o canal; se as mensagens são repassadas, o destinatário precisa da prova de quem as originou.</p></details>
+  <details><summary>Por que o PBFT não escala para centenas de nós?</summary>
+    <p>Prepare e commit são todos com todos: (n − 1) + (n − 1)² + n(n − 1) mensagens por pedido. Com 13 réplicas, 312, contra 84 no desenho do HotStuff (cenário 3). Além das mensagens, cada uma precisa ser autenticada e verificada.</p>
+    <p class="fu"><b>Follow-up:</b> "Como os sistemas grandes fazem?" Votos agregados pelo líder (HotStuff), assinaturas agregadas ou por limiar, gossip de votos (Tendermint) e lotes de muitas transações por decisão.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que BFT escala igual ao Raft "porque ambos têm líder".</p></details>
+  <details><summary>Para que serve o checkpoint?</summary>
+    <p>Para cortar o log e limitar a troca de visão. Sem ele, cada réplica acumula 8 mensagens por pedido (16 mil em 2 mil pedidos) e o NEW-VIEW teria de reproduzir tudo desde o início. Com K = 100, o pico cai para 822 com 0,4% de tráfego extra (cenário 7). Também é o ponto de partida para uma réplica atrasada copiar o estado.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que estável só com 2f + 1?" Para que pelo menos f + 1 honestas tenham aquele estado e uma réplica que o copie não dependa de uma faltosa.</p>
+    <p class="pit"><b>Erro comum:</b> descartar o log no checkpoint local, antes de ele ficar estável.</p></details>
+  <details><summary>Como escolher o timeout da troca de visão?</summary>
+    <p>É detecção de falha: curto demais acusa primárias saudáveis (56 trocas em 2 s com 5 ms e 1% de mensagens atrasando 30 ms), longo demais deixa o sistema parado (204 ms com 200 ms). No meio, um alarme solitário pode tirar uma réplica do caso normal por centenas de milissegundos, como com 50 ms no cenário 6.</p>
+    <p class="fu"><b>Follow-up:</b> "Timeout fixo?" Melhor adaptativo: medir a latência real, dobrar a cada troca sem sucesso e voltar ao normal depois de progresso.</p>
+    <p class="pit"><b>Erro comum:</b> copiar o timeout de um ambiente de laboratório para uma rede entre regiões.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Vale usar BFT dentro da sua própria empresa?</summary>
+    <p>Quase nunca. Se todas as réplicas são suas, com o mesmo código, um bug bizantino provavelmente afeta todas ao mesmo tempo, e o 3f + 1 não ajuda. Você paga uma réplica a mais por falha, uma fase a mais e mensagens quadráticas. Checksums de ponta a ponta, validação de entrada e versões diferentes em canário dão mais proteção por custo.</p>
+    <p class="fu"><b>Follow-up:</b> "E quando vale?" Quando as réplicas pertencem a partes que não confiam umas nas outras (consórcios, blockchains permissionadas) ou em sistemas críticos com hardware e software diversificados.</p>
+    <p class="pit"><b>Erro comum:</b> propor BFT como "Raft mais seguro" sem perguntar quem pode mentir.</p></details>
+  <details><summary>Uma primária maliciosa pode ficar lenta sem ser trocada?</summary>
+    <p>Sim: se ela executar cada pedido logo antes do timeout, nenhum backup dispara a troca, e a vazão despenca. O PBFT original garante segurança, mas a vivacidade sob uma primária lenta de propósito é fraca. Variantes posteriores medem a vazão esperada e trocam a primária que fica abaixo dela.</p>
+    <p class="fu"><b>Follow-up:</b> "E a rotação de líder?" Trocar de primária a cada bloco ou rodada, como no HotStuff e no Tendermint, limita quanto uma única primária consegue atrasar.</p>
+    <p class="pit"><b>Erro comum:</b> tratar "não violou segurança" como "o sistema está saudável".</p></details>
+  <details><summary>Dá para usar 3f + 1 com f = 1 e ainda fazer manutenção?</summary>
+    <p>Com n = 4, tirar uma réplica para manutenção consome a única falha tolerada: durante a janela, qualquer outra falha (até uma parada) trava o grupo, embora não quebre a segurança. Para manutenção com folga, use n = 7 (f = 2) ou faça rodízio rápido com a réplica de volta antes da próxima.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que trava e não quebra?" Com duas fora, sobram 2 e o quórum é 3: ninguém junta votos, então nada é decidido. Marque duas caladas no simulador e veja.</p>
+    <p class="pit"><b>Erro comum:</b> contar a réplica em manutenção como "ainda honesta" na conta de falhas.</p></details>
+  <details><summary>Como uma blockchain com centenas de validadores usa algo parecido com PBFT?</summary>
+    <p>Reduzindo o custo de cada voto e de cada rodada: votos agregados num certificado pelo líder ou por assinatura agregada, gossip em vez de todos com todos, muitas transações por bloco e líder rotativo. O quórum continua sendo mais de 2/3, agora do poder de voto, e o limite de 1/3 de faltosos continua valendo.</p>
+    <p class="fu"><b>Follow-up:</b> "E se mais de 1/3 parar?" A rede para de fechar blocos: escolhe segurança. Se mais de 1/3 mentir, a garantia acaba, e o que sobra são mecanismos fora do protocolo, como punição dos validadores.</p>
+    <p class="pit"><b>Erro comum:</b> confundir esse modelo com prova de trabalho, que não tem quórum fixo nem finalidade imediata.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Executar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: rede e relógio simulados, sem rede de verdade. Assinaturas e MACs são modelados: a rede conhece o remetente real e, com autenticação ligada, a réplica descarta a mensagem cujo remetente declarado é outro; não há criptografia. O digest de um pedido é o próprio texto do pedido, o estado é um contador e a transferência de estado copia o estado do checkpoint certificado. O cliente manda o pedido a todas as réplicas (no artigo, ele manda à primária e só difunde a todas quando o tempo acaba). O timer da troca de visão começa em 2T e dobra a cada visão sem NEW-VIEW. Cenários 1 a 4: 1 ms por mensagem e timeout de 50 ms. Cenários 5 a 7: 0,5 ms mais uma exponencial de média 0,3 ms por mensagem, com semente fixa; no cenário 6, 1% das mensagens atrasa mais 30 ms. Os números do Raft e do HotStuff no cenário 3 são contagens do desenho das fases, não medições. A saída é a mesma em toda execução. O simulador do topo é uma tradução das mesmas regras para JavaScript, sem variação de rede e sem checkpoint.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/partitioning/bft/BftDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=85</code>.</p>
+</section>
+
+</main>
+
+<script>
+// Porta em JS do Pbft.java (sem variação de rede, sem checkpoint), para o simulador da página.
+function makeSim(cfg) {
+  // cfg: { n, kinds: ['HONEST'|'CRASH'|'EQUIVOCATE'|'LIAR'], eqMask, eqVotes, forge, auth, clients, hopUs, timeoutUs }
+  const n = cfg.n, f = Math.floor((n - 1) / 3), hop = cfg.hopUs || 1000, T = cfg.timeoutUs || 50000;
+  const S = { now: 0, q: [], order: 0, sent: {}, rejected: 0, violations: 0, honestExec: {}, honestResult: {}, log: [], clients: [], maxView: 0 };
+  const TYPES = ['REQUEST', 'PRE_PREPARE', 'PREPARE', 'COMMIT', 'REPLY', 'VIEW_CHANGE', 'NEW_VIEW'];
+  TYPES.forEach(t => S.sent[t] = 0);
+  const primary = v => ((v % n) + n) % n;
+  const fmt = us => (us / 1000).toFixed(1).replace('.', ',');
+  const log = s => S.log.push({ t: S.now, s });
+  function push(ev) { ev.order = S.order++; S.q.push(ev); }
+  function send(m) { S.sent[m.t]++; push({ at: S.now + hop, msg: m }); }
+  function msg(t, from, to, view, seq, req) { return { t, from, realFrom: from, to, view, seq, req }; }
+  const client = r => +r.slice(1, r.indexOf('#'));
+  const tsOf = r => +r.slice(r.indexOf('#') + 1, r.indexOf(':'));
+  const amount = r => +r.slice(r.indexOf(':+') + 2);
+
+  function Client(id, startUs) {
+    const c = { id, ts: 0, votes: {}, accepted: false, done: 0, total: 1, sentAt: 0, first: null, acceptedValue: null };
+    c.req = () => 'c' + id + '#' + c.ts + ':+1';
+    c.next = () => {
+      if (c.done >= c.total) return;
+      c.ts++; c.votes = {}; c.accepted = false; c.sentAt = S.now;
+      for (let i = 0; i < n; i++) send(msg('REQUEST', -1, i, 0, 0, c.req()));
+    };
+    c.onReply = m => {
+      if (m.ts !== c.ts || c.accepted || c.done >= c.total) return;
+      if (c.first === null) c.first = m.result;
+      const k = String(m.result);
+      (c.votes[k] = c.votes[k] || new Set()).add(m.realFrom);
+      if (c.votes[k].size >= f + 1) {
+        c.accepted = true; c.done++; c.acceptedValue = m.result; c.acceptedAt = S.now;
+        log('cliente c' + id + ' aceita resultado ' + m.result + ' (' + c.votes[k].size + ' respostas iguais)');
+      }
+    };
+    push({ at: startUs, kind: 9, node: id });
+    return c;
+  }
+
+  function Replica(id) {
+    const R = {
+      id, kind: cfg.kinds[id] || 'HONEST', view: 0, inVC: false, vcTarget: 0, vcToken: 0, vcTimerOn: false,
+      pp: new Map(), prepares: new Map(), commits: new Map(), commitSent: new Set(), prepared: new Map(), committed: new Map(),
+      lastExec: 0, state: 0, lastTs: new Map(), lastResult: new Map(), h: 0, pending: new Map(), assigned: new Set(),
+      nextSeq: 1, timerToken: 0, timerOn: false, timerReq: null, vcs: new Map(), nvSent: new Set(), future: [], executed: []
+    };
+    R.alive = () => R.kind !== 'CRASH';
+    R.honest = () => R.kind === 'HONEST';
+    R.isPrimary = () => primary(R.view) === id;
+    const key = (v, s) => v + ':' + s;
+    const broadcast = (t, v, seq, req, body) => { for (let j = 0; j < n; j++) if (j !== id) { const m = msg(t, id, j, v, seq, req); m.body = body; send(m); } };
+    R.executedReq = req => req !== 'null' && (R.lastTs.get(client(req)) || 0) >= tsOf(req);
+    R.receive = m => {
+      if (!R.alive()) return;
+      if (m.t !== 'REQUEST' && cfg.auth && m.from !== m.realFrom) { S.rejected++; return; }
+      if (R.kind === 'EQUIVOCATE' && R.nextSeq > 1) return;
+      ({ REQUEST: () => R.onRequest(m.req), PRE_PREPARE: () => R.onPrePrepare(m), PREPARE: () => R.onPrepare(m), COMMIT: () => R.onCommit(m),
+        VIEW_CHANGE: () => R.onViewChange(m), NEW_VIEW: () => R.onNewView(m) }[m.t] || (() => {}))();
+    };
+    R.onRequest = req => {
+      if (R.executedReq(req) || R.pending.has(req)) return;
+      R.pending.set(req, S.now);
+      if (R.isPrimary() && !R.inVC) R.assignPending(); else R.startTimer();
+    };
+    R.assignPending = () => {
+      if (R.kind === 'EQUIVOCATE') return R.equivocate();
+      for (const req of [...R.pending.keys()]) {
+        if (R.assigned.has(req) || R.executedReq(req)) continue;
+        const seq = R.nextSeq++;
+        R.assigned.add(req); R.pp.set(key(R.view, seq), req);
+        log('r' + id + ' PRE-PREPARE v' + R.view + ' s' + seq + ' ' + req);
+        broadcast('PRE_PREPARE', R.view, seq, req);
+        R.check(R.view, seq, req);
+      }
+    };
+    R.equivocate = () => {
+      if (R.pending.size < 2 || R.nextSeq > 1) return;
+      const [a, b] = [...R.pending.keys()];
+      R.nextSeq = 2;
+      let who = '';
+      for (let j = 0; j < n; j++) if (j !== id) who += ' r' + j + (((cfg.eqMask >> j) & 1) ? '←B' : '←A');
+      log('r' + id + ' PRE-PREPARE v0 s1 com valores diferentes:' + who + (cfg.eqVotes ? ' e vota COMMIT em ' + (cfg.eqVotes === 1 ? 'A' : cfg.eqVotes === 2 ? 'B' : 'A e B') : ''));
+      for (let j = 0; j < n; j++) {
+        if (j === id) continue;
+        const v = ((cfg.eqMask >> j) & 1) ? b : a;
+        send(msg('PRE_PREPARE', id, j, 0, 1, v));
+        if (cfg.forge) for (let k = 0; k < n; k++) {
+          if (k === id || k === j) continue;
+          const p = msg('PREPARE', k, j, 0, 1, v); p.realFrom = id; send(p);
+          const c = msg('COMMIT', k, j, 0, 1, v); c.realFrom = id; send(c);
+        }
+      }
+      for (let j = 0; j < n; j++) {
+        if (j === id) continue;
+        if (cfg.eqVotes & 1) send(msg('COMMIT', id, j, 0, 1, a));
+        if (cfg.eqVotes & 2) send(msg('COMMIT', id, j, 0, 1, b));
+      }
+    };
+    R.onPrePrepare = m => {
+      if (m.view > R.view) { R.future.push(m); return; }
+      if (R.inVC || m.view !== R.view || m.from !== primary(R.view) || m.seq <= R.h) return;
+      R.acceptPP(m.view, m.seq, m.req);
+    };
+    R.acceptPP = (v, seq, req) => {
+      const k = key(v, seq);
+      if (R.pp.has(k)) return;
+      R.pp.set(k, req);
+      if (req !== 'null' && !R.executedReq(req) && !R.pending.has(req)) R.pending.set(req, S.now);
+      if (primary(v) !== id) {
+        const pk = v + '|' + seq + '|' + req;
+        (R.prepares.get(pk) || R.prepares.set(pk, new Set()).get(pk)).add(id);
+        broadcast('PREPARE', v, seq, req);
+      }
+      R.startTimer();
+      R.check(v, seq, req);
+    };
+    R.onPrepare = m => {
+      if (m.view > R.view) { R.future.push(m); return; }
+      if (R.inVC || m.view !== R.view || m.seq <= R.h || m.from === primary(m.view)) return;
+      const pk = m.view + '|' + m.seq + '|' + m.req;
+      (R.prepares.get(pk) || R.prepares.set(pk, new Set()).get(pk)).add(m.from);
+      R.check(m.view, m.seq, m.req);
+    };
+    R.onCommit = m => {
+      if (m.view > R.view) { R.future.push(m); return; }
+      if (R.inVC || m.view !== R.view || m.seq <= R.h) return;
+      const pk = m.view + '|' + m.seq + '|' + m.req;
+      (R.commits.get(pk) || R.commits.set(pk, new Set()).get(pk)).add(m.from);
+      R.check(m.view, m.seq, m.req);
+    };
+    R.isPrepared = (v, seq, req) => {
+      if (R.pp.get(key(v, seq)) !== req) return false;
+      const s = R.prepares.get(v + '|' + seq + '|' + req);
+      return !!s && s.size >= 2 * f;
+    };
+    R.check = (v, seq, req) => {
+      if (!R.isPrepared(v, seq, req)) return;
+      const pk = v + '|' + seq + '|' + req;
+      const c = R.prepared.get(seq);
+      if (!c || c.view < v) R.prepared.set(seq, { view: v, req });
+      if (!R.commitSent.has(pk)) {
+        R.commitSent.add(pk);
+        (R.commits.get(pk) || R.commits.set(pk, new Set()).get(pk)).add(id);
+        log('r' + id + ' preparada  v' + v + ' s' + seq + ' ' + req + ' → COMMIT');
+        broadcast('COMMIT', v, seq, req);
+      }
+      const cs = R.commits.get(pk);
+      if (cs && cs.size >= 2 * f + 1 && !R.committed.has(seq) && seq > R.lastExec) {
+        R.committed.set(seq, req);
+        log('r' + id + ' confirmada v' + v + ' s' + seq + ' ' + req);
+        R.executeReady();
+      }
+    };
+    R.executeReady = () => {
+      while (R.committed.has(R.lastExec + 1)) {
+        const seq = ++R.lastExec, req = R.committed.get(seq);
+        R.executed.push(req);
+        if (R.honest()) {
+          const prev = S.honestExec[seq];
+          if (prev === undefined) S.honestExec[seq] = req; else if (prev !== req) S.violations++;
+        }
+        if (req !== 'null') {
+          const c = client(req), ts = tsOf(req);
+          if ((R.lastTs.get(c) || 0) < ts) {
+            R.state += amount(req); R.lastTs.set(c, ts); R.lastResult.set(c, R.state);
+            if (R.honest()) {
+              const prev = S.honestResult[req];
+              if (prev === undefined) S.honestResult[req] = R.state; else if (prev !== R.state) S.violations++;
+            }
+          }
+          R.pending.delete(req);
+          if (R.lastTs.get(c) === ts) {
+            const m = msg('REPLY', id, -100 - c, R.view, 0, null);
+            m.ts = ts; m.result = R.kind === 'LIAR' ? R.lastResult.get(c) + 1000 : R.lastResult.get(c);
+            send(m);
+          }
+        }
+      }
+      R.restartTimer();
+      if (R.isPrimary() && !R.inVC) R.assignPending();
+    };
+    R.startTimer = () => {
+      if (R.timerOn || R.inVC || R.isPrimary() || R.pending.size === 0 || !R.alive()) return;
+      R.timerOn = true; R.timerReq = R.pending.keys().next().value;
+      push({ at: S.now + T, kind: 1, node: id, token: ++R.timerToken, req: R.timerReq });
+    };
+    R.restartTimer = () => {
+      if (!R.timerOn) return R.startTimer();
+      if (!R.pending.has(R.timerReq)) { R.timerOn = false; R.timerToken++; R.startTimer(); }
+    };
+    R.onTimer = (token, req) => {
+      if (!R.alive() || token !== R.timerToken || !R.timerOn) return;
+      R.timerOn = false;
+      if (!R.pending.has(req)) return R.startTimer();
+      log('r' + id + ' timeout esperando ' + req + ' → VIEW-CHANGE v' + (R.view + 1));
+      R.startVC(R.view + 1);
+    };
+    R.onVcTimer = (token, target) => {
+      if (!R.alive() || token !== R.vcToken || !R.inVC || R.vcTarget !== target) return;
+      log('r' + id + ' NEW-VIEW v' + target + ' não veio → VIEW-CHANGE v' + (target + 1));
+      R.startVC(target + 1);
+    };
+    R.startVC = target => {
+      if (R.inVC && R.vcTarget >= target) return;
+      R.inVC = true; R.vcTarget = target; R.vcTimerOn = false; R.vcToken++; R.timerOn = false; R.timerToken++;
+      const p = new Map([...R.prepared].filter(([s]) => s > R.h));
+      const b = { h: R.h, p };
+      (R.vcs.get(target) || R.vcs.set(target, new Map()).get(target)).set(id, b);
+      broadcast('VIEW_CHANGE', target, 0, null, b);
+      R.afterVc(target);
+    };
+    R.onViewChange = m => {
+      if (m.view <= R.view) return;
+      (R.vcs.get(m.view) || R.vcs.set(m.view, new Map()).get(m.view)).set(m.from, m.body);
+      const mine = R.inVC ? R.vcTarget : R.view;
+      const senders = new Set(); let smallest = Infinity;
+      for (const [v, mm] of R.vcs) { if (v <= mine) continue; mm.forEach((_, k) => senders.add(k)); smallest = Math.min(smallest, v); }
+      senders.delete(id);
+      if (senders.size >= f + 1 && smallest !== Infinity) R.startVC(smallest);
+      R.afterVc(m.view);
+    };
+    R.afterVc = target => {
+      if (!R.inVC || target !== R.vcTarget) return;
+      const got = R.vcs.get(target) || new Map();
+      if (got.size < 2 * f + 1) return;
+      if (!R.vcTimerOn) {
+        R.vcTimerOn = true;
+        push({ at: S.now + T * Math.pow(2, Math.max(0, target - R.view)), kind: 2, node: id, token: R.vcToken, req: target });
+      }
+      if (primary(target) === id && !R.nvSent.has(target)) {
+        R.nvSent.add(target);
+        const v = new Map([...got].sort((a, b) => a[0] - b[0]).slice(0, 2 * f + 1));
+        const nb = computeNV(v);
+        const o = '{' + [...nb.o].map(([s, r]) => s + '=' + r).join(', ') + '}';
+        log('r' + id + ' NEW-VIEW v' + target + ' (minS=' + nb.minS + ', reproposta ' + o + ')');
+        broadcast('NEW_VIEW', target, 0, null, nb);
+        R.enterView(target, nb);
+      }
+    };
+    R.onNewView = m => {
+      if (m.view <= R.view || m.from !== primary(m.view)) return;
+      const nb = m.body;
+      if (nb.v.size < 2 * f + 1 || [...computeNV(nb.v).o].join() !== [...nb.o].join()) return;
+      R.enterView(m.view, nb);
+    };
+    R.enterView = (v, nb) => {
+      R.view = v; R.inVC = true; R.vcTimerOn = false; R.vcToken++; R.timerOn = false; R.timerToken++;
+      if (v > S.maxView) S.maxView = v;
+      for (const k of [...R.vcs.keys()]) if (k <= v) R.vcs.delete(k);
+      R.assigned.clear();
+      const maxS = nb.o.size ? Math.max(...nb.o.keys()) : R.h;
+      R.nextSeq = Math.max(R.h, maxS) + 1;
+      for (const [s, req] of nb.o) { if (s <= R.h) continue; R.assigned.add(req); R.acceptPP(v, s, req); }
+      R.inVC = false;
+      const replay = R.future.filter(m => m.view === v);
+      R.future = R.future.filter(m => m.view > v);
+      for (const m of replay) ({ PRE_PREPARE: R.onPrePrepare, PREPARE: R.onPrepare, COMMIT: R.onCommit }[m.t])(m);
+      if (R.isPrimary()) R.assignPending(); else R.startTimer();
+    };
+    return R;
+  }
+
+  function computeNV(v) {
+    let minS = 0, maxS = 0;
+    for (const b of v.values()) { if (b.h > minS) minS = b.h; if (b.p.size) maxS = Math.max(maxS, Math.max(...b.p.keys())); }
+    const o = new Map();
+    for (let s = minS + 1; s <= maxS; s++) {
+      let best = null;
+      for (const b of v.values()) { const c = b.p.get(s); if (c && (!best || c.view > best.view)) best = c; }
+      o.set(s, best ? best.req : 'null');
+    }
+    return { v, minS, o };
+  }
+
+  S.r = []; for (let i = 0; i < n; i++) S.r.push(Replica(i));
+  for (let c = 0; c < cfg.clients; c++) S.clients.push(Client(c, c * 100));
+  S.f = f; S.n = n; S.fmt = fmt;
+
+  S.pop = () => {
+    let bi = -1;
+    for (let i = 0; i < S.q.length; i++) {
+      const e = S.q[i], b = S.q[bi];
+      if (bi < 0 || e.at < b.at || (e.at === b.at && e.order < b.order)) bi = i;
+    }
+    return bi < 0 ? null : S.q.splice(bi, 1)[0];
+  };
+  S.dispatch = e => {
+    S.now = e.at;
+    if (e.msg) { const m = e.msg; if (m.to <= -100) S.clients[-100 - m.to].onReply(m); else S.r[m.to].receive(m); }
+    else if (e.kind === 9) S.clients[e.node].next();
+    else if (e.kind === 1) S.r[e.node].onTimer(e.token, e.req);
+    else if (e.kind === 2) S.r[e.node].onVcTimer(e.token, e.req);
+  };
+  S.allDone = () => S.clients.every(c => c.done >= c.total);
+  // um passo = todos os eventos do próximo instante
+  S.step = () => {
+    if (!S.q.length || S.allDone()) return false;
+    const t = Math.min(...S.q.map(e => e.at));
+    while (S.q.length && Math.min(...S.q.map(e => e.at)) === t) { S.dispatch(S.pop()); if (S.allDone()) break; }
+    return true;
+  };
+  S.runAll = (limitUs = 2000000) => { while (S.q.length && !S.allDone()) { const e = S.pop(); if (e.at > limitUs) break; S.dispatch(e); } };
+  return S;
+}
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const PRESETS = {
+    normal: { k: ["HONEST", "HONEST", "HONEST", "HONEST"], auth: true, forge: false },
+    silent: { k: ["HONEST", "HONEST", "HONEST", "CRASH"], auth: true, forge: false },
+    equiv: { k: ["EQUIVOCATE", "HONEST", "HONEST", "HONEST"], auth: true, forge: false },
+    crash: { k: ["CRASH", "HONEST", "HONEST", "HONEST"], auth: true, forge: false },
+    liar: { k: ["HONEST", "HONEST", "HONEST", "LIAR"], auth: true, forge: false },
+    forge: { k: ["EQUIVOCATE", "HONEST", "HONEST", "HONEST"], auth: false, forge: true },
+  };
+  const KIND_LABEL = { HONEST: "honesta", CRASH: "calada", EQUIVOCATE: "equivoca", LIAR: "mente" };
+  let S, shown;
+
+  const label = (req) => req === "null" ? "nulo" : req.startsWith("c0#") ? "A" : req.startsWith("c1#") ? "B" : req;
+  const ms = (us) => (us / 1000).toFixed(1).replace(".", ",");
+
+  function reset() {
+    const kinds = [0, 1, 2, 3].map((i) => $("k" + i).value);
+    const eq = kinds[0] === "EQUIVOCATE";
+    $("forge").disabled = !eq;
+    S = makeSim({ n: 4, kinds, eqMask: 0b1100, eqVotes: 3, forge: eq && $("forge").checked, auth: $("auth").checked, clients: eq ? 2 : 1 });
+    shown = 0;
+    const faulty = kinds.filter((k) => k !== "HONEST").length;
+    if (faulty > 1) say("warn", `${faulty} réplicas com defeito, mas o grupo só tolera f = 1. Veja o que acontece.`);
+    else say("idle", eq ? "A primária vai receber dois pedidos (A do c0, B do c1). Clique em \"Próximo evento\"." : "Clique em \"Próximo evento\": o cliente manda o pedido às quatro réplicas.");
+    render();
+  }
+
+  function preset(p) {
+    const c = PRESETS[p];
+    c.k.forEach((k, i) => ($("k" + i).value = k));
+    $("auth").checked = c.auth;
+    $("forge").checked = c.forge;
+    document.querySelectorAll("[data-p]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.p === p)));
+    reset();
+  }
+
+  function say(cls, txt) { const m = $("msg"); m.className = "msg " + cls; m.textContent = txt; }
+
+  function slotText(r, s) {
+    if (r.lastExec >= s) return { cls: "done", t: `executou ${label(r.executed[s - 1])}` };
+    const c = r.committed.get(s);
+    if (c) return { cls: "done", t: `confirmada ${label(c)}` };
+    const pr = r.prepared.get(s);
+    const pp = r.pp.get(r.view + ":" + s);
+    if (pr && pr.view === r.view) return { cls: "prep", t: `preparada ${label(pr.req)}` };
+    if (pp) {
+      const n = (r.prepares.get(r.view + "|" + s + "|" + pp) || new Set()).size;
+      return { cls: "pre", t: `pre-prepare ${label(pp)} · ${n}/2 prepares` };
+    }
+    if (pr) return { cls: "prep", t: `certificado ${label(pr.req)} (v${pr.view})` };
+    return { cls: "", t: "—" };
+  }
+
+  function render() {
+    $("clock").textContent = `t = ${ms(S.now)} ms`;
+    let maxSeq = 1;
+    for (const r of S.r) { maxSeq = Math.max(maxSeq, r.lastExec, ...[...r.pp.keys()].map((k) => +k.split(":")[1])); }
+    maxSeq = Math.min(maxSeq, 3);
+    $("reps").innerHTML = S.r.map((r) => {
+      const down = r.kind === "CRASH";
+      const bad = r.kind !== "HONEST";
+      const role = r.isPrimary() ? `primária v${r.view}` : `backup v${r.view}`;
+      const state = down ? "calada" : r.inVC ? `trocando → v${r.vcTarget}` : r.timerOn ? "esperando (timer ligado)" : "normal";
+      let slots = "";
+      for (let s = 1; s <= maxSeq; s++) { const x = slotText(r, s); slots += `<div class="slot ${x.cls}"><b>s${s}</b> ${x.t}</div>`; }
+      return `<div class="rcard${down ? " down" : ""}${bad && !down ? " evil" : ""}${r.isPrimary() && !down ? " prim" : ""}">
+        <h3>r${r.id}<span>${role}</span></h3>
+        <div class="row2">${KIND_LABEL[r.kind]} · ${state}</div>
+        <div class="slots">${slots}</div>
+        <div class="row2">executado: ${r.executed.length ? r.executed.map(label).join(" → ") : "—"}</div></div>`;
+    }).join("");
+    $("cli").innerHTML = S.clients.map((c) => {
+      const pedido = c.id === 0 ? "A" : "B";
+      const votes = Object.entries(c.votes).map(([v, set]) => `${v}: ${[...set].map((x) => "r" + x).join(" ")}`).join(" · ") || "nenhuma ainda";
+      const st = c.accepted ? `<b>aceitou ${c.acceptedValue}</b> em ${ms(c.acceptedAt - c.sentAt)} ms` : c.ts ? "esperando f + 1 = 2 iguais" : "ainda não pediu";
+      return `<div>c${c.id} pede ${pedido} (+1): ${votes}</div><div>&nbsp;&nbsp;${st}</div>`;
+    }).join("");
+    const logs = S.log.slice(-9);
+    $("evlog").innerHTML = logs.length ? logs.map((l) => `<div class="${/timeout|VIEW|NEW-VIEW/.test(l.s) ? "cfg" : /aceita/.test(l.s) ? "okl" : ""}"><b>${ms(l.t)}</b> ${l.s.replace(/c0#1:\+1/g, "A").replace(/c1#1:\+1/g, "B")}</div>`).join("") : "<div>nenhum evento ainda</div>";
+    const tot = Object.values(S.sent).reduce((a, b) => a + b, 0);
+    $("sMsg").textContent = tot;
+    $("sPc").textContent = S.sent.PREPARE + S.sent.COMMIT;
+    $("sView").textContent = S.maxView;
+    $("sRej").textContent = S.rejected;
+    $("sViol").textContent = S.violations;
+  }
+
+  function conclude() {
+    if (S.violations > 0) return say("bad", `Réplicas honestas executaram pedidos diferentes na mesma posição (${S.violations} divergências). Sem autenticação, a interseção de quóruns não protege nada.`);
+    const done = S.clients.filter((c) => c.accepted).length;
+    if (done === S.clients.length) {
+      const extra = S.maxView > 0 ? ` Precisou trocar de visão (visão ${S.maxView}).` : "";
+      const lie = S.r.some((r) => r.kind === "LIAR") ? " A mentirosa respondeu outro valor, mas não juntou 2 iguais." : "";
+      return say("ok", `Todos os clientes aceitaram, sem divergência entre honestas. ${Object.values(S.sent).reduce((a, b) => a + b, 0)} mensagens.${extra}${lie}`);
+    }
+    if (!S.q.length) return say("warn", "Nada mais em voo e o pedido não foi atendido: sem quórum de 2f + 1 = 3, o grupo para (mas não decide errado).");
+  }
+
+  function step() {
+    if (S.allDone() || !S.q.length) { conclude(); return; }
+    const before = S.log.length;
+    S.step();
+    render();
+    const fresh = S.log.slice(before);
+    if (S.allDone() || !S.q.length) conclude();
+    else if (fresh.length) say("idle", fresh[fresh.length - 1].s.replace(/c0#1:\+1/g, "A").replace(/c1#1:\+1/g, "B"));
+    else {
+      const inflight = S.q.filter((e) => e.msg);
+      const kinds = {};
+      inflight.forEach((e) => (kinds[e.msg.t] = (kinds[e.msg.t] || 0) + 1));
+      const txt = Object.entries(kinds).map(([k, v]) => `${v} ${k.replace("_", "-")}`).join(", ");
+      say("idle", txt ? `Em voo: ${txt}.` : "Esperando um timer (os backups esperam 50 ms antes de acusar a primária).");
+    }
+  }
+
+  function runAll() { let guard = 0; while (!S.allDone() && S.q.length && S.now < 2000000 && guard++ < 5000) S.step(); render(); conclude(); }
+
+  $("bStep").onclick = step;
+  $("bRun").onclick = runAll;
+  $("bReset").onclick = reset;
+  ["k0", "k1", "k2", "k3", "auth", "forge"].forEach((id) => ($(id).onchange = () => { document.querySelectorAll("[data-p]").forEach((b) => b.setAttribute("aria-pressed", "false")); reset(); }));
+  document.querySelectorAll("[data-p]").forEach((b) => (b.onclick = () => preset(b.dataset.p)));
+  window.bftSim = { preset, step, runAll, get state() { return S; } };
+  preset("normal");
+
+  // ---------------- gráfico do cenário 3
+  const data = [
+    { f: "f = 1", v: [4, 24, 21] }, { f: "f = 2", v: [8, 84, 42] }, { f: "f = 3", v: [12, 180, 63] }, { f: "f = 4", v: [16, 312, 84] },
+  ];
+  const colors = ["var(--muted)", "var(--chart)", "var(--moved)"];
+  const names = ["Raft", "PBFT", "HotStuff básico"];
+  const W = 640, H = 290, L = 48, B = 246, top = 24, max = 340;
+  const y = (v) => B - (v / max) * (B - top);
+  let svg = "";
+  for (const g of [0, 100, 200, 300]) svg += `<line class="grid" x1="${L}" x2="${W - 8}" y1="${y(g)}" y2="${y(g)}"/><text class="axis-t" x="${L - 6}" y="${y(g) + 4}" text-anchor="end">${g}</text>`;
+  svg += `<text class="axis-t" x="${L}" y="12">mensagens entre réplicas por pedido</text>`;
+  const gw = (W - L - 16) / data.length, bw = Math.min(36, gw / 4);
+  data.forEach((d, gi) => {
+    const x0 = L + 8 + gi * gw + (gw - bw * 3 - 8) / 2;
+    d.v.forEach((v, si) => {
+      const x = x0 + si * (bw + 4);
+      svg += `<rect x="${x}" y="${y(v)}" width="${bw}" height="${B - y(v)}" rx="3" fill="${colors[si]}"><title>${names[si]}, ${d.f}: ${v} mensagens</title></rect>`;
+      svg += `<text class="lbl" x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle">${v}</text>`;
+    });
+    svg += `<text class="axis-t" x="${x0 + (bw * 3 + 8) / 2}" y="${B + 18}" text-anchor="middle">${d.f}</text>`;
+  });
+  $("costChart").innerHTML = svg;
+})();
+</script>
