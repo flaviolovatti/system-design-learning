@@ -110,6 +110,9 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 78 | Cluster de cache distribuído  | `caching/cachecluster`                                | [docs](docs/caching/78-cache-cluster.html) |
 | 79 | Rate limiting distribuído entre gateways | `ratelimiting/distributed`                            | [docs](docs/ratelimiting/79-distributed-rate-limiting.html) |
 | 80 | Pub/sub com fan-out e filtros | `messaging/pubsub`                                    | [docs](docs/messaging/80-pubsub.html) |
+| 81 | Schema registry e evolução de eventos | `messaging/schemaregistry`                            | [docs](docs/messaging/81-schema-registry.html) |
+| 82 | Execução durável (estilo Temporal) | `messaging/durableexecution`                          | [docs](docs/messaging/82-durable-execution.html) |
+| 83 | Filas de prioridade, starvation e aging | `messaging/priorityqueue`                             | [docs](docs/messaging/83-priority-queues.html) |
 
 ## Estrutura
 

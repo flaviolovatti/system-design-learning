@@ -28,11 +28,14 @@ import systemdesign.dataprocessing.lakehouse.LakehouseDemo;
 import systemdesign.dataprocessing.mapreduce.MapReduceDemo;
 import systemdesign.dataprocessing.streaming.StreamingDemo;
 import systemdesign.messaging.deadletter.DeadLetterQueueDemo;
+import systemdesign.messaging.durableexecution.DurableExecutionDemo;
 import systemdesign.messaging.eventsourcing.EventSourcingDemo;
 import systemdesign.messaging.exactlyonce.ExactlyOnceDemo;
 import systemdesign.messaging.partitionedlog.PartitionedLogDemo;
+import systemdesign.messaging.priorityqueue.PriorityQueueDemo;
 import systemdesign.messaging.pubsub.PubSubDemo;
 import systemdesign.messaging.saga.SagaDemo;
+import systemdesign.messaging.schemaregistry.SchemaRegistryDemo;
 import systemdesign.messaging.timingwheel.TimingWheelDemo;
 import systemdesign.messaging.twophasecommit.TwoPhaseCommitDemo;
 import systemdesign.observability.logs.LogsDemo;
@@ -187,7 +190,10 @@ public final class Launcher {
             new Example("77", "cache-invalidation", "Consistência e invalidação de cache", "caching/77-cache-invalidation.html", InvalidationDemo::main),
             new Example("78", "cache-cluster", "Cluster de cache distribuído", "caching/78-cache-cluster.html", CacheClusterDemo::main),
             new Example("79", "distributed-rate-limit", "Rate limiting distribuído entre gateways", "ratelimiting/79-distributed-rate-limiting.html", DistributedRateLimitDemo::main),
-            new Example("80", "pubsub", "Pub/sub com fan-out e filtros", "messaging/80-pubsub.html", PubSubDemo::main)
+            new Example("80", "pubsub", "Pub/sub com fan-out e filtros", "messaging/80-pubsub.html", PubSubDemo::main),
+            new Example("81", "schema-registry", "Schema registry e evolução de eventos", "messaging/81-schema-registry.html", SchemaRegistryDemo::main),
+            new Example("82", "durable-execution", "Execução durável (estilo Temporal)", "messaging/82-durable-execution.html", DurableExecutionDemo::main),
+            new Example("83", "priority-queues", "Filas de prioridade, starvation e aging", "messaging/83-priority-queues.html", PriorityQueueDemo::main)
     );
 
     private Launcher() {

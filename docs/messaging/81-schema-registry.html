@@ -1,0 +1,909 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Schema registry e evolução</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento oliva do tema mensageria (exemplos 13–16, 20, 22, 31, 80, 81).
+   Registro ao vivo no topo (histórico do subject, modo, mudança proposta, deploy gradual); depois arquitetura →
+   registro e formato no fio → matriz de compatibilidade → transitivo → resolução writer × reader → cache →
+   estratégia de subject → upcasting → ordem de deploy (barras de uma série só, cor do acento) → código →
+   Avro × Protobuf × JSON Schema → como o mercado usa → tecnologias e configurações → produção → entrevista. */
+:root {
+  --bg: #F3F4EF;
+  --surface: #FFFFFF;
+  --fg: #1C2114;
+  --muted: #5F6652;
+  --line: #DADDCF;
+  --accent: #5E7A16;
+  --accent-soft: #E6EED3;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEEE5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+    --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11140D; --surface: #191D13; --fg: #E6E9DD; --muted: #A2A894; --line: #2F3524;
+  --accent: #A9CC5B; --accent-soft: #22301A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #14170F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.actors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) { .actors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .actors { grid-template-columns: minmax(0, 1fr); } }
+.actor { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.actor.coord { border-color: var(--accent); }
+.actor.down { background: var(--bad-soft); border-color: var(--bad); }
+.actor h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.state { font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); align-self: flex-start; }
+.state.prepared { background: var(--warn-soft); color: var(--warn); }
+.state.commit { background: var(--ok-soft); color: var(--ok); }
+.state.abort { background: var(--bad-soft); color: var(--bad); }
+.state.down { background: var(--bad); color: #fff; }
+.kv { font-family: var(--font-mono); font-size: 0.74rem; display: flex; justify-content: space-between; gap: 6px; }
+.lock { font-family: var(--font-mono); font-size: 0.72rem; color: var(--warn); font-weight: 600; min-height: 1.2em; }
+.plog { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.68rem; display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.plog li { padding: 1px 5px; border-radius: 4px; background: var(--bg); }
+.plog-label { font-size: 0.68rem; color: var(--muted); }
+.trace { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 2px; max-height: 14em; overflow-y: auto; background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+.trace li.lost { color: var(--bad); }
+.trace li.disk { color: var(--accent); }
+.trace li.crash { color: var(--bad); font-weight: 600; }
+.trace li.info { color: var(--muted); }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .lane { stroke: var(--line); stroke-width: 1.5; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+svg .lockbar { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.2; }
+svg .disk { fill: var(--accent); }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--warn); padding-left: 10px; }
+details p.pit b { color: var(--warn); }
+td.param code { white-space: nowrap; }
+@media (max-width: 520px) { td.param code { white-space: normal; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+
+/* ---------- específicos do 81 ---------- */
+[hidden] { display: none !important; }
+.ctlrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 14px; }
+.ctlrow label { font-size: 0.8rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; font-variant-ligatures: none; }
+input[type="text"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.versions li { font-family: var(--font-mono); font-size: 0.78rem; background: var(--bg); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; font-variant-ligatures: none; }
+.versions li b { color: var(--accent); margin-right: 8px; }
+.versions li.cand { background: transparent; border: 1px dashed var(--line); }
+.versions li.cand.ok { border-color: var(--ok); }
+.versions li.cand.bad { border-color: var(--bad); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { background: var(--bg); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat b { font-family: var(--font-mono); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 0.74rem; color: var(--muted); }
+.msg ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; }
+.msg li code { overflow-wrap: anywhere; }
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.chart svg { display: block; width: 100%; height: auto; color: var(--fg); }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; font-family: var(--font-mono); }
+.chart .bar { fill: var(--accent); }
+.chart .val { font-family: var(--font-mono); font-size: 11px; fill: var(--fg); }
+.bytes { display: flex; flex-wrap: wrap; gap: 4px; font-family: var(--font-mono); font-size: 0.78rem; }
+.bytes span { padding: 3px 7px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
+.bytes span.mg { background: var(--warn-soft); border-color: var(--warn); }
+.bytes span.id { background: var(--accent-soft); border-color: var(--accent); }
+table.cfg { min-width: 960px; }
+table.mx td:not(:first-child), table.mx th:not(:first-child) { text-align: center; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="13-dead-letter-queue.html">13 · Fila com dead-letter queue</a>
+    <a href="14-exactly-once.html">14 · Exactly-once</a>
+    <a href="15-saga.html">15 · Saga</a>
+    <a href="16-cqrs-event-sourcing.html">16 · CQRS e event sourcing</a>
+    <a href="20-two-phase-commit.html">20 · Two-phase commit</a>
+    <a href="22-partitioned-log.html">22 · Log particionado</a>
+    <a href="31-timing-wheel.html">31 · Timing wheel</a>
+    <a href="80-pubsub.html">80 · Pub/sub</a>
+    <a href="81-schema-registry.html" aria-current="page">81 · Schema registry</a>
+    <a href="82-durable-execution.html">82 · Execução durável</a>
+    <a href="83-priority-queues.html">83 · Filas de prioridade</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 81 · mensageria</span>
+  <h1>Schema registry e evolução de eventos</h1>
+  <p class="lede">Um evento publicado vira contrato com todo mundo que o consome, inclusive com quem vai relê-lo daqui a um ano. O <strong>schema registry</strong> guarda cada versão do formato, dá a ela um id que viaja nos 5 primeiros bytes da mensagem e <strong>recusa</strong> a versão nova que quebraria leitores. Esta página mostra o que "compatível" quer dizer de verdade (BACKWARD, FORWARD, FULL, transitivo), como um leitor decodifica dados escritos com outro esquema, por que a ordem do deploy depende do modo e o que fazer quando a mudança não cabe em nenhum deles.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">O registro, ao vivo</h2>
+  <p>Um subject começa com <code>Pedido v1</code>. Escolha o modo de compatibilidade, monte uma mudança e tente registrar. O registro aplica as mesmas regras do <code>Compatibility</code> em Java: para cada campo do leitor, procura o campo no escritor (pelo nome ou por um alias); se não acha, precisa de default; se acha, o tipo precisa ser igual ou promovível (int → long, int → double, long → double). Embaixo, o mesmo deploy gradual do cenário 8: 4 produtores, 4 consumidores, 1.440 mensagens durante a troca.</p>
+  <div class="sim">
+    <div class="ctlrow">
+      <label>Modo do subject
+        <select id="mode" aria-label="Modo de compatibilidade">
+          <option>NONE</option><option selected>BACKWARD</option><option>BACKWARD_TRANSITIVE</option><option>FORWARD</option><option>FORWARD_TRANSITIVE</option><option>FULL</option><option>FULL_TRANSITIVE</option>
+        </select></label>
+      <label>Mudança
+        <select id="op" aria-label="Tipo de mudança">
+          <option value="add-def">adicionar campo com default</option>
+          <option value="add-nodef">adicionar campo sem default</option>
+          <option value="remove">remover campo</option>
+          <option value="rename">renomear campo</option>
+          <option value="rename-alias">renomear com alias</option>
+          <option value="type">mudar o tipo</option>
+        </select></label>
+      <label id="field-l">Campo
+        <select id="field" aria-label="Campo"></select></label>
+      <label id="name-l">Nome novo
+        <input type="text" id="name" value="cupom" aria-label="Nome do campo" spellcheck="false" autocomplete="off"></label>
+      <label id="type-l">Tipo
+        <select id="type" aria-label="Tipo">
+          <option>int</option><option>long</option><option>double</option><option selected>string</option><option>boolean</option>
+        </select></label>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="register">Registrar</button>
+      <button type="button" id="preset">Cenário 3 do demo</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div>
+      <span class="group-label" id="subj-label">Subject pedidos-value</span>
+      <ol class="versions" id="versions"></ol>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Monte uma mudança e clique em Registrar.</div>
+    <div class="stats" id="stats"></div>
+  </div>
+  <p class="hint">Tente: (1) Em BACKWARD, "adicionar campo sem default" é recusado; em FORWARD, aceito, mas o deploy com consumidores antes tem 640 falhas. (2) "Renomear com alias" passa em BACKWARD e falha em FORWARD: o alias mora no leitor, e o leitor velho não o conhece. (3) "Cenário 3 do demo": registre a v3 em BACKWARD (aceita) e depois recomece o preset em BACKWARD_TRANSITIVE (recusa). Os números de falhas são os mesmos do Java para as três mudanças do cenário 8.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura · classes do pacote</span>
+  <h2 id="arch-h">O esquema não viaja; viaja o id dele</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 940 340" role="img" aria-label="Arquitetura. O produtor usa o Serializer: na primeira mensagem, registra ou consulta o esquema no SchemaRegistry e recebe um id; depois codifica o record com o Codec e põe na frente o byte mágico 0 e o id em 4 bytes. O broker guarda só esses bytes. O consumidor usa o Deserializer: lê o id, busca o esquema do escritor no registro uma vez e guarda em cache, e o Codec decodifica com o esquema do escritor e entrega no formato do esquema do leitor, preenchendo defaults, ignorando campos extras e promovendo tipos. O registro valida cada versão nova com Compatibility conforme o modo do subject.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-acc" x="330" y="14" width="280" height="118" rx="12"/>
+<text class="t-accent" x="346" y="36">SCHEMAREGISTRY</text>
+<text class="t-title" x="346" y="58">subjects → versões → ids globais</text>
+<text class="t-mono" x="346" y="80">pedidos-value: v1=id 1, v2=id 2</text>
+<text class="t-mono" x="346" y="98">auditoria-value: v1=id 1</text>
+<text class="t-small" x="346" y="120">Compatibility valida a versão nova pelo modo</text>
+<rect class="sbox" x="14" y="190" width="230" height="118" rx="10"/>
+<text class="t-title" x="28" y="212">produtor · Serializer</text>
+<text class="t-mono" x="28" y="234">1ª msg: register/lookup → id</text>
+<text class="t-mono" x="28" y="254">depois: id em cache</text>
+<text class="t-small" x="28" y="276">Codec.encode: só valores,</text>
+<text class="t-small" x="28" y="294">na ordem do esquema</text>
+<rect class="sbox" x="355" y="206" width="230" height="86" rx="10"/>
+<text class="t-title" x="369" y="228">broker (tópico)</text>
+<rect class="lockbar" x="369" y="242" width="22" height="18" rx="3"/>
+<text class="t-mono" x="374" y="255">0</text>
+<rect x="395" y="242" width="70" height="18" rx="3" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text class="t-mono" x="404" y="255">id (4 B)</text>
+<rect x="469" y="242" width="102" height="18" rx="3" style="fill:var(--bg);stroke:currentColor"/>
+<text class="t-mono" x="478" y="255">corpo binário</text>
+<text class="t-small" x="369" y="282">só bytes; não conhece o esquema</text>
+<rect class="sbox" x="696" y="190" width="230" height="118" rx="10"/>
+<text class="t-title" x="710" y="212">consumidor · Deserializer</text>
+<text class="t-mono" x="710" y="234">id → esquema do escritor</text>
+<text class="t-mono" x="710" y="254">(cache: o id nunca muda)</text>
+<text class="t-small" x="710" y="276">Codec.decode: escritor → leitor,</text>
+<text class="t-small" x="710" y="294">default · ignora · promove</text>
+<line class="edge" x1="244" y1="249" x2="351" y2="249" marker-end="url(#a1)"/>
+<line class="edge" x1="585" y1="249" x2="692" y2="249" marker-end="url(#a1)"/>
+<path class="edge-acc" d="M150 186 C 150 120, 230 80, 326 76" marker-end="url(#a2)"/>
+<text class="t-small" x="142" y="150" text-anchor="end">registra / consulta (1×)</text>
+<path class="edge-acc" d="M790 186 C 790 120, 700 80, 614 76" marker-end="url(#a2)"/>
+<text class="t-small" x="798" y="150">getById (1× por id)</text>
+<text class="t-small" x="16" y="334">CI/CD registra a versão antes do deploy; se o modo recusa, o build falha, não a produção.</text>
+</svg>
+    </div>
+    <figcaption>Cada caixa é uma classe de <code>src/main/java/systemdesign/messaging/schemaregistry</code>. O registro fica fora do caminho quente: produtor e consumidor só falam com ele quando veem um id pela primeira vez.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="c1-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 1</span>
+  <h2 id="c1-h">Subjects, versões e um id global</h2>
+  <p>O subject é a linha do tempo de versões que a compatibilidade vigia. O id é global e determinado pelo conteúdo do esquema: registrar a mesma v1 de novo não cria nada, e registrar a v1 em outro subject reaproveita o id 1 com uma versão própria naquele subject.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>chamada</th><th>resposta</th></tr></thead>
+    <tbody>
+      <tr><td><code>register(pedidos-value, v1)</code></td><td>id 1, versão 1</td></tr>
+      <tr><td><code>register(pedidos-value, v1)</code> de novo</td><td>id 1, versão 1 (já existia, nada muda)</td></tr>
+      <tr><td><code>register(pedidos-value, v1 + cupom)</code></td><td>id 2, versão 2</td></tr>
+      <tr class="us"><td><code>register(auditoria-value, v1)</code></td><td>id 1, versão 1 (id reaproveitado)</td></tr>
+    </tbody>
+  </table></div>
+  <p>No fio, a mensagem leva o byte mágico <code>0</code>, o id em 4 bytes big-endian e o corpo: só os valores, na ordem do esquema, sem nomes de campo. O pedido <code>{"id":1234567,"cliente":"ana@exemplo.com","total":189.9,"itens":3}</code> fica assim:</p>
+  <div class="bytes" aria-label="Bytes da mensagem: 00, depois 00 00 00 01, depois o corpo começando em 8e da 96">
+    <span class="mg">00</span><span class="id">00</span><span class="id">00</span><span class="id">00</span><span class="id">01</span><span>8e</span><span>da</span><span>96</span><span>…</span>
+  </div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>formato</th><th>bytes</th><th>em relação ao JSON</th></tr></thead>
+    <tbody>
+      <tr><td>JSON com nomes de campo</td><td>66</td><td>100%</td></tr>
+      <tr><td>binário (só valores)</td><td>29</td><td>44%</td></tr>
+      <tr class="us"><td>binário + cabeçalho de 5 bytes</td><td>34</td><td>52%</td></tr>
+    </tbody>
+  </table></div>
+  <p>A economia vem de tirar os nomes de campo, o que só é possível porque o leitor consegue buscar o esquema pelo id. Sem o registro, esses 34 bytes não dizem nada. O mesmo id é o que permite ao consumidor saber <em>com qual versão</em> cada mensagem foi escrita.</p>
+</section>
+
+<section aria-labelledby="c2-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 2</span>
+  <h2 id="c2-h">O que cada modo deixa passar</h2>
+  <p>Nove mudanças comuns sobre <code>Pedido {id:long, cliente:string, total:double, itens:int=1}</code>. BACKWARD pergunta "o esquema novo lê os dados velhos?"; FORWARD, "o esquema velho lê os dados novos?"; FULL exige os dois.</p>
+  <div class="table-wrap"><table class="mx">
+    <thead><tr><th>mudança</th><th>BACKWARD</th><th>FORWARD</th><th>FULL</th><th>NONE</th></tr></thead>
+    <tbody>
+      <tr class="us"><td>adicionar campo com default</td><td><span class="pill ok">aceita</span></td><td><span class="pill ok">aceita</span></td><td><span class="pill ok">aceita</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr><td>adicionar campo sem default</td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr class="us"><td>remover campo com default</td><td><span class="pill ok">aceita</span></td><td><span class="pill ok">aceita</span></td><td><span class="pill ok">aceita</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr><td>remover campo sem default</td><td><span class="pill ok">aceita</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr><td>renomear campo</td><td><span class="pill bad">recusa</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr><td>renomear com alias</td><td><span class="pill ok">aceita</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr><td>int → long (itens)</td><td><span class="pill ok">aceita</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr><td>long → int (id)</td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td></tr>
+      <tr><td>double → string (total)</td><td><span class="pill bad">recusa</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill bad">recusa</span></td><td><span class="pill ok">aceita</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>Só 2 das 9 passam em FULL, e as duas giram em torno do default: <strong>campo com default é o único campo que dá para pôr ou tirar sem combinar com ninguém</strong>. Os motivos das recusas, como o demo imprime:</p>
+  <ul>
+    <li><strong>adicionar sem default, BACKWARD:</strong> v2 lendo dados da v1: campo 'cupom' não existe nos dados e não tem default.</li>
+    <li><strong>remover sem default, FORWARD:</strong> v1 lendo dados da v2: campo 'cliente' não existe nos dados e não tem default.</li>
+    <li><strong>renomear com alias, FORWARD:</strong> mesma mensagem. O alias está no esquema novo; o leitor velho procura <code>cliente</code> e não acha.</li>
+    <li><strong>int → long, FORWARD:</strong> v1 lendo dados da v2: campo 'itens' escrito como long e lido como int. Alargar o tipo só funciona de quem escreve estreito para quem lê largo.</li>
+  </ul>
+  <p>NONE aceita tudo: o registro vira só um catálogo de ids, e a compatibilidade passa a ser responsabilidade de quem faz deploy.</p>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 3</span>
+  <h2 id="c3-h">BACKWARD olha só para a última versão</h2>
+  <p>Três versões de <code>Cliente</code>, cada passo compatível com o anterior: a v2 remove <code>plano</code> (string), a v3 traz <code>plano</code> de volta, agora como int com default 0.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>modo</th><th>registrar a v3</th></tr></thead>
+    <tbody>
+      <tr><td>BACKWARD</td><td><span class="pill ok">aceita</span> id 3, versão 3</td></tr>
+      <tr class="us"><td>BACKWARD_TRANSITIVE</td><td><span class="pill bad">recusa</span> v3 lendo dados da v1: campo 'plano' escrito como string e lido como int</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com BACKWARD, a v3 entra. Um consumidor v3 que relê o tópico desde o início falha no primeiro evento v1 (<code>campo 'plano': STRING → INT</code>). Se o tópico guarda o histórico (retenção longa, compactação, event store) ou alguém pode reprocessar do zero, o modo certo é o <strong>transitivo</strong>: a versão nova precisa ler <em>todas</em> as anteriores. O modo não transitivo só basta quando os dados velhos somem antes da próxima mudança.</p>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 4</span>
+  <h2 id="c4-h">Resolução: o dado é escrito com um esquema e lido com outro</h2>
+  <p>O consumidor não decodifica "a mensagem": decodifica com o esquema do <strong>escritor</strong> (que veio do registro pelo id) e entrega no formato do esquema do <strong>leitor</strong> (o que está compilado nele). v2 = v1 + <code>cupom:string=""</code>; v3 = v2 com <code>itens</code> em long.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>escritor → leitor</th><th>corpo</th><th>o leitor recebe</th><th>o que a resolução fez</th></tr></thead>
+    <tbody>
+      <tr><td>v1 → v2</td><td>26 B</td><td><code>{id=42, cliente=bia@exemplo.com, total=59.9, itens=2, cupom=}</code></td><td>default em <code>cupom</code></td></tr>
+      <tr><td>v2 → v1</td><td>35 B</td><td><code>{id=43, cliente=caio@exemplo.com, total=120.0, itens=5}</code></td><td>ignorou <code>cupom</code></td></tr>
+      <tr><td>v1 → v3</td><td>26 B</td><td><code>{id=42, cliente=bia@exemplo.com, total=59.9, itens=2, cupom=}</code></td><td>default em <code>cupom</code>, promoveu <code>itens</code> para long</td></tr>
+      <tr class="us"><td>v3 → v1</td><td>28 B</td><td>falha</td><td><code>campo 'itens': LONG → INT</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Por isso o consumidor velho não quebra com um campo novo: ele nem chega ao código, a resolução o descarta. E por isso "o produtor mandou um campo a mais" é seguro, mas "o produtor alargou um tipo" não é: o leitor velho não sabe estreitar. Note que o corpo v2 tem 35 bytes contra 26 da v1 só porque o e-mail e o cupom são mais longos; o cabeçalho é sempre de 5 bytes.</p>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 5</span>
+  <h2 id="c5-h">O registro fora do caminho quente</h2>
+  <p>10.000 mensagens escritas por produtores em três versões (50% v1, 30% v2, 20% v3), lidas por 4 consumidores. Depois, uma v4 é registrada, o registro cai e chegam mais 2.000 mensagens, 1 em cada 10 escrita com a v4.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>cliente</th><th>consultas dos consumidores</th><th>consultas dos produtores</th><th>falhas com o registro fora do ar</th></tr></thead>
+    <tbody>
+      <tr><td>sem cache</td><td>10.000</td><td>3</td><td>2.000 de 2.000</td></tr>
+      <tr class="us"><td>com cache id → esquema</td><td>12</td><td>3</td><td>200 de 2.000</td></tr>
+    </tbody>
+  </table></div>
+  <p>12 = 4 consumidores × 3 ids. O esquema de um id nunca muda, então o cache não precisa expirar nem ser invalidado, ao contrário do cache dos exemplos <a href="../caching/09-lru-cache.html">09</a> e <a href="../caching/77-cache-invalidation.html">77</a>. Com cache, a disponibilidade do registro só importa quando aparece um id novo: as 200 falhas são exatamente as mensagens v4, que nenhum consumidor tinha visto. Os produtores consultam uma vez por esquema e também seguem publicando com o registro fora do ar.</p>
+</section>
+
+<section aria-labelledby="c6-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 6</span>
+  <h2 id="c6-h">Qual linha do tempo a compatibilidade vigia</h2>
+  <p>O tópico <code>pedidos</code> recebe <code>PedidoCriado</code> e <code>PedidoCancelado</code>; o tópico <code>auditoria</code> também recebe <code>PedidoCriado</code>. Depois, <code>PedidoCriado</code> ganha <code>moeda</code> com default, publicado em <code>pedidos</code>.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>estratégia</th><th>subject de PedidoCancelado em pedidos</th><th>resultado</th><th>subjects no fim</th></tr></thead>
+    <tbody>
+      <tr><td>TopicName (padrão)</td><td><code>pedidos-value</code></td><td><span class="pill bad">recusa</span> record PedidoCriado lido como PedidoCancelado</td><td><code>pedidos-value</code> v2, <code>auditoria-value</code> v1</td></tr>
+      <tr><td>RecordName</td><td><code>PedidoCancelado</code></td><td><span class="pill ok">aceita</span></td><td><code>PedidoCriado</code> v2, <code>PedidoCancelado</code> v1</td></tr>
+      <tr class="us"><td>TopicRecordName</td><td><code>pedidos-PedidoCancelado</code></td><td><span class="pill ok">aceita</span></td><td><code>pedidos-PedidoCriado</code> v2, <code>pedidos-PedidoCancelado</code> v1, <code>auditoria-PedidoCriado</code> v1</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com TopicName, o subject é o tópico, e dois tipos diferentes no mesmo tópico não são compatíveis entre si: um tópico, um tipo. Com RecordName, o tipo tem uma única história em todos os tópicos: quando <code>PedidoCriado</code> ganha <code>moeda</code>, vale para <code>auditoria</code> também, e o registro de <code>auditoria</code> nem cria versão (o esquema já estava lá). Com TopicRecordName, cada par tópico × tipo evolui por conta própria. Vários tipos num tópico importam quando a <strong>ordem entre eles</strong> conta: criar e cancelar o mesmo pedido precisam cair na mesma partição (exemplo <a href="22-partitioned-log.html">22</a>).</p>
+</section>
+
+<section aria-labelledby="c7-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 7</span>
+  <h2 id="c7-h">Quando a mudança é de significado: upcasting</h2>
+  <p>Um event store (exemplo <a href="16-cqrs-event-sourcing.html">16</a>) guarda 1.000 eventos <code>PagamentoRecebido</code>: 600 em v1 <code>{pedidoId, valor:double}</code>, 250 em v2 (+ <code>moeda="BRL"</code>) e 150 em v3, que troca reais em double por <code>valorCentavos:long</code>. Nenhuma regra de esquema transforma reais em centavos.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>tentativa</th><th>resultado</th></tr></thead>
+    <tbody>
+      <tr><td>registrar v3 em BACKWARD</td><td><span class="pill bad">recusa</span> campo 'valorCentavos' não existe nos dados e não tem default</td></tr>
+      <tr><td>dar default 0 a <code>valorCentavos</code></td><td><span class="pill warn">aceita, até em BACKWARD_TRANSITIVE</span> e um pagamento v1 de R$ 59,90 é lido como <code>{pedidoId=1, valorCentavos=0, moeda=BRL}</code></td></tr>
+      <tr class="us"><td>cadeia de upcasters v1 → v2 → v3 na leitura</td><td>1.450 passos (600 × 2 + 250 × 1); soma 5.487.500 centavos, confere com o gravado</td></tr>
+    </tbody>
+  </table></div>
+  <p>O default 0 é a armadilha mais cara desta página: o registro só checa estrutura, e a estrutura está certa. O upcaster preserva o histórico imutável e converte na leitura; o custo é repetido a cada replay (20 reconstruções de projeções = 29.000 passos). A alternativa é migrar o store uma vez (850 eventos reescritos) e deixar a leitura simples, ao preço de reescrever o passado. Na mensageria sem store, o equivalente é um <strong>tópico novo</strong> (ou tipo novo, <code>PagamentoRecebidoV2</code>) publicado em paralelo até os consumidores migrarem.</p>
+</section>
+
+<section aria-labelledby="c8-h">
+  <span class="eyebrow">Saída real do SchemaRegistryDemo · Cenário 8</span>
+  <h2 id="c8-h">O modo decide a ordem do deploy</h2>
+  <p>4 produtores e 4 consumidores (um por partição). Na etapa 0, todos estão na versão velha; nas etapas 1 a 8, uma instância por etapa troca para a nova. Em cada etapa, cada produtor escreve 10 mensagens em cada partição: 160 por etapa, 1.440 no total.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>mudança</th><th>BACKWARD</th><th>FORWARD</th><th>consumidores antes</th><th>produtores antes</th></tr></thead>
+    <tbody>
+      <tr><td>remover <code>cliente</code> (sem default)</td><td>aceita</td><td>recusa</td><td>0 falhas</td><td>640 falhas</td></tr>
+      <tr><td>adicionar <code>canal</code> (sem default)</td><td>recusa</td><td>aceita</td><td>640 falhas</td><td>0 falhas</td></tr>
+      <tr class="us"><td>adicionar <code>cupom</code> (com default)</td><td>aceita</td><td>aceita</td><td>0 falhas</td><td>0 falhas</td></tr>
+    </tbody>
+  </table></div>
+  <figure>
+    <div class="chart">
+<svg viewBox="0 0 640 224" role="img" aria-label="Falhas por etapa ao remover cliente com os produtores atualizados antes: 0, 40, 80, 120, 160, 120, 80, 40, 0. O pico é na etapa 4, quando os 4 produtores já escrevem a versão nova e nenhum consumidor foi atualizado.">
+<line class="grid" x1="50" y1="180" x2="630" y2="180"/>
+<line class="grid" x1="50" y1="30" x2="630" y2="30" stroke-dasharray="3 3"/>
+<text class="axis" x="44" y="34" text-anchor="end">160</text>
+<text class="axis" x="44" y="184" text-anchor="end">0</text>
+<text class="val" x="82" y="174" text-anchor="middle">0</text>
+<text class="axis" x="82" y="198" text-anchor="middle">0</text>
+<text class="axis" x="82" y="214" text-anchor="middle"></text>
+<rect class="bar" x="124" y="142.5" width="44" height="37.5" rx="3"/>
+<text class="val" x="146" y="136.5" text-anchor="middle">40</text>
+<text class="axis" x="146" y="198" text-anchor="middle">1</text>
+<text class="axis" x="146" y="214" text-anchor="middle">P1 novo</text>
+<rect class="bar" x="188" y="105" width="44" height="75" rx="3"/>
+<text class="val" x="210" y="99" text-anchor="middle">80</text>
+<text class="axis" x="210" y="198" text-anchor="middle">2</text>
+<text class="axis" x="210" y="214" text-anchor="middle">P2 novo</text>
+<rect class="bar" x="252" y="67.5" width="44" height="112.5" rx="3"/>
+<text class="val" x="274" y="61.5" text-anchor="middle">120</text>
+<text class="axis" x="274" y="198" text-anchor="middle">3</text>
+<text class="axis" x="274" y="214" text-anchor="middle">P3 novo</text>
+<rect class="bar" x="316" y="30" width="44" height="150" rx="3"/>
+<text class="val" x="338" y="24" text-anchor="middle">160</text>
+<text class="axis" x="338" y="198" text-anchor="middle">4</text>
+<text class="axis" x="338" y="214" text-anchor="middle">P4 novo</text>
+<rect class="bar" x="380" y="67.5" width="44" height="112.5" rx="3"/>
+<text class="val" x="402" y="61.5" text-anchor="middle">120</text>
+<text class="axis" x="402" y="198" text-anchor="middle">5</text>
+<text class="axis" x="402" y="214" text-anchor="middle">C1 novo</text>
+<rect class="bar" x="444" y="105" width="44" height="75" rx="3"/>
+<text class="val" x="466" y="99" text-anchor="middle">80</text>
+<text class="axis" x="466" y="198" text-anchor="middle">6</text>
+<text class="axis" x="466" y="214" text-anchor="middle">C2 novo</text>
+<rect class="bar" x="508" y="142.5" width="44" height="37.5" rx="3"/>
+<text class="val" x="530" y="136.5" text-anchor="middle">40</text>
+<text class="axis" x="530" y="198" text-anchor="middle">7</text>
+<text class="axis" x="530" y="214" text-anchor="middle">C3 novo</text>
+<text class="val" x="594" y="174" text-anchor="middle">0</text>
+<text class="axis" x="594" y="198" text-anchor="middle">8</text>
+<text class="axis" x="594" y="214" text-anchor="middle">C4 novo</text>
+</svg>
+    </div>
+    <figcaption>Falhas por etapa ao remover <code>cliente</code> atualizando os produtores antes (P = produtor, C = consumidor). Na etapa 4, todas as 160 mensagens são da versão nova e nenhum consumidor a entende. São 640 mensagens que, num consumidor real, iriam para a DLQ (exemplo <a href="13-dead-letter-queue.html">13</a>) ou travariam a partição.</figcaption>
+  </figure>
+  <p>A regra sai direto das definições: <strong>BACKWARD</strong> garante que o consumidor novo lê o dado velho, então atualize <strong>consumidores primeiro</strong>. <strong>FORWARD</strong> garante que o consumidor velho lê o dado novo, então <strong>produtores primeiro</strong>. <strong>FULL</strong> deixa qualquer ordem, e é o que se quer quando produtores e consumidores são de times diferentes, com ciclos de deploy que ninguém coordena.</p>
+</section>
+
+<section aria-labelledby="code-h">
+  <span class="eyebrow">Código · Compatibility.java</span>
+  <h2 id="code-h">Uma regra só, aplicada nos dois sentidos</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">messaging/schemaregistry/Compatibility.java · canRead</span>
+<pre><span class="k">public static</span> List&lt;String&gt; canRead(Schema reader, Schema writer) {
+    List&lt;String&gt; p = <span class="k">new</span> ArrayList&lt;&gt;();
+    <span class="k">if</span> (!reader.name().equals(writer.name()))
+        p.add(<span class="c">"record ... (nomes diferentes)"</span>);
+    <span class="k">for</span> (Field rf : reader.fields()) {
+<span class="hl">        Field wf = source(writer, rf);   <span class="c">// nome ou alias do leitor</span></span>
+        <span class="k">if</span> (wf == <span class="k">null</span>) {
+<span class="hl">            <span class="k">if</span> (!rf.hasDefault()) p.add(<span class="c">"... não tem default"</span>);</span>
+        } <span class="k">else if</span> (!promotable(wf.type(), rf.type())) {
+            p.add(<span class="c">"... escrito como X e lido como Y"</span>);
+        }
+    }
+    <span class="c">// campos só do escritor: ignorados, nunca são erro</span>
+    <span class="k">return</span> p;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">messaging/schemaregistry/Compatibility.java · check</span>
+<pre><span class="k">int</span> from = transitive ? 0 : previous.size() - 1;
+<span class="k">for</span> (<span class="k">int</span> i = previous.size() - 1; i &gt;= from; i--) {
+    Schema old = previous.get(i);
+<span class="hl">    <span class="k">if</span> (back) p.addAll(canRead(candidate, old)); <span class="c">// novo lê velho</span></span>
+<span class="hl">    <span class="k">if</span> (fwd)  p.addAll(canRead(old, candidate)); <span class="c">// velho lê novo</span></span>
+}
+<span class="c">// FULL = back e fwd; *_TRANSITIVE = from 0</span></pre>
+      <p class="hint">O trecho de <code>check</code> está resumido: no arquivo, cada problema ganha o prefixo "vN lendo dados da vM". A decodificação em <code>Codec.decode</code> usa as mesmas funções <code>source</code> e <code>promotable</code>, então o que o registro aceita é exatamente o que o consumidor consegue ler.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <h2 id="cmp-h">Avro × Protobuf × JSON Schema</h2>
+  <p>Os três funcionam com registro; as regras de evolução vêm do formato. A tabela resume o comportamento de base de cada um; detalhes mudam por versão e biblioteca.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>aspecto</th><th>Avro</th><th>Protobuf</th><th>JSON Schema</th></tr></thead>
+    <tbody>
+      <tr><td>identifica o campo por</td><td>nome (com aliases no leitor), e a ordem no esquema do escritor</td><td>número do campo (tag); o nome não vai no fio</td><td>nome da propriedade no documento</td></tr>
+      <tr><td>o leitor precisa do esquema do escritor?</td><td>sim: sem ele, o binário não é decodificável. Daí o id na mensagem</td><td>não: o fio é autodescritivo o bastante para pular campos desconhecidos</td><td>não: o JSON carrega os nomes</td></tr>
+      <tr><td>campo novo</td><td>precisa de default para leitores novos lerem dados velhos</td><td>seguro; ausente lê o valor padrão do tipo (0, "", false)</td><td>depende do modelo de conteúdo: aberto (<code>additionalProperties</code> verdadeiro) ou fechado</td></tr>
+      <tr><td>renomear</td><td>alias no leitor; quebra leitores velhos</td><td>renomear é seguro no binário (o número fica); quebra quem usa JSON do Protobuf</td><td>equivale a remover e adicionar</td></tr>
+      <tr><td>remover</td><td>seguro se o campo tinha default</td><td>reserve o número e o nome (<code>reserved</code>) para ninguém reutilizar</td><td>seguro para leitores que não exigem o campo</td></tr>
+      <tr><td>tamanho no fio</td><td>o menor: só valores</td><td>pequeno: tag + valor</td><td>o maior: texto com nomes</td></tr>
+      <tr><td>armadilha típica</td><td>esquecer o default; em union, o default precisa casar com o primeiro ramo (<code>["null","string"]</code> com default <code>null</code>)</td><td>reutilizar um número de campo removido: dados velhos são lidos com o significado novo</td><td>"compatível" muda conforme o conteúdo é aberto ou fechado</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="mkt-h">
+  <h2 id="mkt-h">Como o mercado usa</h2>
+  <p>Casos públicos e bem conhecidos, descritos em documentação de produto, blogs de engenharia e livros. O foco é a escolha de desenho e o motivo; detalhes mudam com as versões.</p>
+  <div class="cases">
+    <article class="case">
+      <span class="who">Confluent · Schema Registry</span>
+      <h3>O id de 5 bytes na frente de cada mensagem Kafka</h3>
+      <p><b>Problema:</b> Avro é compacto porque não carrega nomes de campo, mas então o consumidor precisa do esquema exato do escritor, e mandar o esquema inteiro em cada mensagem anularia a economia.</p>
+      <p><b>Escolha:</b> um serviço central com subjects e versões, ids globais e o enquadramento byte mágico + id de 4 bytes. Os serializadores registram ou consultam o esquema e mantêm cache. O modo padrão é BACKWARD.</p>
+      <p><b>Trade-off:</b> é o desenho dos cenários 1 e 5: o registro vira dependência, mas só no primeiro contato com cada id. O preço real é organizacional, porque toda mudança de evento passa pela regra do subject.</p>
+    </article>
+    <article class="case">
+      <span class="who">Google · Protocol Buffers</span>
+      <h3>Números de campo são para sempre</h3>
+      <p><b>Problema:</b> serviços e dados armazenados em formatos binários que evoluem por anos, com clientes e servidores em versões diferentes ao mesmo tempo.</p>
+      <p><b>Escolha:</b> identificar o campo por número, não por nome; leitores pulam campos que não conhecem. O guia oficial manda nunca mudar nem reutilizar o número de um campo e marcar os removidos como <code>reserved</code>.</p>
+      <p><b>Trade-off:</b> renomear fica barato e campo novo é sempre seguro, mas a disciplina sai do registro e vai para a revisão de código. Reutilizar um número é o equivalente do default 0 do cenário 7: o dado velho é lido com um significado novo, sem erro.</p>
+    </article>
+    <article class="case">
+      <span class="who">Buf · breaking change detection</span>
+      <h3>A compatibilidade checada no CI, não em produção</h3>
+      <p><b>Problema:</b> com Protobuf não há registro obrigatório no caminho, então uma mudança incompatível só aparece quando um cliente velho quebra.</p>
+      <p><b>Escolha:</b> o comando <code>buf breaking</code> compara o esquema do pull request com o da branch principal (ou de um registro) e falha o build quando a mudança quebra compatibilidade, com níveis de regra que vão do arquivo-fonte ao formato do fio.</p>
+      <p><b>Trade-off:</b> é o mesmo papel do modo do subject, antecipado para o CI. Bloqueia mais cedo e sem dependência em tempo de execução, mas só vê os esquemas que passam pelo repositório.</p>
+    </article>
+    <article class="case">
+      <span class="who">Debezium · CDC</span>
+      <h3>O ALTER TABLE vira uma versão de esquema</h3>
+      <p><b>Problema:</b> em captura de mudanças, o esquema do evento é o da tabela, e quem muda a tabela é o time do banco, não quem consome o tópico.</p>
+      <p><b>Escolha:</b> com o conversor Avro e um registro, cada mudança de tabela gera uma versão nova no subject do tópico. Se o modo recusa a versão, o conector para em vez de publicar algo que os consumidores não leem.</p>
+      <p><b>Trade-off:</b> uma migração de banco "inocente" (coluna nova obrigatória, sem default) vira um incidente de pipeline. Por isso times de CDC revisam migrações com as regras do cenário 2 na mão.</p>
+    </article>
+    <article class="case">
+      <span class="who">Axon Framework · event sourcing</span>
+      <h3>Upcasters como parte do framework</h3>
+      <p><b>Problema:</b> num event store, eventos não são apagados nem reescritos, e o código atual precisa reconstruir agregados a partir de eventos gravados há anos, em formatos antigos.</p>
+      <p><b>Escolha:</b> o framework tem upcasters encadeados por revisão do evento, aplicados na leitura, como no cenário 7. O livro "Versioning in an Event Sourced System", de Greg Young, discute essa e as alternativas (tipo novo, cópia e transformação do store).</p>
+      <p><b>Trade-off:</b> o histórico fica intacto e a mudança pode ser semântica, mas cada replay paga a conversão e a cadeia de upcasters cresce para sempre.</p>
+    </article>
+    <article class="case">
+      <span class="who">AWS Glue · Apicurio · Pulsar</span>
+      <h3>O mesmo modelo, em outros produtos</h3>
+      <p><b>Problema:</b> quem não usa a plataforma da Confluent precisa da mesma governança de contratos.</p>
+      <p><b>Escolha:</b> o AWS Glue Schema Registry e o Apicurio Registry (Red Hat) oferecem registros com modos de compatibilidade de nomes quase iguais (no Glue, os transitivos se chamam <code>BACKWARD_ALL</code>, <code>FORWARD_ALL</code>, <code>FULL_ALL</code>). No Apache Pulsar, o registro é embutido no broker e a estratégia de compatibilidade é configurada por namespace ou tópico.</p>
+      <p><b>Trade-off:</b> os enquadramentos no fio diferem entre produtos, então trocar de registro não é só trocar a URL: produtores e consumidores precisam do mesmo serializador.</p>
+    </article>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e nomes mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Schema Registry</td><td class="param"><code>schema.compatibility.level</code></td><td>modo de compatibilidade global do servidor (cenário 2)</td><td><code>backward</code></td><td>BACKWARD não é transitivo: tópicos relidos do início pedem <code>backward_transitive</code> (cenário 3)</td></tr>
+      <tr><td>Schema Registry</td><td class="param"><code>PUT /config/{subject}</code></td><td>modo por subject, sobrepondo o global</td><td>herda o global</td><td>mudar para NONE "só para passar" uma versão e esquecer de voltar</td></tr>
+      <tr><td>Schema Registry</td><td class="param"><code>POST /compatibility/subjects/{s}/versions/latest</code></td><td>testa uma versão sem registrar: o passo do CI</td><td>—</td><td>testar contra <code>latest</code> num subject transitivo não cobre as versões antigas; o modo do subject decide</td></tr>
+      <tr><td>Schema Registry</td><td class="param"><code>kafkastore.topic</code></td><td>tópico compactado onde o registro guarda os esquemas</td><td><code>_schemas</code></td><td>retenção ou compactação mal configuradas nesse tópico apagam esquemas de que os dados ainda dependem</td></tr>
+      <tr><td>Schema Registry</td><td class="param"><code>DELETE /subjects/{s}</code> (soft) e <code>?permanent=true</code> (hard)</td><td>remove versões do subject; o hard delete apaga de fato</td><td>soft</td><td>apagar de vez um esquema com mensagens ainda retidas deixa esses bytes ilegíveis</td></tr>
+      <tr><td>Schema Registry</td><td class="param"><code>PUT /mode</code> (<code>READWRITE</code>, <code>READONLY</code>, <code>IMPORT</code>)</td><td>congela registros ou permite importar ids exatos numa migração entre registros</td><td><code>READWRITE</code></td><td>migrar de cluster sem preservar os ids: as mensagens existentes apontam para ids que não existem no destino</td></tr>
+      <tr><td>Serializador (cliente)</td><td class="param"><code>auto.register.schemas</code></td><td>o produtor registra o próprio esquema na primeira mensagem</td><td><code>true</code></td><td>em produção, qualquer deploy cria versões; o comum é desligar e registrar pelo CI</td></tr>
+      <tr><td>Serializador (cliente)</td><td class="param"><code>use.latest.version</code></td><td>serializa com a última versão do subject em vez do esquema compilado</td><td><code>false</code></td><td>combinar com auto-registro ligado gera comportamento difícil de prever; a documentação recomenda desligar um quando liga o outro</td></tr>
+      <tr><td>Serializador (cliente)</td><td class="param"><code>value.subject.name.strategy</code>, <code>key.subject.name.strategy</code></td><td>TopicName, RecordName ou TopicRecordName (cenário 6)</td><td><code>TopicNameStrategy</code></td><td>trocar a estratégia com o tópico em uso cria subjects novos sem o histórico de versões</td></tr>
+      <tr><td>Serializador (cliente)</td><td class="param"><code>normalize.schemas</code></td><td>normaliza o texto do esquema antes de registrar, para o mesmo esquema escrito de outro jeito ganhar o mesmo id</td><td><code>false</code></td><td>sem normalizar, espaços e ordem de atributos podem gerar versões "novas" idênticas na prática</td></tr>
+      <tr><td>Desserializador Avro</td><td class="param"><code>specific.avro.reader</code></td><td>entrega classes geradas (leitor com o esquema compilado) em vez de <code>GenericRecord</code></td><td><code>false</code></td><td>com <code>GenericRecord</code>, o leitor recebe o formato do escritor e a resolução do cenário 4 não acontece</td></tr>
+      <tr><td>Avro</td><td class="param"><code>default</code> no campo</td><td>o que o leitor usa quando o campo não existe nos dados (cenários 2 e 4)</td><td>sem default</td><td>default de union precisa casar com o primeiro ramo: <code>["null","string"]</code> com <code>null</code>, não o contrário</td></tr>
+      <tr><td>Avro</td><td class="param"><code>aliases</code></td><td>nomes antigos que o leitor aceita para um campo ou record</td><td>—</td><td>alias resolve só no leitor novo; o leitor velho continua sem achar o campo renomeado</td></tr>
+      <tr><td>Protobuf</td><td class="param"><code>reserved</code> (números e nomes)</td><td>impede reutilizar o número de um campo removido</td><td>—</td><td>remover sem reservar e alguém reutilizar o número meses depois</td></tr>
+      <tr><td>Protobuf</td><td class="param">campos desconhecidos</td><td>o leitor guarda e reescreve campos que não conhece, em vez de descartá-los</td><td>preservados (proto3 a partir da 3.5)</td><td>versões antigas de proto3 descartavam: um serviço intermediário velho apagava campos novos ao repassar</td></tr>
+      <tr><td>Buf</td><td class="param"><code>buf breaking --against</code> + categorias de regra</td><td>falha o CI em mudanças incompatíveis; categorias como <code>FILE</code>, <code>PACKAGE</code>, <code>WIRE_JSON</code>, <code>WIRE</code></td><td><code>FILE</code></td><td>escolher <code>WIRE</code> e quebrar clientes que usam o JSON do Protobuf, onde o nome do campo importa</td></tr>
+      <tr><td>JSON Schema</td><td class="param"><code>additionalProperties</code></td><td>modelo de conteúdo aberto ou fechado</td><td>aberto (aceita extras)</td><td>a mesma mudança é compatível num modelo e incompatível no outro</td></tr>
+      <tr><td>AWS Glue Schema Registry</td><td class="param"><code>Compatibility</code></td><td>modo do esquema: <code>NONE</code>, <code>DISABLED</code>, <code>BACKWARD</code>, <code>BACKWARD_ALL</code>, <code>FORWARD</code>, <code>FORWARD_ALL</code>, <code>FULL</code>, <code>FULL_ALL</code></td><td><code>BACKWARD</code></td><td><code>DISABLED</code> impede versões novas; não é o mesmo que <code>NONE</code></td></tr>
+      <tr><td>Apache Pulsar</td><td class="param"><code>schemaCompatibilityStrategy</code></td><td>estratégia de compatibilidade do namespace ou tópico, com os mesmos sentidos (backward, forward, full, transitivos)</td><td>varia por versão</td><td>produtor sem esquema declarado num tópico com esquema pode ser recusado ou aceito conforme outras políticas do namespace</td></tr>
+      <tr><td>Kafka Connect</td><td class="param"><code>value.converter</code> + <code>value.converter.schema.registry.url</code></td><td>conectores (como o Debezium) serializam com o registro</td><td>—</td><td>conector com conversor JSON e consumidor esperando Avro: os bytes não têm o byte mágico e a leitura falha logo no início</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Registre no CI, não no deploy</h3><p>Teste a compatibilidade e registre a versão num passo de build. Com auto-registro desligado em produção, uma mudança incompatível falha num pull request, e não às 3 da manhã no primeiro produtor que sobe.</p></div>
+    <div class="note"><h3>Transitivo para quem guarda histórico</h3><p>Tópico com retenção longa, compactado, event store ou qualquer caso de reprocessamento desde o início: <code>*_TRANSITIVE</code>. O cenário 3 mostra o buraco do modo não transitivo.</p></div>
+    <div class="note"><h3>FULL quando ninguém coordena</h3><p>Se produtores e consumidores são de times diferentes, FULL (ou FULL_TRANSITIVE) dispensa combinar a ordem do deploy. O custo é que só campos com default entram e saem.</p></div>
+    <div class="note"><h3>Default não é semântica</h3><p>O registro checa estrutura. Mudança de unidade, de significado ou de granularidade pede campo novo, tipo novo ou upcaster, nunca um default que "faz passar" (cenário 7).</p></div>
+    <div class="note"><h3>O registro é infraestrutura crítica</h3><p>Com cache, ele não está no caminho quente, mas um id novo sem registro disponível para a leitura. Rode com réplicas, monitore e faça backup do tópico de esquemas como se fosse um banco.</p></div>
+    <div class="note"><h3>Esquema com dono</h3><p>Cada subject tem um time responsável e documentação de cada campo. Quem consome precisa saber a quem pedir uma mudança e quem avisar antes de remover algo.</p></div>
+    <div class="note"><h3>Incompatível? Tópico novo</h3><p>Para uma quebra inevitável, publique em paralelo num tópico ou tipo novo, migre os consumidores e só então desligue o antigo. Mudar o modo para NONE no subject em uso é empurrar o problema para os leitores.</p></div>
+    <div class="note"><h3>Não apague o que ainda é lido</h3><p>Esquemas antigos ficam no registro enquanto houver mensagens retidas, backups ou eventos armazenados que apontam para eles. Apagar de vez um esquema deixa esses bytes ilegíveis.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <p>Cada resposta traz a versão curta, o follow-up que o entrevistador costuma fazer em seguida e o erro mais comum na resposta.</p>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Para que serve um schema registry?</summary>
+    <p>Guardar as versões do formato de cada evento, dar a cada uma um id que a mensagem carrega e recusar versões que quebrariam leitores. Com isso, o binário não precisa carregar nomes de campo (34 bytes contra 66 do JSON no cenário 1) e o consumidor sabe exatamente com qual versão cada mensagem foi escrita.</p>
+    <p class="fu"><b>Follow-up:</b> "e com JSON, ainda precisa?" Não para decodificar, mas sim para o contrato: sem verificação, um produtor pode mudar o tipo de um campo e quebrar consumidores em silêncio.</p>
+    <p class="pit"><b>Erro comum:</b> descrever o registro só como um catálogo de documentação. O papel principal é barrar a versão incompatível antes de ela chegar ao tópico.</p></details>
+  <details><summary>Explique BACKWARD, FORWARD e FULL.</summary>
+    <p>BACKWARD: o esquema novo lê dados escritos com o anterior. FORWARD: o esquema anterior lê dados escritos com o novo. FULL: os dois. Na prática: em BACKWARD, dá para adicionar campo com default e remover qualquer campo; em FORWARD, adicionar qualquer campo e remover só o que tinha default; em FULL, só o que tem default (2 das 9 mudanças do cenário 2).</p>
+    <p class="fu"><b>Follow-up:</b> "e qual a ordem do deploy em cada um?" BACKWARD: consumidores primeiro. FORWARD: produtores primeiro. FULL: qualquer ordem. Na ordem errada, o cenário 8 tem 640 falhas em 1.440 mensagens.</p>
+    <p class="pit"><b>Erro comum:</b> inverter as definições, dizendo que BACKWARD significa "o consumidor velho lê o dado novo".</p></details>
+  <details><summary>Qual mudança é sempre segura?</summary>
+    <p>Adicionar um campo com default (ou opcional) e remover um campo que tinha default. São as únicas que passam em FULL no cenário 2. Renomear, mudar tipo e mexer em campos sem default sempre quebram algum sentido.</p>
+    <p class="fu"><b>Follow-up:</b> "e tornar um campo opcional em obrigatório?" Leitores novos passam a exigir algo que dados velhos podem não ter: quebra BACKWARD se o campo pode faltar nos dados antigos.</p>
+    <p class="pit"><b>Erro comum:</b> achar que renomear é uma mudança pequena. Para o formato, é remover um campo e adicionar outro.</p></details>
+  <details><summary>Por que a mensagem carrega o id e não o esquema?</summary>
+    <p>O esquema tem centenas de bytes e a mensagem, dezenas; mandar o esquema em cada mensagem anularia a economia do binário. O id tem 4 bytes, e o consumidor busca o esquema uma vez por id e guarda em cache para sempre, porque o esquema de um id nunca muda: 12 consultas para 10.000 mensagens no cenário 5.</p>
+    <p class="fu"><b>Follow-up:</b> "e em arquivos (Parquet, arquivos Avro)?" Ali o esquema vai uma vez no cabeçalho do arquivo, que tem milhões de registros: o custo se dilui.</p>
+    <p class="pit"><b>Erro comum:</b> pôr TTL ou invalidação no cache de esquemas. Não há o que invalidar: um id é imutável.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que existem os modos transitivos?</summary>
+    <p>Porque o modo simples compara só com a última versão, e compatibilidade não é transitiva. No cenário 3, v2 remove <code>plano</code> e v3 o traz de volta como int: cada passo passa em BACKWARD, mas a v3 não lê a v1. Quem relê o tópico do início quebra no primeiro evento antigo.</p>
+    <p class="fu"><b>Follow-up:</b> "então por que não usar sempre transitivo?" Porque é mais restritivo e, num tópico com retenção curta, os dados velhos já sumiram; o custo é bloquear mudanças que seriam seguras.</p>
+    <p class="pit"><b>Erro comum:</b> usar BACKWARD num event store ou num tópico compactado, onde as versões antigas vivem para sempre.</p></details>
+  <details><summary>Como o consumidor lê um dado escrito com outro esquema?</summary>
+    <p>Pela resolução escritor × leitor: decodifica com o esquema do escritor (buscado pelo id) e monta o resultado no esquema do leitor. Campos só do escritor são ignorados, campos só do leitor recebem o default e tipos são promovidos quando dá (int → long). No cenário 4, o consumidor v1 recebe a mensagem v2 sem <code>cupom</code>, e o v3 recebe <code>itens</code> já como long.</p>
+    <p class="fu"><b>Follow-up:</b> "e se o leitor não tiver esquema próprio?" Ele recebe o formato do escritor (<code>GenericRecord</code>), e o código precisa tratar versões diferentes por conta própria.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o consumidor usa "o esquema mais recente do registro". Usa o do escritor para decodificar e o seu para entregar.</p></details>
+  <details><summary>TopicNameStrategy ou RecordNameStrategy?</summary>
+    <p>TopicName (padrão) amarra um tipo a um tópico: um segundo tipo no mesmo tópico é recusado (cenário 6). RecordName dá ao tipo uma história única em todos os tópicos. TopicRecordName permite vários tipos por tópico com evolução independente por tópico. Vários tipos no mesmo tópico importam quando a ordem entre eles precisa ser preservada (criar e cancelar o mesmo pedido na mesma partição).</p>
+    <p class="fu"><b>Follow-up:</b> "como o consumidor lida com vários tipos no tópico?" Pelo id: cada mensagem diz seu esquema, e o consumidor despacha pelo nome do record ou usa uma union no esquema do leitor.</p>
+    <p class="pit"><b>Erro comum:</b> criar um tópico por tipo de evento da mesma entidade e depois descobrir que a ordem entre "criado" e "cancelado" se perdeu.</p></details>
+  <details><summary>O registro caiu. O que para?</summary>
+    <p>Com cache, quase nada: produtores já têm o id, consumidores já têm os esquemas dos ids que viram. Só falha o primeiro contato com um id novo: 200 de 2.000 mensagens no cenário 5, contra 2.000 de 2.000 sem cache. Produtores novos ou com esquema novo não conseguem registrar.</p>
+    <p class="fu"><b>Follow-up:</b> "e o consumidor que reinicia nesse momento?" Perde o cache em memória e passa a depender do registro para todos os ids: é por isso que o registro precisa de réplicas, e alguns clientes permitem pré-carregar esquemas.</p>
+    <p class="pit"><b>Erro comum:</b> colocar o registro no caminho de cada mensagem, por exemplo validando cada evento num serviço central.</p></details>
+  <details><summary>Como você faz uma mudança realmente incompatível?</summary>
+    <p>Sem forçar o subject. Crie um tipo ou tópico novo, publique nos dois em paralelo (dupla escrita ou um tradutor), migre os consumidores e desligue o antigo quando ninguém mais lê. Num event store, use upcasters na leitura ou migre o store (cenário 7).</p>
+    <p class="fu"><b>Follow-up:</b> "como saber que ninguém mais lê o tópico antigo?" Pelo consumer lag e pelos grupos de consumidores ativos no tópico, além do inventário de donos.</p>
+    <p class="pit"><b>Erro comum:</b> mudar o modo do subject para NONE, registrar e voltar o modo. A versão entra e os leitores velhos quebram do mesmo jeito.</p></details>
+  <details><summary>O registro aceitou a mudança. Ela está certa?</summary>
+    <p>Só estruturalmente. No cenário 7, dar default 0 a <code>valorCentavos</code> passa até em BACKWARD_TRANSITIVE, e todo pagamento antigo passa a valer R$ 0,00. Mudança de unidade ou de significado precisa de nome novo, tipo novo ou de conversão explícita.</p>
+    <p class="fu"><b>Follow-up:</b> "como pegar isso antes?" Revisão do esquema com o dono e testes de contrato que leem eventos reais antigos com o código novo.</p>
+    <p class="pit"><b>Erro comum:</b> tratar "o registro aceitou" como "os consumidores vão funcionar".</p></details>
+
+  <h3 class="iv-group">Follow-ups que o entrevistador costuma puxar</h3>
+  <details><summary>Avro, Protobuf ou JSON Schema?</summary>
+    <p>Avro: o mais compacto, resolução escritor × leitor rica, depende do registro para decodificar. Protobuf: campos por número, leitores pulam o que não conhecem, ótimo também para RPC (gRPC). JSON Schema: legível e fácil de depurar, maior no fio, compatibilidade sensível ao modelo aberto ou fechado.</p>
+    <p class="fu"><b>Follow-up:</b> "e para eventos consumidos por times de dados?" Avro e Protobuf se integram bem a Spark, Flink e data lakes; JSON exige mais validação na entrada.</p>
+    <p class="pit"><b>Erro comum:</b> escolher pelo tamanho no fio sem falar de como o formato evolui e de quem precisa do esquema para ler.</p></details>
+  <details><summary>Como o evento evolui num event store?</summary>
+    <p>Eventos gravados não mudam. A leitura converte com upcasters encadeados (v1 → v2 → v3), ou o store é migrado uma vez para o formato novo. No cenário 7: 1.450 passos de upcast por replay, ou 850 eventos reescritos uma vez. Ligação com o exemplo 16.</p>
+    <p class="fu"><b>Follow-up:</b> "e os snapshots?" Um snapshot é estado derivado: quando o formato muda, descarte e reconstrua a partir dos eventos, em vez de fazer upcast do snapshot.</p>
+    <p class="pit"><b>Erro comum:</b> editar eventos antigos no lugar, quebrando a premissa de histórico imutável e qualquer hash ou auditoria sobre eles.</p></details>
+  <details><summary>Quem é dono do esquema: produtor ou consumidor?</summary>
+    <p>O produtor publica e é dono do evento, mas o esquema é um contrato com todos os consumidores, como uma API pública. O dono decide as mudanças dentro das regras do modo e avisa antes de remoções; consumidores pedem campos novos.</p>
+    <p class="fu"><b>Follow-up:</b> "e testes de contrato orientados ao consumidor?" Funcionam bem: cada consumidor declara os campos que usa, e o CI do produtor falha se uma mudança remove algum deles.</p>
+    <p class="pit"><b>Erro comum:</b> deixar cada consumidor "se adaptar", sem regra no registro nem inventário de quem usa cada campo.</p></details>
+  <details><summary>Como migrar o registro para outro cluster sem quebrar nada?</summary>
+    <p>Preservando os ids: as mensagens já gravadas apontam para ids, não para nomes. Por isso existe o modo <code>IMPORT</code>, que aceita registrar com o id exato. Copiar os esquemas deixando o destino gerar ids novos torna ilegíveis todas as mensagens retidas.</p>
+    <p class="fu"><b>Follow-up:</b> "e com dois registros ativos em regiões diferentes?" Um deles precisa ser a fonte dos ids (ou os ids precisam vir de faixas separadas), senão a mesma mensagem significa coisas diferentes em cada região.</p>
+    <p class="pit"><b>Erro comum:</b> tratar o tópico de esquemas como configuração descartável e não fazer backup dele.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: registro, codec e clientes em memória, sem aleatoriedade; o binário segue as regras do Avro (zigzag varint, double em 8 bytes, string com tamanho) num subconjunto de tipos (int, long, double, string, boolean), e a compatibilidade cobre nomes, defaults, aliases e promoções de tipo, sem unions, enums nem records aninhados. São números do modelo, não de um registro real.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/messaging/schemaregistry/SchemaRegistryDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=81</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+const nf = (v) => Math.round(v).toLocaleString("pt-BR");
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// ---------- mesmo modelo do Compatibility.java e do Rollout.java ----------
+const F = (name, type, def, aliases) => ({ name, type, def, aliases: aliases || [] });
+const S = (name, fields) => ({ name, fields });
+const showDef = (f) => f.type === "string" ? '"' + f.def + '"' : f.type === "double" ? (Number.isInteger(f.def) ? f.def.toFixed(1) : String(f.def)) : String(f.def);
+const showF = (f) => f.name + ":" + f.type + (f.def !== undefined ? "=" + showDef(f) : "") + (f.aliases.length ? " (alias " + f.aliases.join(",") + ")" : "");
+const show = (s) => s.name + " {" + s.fields.map(showF).join(", ") + "}";
+const fieldOf = (s, n) => s.fields.find((f) => f.name === n) || null;
+const promotable = (w, r) => w === r || (w === "int" && (r === "long" || r === "double")) || (w === "long" && r === "double");
+function source(writer, rf) {
+  let w = fieldOf(writer, rf.name);
+  if (w) return w;
+  for (const a of rf.aliases) if ((w = fieldOf(writer, a))) return w;
+  return null;
+}
+function canRead(reader, writer) {
+  const p = [];
+  if (reader.name !== writer.name) p.push("record " + writer.name + " lido como " + reader.name + " (nomes diferentes)");
+  for (const rf of reader.fields) {
+    const wf = source(writer, rf);
+    if (!wf) { if (rf.def === undefined) p.push("campo '" + rf.name + "' não existe nos dados e não tem default"); }
+    else if (!promotable(wf.type, rf.type)) p.push("campo '" + rf.name + "' escrito como " + wf.type + " e lido como " + rf.type);
+  }
+  return p;
+}
+function check(mode, cand, prev) {
+  const p = [];
+  if (mode === "NONE" || !prev.length) return p;
+  const tr = mode.endsWith("TRANSITIVE"), back = mode.startsWith("BACKWARD") || mode.startsWith("FULL"), fwd = mode.startsWith("FORWARD") || mode.startsWith("FULL");
+  const from = tr ? 0 : prev.length - 1, next = prev.length + 1;
+  for (let i = prev.length - 1; i >= from; i--) {
+    if (back) for (const s of canRead(cand, prev[i])) p.push("v" + next + " lendo dados da v" + (i + 1) + ": " + s);
+    if (fwd) for (const s of canRead(prev[i], cand)) p.push("v" + (i + 1) + " lendo dados da v" + next + ": " + s);
+  }
+  return p;
+}
+function rollout(oldS, newS, consumersFirst) {
+  const N = 4, PER = 10, STEPS = 8;
+  const newOld = canRead(newS, oldS).length === 0, oldNew = canRead(oldS, newS).length === 0;
+  let fails = 0;
+  for (let step = 0; step <= STEPS; step++) {
+    const uc = consumersFirst ? Math.min(step, N) : Math.max(0, step - N);
+    const up = consumersFirst ? Math.max(0, step - N) : Math.min(step, N);
+    for (let p = 0; p < N; p++) for (let c = 0; c < N; c++) {
+      const pn = p < up, cn = c < uc;
+      if (!(pn === cn || (cn ? newOld : oldNew))) fails += PER;
+    }
+  }
+  return fails;
+}
+
+// ---------- estado do simulador ----------
+const PEDIDO = S("Pedido", [F("id", "long"), F("cliente", "string"), F("total", "double"), F("itens", "int", 1)]);
+const DEF = { int: 0, long: 0, double: 0, string: "", boolean: false };
+let st;
+function fresh(subject, versions) { st = { subject, versions: versions.slice(), last: null }; }
+const latest = () => st.versions[st.versions.length - 1];
+
+function candidate() {
+  const base = latest(), op = $("op").value, fname = $("field").value, name = $("name").value.trim(), type = $("type").value;
+  const valid = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+  const exists = (n) => base.fields.some((f) => f.name === n);
+  const fs = base.fields.slice();
+  if (op === "add-def" || op === "add-nodef") {
+    if (!valid) return { err: "Nome de campo inválido." };
+    if (exists(name)) return { err: "Já existe um campo '" + name + "'." };
+    return { s: S(base.name, fs.concat([F(name, type, op === "add-def" ? DEF[type] : undefined)])) };
+  }
+  const f = fieldOf(base, fname);
+  if (!f) return { err: "Não há campos para mudar." };
+  if (op === "remove") return { s: S(base.name, fs.filter((x) => x !== f)) };
+  if (op === "rename" || op === "rename-alias") {
+    if (!valid) return { err: "Nome de campo inválido." };
+    if (exists(name)) return { err: "Já existe um campo '" + name + "'." };
+    const nf2 = F(name, f.type, f.def, op === "rename-alias" ? [f.name] : []);
+    return { s: S(base.name, fs.map((x) => x === f ? nf2 : x)) };
+  }
+  if (type === f.type) return { err: "O campo já é " + type + "." };
+  const num = (t) => t === "int" || t === "long" || t === "double";
+  const def = f.def === undefined ? undefined : (num(f.type) && num(type) ? f.def : DEF[type]);
+  return { s: S(base.name, fs.map((x) => x === f ? F(f.name, type, def, f.aliases) : x)) };
+}
+
+function syncControls() {
+  const op = $("op").value, base = latest();
+  const needField = !op.startsWith("add"), needName = op.startsWith("add") || op.startsWith("rename"), needType = op.startsWith("add") || op === "type";
+  $("field-l").hidden = !needField; $("name-l").hidden = !needName; $("type-l").hidden = !needType;
+  const cur = $("field").value;
+  $("field").innerHTML = base.fields.map((f) => '<option value="' + esc(f.name) + '">' + esc(f.name) + " (" + f.type + ")</option>").join("");
+  if (base.fields.some((f) => f.name === cur)) $("field").value = cur;
+  $("name-l").firstChild.textContent = op.startsWith("rename") ? "Nome novo " : "Nome do campo ";
+}
+
+function render() {
+  syncControls();
+  $("subj-label").textContent = "Subject " + st.subject + " · modo " + $("mode").value;
+  const c = candidate();
+  let rows = st.versions.map((s, i) => "<li><b>v" + (i + 1) + "</b>" + esc(show(s)) + "</li>").join("");
+  let stats = "";
+  if (c.err) {
+    rows += '<li class="cand bad"><b>v' + (st.versions.length + 1) + "?</b>" + esc(c.err) + "</li>";
+  } else {
+    const probs = check($("mode").value, c.s, st.versions);
+    const dup = st.versions.some((s) => show(s) === show(c.s));
+    rows += '<li class="cand ' + (probs.length ? "bad" : "ok") + '"><b>v' + (st.versions.length + 1) + "?</b>" + esc(show(c.s)) + "</li>";
+    const old = latest();
+    const no = canRead(c.s, old).length === 0, on = canRead(old, c.s).length === 0;
+    const cf = rollout(old, c.s, true), pf = rollout(old, c.s, false);
+    stats = [
+      [no ? "sim" : "não", "o novo lê dado da v" + st.versions.length + " (BACKWARD)"],
+      [on ? "sim" : "não", "a v" + st.versions.length + " lê dado novo (FORWARD)"],
+      [nf(cf), "falhas no deploy com consumidores antes (de 1.440)"],
+      [nf(pf), "falhas no deploy com produtores antes (de 1.440)"],
+      [dup ? "já existe" : probs.length ? "recusaria" : "aceitaria", "o registro, no modo atual"],
+    ].map(([b, t]) => '<div class="stat"><b>' + b + "</b><span>" + t + "</span></div>").join("");
+  }
+  $("versions").innerHTML = rows;
+  $("stats").innerHTML = stats;
+}
+
+function setMsg(cls, html) { const m = $("msg"); m.className = "msg " + cls; m.innerHTML = html; }
+
+$("register").addEventListener("click", () => {
+  const c = candidate();
+  if (c.err) { setMsg("warn", esc(c.err)); return; }
+  if (st.versions.some((s) => show(s) === show(c.s))) { setMsg("idle", "Esse esquema já está no subject: o registro devolve a versão existente e nada muda."); return; }
+  const probs = check($("mode").value, c.s, st.versions);
+  if (probs.length) {
+    setMsg("bad", "<strong>Recusada em " + $("mode").value + ".</strong><ul>" + probs.map((p) => "<li>" + esc(p) + "</li>").join("") + "</ul>");
+    return;
+  }
+  const cf = rollout(latest(), c.s, true), pf = rollout(latest(), c.s, false);
+  st.versions.push(c.s);
+  const order = cf === 0 && pf === 0 ? "qualquer ordem de deploy serve"
+    : cf === 0 ? "atualize os consumidores antes (na ordem inversa, " + nf(pf) + " falhas)"
+    : pf === 0 ? "atualize os produtores antes (na ordem inversa, " + nf(cf) + " falhas)"
+    : "nenhuma ordem é segura: " + nf(cf) + " falhas com consumidores antes e " + nf(pf) + " com produtores antes";
+  setMsg(cf || pf ? "warn" : "ok", "<strong>Aceita como v" + st.versions.length + "</strong> em " + $("mode").value + ": " + order + "." +
+    ($("mode").value === "NONE" ? " NONE não verifica nada." : ""));
+  render();
+});
+function presetPedido() { fresh("pedidos-value", [PEDIDO]); $("op").value = "add-def"; $("name").value = "cupom"; $("type").value = "string"; }
+$("reset").addEventListener("click", () => { presetPedido(); setMsg("idle", "Recomeçou com Pedido v1."); render(); });
+$("preset").addEventListener("click", () => {
+  fresh("clientes-value", [S("Cliente", [F("id", "long"), F("plano", "string")]), S("Cliente", [F("id", "long")])]);
+  $("op").value = "add-def"; $("name").value = "plano"; $("type").value = "int";
+  setMsg("idle", "Cenário 3: v1 tinha plano (string), v2 removeu. A proposta traz plano de volta como int com default 0. Registre em BACKWARD e depois compare com BACKWARD_TRANSITIVE.");
+  render();
+});
+for (const id of ["mode", "op", "field", "type"]) $(id).addEventListener("change", render);
+$("name").addEventListener("input", render);
+presetPedido();
+render();
+window.schemaSim = { canRead, check, rollout, show, PEDIDO, F, S };
+})();
+</script>
