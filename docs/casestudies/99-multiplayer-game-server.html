@@ -1,0 +1,771 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Servidor de Jogo Multiplayer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom dos estudos de caso (exemplo 25 e seguintes).
+   Formato leve (96–100): o simulador ilustra com uma rede própria, sem reproduzir a saída Java;
+   os números das seções vêm da demo. Simulador → arquitetura → 5 cenários → comparação →
+   mercado → configurações → produção → entrevista → rodando o exemplo. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (max-width: 520px) { .sim { padding: 16px; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-t { font-size: 0.8rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.key-box { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; z-index: 2;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-mut { fill: var(--muted); }
+svg .cell { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td { white-space: normal; text-align: left; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+<style>
+/* ---------- Simulador: duas pistas (servidor × cliente) ---------- */
+.lanes { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.lanes svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.lanes .lane { fill: var(--surface); stroke: var(--line); }
+.lanes .me { fill: var(--s1); }
+.lanes .them { fill: var(--s2); }
+.lanes .ghost { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.lanes text { font-family: var(--font-body); font-size: 12px; fill: var(--muted); }
+.ctl { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 18px; }
+.ctl label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); min-width: 0; }
+.ctl input[type=range] { width: 100%; max-width: 100%; accent-color: var(--accent); }
+.ctl output { font-family: var(--font-mono); font-size: 0.8rem; color: var(--fg); }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
+    <a href="96-maps-routing.html">96 · Mapas e rotas</a>
+    <a href="97-search-engine.html">97 · Motor de busca</a>
+    <a href="98-recommendation-system.html">98 · Recomendação</a>
+    <a href="99-multiplayer-game-server.html" aria-current="page">99 · Servidor de jogo</a>
+    <a href="100-llm-serving.html">100 · Servindo LLMs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 99 · estudo de caso</span>
+  <h1>Servidor de jogo multiplayer</h1>
+  <p class="lede">Num jogo de ação em rede, cada jogador vê uma versão do mundo um pouco diferente das outras, e nenhuma delas é a de agora. O servidor é quem decide o que aconteceu, mas a informação leva dezenas de milissegundos para ir e voltar. O trabalho é esconder esse atraso: o cliente prevê o próprio movimento, desenha os outros no passado recente, e o servidor volta no tempo para julgar um tiro. Cada truque tem um preço, e esta página mede esses preços.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">O que o servidor sabe × o que o cliente desenha</h2>
+  <p>Você é o quadrado azul; o laranja é outro jogador. A pista de cima é o estado do servidor; a de baixo, a sua tela. O contorno tracejado na sua tela marca onde as coisas estão de verdade agora. Mude a rede e as técnicas e rode alguns segundos.</p>
+  <div class="sim">
+    <div class="ctl">
+      <label>RTT até o servidor <output id="o-rtt">100 ms</output><input type="range" id="rtt" min="20" max="300" step="10" value="100"></label>
+      <label>Perda de pacotes <output id="o-loss">2%</output><input type="range" id="loss" min="0" max="10" step="1" value="2"></label>
+      <label>O outro jogador
+        <select id="mv"><option value="0" selected>anda, vira às vezes</option><option value="1">esquiva o tempo todo</option></select></label>
+      <label>Como desenhar o outro
+        <select id="mode"><option value="1" selected>interpolação 100 ms</option><option value="0">último snapshot</option><option value="2">extrapolação</option></select></label>
+    </div>
+    <div class="row">
+      <button type="button" id="pred" aria-pressed="true">Predição do seu movimento</button>
+      <button type="button" id="red" aria-pressed="false">Mandar os 3 últimos comandos</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="play">▶ Rodar</button>
+      <button type="button" id="step">+0,5 s</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="lanes">
+      <svg viewBox="0 0 640 210" role="img" aria-label="Duas pistas: em cima o estado do servidor, embaixo o que o cliente desenha">
+        <text x="12" y="18">Servidor (quem decide)</text>
+        <rect class="lane" x="10" y="26" width="620" height="70" rx="8"/>
+        <text x="12" y="122">Sua tela</text>
+        <rect class="lane" x="10" y="130" width="620" height="70" rx="8"/>
+        <rect id="sv-me" class="me" x="0" y="38" width="18" height="18" rx="3"/>
+        <circle id="sv-them" class="them" cx="0" cy="78" r="9"/>
+        <rect id="gh-me" class="ghost" x="0" y="142" width="18" height="18" rx="3"/>
+        <circle id="gh-them" class="ghost" cx="0" cy="182" r="9"/>
+        <rect id="cl-me" class="me" x="0" y="142" width="18" height="18" rx="3"/>
+        <circle id="cl-them" class="them" cx="0" cy="182" r="9"/>
+      </svg>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">tempo simulado</span><span class="n" id="st-t">0,0 s</span></div>
+      <div class="stat"><span class="l">seu comando até a tela</span><span class="n" id="st-lat">—</span></div>
+      <div class="stat"><span class="l">correções do seu jogador</span><span class="n" id="st-cor">0</span></div>
+      <div class="stat"><span class="l">o outro, longe do real</span><span class="n" id="st-err">—</span></div>
+    </div>
+    <div class="msg idle" id="sim-msg" aria-live="polite">Aperte Rodar.</div>
+  </div>
+  <p class="hint">O simulador só ilustra, com uma rede própria sorteada no navegador; os números das seções abaixo vêm da demo Java.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">O loop da partida e tudo o que fica fora dele</h2>
+  <p>O coração é um processo por partida que roda um loop de tick fixo: lê os comandos que chegaram, simula, manda snapshots. Esse loop não pode esperar por nada lento, então banco, matchmaking e progresso ficam em serviços à parte. Os clientes falam com a partida por UDP, porque um pacote velho perdido não vale ser reenviado: o próximo snapshot já o substitui.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 400" role="img" aria-label="Arquitetura: clientes falam com lobby e matchmaking por HTTPS; o alocador escolhe um servidor de partida por região; clientes e partida trocam comandos e snapshots por UDP; o loop de tick lê comandos, simula, guarda histórico para rewind e manda snapshots; resultados vão para o serviço de progresso">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker>
+        </defs>
+        <text x="20" y="24" class="t-accent">ANTES DA PARTIDA · SEGUNDOS</text>
+        <rect x="20" y="36" width="140" height="64" rx="8" class="sbox-soft"/>
+        <text x="34" y="62" class="t-title">Clientes</text>
+        <text x="34" y="82" class="t-small">medem o ping</text>
+        <rect x="200" y="36" width="160" height="64" rx="8" class="sbox"/>
+        <text x="214" y="62" class="t-title">Lobby e sessão</text>
+        <text x="214" y="82" class="t-small">login, grupo, fila</text>
+        <rect x="400" y="36" width="170" height="64" rx="8" class="sbox"/>
+        <text x="414" y="62" class="t-title">Matchmaking</text>
+        <text x="414" y="82" class="t-small">nível, região, ping</text>
+        <rect x="610" y="36" width="270" height="64" rx="8" class="sbox"/>
+        <text x="624" y="62" class="t-title">Alocador de servidores</text>
+        <text x="624" y="82" class="t-small">frota por região, reserva pronta</text>
+        <path d="M160 68 H196" class="edge" marker-end="url(#ar)"/>
+        <path d="M360 68 H396" class="edge" marker-end="url(#ar)"/>
+        <path d="M570 68 H606" class="edge" marker-end="url(#ar)"/>
+
+        <text x="20" y="150" class="t-accent">DURANTE A PARTIDA · MILISSEGUNDOS · UDP</text>
+        <rect x="20" y="166" width="140" height="150" rx="8" class="sbox-soft"/>
+        <text x="34" y="192" class="t-title">Cliente</text>
+        <text x="34" y="214" class="t-small">prevê o próprio</text>
+        <text x="34" y="232" class="t-small">movimento</text>
+        <text x="34" y="256" class="t-small">interpola os</text>
+        <text x="34" y="274" class="t-small">outros (~100 ms)</text>
+        <rect x="250" y="166" width="440" height="150" rx="8" class="sbox-acc"/>
+        <text x="264" y="192" class="t-title">Servidor da partida (um processo por partida)</text>
+        <rect x="264" y="206" width="96" height="44" rx="6" class="sbox"/>
+        <text x="274" y="226" class="t-small">1. lê</text>
+        <text x="274" y="242" class="t-small">comandos</text>
+        <rect x="372" y="206" width="96" height="44" rx="6" class="sbox"/>
+        <text x="382" y="226" class="t-small">2. simula</text>
+        <text x="382" y="242" class="t-small">um tick</text>
+        <rect x="480" y="206" width="96" height="44" rx="6" class="sbox"/>
+        <text x="490" y="226" class="t-small">3. guarda</text>
+        <text x="490" y="242" class="t-small">histórico</text>
+        <rect x="588" y="206" width="90" height="44" rx="6" class="sbox"/>
+        <text x="598" y="226" class="t-small">4. snapshot</text>
+        <text x="598" y="242" class="t-small">por cliente</text>
+        <path d="M360 228 H368" class="edge" marker-end="url(#ar)"/>
+        <path d="M468 228 H476" class="edge" marker-end="url(#ar)"/>
+        <path d="M576 228 H584" class="edge" marker-end="url(#ar)"/>
+        <text x="264" y="276" class="t-small">tick fixo (20–128 Hz) · rewind de hitboxes usa o histórico</text>
+        <text x="264" y="296" class="t-small">snapshot: delta do último confirmado, só o que está perto</text>
+        <path d="M160 210 H246" class="edge-acc" marker-end="url(#ara)"/>
+        <text x="172" y="202" class="t-small">comandos</text>
+        <path d="M250 286 H164" class="edge-acc" marker-end="url(#ara)"/>
+        <text x="172" y="304" class="t-small">snapshots</text>
+        <path d="M745 100 V160 H694" class="edge-dash" marker-end="url(#ar)"/>
+        <text x="752" y="140" class="t-small">endereço da partida</text>
+
+        <rect x="730" y="250" width="150" height="66" rx="8" class="sbox"/>
+        <text x="744" y="276" class="t-title">Progresso</text>
+        <text x="744" y="296" class="t-small">ranking, itens, XP</text>
+        <path d="M690 290 H726" class="edge-dash" marker-end="url(#ar)"/>
+        <text x="250" y="350" class="t-small">O resultado sai do loop por uma fila: o tick nunca espera banco nem ranking.</text>
+      </svg>
+    </div>
+    <figcaption>Conexões persistentes e presença estão no <a href="34-chat-presence.html">exemplo 34</a>, o ranking da temporada no <a href="36-leaderboard.html">exemplo 36</a>, e por que a cauda de latência pesa mais que a média no <a href="../traffic/53-tail-latency.html">exemplo 53</a>.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="c1-h">
+  <span class="eyebrow">Cenário 1</span>
+  <h2 id="c1-h">Servidor autoritativo × lockstep peer-to-peer</h2>
+  <p>No servidor autoritativo, cada cliente manda só os comandos (andar, atirar) e recebe o estado. No lockstep, todos os peers mandam os comandos para todos e cada um roda a mesma simulação determinística. No cliente-autoritativo, cada um diz onde está. A demo conta a banda com 28 B de cabeçalho UDP/IP, 8 B de protocolo, comando de 8 B e estado de 18 B por jogador, ainda sem as otimizações do cenário 5.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>jogadores · tick</th><th>autoritativo: cliente recebe</th><th>autoritativo: servidor total</th><th>lockstep: cada peer manda</th><th>cliente-autoritativo: cada peer manda</th></tr></thead>
+    <tbody>
+      <tr><td>8 · 30 Hz</td><td>43,2 kbit/s</td><td>0,43 Mbit/s</td><td>73,9 kbit/s</td><td>90,7 kbit/s</td></tr>
+      <tr><td>8 · 60 Hz</td><td>86,4 kbit/s</td><td>0,86 Mbit/s</td><td>147,8 kbit/s</td><td>181,4 kbit/s</td></tr>
+      <tr><td>64 · 30 Hz</td><td>285,1 kbit/s</td><td>18,92 Mbit/s</td><td>665,3 kbit/s</td><td>816,5 kbit/s</td></tr>
+      <tr><td>64 · 60 Hz</td><td>570,2 kbit/s</td><td>37,85 Mbit/s</td><td>1.330,6 kbit/s</td><td>1.633,0 kbit/s</td></tr>
+    </tbody>
+  </table></div>
+  <p>O lockstep manda pouco por pacote, mas para todo mundo: com 64 jogadores, cada peer sobe 665 kbit/s, mais do que muita conexão doméstica aguenta subir. Por isso ele aparece em jogos de estratégia com muitas unidades e poucos jogadores, onde mandar o estado de milhares de unidades seria pior.</p>
+  <p>O preço do lockstep é a espera. A demo roda 8 peers a 30 Hz por 120 s, com 10–50 ms de ida entre pares, jitter, 1% de pacotes com +80 ms e 1% de perda:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>rede · atraso de entrada</th><th>atraso médio do comando</th><th>p99</th><th>ticks atrasados</th></tr></thead>
+    <tbody>
+      <tr><td>todos perto · 50 ms</td><td>93,2 ms</td><td>135,5 ms</td><td>100,0%</td></tr>
+      <tr><td>todos perto · 100 ms</td><td>108,5 ms</td><td>135,5 ms</td><td>42,9%</td></tr>
+      <tr class="us"><td>todos perto · 150 ms</td><td>150,0 ms</td><td>150,0 ms</td><td>0,2%</td></tr>
+      <tr><td>um peer +120 ms · 150 ms</td><td>187,6 ms</td><td>251,8 ms</td><td>100,0%</td></tr>
+      <tr><td>um peer +120 ms · 250 ms</td><td>250,1 ms</td><td>251,8 ms</td><td>1,9%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Todo comando espera um atraso de entrada fixo para dar tempo de os comandos dos outros chegarem. Se o atraso é curto, a simulação trava esperando; se é longo, o jogo parece pesado para todos. E o peer mais lento define o ritmo de todos. No autoritativo, cada cliente só depende da própria rota até o servidor, e a predição do cenário 2 esconde até isso.</p>
+  <p>Trapaça: um cliente diz que andou a 12 m/s por 5 s, com máximo de 6 m/s no jogo. No cliente-autoritativo os outros aceitam 30 m a mais. No lockstep e no autoritativo, 0 m, porque ninguém aceita posição, só comando. Mas no lockstep cada peer tem o estado inteiro do jogo na memória, e um "map hack" vê tudo. O servidor autoritativo pode mandar a cada cliente só o que ele deveria ver.</p>
+  <p>Dessincronização: o lockstep exige que todos os peers calculem exatamente o mesmo número. A demo roda a mesma física (5 corpos se atraindo) em dois peers, um com <code>a*b+c</code> e o outro com <code>Math.fma</code>, que arredonda uma vez só. O primeiro bit difere no tick 25, e um checksum a cada 30 ticks detecta no tick 30. A diferença passa de 1 mm no tick 461 e de 1 m no tick 629; depois de 60 s, os mundos estão 16,28 m distantes. Daí o uso de ponto fixo, mesma compilação em todas as plataformas e checksums frequentes.</p>
+</section>
+
+<section aria-labelledby="c2-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="c2-h">Predição no cliente e reconciliação</h2>
+  <p>Cliente e servidor a 60 Hz, snapshot a 20 Hz, 50 ms de ida, 6 m/s. Sem predição, o cliente espera o servidor confirmar: do comando até aparecer na tela são 133,9 ms em média e 166,7 ms no p95, mais que o RTT de 100 ms, porque o comando ainda espera o próximo tick e o próximo snapshot. Com predição, o cliente aplica o comando na hora (1 quadro, 16,7 ms) e guarda os comandos que o servidor ainda não confirmou.</p>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">Prediction.java · reconciliação</span>
+<pre><span class="c">// chegou snapshot: {último comando aplicado, posição}</span>
+best = sAck[pick];
+<span class="k">double</span> rec = sPos[pick];
+<span class="c">// reaplica o que o servidor ainda não viu</span>
+<span class="k">for</span> (<span class="k">int</span> q = best + 1; q &lt; t; q++) rec += in[q] * SPEED * dt;
+<span class="k">double</span> d = Math.abs(rec - pred);
+<span class="hl">if (d &gt; 1e-9) { corr++; corrSum += d; }</span>
+pred = rec;</pre>
+    </div>
+    <div class="codecol"><span class="file-tag">Prediction.java · servidor</span>
+<pre><span class="c">// aplica em ordem; comando que não chegou vira parado</span>
+<span class="k">for</span> (<span class="k">int</span> q = last + 1; q &lt;= newest; q++) {
+    <span class="k">boolean</span> known = <span class="k">false</span>;
+<span class="hl">    for (int j = q; j &lt; q + redundancy; j++) if (pkt[j] &lt;= now) known = true;</span>
+    <span class="k">if</span> (known) pos += in[q] * SPEED * dt;
+}
+last = newest;</pre></div>
+  </div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>rede</th><th>correções por minuto</th><th>correção média</th><th>maior correção</th></tr></thead>
+    <tbody>
+      <tr><td>sem jitter, sem perda</td><td>0,0</td><td>0,0 cm</td><td>0,0 cm</td></tr>
+      <tr><td>jitter ±15 ms, sem perda</td><td>0,0</td><td>0,0 cm</td><td>0,0 cm</td></tr>
+      <tr><td>jitter ±25 ms, sem perda</td><td>297,0</td><td>11,7 cm</td><td>30,0 cm</td></tr>
+      <tr><td>jitter ±15 ms, 1% de perda</td><td>23,0</td><td>10,2 cm</td><td>20,0 cm</td></tr>
+      <tr><td>jitter ±15 ms, 5% de perda</td><td>109,5</td><td>10,7 cm</td><td>20,0 cm</td></tr>
+      <tr class="us"><td>±25 ms, 5% + 3 últimos comandos por pacote</td><td>1,5</td><td>10,0 cm</td><td>10,0 cm</td></tr>
+    </tbody>
+  </table></div>
+  <p>Enquanto servidor e cliente aplicam os mesmos comandos, não há correção. Ela aparece quando um comando se perde, ou quando o jitter passa do intervalo de tick (±25 ms contra 16,7 ms): um pacote chega antes do anterior, o servidor já aplicou o mais novo e o atrasado vira "parado". Mandar os 3 últimos comandos em todo pacote leva de centenas para 1,5 correção por minuto. Outra defesa comum é o servidor segurar os comandos num buffer de 1–2 ticks, trocando um pouco de atraso por ordem. As correções que sobram são suavizadas em alguns quadros, em vez de um salto.</p>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="c3-h">Os outros jogadores: interpolação × extrapolação</h2>
+  <p>O próprio movimento dá para prever; o dos outros, não, porque o cliente não sabe o que eles vão apertar. Snapshots a 20 Hz, 50 ms ± 15 ms de ida, 2% de perda, tela a 60 Hz e alvo a 5 m/s. "Erro no instante" compara com onde o alvo estava no instante que a tela representa; "salto" é andar mais de 20 cm entre dois quadros (andando, um quadro anda 8,3 cm).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>andando (vira a cada 0,3–1,2 s)</th><th>atraso</th><th>erro no instante</th><th>erro vs agora</th><th>quadros com salto</th><th>buffer vazio</th></tr></thead>
+    <tbody>
+      <tr><td>último snapshot</td><td>76,0 ms</td><td>0,0 cm</td><td>37,1 cm</td><td>31,9%</td><td>—</td></tr>
+      <tr class="us"><td>interpolação 100 ms</td><td>150,0 ms</td><td>0,2 cm</td><td>71,6 cm</td><td>0,0%</td><td>0,1%</td></tr>
+      <tr><td>interpolação 50 ms</td><td>100,0 ms</td><td>0,2 cm</td><td>48,4 cm</td><td>0,0%</td><td>8,2%</td></tr>
+      <tr><td>extrapolação até agora</td><td>0,0 ms</td><td>2,4 cm</td><td>2,4 cm</td><td>1,6%</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>esquivando (vira a cada 0,15–0,4 s)</th><th>atraso</th><th>erro no instante</th><th>erro vs agora</th><th>quadros com salto</th><th>buffer vazio</th></tr></thead>
+    <tbody>
+      <tr><td>último snapshot</td><td>75,9 ms</td><td>0,0 cm</td><td>35,7 cm</td><td>30,4%</td><td>—</td></tr>
+      <tr class="us"><td>interpolação 100 ms</td><td>150,0 ms</td><td>0,5 cm</td><td>66,1 cm</td><td>0,0%</td><td>0,1%</td></tr>
+      <tr><td>interpolação 50 ms</td><td>100,0 ms</td><td>0,4 cm</td><td>45,9 cm</td><td>0,0%</td><td>8,1%</td></tr>
+      <tr><td>extrapolação até agora</td><td>0,0 ms</td><td>6,5 cm</td><td>6,5 cm</td><td>4,9%</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+  <p>Desenhar o último snapshot é exato, mas aos trancos: um terço dos quadros tem salto. A interpolação com 100 ms de buffer anda liso e passa exatamente pelo caminho real, só que mostra o outro 150 ms no passado, a 66–72 cm de onde ele está. Com 50 ms o atraso cai, mas o buffer esvazia em 8% dos quadros e o cliente precisa improvisar. A extrapolação fica perto do agora e erra mais quanto mais o outro vira (o erro triplica esquivando) e, no jogo de verdade, atravessa paredes e "teleporta" quando corrige. Por isso jogos de tiro interpolam os outros e resolvem o atraso no servidor, no cenário 4.</p>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="c4-h">Compensação de lag: o servidor volta no tempo</h2>
+  <p>O atirador mira exatamente no que vê, com ruído de 5 cm. O alvo anda de lado a 5 m/s e troca de sentido a cada 0,2–0,8 s; a hitbox tem 0,3 m de raio. O atirador vê o alvo meio RTT mais 100 ms de interpolação no passado, e o tiro leva meio RTT para chegar. Com compensação, o servidor guarda o histórico das hitboxes e testa o tiro contra a posição do instante que o atirador viu, com rewind limitado a 200 ms. 20.000 tiros por linha.</p>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">LagComp.java · o teste do tiro</span>
+<pre><span class="k">double</span> aim = pos(fire - rtt / 2 - INTERP) + noise;
+<span class="k">double</span> arrive = fire + rtt / 2;
+<span class="c">// quanto voltar: o que o atirador viu, até o limite</span>
+<span class="hl">double back = compensate ? Math.min(rtt + INTERP, cap) : 0;</span>
+<span class="k">if</span> (Math.abs(aim - pos(arrive - back)) &lt;= RADIUS) hits++;</pre>
+    </div>
+    <div class="codecol"><span class="file-tag">LagComp.java · vantagem na quina</span>
+<pre><span class="c">// quem espera parado vê quem aparece depois de:</span>
+<span class="k">return</span> rttPeeker / 2   <span class="c">// comando chega ao servidor</span>
+     + tick / 2         <span class="c">// espera o próximo tick</span>
+     + tick / 2         <span class="c">// espera o próximo snapshot</span>
+     + rttHolder / 2    <span class="c">// snapshot chega</span>
+     + interpTicks * tick;</pre></div>
+  </div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>RTT do atirador</th><th>sem compensação</th><th>com compensação</th><th>"morri atrás da parede" (alvo com RTT 40 ms)</th></tr></thead>
+    <tbody>
+      <tr><td>20 ms</td><td>11,6%</td><td>100,0%</td><td>160 ms · 0,80 m</td></tr>
+      <tr><td>60 ms</td><td>11,6%</td><td>100,0%</td><td>200 ms · 1,00 m</td></tr>
+      <tr><td>120 ms</td><td>11,6%</td><td>100,0%</td><td>240 ms · 1,20 m</td></tr>
+      <tr><td>250 ms (passa do limite)</td><td>11,9%</td><td>11,9%</td><td>240 ms · 1,20 m</td></tr>
+    </tbody>
+  </table></div>
+  <p>Sem compensação, até com 20 ms de RTT o atirador acerta 11,6%: os 100 ms de interpolação sozinhos já põem o alvo a meio metro de onde ele está. Com compensação, quem mira certo acerta, até o limite: com 250 ms de RTT o rewind necessário (350 ms) passa dos 200 ms, e o acerto volta a 11,9%. O limite existe para proteger o alvo.</p>
+  <p>O alvo paga a conta. Na tela dele, o lugar onde foi atingido ficou para trás: rewind mais o RTT dele. Com o atirador a 120 ms, são 240 ms e 1,20 m andados, o bastante para já estar atrás da parede quando morre. E quem aparece na quina vê primeiro: com os dois a 40 ms e interpolação de 2 ticks, quem espera parado só vê quem aparece 190,0 ms depois a 20 Hz, 86,9 ms a 64 Hz e 63,4 ms a 128 Hz. Com 150 ms de RTT para os dois, a 64 Hz, são 196,9 ms. Tick alto e servidores perto reduzem a vantagem; nenhum dos dois a elimina.</p>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="c5-h">Escala: quantos bytes cada cliente recebe</h2>
+  <p>100 jogadores num mapa de 1 km, 80% em cinco focos de combate, metade andando a cada momento; snapshots a 30 Hz por 60 s. Estado por entidade: 18 B em floats, ou 12 B quantizado (posição em 3 × 16 bits, 1,5 cm de precisão em 1 km). Delta: só o que mudou em relação ao último snapshot que o cliente confirmou. AOI: só o que está a até 150 m. Um snapshot acima de 1.200 B fragmenta, e um fragmento perdido perde o snapshot inteiro.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>codificação</th><th>bytes por snapshot</th><th>por cliente</th><th>servidor (100 clientes)</th><th>entidades por snapshot</th><th>acima de 1.200 B</th></tr></thead>
+    <tbody>
+      <tr><td>completo, floats</td><td>1.838</td><td>441,1 kbit/s</td><td>44,11 Mbit/s</td><td>100,0</td><td>100,0%</td></tr>
+      <tr><td>completo, quantizado</td><td>1.238</td><td>297,1 kbit/s</td><td>29,71 Mbit/s</td><td>100,0</td><td>100,0%</td></tr>
+      <tr><td>delta do confirmado</td><td>550</td><td>132,1 kbit/s</td><td>13,21 Mbit/s</td><td>51,4</td><td>0,2%</td></tr>
+      <tr><td>AOI 150 m, completo</td><td>255</td><td>61,3 kbit/s</td><td>6,13 Mbit/s</td><td>18,1</td><td>0,0%</td></tr>
+      <tr class="us"><td>AOI + delta</td><td>131</td><td>31,5 kbit/s</td><td>3,15 Mbit/s</td><td>9,4</td><td>0,0%</td></tr>
+    </tbody>
+  </table></div>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">Snapshots.java · custo de uma entidade</span>
+<pre><span class="k">if</span> (aoi &amp;&amp; dist(e, c) &gt; AOI) <span class="k">continue</span>;  <span class="c">// longe: nem vai</span>
+<span class="k">if</span> (!delta || !inBase) cost = 12;      <span class="c">// estado inteiro</span>
+<span class="k">else</span> {
+    <span class="k">int</span> f = 0;
+    <span class="k">if</span> (posMudou) f += 6;
+    <span class="k">if</span> (direcaoMudou) f += 1;
+<span class="hl">    cost = f == 0 ? 0 : 2 + 1 + f;  // id + máscara + campos</span>
+}</pre>
+    </div>
+    <div class="codecol"><span class="file-tag">Snapshots.java · baseline do delta</span>
+<pre><span class="c">// o servidor só sabe que chegou depois do ack (~3 ticks)</span>
+<span class="k">if</span> (recebeu[c][t - ACK_TICKS]) lastAcked[c] = t - ACK_TICKS;
+<span class="k">int</span> base = delta ? lastAcked[c] : -1;
+<span class="c">// perdeu um snapshot? o próximo delta parte</span>
+<span class="c">// de um confirmado mais velho, e não quebra</span></pre></div>
+  </div>
+  <p>Quantizar corta um terço; o delta, mais da metade, porque quem está parado não custa nada; o interesse por distância, 7×. Juntos, de 441 para 31,5 kbit/s por cliente e de 44 para 3,15 Mbit/s por partida. Com 5% de perda, o delta do confirmado quase não muda (550 → 551 B), porque quem anda muda em todo tick de qualquer jeito e o servidor nunca codifica contra um snapshot que o cliente não tem. O AOI também é antitrapaça: o que não vai no pacote, o "wall hack" não vê.</p>
+  <p>Acima da partida, a escala é horizontal e simples: cada partida é um processo isolado, vários por máquina, e um alocador mantém uma reserva de servidores prontos por região. O matchmaking escolhe a região pelo ping dos jogadores antes de juntar por nível.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">As decisões de rede de um jogo</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>decisão</th><th>opção</th><th>alternativa</th><th>o que decide</th></tr></thead>
+    <tbody>
+      <tr><td>quem decide</td><td>servidor autoritativo</td><td>lockstep ou rollback entre peers</td><td>número de jogadores × de unidades, trapaça, custo de servidor (cenário 1)</td></tr>
+      <tr><td>tick</td><td>20–30 Hz</td><td>64–128 Hz</td><td>gênero, CPU por partida, banda; vantagem na quina (cenário 4)</td></tr>
+      <tr><td>seu movimento</td><td>esperar o servidor</td><td>predição + reconciliação</td><td>o controle não pode pesar um RTT (cenário 2)</td></tr>
+      <tr><td>os outros</td><td>interpolação</td><td>extrapolação</td><td>quanto eles mudam de direção; atravessar paredes (cenário 3)</td></tr>
+      <tr><td>acerto de tiro</td><td>compensação de lag com limite</td><td>sem compensação</td><td>justo para quem atira × para quem é atingido (cenário 4)</td></tr>
+      <tr><td>snapshot</td><td>completo</td><td>quantizado + delta + AOI</td><td>banda por cliente e MTU (cenário 5)</td></tr>
+      <tr><td>transporte</td><td>UDP com confiabilidade só onde precisa</td><td>TCP</td><td>um pacote perdido não pode segurar os seguintes</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="case-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="case-h">Como o mercado usa</h2>
+  <div class="cases">
+    <div class="case"><span class="who">Valve · documentação do Source engine</span><h3>Predição, interpolação e compensação de lag</h3>
+      <p><b>Escolha:</b> servidor autoritativo com tick fixo; o cliente prevê o próprio movimento, interpola os outros com cerca de 100 ms e o servidor volta as hitboxes para julgar o tiro.</p>
+      <p><b>Por quê:</b> o controle precisa responder na hora, e o tiro precisa valer onde o atirador mirou (cenários 2 a 4).</p>
+      <p><b>Trade-off:</b> a documentação descreve o efeito colateral: quem é atingido pode já estar protegido na própria tela.</p></div>
+    <div class="case"><span class="who">Riot Games · blog de engenharia do Valorant</span><h3>128 Hz para diminuir a vantagem na quina</h3>
+      <p><b>Escolha:</b> servidores a 128 ticks por segundo e muitos pontos de presença para manter o ping baixo.</p>
+      <p><b>Por quê:</b> o time escreveu sobre a "peeker's advantage" e sobre cada milissegundo do caminho entre aparecer e ser visto (cenário 4).</p>
+      <p><b>Trade-off:</b> tick alto custa CPU por partida, e o blog descreve o trabalho de otimização do servidor para caber várias partidas por máquina.</p></div>
+    <div class="case"><span class="who">Ensemble Studios · artigo sobre o Age of Empires</span><h3>Lockstep para milhares de unidades</h3>
+      <p><b>Escolha:</b> cada jogador manda só os comandos, e todos rodam a mesma simulação, com o atraso de entrada ajustado à rede.</p>
+      <p><b>Por quê:</b> mandar o estado de centenas de unidades por jogador não caberia nos modems da época (cenário 1).</p>
+      <p><b>Trade-off:</b> o artigo conta que achar e corrigir dessincronizações foi uma das partes mais difíceis.</p></div>
+    <div class="case"><span class="who">Jogos de luta · GGPO e rollback</span><h3>Prever o adversário e voltar atrás</h3>
+      <p><b>Escolha:</b> peer-to-peer determinístico, mas sem esperar: cada lado supõe que o outro repetiu o último comando e, quando o comando real chega, desfaz e refaz os quadros.</p>
+      <p><b>Por quê:</b> o jogo exige resposta de um quadro e tem só dois jogadores, então refazer alguns quadros é barato.</p>
+      <p><b>Trade-off:</b> com ping alto aparecem correções visíveis do adversário, como no cenário 3.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão aparecem só onde são estáveis; versões e jogos mudam, então confira a documentação da que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Source engine</td><td class="param"><code>cl_interp</code> · <code>cl_interp_ratio</code></td><td>buffer de interpolação dos outros jogadores</td><td>0,1 s · 2</td><td>baixar demais e o buffer esvaziar com jitter (cenário 3)</td></tr>
+      <tr><td>Source engine</td><td class="param"><code>cl_updaterate</code> · <code>cl_cmdrate</code></td><td>snapshots pedidos e comandos enviados por segundo</td><td>depende do jogo</td><td>pedir mais que o tick do servidor: não chega nada a mais</td></tr>
+      <tr><td>Source engine</td><td class="param"><code>sv_maxunlag</code></td><td>limite do rewind da compensação de lag</td><td>depende do jogo</td><td>limite alto demais: o alvo morre muito depois de se proteger (cenário 4)</td></tr>
+      <tr><td>Unreal Engine</td><td class="param"><code>NetServerMaxTickRate</code></td><td>tick do servidor dedicado</td><td>30</td><td>subir o tick sem medir a CPU por partida</td></tr>
+      <tr><td>Unreal Engine</td><td class="param"><code>NetUpdateFrequency</code> (por ator)</td><td>quantas vezes por segundo o ator é considerado para replicação</td><td>100</td><td>deixar o padrão em atores parados: gasta CPU decidindo o que não mudou</td></tr>
+      <tr><td>Unreal Engine</td><td class="param"><code>NetCullDistanceSquared</code></td><td>distância de relevância (interest management)</td><td>por ator</td><td>esquecer que é ao quadrado</td></tr>
+      <tr><td>Unity Netcode for GameObjects</td><td class="param"><code>TickRate</code></td><td>tick da rede</td><td>30</td><td>simular a física num ritmo e a rede noutro sem interpolação</td></tr>
+      <tr><td>Agones</td><td class="param"><code>health.periodSeconds</code> · <code>failureThreshold</code></td><td>quanto tempo até um servidor de partida travado ser declarado morto</td><td>5 s · 3</td><td>o loop do jogo travar e o processo continuar mandando o sinal de vida</td></tr>
+      <tr><td>Agones</td><td class="param"><code>FleetAutoscaler</code> · <code>bufferSize</code></td><td>reserva de servidores prontos por frota</td><td>sem padrão</td><td>reserva pequena no pico: a fila do matchmaking espera a máquina subir</td></tr>
+      <tr><td>UDP (qualquer pilha)</td><td class="param">tamanho máximo do pacote</td><td>evitar fragmentação de IP</td><td>~1.200 B é o alvo comum</td><td>snapshot completo de 100 jogadores passar disso (cenário 5)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça a qualidade da rede por partida</h3><p>RTT, jitter, perda e correções por minuto de cada jogador, por região. Uma onda de correções aponta para a rede antes de virar reclamação.</p></div>
+    <div class="note"><h3>O tick não pode atrasar</h3><p>Acompanhe o tempo de cada tick contra o orçamento (16,7 ms a 60 Hz). Um tick que estoura atrasa todos os snapshots e parece lag para todos.</p></div>
+    <div class="note"><h3>Partida isolada, falha isolada</h3><p>Um processo por partida, com limite de CPU e memória: um bug derruba uma partida, não a máquina. O resultado vai por fila para o serviço de progresso.</p></div>
+    <div class="note"><h3>Reserva por região e drenagem</h3><p>Servidores prontos antes do pico, e desligar só máquinas sem partida ativa (<a href="../resilience/70-autoscaling.html">exemplo 70</a>).</p></div>
+    <div class="note"><h3>Antitrapaça no servidor</h3><p>Valide comandos (velocidade, cadência de tiro), mande só o relevante e guarde replays para revisão.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Desenhe o backend de um jogo de tiro online com partidas de 10 jogadores.</summary>
+    <p>Lobby e matchmaking por HTTPS; alocador que escolhe um servidor de partida na região dos jogadores; servidor autoritativo com tick fixo, comandos e snapshots por UDP; predição no cliente, interpolação dos outros, compensação de lag; resultado para o serviço de progresso por fila.</p></details>
+  <details><summary>Por que UDP e não TCP?</summary>
+    <p>Porque um snapshot perdido já foi substituído pelo próximo. No TCP, um pacote perdido segura os seguintes até ser reenviado. A confiabilidade é feita só onde precisa (compra, chat), e comandos vão redundantes (cenário 2).</p>
+    <p class="pit"><b>Erro comum:</b> dizer "UDP porque é mais rápido" sem explicar o bloqueio da fila.</p></details>
+  <details><summary>Servidor autoritativo ou peer-to-peer?</summary>
+    <p>Autoritativo para jogos competitivos com dezenas de jogadores: cada um depende só da própria rota e o servidor esconde informação. Lockstep para muitas unidades e poucos jogadores; no cenário 1, com 64 jogadores cada peer subiria 665 kbit/s, e o peer mais lento trava todos.</p></details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como o controle responde na hora se o servidor está a 100 ms?</summary>
+    <p>O cliente prevê: aplica o comando na hora, guarda os não confirmados e, quando chega o snapshot, parte da posição do servidor e reaplica o que falta. Sem isso, no cenário 2, o comando levava 133,9 ms para aparecer.</p>
+    <p class="fu"><b>Follow-up:</b> o que gera correção? Comando perdido ou fora de ordem; mandar os 3 últimos levou de centenas para 1,5 correção por minuto.</p></details>
+  <details><summary>Como desenhar os outros jogadores?</summary>
+    <p>Interpolando entre dois snapshots com cerca de 100 ms de buffer: liso e no caminho real, só que no passado. No cenário 3, 0% de quadros com salto, contra 31,9% desenhando o último snapshot.</p>
+    <p class="pit"><b>Erro comum:</b> extrapolar os outros e ver gente atravessando parede.</p></details>
+  <details><summary>Se eu vejo o outro no passado, como meu tiro acerta?</summary>
+    <p>O servidor guarda o histórico de hitboxes e testa o tiro contra o instante que o atirador viu, com um limite. No cenário 4, de 11,6% para 100% de acerto com mira perfeita, até o RTT passar do limite.</p>
+    <p class="fu"><b>Follow-up:</b> quem perde? O alvo, que pode morrer já protegido na própria tela (240 ms e 1,20 m com o atirador a 120 ms).</p></details>
+  <h3 class="iv-group">Follow-ups</h3>
+  <details><summary>Como reduzir a banda de um battle royale com 100 jogadores?</summary>
+    <p>Quantizar, mandar delta do último snapshot confirmado e só o que está perto. No cenário 5, de 441 para 31,5 kbit/s por cliente, e o snapshot passa a caber num pacote.</p></details>
+  <details><summary>Por que tick de 128 Hz se 30 Hz parece liso?</summary>
+    <p>Porque o tick entra em todo atraso: no cenário 4, quem espera na quina vê quem aparece 190,0 ms depois a 20 Hz e 63,4 ms a 128 Hz. O preço é CPU e banda por partida.</p></details>
+  <details><summary>Como você escala para milhões de jogadores?</summary>
+    <p>A partida é a unidade: processos isolados, vários por máquina, frotas por região com reserva pronta, matchmaking que escolhe a região pelo ping. O estado durável fica fora, em serviços comuns de banco e fila.</p></details>
+  <details><summary>Como detectar dessincronização no lockstep?</summary>
+    <p>Checksum do estado a cada N ticks, comparado entre peers. No cenário 1, uma diferença de arredondamento (fma × a*b+c) apareceu no tick 25 e chegou a 1 m no tick 629; o checksum detectou no tick 30.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Demo</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página:</p>
+  <ul>
+    <li><b>Rede:</b> atrasos, jitter (uniforme) e perda sorteados com semente fixa 99; nenhum relógio da máquina é usado.</li>
+    <li><b>Banda:</b> 28 B de cabeçalho UDP/IP + 8 B de protocolo por pacote; comando de 8 B; estado de 18 B (12 B quantizado).</li>
+    <li><b>Movimento:</b> 6 m/s para o seu jogador, 5 m/s para os outros, mudanças de direção nos intervalos citados em cada cenário.</li>
+    <li><b>Tiro:</b> hitbox de 0,3 m de raio, mira com 5 cm de ruído, interpolação de 100 ms, rewind de até 200 ms.</li>
+  </ul>
+  <p>A saída é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/gameserver/GameServerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=99</code>. A demo leva cerca de 1 segundo.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  // Ilustração própria: mesma ideia da demo Java (60 Hz, snapshot a cada 3 ticks, comandos em ordem),
+  // com uma rede sorteada no navegador. Não reproduz os números da demo.
+  const T = 1000 / 60, DT = T / 1000, SNAP = 3, SPEED = 6, RSPEED = 5, LANE = 24, INTERP = 100;
+  const $ = id => document.getElementById(id);
+  const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  let S, timer = null;
+
+  function reset() {
+    S = { k: 0, rNet: mulberry(99), rIn: mulberry(7), rRem: mulberry(11), inp: [], pkt: [], last: -1, srv: 0, intended: 0,
+      snaps: [], used: 0, best: -1, pred: 0, shownOwn: 0, corr: 0, pend: [], lat: [], segs: [{ t0: 0, x0: LANE / 2, v: RSPEED, dur: 800 }], err: 0, errN: 0, cur: 0 };
+    draw();
+  }
+  const opt = () => ({ rtt: +$('rtt').value, loss: +$('loss').value / 100, mv: +$('mv').value, mode: +$('mode').value,
+    pred: $('pred').getAttribute('aria-pressed') === 'true', red: $('red').getAttribute('aria-pressed') === 'true' ? 3 : 1 });
+
+  function seg(t) {
+    const o = opt();
+    let s = S.segs[S.segs.length - 1];
+    while (s.t0 + s.dur <= t + 400) {
+      const ns = { t0: s.t0 + s.dur, x0: s.x0 + s.v * s.dur / 1000, v: -s.v, dur: o.mv ? 150 + 250 * S.rRem() : 300 + 900 * S.rRem() };
+      S.segs.push(ns); s = ns;
+    }
+    if (S.segs.length > 400) S.segs.splice(0, S.segs.length - 400);
+    for (let i = S.segs.length - 1; i >= 0; i--) if (S.segs[i].t0 <= t) return S.segs[i];
+    return S.segs[0];
+  }
+  const remX = t => { const s = seg(t); return s.x0 + s.v * (t - s.t0) / 1000; };
+  const remV = t => seg(t).v;
+  const delay = o => o.rtt / 2 + 15 * (2 * S.rNet() - 1);
+
+  function tick() {
+    const o = opt(), k = S.k, now = k * T;
+    // cliente: snapshots que chegaram
+    let pick = null;
+    for (const s of S.snaps) if (!s.seen && s.arr <= now) { s.seen = true; if (s.ack > S.best && (!pick || s.ack > pick.ack)) pick = s; }
+    if (pick) {
+      S.best = pick.ack;
+      let rec = pick.own;
+      for (let q = S.best + 1; q < k; q++) rec += S.inp[q] * SPEED * DT;
+      if (o.pred && Math.abs(rec - S.pred) > 1e-6) S.corr++;
+      S.pred = rec;
+      S.shownOwn = pick.own;
+      S.pend = S.pend.filter(p => { if (p.q <= pick.ack) { S.lat.push(now - p.t); return false; } return true; });
+      if (S.lat.length > 40) S.lat.splice(0, S.lat.length - 40);
+    }
+    // comando do tick
+    if (S.rIn() < 0.03) S.cur = [-1, 0, 1][Math.floor(S.rIn() * 3)];
+    S.inp[k] = S.cur;
+    if (k > 0 && S.inp[k] !== S.inp[k - 1]) S.pend.push({ q: k, t: now });
+    S.pred += S.cur * SPEED * DT;
+    S.intended += S.cur * SPEED * DT;
+    S.pkt[k] = S.rNet() < o.loss ? Infinity : now + delay(o);
+    // servidor
+    let newest = S.last;
+    for (let q = S.last + 1; q < k; q++) if (S.pkt[q] <= now) newest = q;
+    for (let q = S.last + 1; q <= newest; q++) {
+      let known = false;
+      for (let j = q; j < q + o.red && j <= k; j++) if (S.pkt[j] <= now) { known = true; break; }
+      if (known) S.srv += S.inp[q] * SPEED * DT;
+    }
+    S.last = newest;
+    if (k % SNAP === 0) S.snaps.push({ ack: S.last, own: S.srv, time: now, rem: remX(now), vel: remV(now), arr: S.rNet() < o.loss ? Infinity : now + delay(o), seen: false });
+    if (S.snaps.length > 200) S.snaps.splice(0, S.snaps.length - 200);
+    // o outro jogador na tela
+    const got = S.snaps.filter(s => s.arr <= now);
+    let shown = LANE / 2;
+    if (got.length) {
+      const latest = got.reduce((a, b) => (b.time > a.time ? b : a));
+      if (o.mode === 0) shown = latest.rem;
+      else if (o.mode === 2) shown = latest.rem + latest.vel * (now - latest.time) / 1000;
+      else {
+        const rst = now - o.rtt / 2 - INTERP;
+        let a = null, b = null;
+        for (const s of got) { if (s.time <= rst && (!a || s.time > a.time)) a = s; if (s.time >= rst && (!b || s.time < b.time)) b = s; }
+        if (a && b && b.time > a.time) shown = a.rem + (b.rem - a.rem) * (rst - a.time) / (b.time - a.time);
+        else if (a) shown = a.rem + a.vel * (rst - a.time) / 1000;
+        else shown = latest.rem;
+      }
+    }
+    S.shownRem = shown;
+    if (k > 60) { S.err += Math.abs(shown - remX(now)); S.errN++; }
+    S.k++;
+  }
+
+  const refl = x => { const m = ((x % (2 * LANE)) + 2 * LANE) % (2 * LANE); return m > LANE ? 2 * LANE - m : m; };
+  const px = x => 22 + refl(x) / LANE * 578;
+  const fmt = (x, d) => x.toFixed(d).replace('.', ',');
+
+  function draw() {
+    const o = opt(), now = S.k * T;
+    $('sv-me').setAttribute('x', px(S.srv) - 9);
+    $('sv-them').setAttribute('cx', px(remX(now)));
+    $('gh-me').setAttribute('x', px(S.intended) - 9);
+    $('gh-them').setAttribute('cx', px(remX(now)));
+    $('cl-me').setAttribute('x', px(o.pred ? S.pred : S.shownOwn) - 9);
+    $('cl-them').setAttribute('cx', px(S.shownRem ?? LANE / 2));
+    $('st-t').textContent = fmt(now / 1000, 1) + ' s';
+    const lat = o.pred ? T : (S.lat.length ? S.lat.reduce((a, b) => a + b, 0) / S.lat.length : NaN);
+    $('st-lat').textContent = isNaN(lat) ? '—' : fmt(lat, 0) + ' ms';
+    $('st-cor').textContent = S.corr;
+    $('st-err').textContent = S.errN ? fmt(100 * S.err / S.errN, 0) + ' cm' : '—';
+    const m = $('sim-msg');
+    if (!S.k) { m.className = 'msg idle'; m.textContent = 'Aperte Rodar ou avance 0,5 s.'; return; }
+    if (!o.pred) { m.className = 'msg bad'; m.textContent = `Sem predição, seu quadrado só se mexe quando o servidor confirma: o controle pesa um RTT e mais um pouco.`; }
+    else if (S.corr > 0 && o.red === 1 && o.loss > 0) { m.className = 'msg warn'; m.textContent = 'Comandos perdidos: o servidor aplicou "parado" onde você andou, e a sua posição foi corrigida. Ligue "Mandar os 3 últimos comandos".'; }
+    else if (o.mode === 0) { m.className = 'msg warn'; m.textContent = 'O outro anda aos trancos: ele só se mexe quando chega um snapshot.'; }
+    else if (o.mode === 2) { m.className = 'msg warn'; m.textContent = 'Extrapolando, o outro fica perto do agora, mas passa do ponto toda vez que vira e volta com um salto.'; }
+    else { m.className = 'msg ok'; m.textContent = 'O outro anda liso, mas atrasado: compare o círculo laranja com o contorno tracejado. É por isso que o servidor precisa da compensação de lag.'; }
+  }
+
+  function advance(ms) { const n = Math.round(ms / T); for (let i = 0; i < n; i++) tick(); draw(); }
+  window.gameSim = { advance, stats: () => ({ t: S.k * T, corr: S.corr, lat: $('st-lat').textContent, err: $('st-err').textContent }) };
+
+  $('rtt').addEventListener('input', e => { $('o-rtt').textContent = e.target.value + ' ms'; });
+  $('loss').addEventListener('input', e => { $('o-loss').textContent = e.target.value + '%'; });
+  ['mv', 'mode'].forEach(id => $(id).addEventListener('change', () => { S.err = 0; S.errN = 0; draw(); }));
+  ['pred', 'red'].forEach(id => $(id).addEventListener('click', () => {
+    const b = $(id); b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+    S.corr = 0; S.lat = []; draw();
+  }));
+  $('play').addEventListener('click', () => {
+    if (timer) { clearInterval(timer); timer = null; $('play').textContent = '▶ Rodar'; return; }
+    $('play').textContent = '❚❚ Pausar';
+    timer = setInterval(() => { advance(33); if (S.k * T > 120000) { clearInterval(timer); timer = null; $('play').textContent = '▶ Rodar'; } }, 33);
+  });
+  $('step').addEventListener('click', () => advance(500));
+  $('reset').addEventListener('click', () => { if (timer) { clearInterval(timer); timer = null; $('play').textContent = '▶ Rodar'; } reset(); });
+  reset();
+})();
+</script>

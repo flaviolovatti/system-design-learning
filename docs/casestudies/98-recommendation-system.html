@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sistema de Recomendação</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom dos estudos de caso (exemplo 25 e seguintes).
+   Formato leve (96–100): o simulador ilustra com um catálogo próprio, sem reproduzir a saída Java;
+   os números das seções vêm da demo. Simulador → arquitetura → 6 cenários → comparação →
+   mercado → configurações → produção → entrevista → rodando o exemplo. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (max-width: 520px) { .sim { padding: 16px; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-t { font-size: 0.8rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.key-box { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; z-index: 2;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-mut { fill: var(--muted); }
+svg .cell { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td { white-space: normal; text-align: left; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* ---------- Simulador: funil em colunas ---------- */
+.funnel { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 760px) { .funnel { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lst { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lst h3 { font-size: 0.88rem; }
+.lst ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.lst li { font-size: 0.84rem; overflow-wrap: anywhere; }
+.final ol { gap: 6px; }
+.final li { font-size: 0.92rem; }
+.tp { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.66rem; font-weight: 600; vertical-align: 1px; background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.tp.fav { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.tp.sess { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.tp.new { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.sc { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-variant-ligatures: none; }
+.lists2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 720px) { .lists2 { grid-template-columns: minmax(0, 1fr); } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
+    <a href="96-maps-routing.html">96 · Mapas e rotas</a>
+    <a href="97-search-engine.html">97 · Motor de busca</a>
+    <a href="98-recommendation-system.html" aria-current="page">98 · Recomendação</a>
+    <a href="99-multiplayer-game-server.html">99 · Servidor de jogo</a>
+    <a href="100-llm-serving.html">100 · Servindo LLMs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 98 · estudo de caso</span>
+  <h1>Sistema de recomendação</h1>
+  <p class="lede">Um recomendador de produção é um funil. Vários geradores baratos propõem algumas centenas de candidatos entre milhões de itens, um ranker ordena esses candidatos e regras de negócio ajustam a lista final. As partes difíceis ficam fora do modelo: medir certo (o offline mente quando o log nasceu da exposição antiga), o usuário e o item sem histórico, o loop em que o sistema só aprende com o que ele mesmo mostrou, a sessão de agora e a característica que muda entre o treino e o serviço.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Um pedido passando pelo funil</h2>
+  <p>Um catálogo de 30 itens em 6 tópicos. Escolha a pessoa e o que ela fez nesta sessão. Cada gerador propõe 4 candidatos; o ranker ordena a união com os mesmos pesos que a demo escolheu (afinidade de tópico 1,0, popularidade 1,0, co-ocorrência 0,25); as regras tiram o que já foi visto e, se ligada, limitam a 2 itens por tópico.</p>
+  <div class="sim">
+    <div>
+      <span class="group-label">Pessoa</span>
+      <div class="row" id="ps" role="group" aria-label="Pessoa">
+        <button type="button" data-p="0" aria-pressed="true">Ana · gosta de ficção científica e documentário</button>
+        <button type="button" data-p="1" aria-pressed="false">Bruno · comédia e animação</button>
+        <button type="button" data-p="2" aria-pressed="false">Carla · conta nova, sem histórico</button>
+      </div>
+    </div>
+    <div class="row">
+      <label class="hint" for="sess">Nesta sessão:</label>
+      <select id="sess">
+        <option value="-1" selected>ainda não clicou em nada</option>
+        <option value="4">clicou em 2 suspenses</option>
+        <option value="5">clicou em 2 itens de culinária</option>
+      </select>
+      <button type="button" id="rt" aria-pressed="true">Sessão em tempo real</button>
+      <button type="button" id="div" aria-pressed="false">Diversidade (máx. 2 por tópico)</button>
+      <button type="button" id="ex" aria-pressed="false">Vaga para item novo</button>
+    </div>
+    <div class="funnel" id="gens"></div>
+    <div class="lists2">
+      <div class="lst final"><h3>Ranker sobre a união</h3><ol id="rk"></ol></div>
+      <div class="lst final"><h3>Lista final (top-5, depois das regras)</h3><ol id="fin"></ol></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">candidatos distintos</span><span class="n" id="st-u">—</span></div>
+      <div class="stat"><span class="l">tópicos na lista final</span><span class="n" id="st-t">—</span></div>
+      <div class="stat"><span class="l">clique esperado (top-5)</span><span class="n" id="st-c">—</span></div>
+      <div class="stat"><span class="l">itens novos na lista</span><span class="n" id="st-n">—</span></div>
+    </div>
+    <div class="msg idle" id="sim-msg" aria-live="polite">Escolha uma pessoa.</div>
+  </div>
+  <p class="hint">O simulador só ilustra, com um catálogo próprio: as preferências das três pessoas estão escritas no código da página. Os números das seções abaixo vêm da demo Java.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">Dois relógios: o treino em lote e o pedido em milissegundos</h2>
+  <p>Os eventos de consumo entram por um stream. Uma parte vira características em tempo real (o que a pessoa fez nesta sessão), outra vai para o lote noturno que treina os modelos e recalcula vetores e índices. O serviço lê tudo pela mesma feature store, para treino e serviço verem a mesma definição de cada característica. Cada exibição e cada clique são registrados, e é esse log que treina a próxima versão.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 420" role="img" aria-label="Arquitetura do recomendador: eventos, stream e lote, feature store, treino, modelos e índice; serviço com geradores de candidatos, ranker, regras e log de exibições que volta para o treino">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker>
+        </defs>
+        <text x="20" y="24" class="t-accent">DADOS E TREINO · HORAS</text>
+        <rect x="20" y="36" width="130" height="60" rx="8" class="sbox"/>
+        <text x="34" y="60" class="t-title">Eventos</text>
+        <text x="34" y="80" class="t-small">exibição, clique, tempo</text>
+        <rect x="180" y="36" width="150" height="60" rx="8" class="sbox"/>
+        <text x="194" y="60" class="t-title">Stream</text>
+        <text x="194" y="80" class="t-small">contagens da sessão</text>
+        <rect x="180" y="116" width="150" height="56" rx="8" class="sbox"/>
+        <text x="194" y="140" class="t-title">Lote noturno</text>
+        <text x="194" y="158" class="t-small">históricos, contagens</text>
+        <rect x="360" y="66" width="160" height="70" rx="8" class="sbox-acc"/>
+        <text x="374" y="92" class="t-title">Feature store</text>
+        <text x="374" y="112" class="t-small">mesma definição</text>
+        <text x="374" y="127" class="t-small">no treino e no serviço</text>
+        <rect x="550" y="36" width="150" height="60" rx="8" class="sbox"/>
+        <text x="564" y="60" class="t-title">Treino</text>
+        <text x="564" y="80" class="t-small">BPR, ranker</text>
+        <rect x="730" y="36" width="150" height="60" rx="8" class="sbox"/>
+        <text x="744" y="60" class="t-title">Vetores + ANN</text>
+        <text x="744" y="80" class="t-small">índice de itens</text>
+        <path d="M150 66 H176" class="edge" marker-end="url(#ar)"/>
+        <path d="M85 96 V144 H176" class="edge" marker-end="url(#ar)"/>
+        <path d="M330 66 H345 V90 H356" class="edge" marker-end="url(#ar)"/>
+        <path d="M330 144 H345 V112 H356" class="edge" marker-end="url(#ar)"/>
+        <path d="M520 90 H535 V66 H546" class="edge" marker-end="url(#ar)"/>
+        <path d="M700 66 H726" class="edge" marker-end="url(#ar)"/>
+
+        <text x="20" y="226" class="t-accent">SERVIÇO · MILISSEGUNDOS</text>
+        <rect x="20" y="238" width="110" height="60" rx="8" class="sbox-soft"/>
+        <text x="34" y="262" class="t-title">App</text>
+        <text x="34" y="282" class="t-small">abre a tela</text>
+        <rect x="160" y="228" width="190" height="80" rx="8" class="sbox-acc"/>
+        <text x="174" y="252" class="t-title">Geradores</text>
+        <text x="174" y="272" class="t-small">populares, co-ocorrência,</text>
+        <text x="174" y="290" class="t-small">vetores (ANN), conteúdo</text>
+        <rect x="380" y="238" width="150" height="60" rx="8" class="sbox"/>
+        <text x="394" y="262" class="t-title">Ranker</text>
+        <text x="394" y="282" class="t-small">centenas → ordem</text>
+        <rect x="560" y="238" width="150" height="60" rx="8" class="sbox"/>
+        <text x="574" y="262" class="t-title">Regras</text>
+        <text x="574" y="282" class="t-small">visto, diversidade</text>
+        <rect x="740" y="238" width="140" height="60" rx="8" class="sbox-soft"/>
+        <text x="754" y="262" class="t-title">Tela</text>
+        <text x="754" y="282" class="t-small">top-10 + exploração</text>
+        <path d="M130 268 H156" class="edge" marker-end="url(#ar)"/>
+        <path d="M350 268 H376" class="edge-acc" marker-end="url(#ara)"/>
+        <path d="M530 268 H556" class="edge" marker-end="url(#ar)"/>
+        <path d="M710 268 H736" class="edge" marker-end="url(#ar)"/>
+        <path d="M440 136 V210 H255 V224" class="edge-dash" marker-end="url(#ar)"/>
+        <path d="M440 210 H455 V234" class="edge-dash" marker-end="url(#ar)"/>
+        <path d="M805 96 V200 H300 V224" class="edge-dash" marker-end="url(#ar)"/>
+        <text x="600" y="194" class="t-small">índice e modelos publicados</text>
+
+        <rect x="380" y="340" width="500" height="56" rx="8" class="sbox-soft"/>
+        <text x="394" y="364" class="t-title">Log de exibições e cliques</text>
+        <text x="394" y="382" class="t-small">só tem o que foi mostrado: é daqui que nasce o viés do próximo modelo</text>
+        <path d="M810 298 V336" class="edge-dash" marker-end="url(#ar)"/>
+        <path d="M380 368 H8 V66 H16" class="edge-dash" marker-end="url(#ar)"/>
+      </svg>
+    </div>
+    <figcaption>O gerador por vetores usa um índice ANN como o do <a href="../storage/64-vector-search.html">exemplo 64</a>; a montagem de uma timeline com fan-out está no <a href="33-news-feed.html">exemplo 33</a>; o ranking em duas fases tem a mesma forma do <a href="97-search-engine.html">motor de busca</a>.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="c1-h">
+  <span class="eyebrow">Cenário 1</span>
+  <h2 id="c1-h">O funil: quatro geradores, um ranker e as regras</h2>
+  <p>A demo gera 3.000 usuários com dois tópicos favoritos, 1.200 itens em 20 tópicos com popularidade Zipf, e 120.000 eventos em 60 dias. Treino nos dias 0–49; teste nos dias 50–59, contando só itens que a pessoa ainda não tinha consumido. Cada gerador devolve 100 candidatos para 1.000 usuários de avaliação.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>gerador</th><th>recall@100</th><th>recall@10</th><th>NDCG@10</th></tr></thead>
+    <tbody>
+      <tr><td>populares</td><td>20,5%</td><td>6,6%</td><td>0,063</td></tr>
+      <tr><td>co-ocorrência item-item</td><td>32,6%</td><td>11,0%</td><td>0,095</td></tr>
+      <tr><td>fatoração de matriz (BPR, 16 dimensões)</td><td>35,6%</td><td>11,0%</td><td>0,091</td></tr>
+      <tr><td>conteúdo (tópicos do histórico)</td><td>48,7%</td><td>12,7%</td><td>0,102</td></tr>
+      <tr><td>união dos quatro (221 candidatos em média)</td><td>64,9%</td><td>—</td><td>—</td></tr>
+      <tr class="us"><td>ranker sobre a união</td><td>—</td><td>14,0%</td><td>0,115</td></tr>
+    </tbody>
+  </table></div>
+  <p>Nenhum gerador sozinho passa de 48,7% de recall@100; a união chega a 64,9%. O ranker é linear, com pesos escolhidos por busca em grade em 300 outros usuários, e ganha de todos no top-10. A busca zerou o peso da fatoração: a nota dela já está quase toda nas outras características. Mesmo assim a fatoração continua útil como gerador, porque traz candidatos que os outros não trazem.</p>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">Funnel.java · candidatos e ranker</span>
+<pre><span class="k">for</span> (<span class="k">int</span> g = 0; g &lt; 4; g++) {
+    c.perGen[g] = Models.topK(all[g], seen, CAND);
+    <span class="k">for</span> (<span class="k">int</span> i : c.perGen[g]) <span class="k">if</span> (!in[i]) { in[i] = <span class="k">true</span>; u1[m++] = i; }
+}
+<span class="c">// ranker: soma ponderada de características padronizadas</span>
+<span class="c">// com a média e o desvio medidos no treino</span>
+<span class="hl">tot += W[k] * (v - mean[k]) / sd[k];</span></pre>
+    </div>
+    <div class="codecol"><span class="file-tag">Funnel.java · regra de diversidade</span>
+<pre><span class="k">for</span> (<span class="k">int</span> x = 0; x &lt; ranked.length &amp;&amp; n &lt; k; x++) {
+    <span class="k">int</span> t = w.topic[ranked[x]];
+<span class="hl">    if (per[t] &lt; cap) { per[t]++; out[n++] = ranked[x]; used[x] = true; }</span>
+}
+<span class="c">// sobrou espaço? completa com o que foi pulado</span>
+<span class="k">for</span> (<span class="k">int</span> x = 0; x &lt; ranked.length &amp;&amp; n &lt; k; x++)
+    <span class="k">if</span> (!used[x]) out[n++] = ranked[x];</pre></div>
+  </div>
+  <p>Limitar a 3 itens por tópico no top-10 sobe de 4,09 para 6,55 tópicos distintos, mas o NDCG@10 cai de 0,115 para 0,104 e o CTR online de 23,5% para 15,9%. Nesse mundo as preferências moram em dois tópicos e não cansam. A diversidade se paga no que o modelo não tem: saturação, descoberta e a lista não parecer repetida. Por isso ela é uma regra com um teste A/B próprio, e não algo que se decide pelo NDCG.</p>
+</section>
+
+<section aria-labelledby="c2-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="c2-h">Offline × online, e o vazamento da divisão aleatória</h2>
+  <p>Dois erros de medição. O primeiro é dividir treino e teste sorteando eventos: com a mesma fração de treino, os lançamentos do fim do período já aparecem populares no treino, e as métricas sobem sem o modelo ter melhorado.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>recall@10</th><th>divisão temporal</th><th>divisão aleatória</th></tr></thead>
+    <tbody>
+      <tr><td>populares</td><td>6,6%</td><td>9,3%</td></tr>
+      <tr><td>co-ocorrência</td><td>11,0%</td><td>18,4%</td></tr>
+    </tbody>
+  </table></div>
+  <p>O segundo é mais sutil. O log de teste também nasceu da exposição antiga: na demo, cada evento é escolhido proporcionalmente a popularidade × preferência. O clique online depende só da preferência (0,5 × preferência do item mostrado).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estratégia</th><th>recall@10 offline</th><th>CTR online</th></tr></thead>
+    <tbody>
+      <tr><td>populares</td><td>6,6%</td><td>2,1%</td></tr>
+      <tr><td>co-ocorrência</td><td>11,0%</td><td>14,4%</td></tr>
+      <tr><td>fatoração (BPR)</td><td>11,0%</td><td>15,8%</td></tr>
+      <tr><td>conteúdo</td><td>12,7%</td><td>32,0%</td></tr>
+      <tr class="us"><td>ranker</td><td>14,0%</td><td>23,5%</td></tr>
+      <tr><td>melhor possível (preferência verdadeira)</td><td>9,1%</td><td>46,1%</td></tr>
+    </tbody>
+  </table></div>
+  <p>O ranker vence offline e perde online para o gerador de conteúdo. A lista perfeita, que mostra o que a pessoa mais quer, tem recall offline menor que o do ranker. A busca em grade deu peso 1,0 à popularidade porque o offline premia quem imita a exposição antiga. É por isso que uma melhora offline vira candidata a teste A/B, e não decisão.</p>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="c3-h">Cold start: usuário sem histórico e item sem consumo</h2>
+  <p>600 usuários da avaliação fingem ser novos: o sistema só vê os primeiros k eventos deles, mais o segmento do cadastro (país, faixa etária).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>recall@10</th><th>k = 0</th><th>k = 1</th><th>k = 3</th><th>k = 10</th><th>histórico todo</th></tr></thead>
+    <tbody>
+      <tr><td>populares globais</td><td>5,9%</td><td>6,0%</td><td>6,2%</td><td>6,5%</td><td>7,0%</td></tr>
+      <tr><td>populares do segmento</td><td>4,9%</td><td>5,0%</td><td>5,3%</td><td>5,8%</td><td>6,8%</td></tr>
+      <tr class="us"><td>conteúdo + segmento (peso cresce com k)</td><td>4,9%</td><td>6,0%</td><td>6,8%</td><td>8,6%</td><td>12,8%</td></tr>
+      <tr><td>funil completo</td><td>—</td><td>—</td><td>—</td><td>—</td><td>14,3%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com zero eventos, os populares globais ganham até dos populares do segmento, pelo mesmo viés do cenário 2. A partir de 1 evento, o perfil de conteúdo já empata, e com 10 eventos está em 8,6%. Na prática, a tela de boas-vindas que pede três gostos existe para pular essa fase.</p>
+  <p>O item novo é o caso pior. Os 30 itens lançados nos dias 50–59 são 23,1% do que os 1.000 usuários consumiram no teste, e o ranker treinado até o dia 49 mostrou 0 deles: sem contagem, sem co-ocorrência e com vetor não treinado, não há como subir. Reservar a 10ª posição para o item novo de tópico mais parecido (só atributos) mostrou 1.000 itens novos, acertou 263 e ainda subiu o CTR de 23,5% para 24,3%.</p>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="c4-h">Loop de feedback: o sistema só aprende com o que mostra</h2>
+  <p>500 usuários, 30 rodadas, 10 itens por usuário em cada rodada. A estimativa de CTR é por segmento e item e começa do log antigo: cada item tem 200 × popularidade relativa exibições antigas, com o CTR real. Sem dado, a estimativa começa em 3%. As joias são 153 itens de qualidade ≥ 0,85 fora do top-300 de popularidade.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>política</th><th>CTR rodada 1</th><th>CTR médio</th><th>CTR rodada 30</th><th>itens vistos na rodada 30</th><th>Gini das exibições</th><th>joias com ≥ 20 exibições</th></tr></thead>
+    <tbody>
+      <tr><td>guloso</td><td>12,4%</td><td>12,6%</td><td>12,7%</td><td>50</td><td>0,959</td><td>0</td></tr>
+      <tr><td>ε-guloso (10% das vagas ao acaso)</td><td>11,6%</td><td>12,3%</td><td>12,7%</td><td>447</td><td>0,874</td><td>17</td></tr>
+      <tr class="us"><td>UCB (bônus para o pouco exibido)</td><td>9,3%</td><td>11,5%</td><td>13,0%</td><td>50</td><td>0,950</td><td>19</td></tr>
+    </tbody>
+  </table></div>
+  <p>O guloso nunca mostra nenhuma joia: a estimativa delas fica em 3% para sempre, porque ninguém as vê. Ele trava em 50 itens e Gini de 0,959. O ε-guloso espalha exibições por 447 itens, mas gasta as vagas com itens ruins. O UCB paga a exploração no começo (9,3% na rodada 1) e termina com o maior CTR (13,0%), porque descobriu itens melhores que os populares. Em produção, a exploração costuma ficar numa fração pequena do tráfego, com o custo medido.</p>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="c5-h">Frescor e training-serving skew</h2>
+  <p>600 sessões. Em 40% delas, a pessoa chega com outra intenção (um tópico fora dos favoritos) e clica em 3 itens desse tópico antes de o sistema recomendar 10. Nessas sessões, os favoritos de sempre valem 30% do normal.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>CTR online da sessão</th><th>mesma intenção</th><th>intenção nova</th><th>todas</th></tr></thead>
+    <tbody>
+      <tr><td>batch diário (perfil até ontem)</td><td>23,2%</td><td>7,4%</td><td>16,8%</td></tr>
+      <tr class="us"><td>tempo real (sessão entra no perfil)</td><td>31,6%</td><td>24,6%</td><td>28,7%</td></tr>
+    </tbody>
+  </table></div>
+  <p>A característica de sessão sobe o CTR de 16,8% para 28,7%, e sobe até nas sessões com a intenção de sempre, porque os três cliques reforçam o tópico. É o argumento para ter um stream que atualiza a feature store em segundos, além do lote noturno.</p>
+  <p>Na segunda parte, o ranker aprendeu a popularidade como log(1 + contagem), mas um serviço novo passou a mandar a contagem crua. Nada quebra, nenhum alerta de erro dispara:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>serviço</th><th>NDCG@10</th><th>CTR online</th><th>itens do top-50 de popularidade no top-10</th></tr></thead>
+    <tbody>
+      <tr><td>característica igual ao treino</td><td>0,116</td><td>23,4%</td><td>3,79</td></tr>
+      <tr><td>contagem crua no serviço</td><td>0,066</td><td>2,1%</td><td>10,00</td></tr>
+    </tbody>
+  </table></div>
+  <p>O ranker passou a recomendar só os populares. A defesa é ter uma definição única da característica (a feature store), registrar as características servidas junto com cada exibição e comparar a distribuição do serviço com a do treino.</p>
+</section>
+
+<section aria-labelledby="c6-h">
+  <span class="eyebrow">Cenário 6</span>
+  <h2 id="c6-h">Servir em escala: ANN e pré-computar × calcular na hora</h2>
+  <p>O gerador por vetores procura os itens com maior produto interno com o vetor do usuário. Na demo, um índice IVF agrupa os 1.200 vetores de itens em 30 listas (k-means) e só olha as listas mais próximas:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>busca</th><th>recall@10 vs. exata</th><th>produtos internos por consulta</th></tr></thead>
+    <tbody>
+      <tr><td>exata (força bruta)</td><td>100,0%</td><td>1.200</td></tr>
+      <tr><td>IVF, 1 de 30 listas</td><td>56,8%</td><td>54</td></tr>
+      <tr><td>IVF, 3 de 30 listas</td><td>88,6%</td><td>97</td></tr>
+      <tr class="us"><td>IVF, 6 de 30 listas</td><td>98,7%</td><td>177</td></tr>
+      <tr><td>IVF, 12 de 30 listas</td><td>100,0%</td><td>387</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com 6 listas, 98,7% do top-10 exato custa 15% das contas. Os detalhes do índice estão no <a href="../storage/64-vector-search.html">exemplo 64</a>.</p>
+  <p>Em escala, com a premissa de 100 milhões de usuários, 50 milhões de itens e vetores de 64 floats, há duas saídas:</p>
+  <ul>
+    <li><b>Pré-computar o top-200 de cada usuário toda noite:</b> são 120 GB (4 B de id + 2 B de nota) e 20 bilhões de recomendações por noite. É barato de servir, mas não vê a sessão do cenário 5.</li>
+    <li><b>Calcular na hora:</b> o índice de itens tem 12,8 GB de vetores, e a força bruta custaria 3,2 bilhões de multiplicações por pedido, por isso o ANN.</li>
+  </ul>
+  <p>O comum é misturar: candidatos pré-computados ou por ANN, ranker na hora com as características da sessão.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">As decisões do funil</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>decisão</th><th>opção simples</th><th>opção cara</th><th>o que decide</th></tr></thead>
+    <tbody>
+      <tr><td>candidatos</td><td>um gerador</td><td>vários geradores + união</td><td>recall da união × custo de cada gerador (cenário 1)</td></tr>
+      <tr><td>ranker</td><td>soma ponderada</td><td>árvores de gradiente, redes</td><td>ganho medido em A/B × latência por candidato</td></tr>
+      <tr><td>avaliação</td><td>divisão aleatória, offline</td><td>divisão temporal + A/B</td><td>vazamento e viés de exposição (cenário 2)</td></tr>
+      <tr><td>usuário novo</td><td>populares</td><td>segmento + conteúdo + onboarding</td><td>quantos eventos chegam na primeira sessão</td></tr>
+      <tr><td>item novo</td><td>esperar consumo</td><td>atributos + vaga de exploração</td><td>quanto do consumo vai para lançamentos (cenário 3)</td></tr>
+      <tr><td>exploração</td><td>nenhuma (guloso)</td><td>ε ou UCB/Thompson numa fração</td><td>custo de curto prazo × catálogo descoberto (cenário 4)</td></tr>
+      <tr><td>frescor</td><td>lote diário</td><td>stream + feature store</td><td>quanto a intenção muda dentro da sessão (cenário 5)</td></tr>
+      <tr><td>servir</td><td>pré-computar à noite</td><td>ANN + ranker na hora</td><td>armazenamento × reação à sessão (cenário 6)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="case-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="case-h">Como o mercado usa</h2>
+  <div class="cases">
+    <div class="case"><span class="who">YouTube · artigo de 2016 (Covington et al.)</span><h3>Duas redes: candidatos e ranking</h3>
+      <p><b>Escolha:</b> uma rede gera centenas de candidatos por vizinhos próximos no espaço de vetores, e outra, com muito mais características, ordena esses candidatos.</p>
+      <p><b>Por quê:</b> o catálogo tem milhões de vídeos; o modelo caro só cabe numa janela pequena (cenários 1 e 6).</p>
+      <p><b>Trade-off:</b> o artigo discute que a métrica de treino (tempo assistido esperado) precisa refletir o objetivo online, e não só o clique.</p></div>
+    <div class="case"><span class="who">Netflix · blog e artigos do time de personalização</span><h3>Muitas linhas, cada uma com seu algoritmo</h3>
+      <p><b>Escolha:</b> a tela inicial combina linhas geradas por algoritmos diferentes, e cada mudança passa por testes A/B longos.</p>
+      <p><b>Por quê:</b> o time descreve repetidamente que ganhos offline não se traduzem sozinhos em retenção (cenário 2).</p>
+      <p><b>Trade-off:</b> testes longos atrasam a iteração; daí o uso de métodos offline e de interleaving para filtrar candidatos.</p></div>
+    <div class="case"><span class="who">Amazon · artigo de 2003 (Linden et al.)</span><h3>Filtragem colaborativa item-item</h3>
+      <p><b>Escolha:</b> a tabela de itens parecidos é calculada offline, e no pedido só se junta a lista dos itens que a pessoa viu.</p>
+      <p><b>Por quê:</b> escala com o número de itens e não com o de clientes, e responde na hora a um item recém-visto (co-ocorrência do cenário 1).</p>
+      <p><b>Trade-off:</b> não recomenda item sem consumo; o item novo precisa de outra fonte (cenário 3).</p></div>
+    <div class="case"><span class="who">Pinterest · Pixie e blog de engenharia</span><h3>Passeio aleatório no grafo em tempo real</h3>
+      <p><b>Escolha:</b> o Pixie gera candidatos com passeios aleatórios num grafo de pins e quadros mantido em memória.</p>
+      <p><b>Por quê:</b> o que a pessoa salvou há segundos já muda os candidatos, sem esperar o lote (cenário 5).</p>
+      <p><b>Trade-off:</b> o grafo inteiro em memória limita o tamanho e exige poda de nós muito conectados.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão aparecem só onde são estáveis; versões mudam, então confira a documentação da que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Spark MLlib ALS</td><td class="param"><code>rank</code></td><td>dimensão dos vetores de usuário e item</td><td>10</td><td>aumentar sem regularizar: decora o treino e piora no teste temporal</td></tr>
+      <tr><td>Spark MLlib ALS</td><td class="param"><code>regParam</code></td><td>regularização dos vetores</td><td>0,1</td><td>escolher pela divisão aleatória (cenário 2)</td></tr>
+      <tr><td>Spark MLlib ALS</td><td class="param"><code>maxIter</code></td><td>iterações alternando usuários e itens</td><td>10</td><td>achar que mais iterações compensam dados enviesados</td></tr>
+      <tr><td>Spark MLlib ALS</td><td class="param"><code>implicitPrefs</code> · <code>alpha</code></td><td>trata a contagem como confiança (feedback implícito)</td><td><code>false</code> · 1,0</td><td>usar o modo explícito com cliques e visualizações</td></tr>
+      <tr><td>Spark MLlib ALS</td><td class="param"><code>coldStartStrategy</code></td><td>o que fazer com usuário ou item sem vetor na avaliação</td><td><code>nan</code></td><td>métrica virar NaN; <code>drop</code> esconde o problema do cold start em vez de medi-lo</td></tr>
+      <tr><td>FAISS (IVF)</td><td class="param"><code>nlist</code> · <code>nprobe</code></td><td>quantas listas o índice tem e quantas a consulta visita</td><td><code>nprobe</code> 1</td><td>deixar <code>nprobe</code> em 1 e culpar o modelo pelo recall baixo (cenário 6)</td></tr>
+      <tr><td>FAISS</td><td class="param">métrica (<code>METRIC_INNER_PRODUCT</code> × L2)</td><td>o que "mais perto" quer dizer</td><td>L2</td><td>treinar com produto interno e buscar por L2 sem normalizar os vetores</td></tr>
+      <tr><td>ScaNN</td><td class="param"><code>num_leaves</code> · <code>num_leaves_to_search</code></td><td>o equivalente a <code>nlist</code> e <code>nprobe</code></td><td>—</td><td>ajustar sem medir o recall contra a busca exata numa amostra</td></tr>
+      <tr><td>Feast</td><td class="param"><code>ttl</code> da feature view</td><td>até que idade um valor ainda vale no serviço e no treino</td><td>sem limite</td><td>TTL diferente entre o treino e o serviço: skew silencioso (cenário 5)</td></tr>
+      <tr><td>Feast</td><td class="param">consulta point-in-time (<code>get_historical_features</code>)</td><td>monta o treino com o valor que existia no momento de cada evento</td><td>—</td><td>juntar características "de hoje" com eventos antigos: vazamento do futuro</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Registre o que foi servido</h3><p>Cada exibição grava a lista, a posição, a versão do modelo e as características usadas. Sem isso, não dá para treinar corrigindo o viés nem achar um skew.</p></div>
+    <div class="note"><h3>Monitore a distribuição das características</h3><p>Média, quantis e taxa de nulos de cada característica no serviço, comparadas com o treino. O bug do cenário 5 aparece aí antes de aparecer no CTR.</p></div>
+    <div class="note"><h3>Fatia de exploração com orçamento</h3><p>Uma fração fixa das vagas vai para exploração e itens novos, com o custo em CTR medido. Isso também gera log sem viés para avaliar modelos.</p></div>
+    <div class="note"><h3>Fallback em camadas</h3><p>Se o ranker ou a feature store não respondem no prazo, o serviço usa a lista pré-computada; se ela falta, os populares do segmento. A tela nunca fica vazia (<a href="../resilience/06-circuit-breaker.html">exemplo 06</a>).</p></div>
+    <div class="note"><h3>Métrica de guarda no A/B</h3><p>Além do CTR, acompanhe retenção, diversidade e reclamações. Um modelo que só aumenta clique pode estar empurrando isca.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Desenhe um recomendador para a tela inicial de um app de vídeo.</summary>
+    <p>Eventos por stream e lote; feature store; geradores de candidatos (populares, item-item, vetores com ANN, conteúdo); ranker sobre algumas centenas de candidatos; regras (já visto, diversidade, exploração); log de exibições alimentando o treino. Diga a latência por etapa e o fallback de cada uma.</p></details>
+  <details><summary>Por que um funil, e não um modelo só?</summary>
+    <p>Porque o modelo bom é caro por item e o catálogo tem milhões de itens. Geradores baratos reduzem para centenas; no cenário 1, a união de quatro geradores tem 64,9% de recall@100 e nenhum sozinho passa de 48,7%.</p>
+    <p class="pit"><b>Erro comum:</b> gastar todo o esforço no ranker; ele não promove o que nenhum gerador trouxe.</p></details>
+  <details><summary>Como você recomenda para um usuário novo?</summary>
+    <p>Populares do segmento do cadastro, um onboarding que pede gostos, e o perfil de conteúdo assim que aparecem os primeiros cliques. No cenário 3, com 10 eventos o conteúdo já chega a 8,6% de recall@10.</p></details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O modelo novo ganhou offline. Você coloca em produção?</summary>
+    <p>Não direto: vira candidato a A/B. O log de teste nasceu da exposição antiga e premia quem a imita. No cenário 2, o ranker venceu offline (14,0%) e perdeu online para o conteúdo (23,5% × 32,0%).</p>
+    <p class="fu"><b>Follow-up:</b> como avaliar offline sem esse viés? Com log de exploração ao acaso e estimadores ponderados pela probabilidade de exibição.</p></details>
+  <details><summary>Como evitar que só os populares sejam recomendados?</summary>
+    <p>Exploração (ε, UCB, Thompson) numa fração das vagas, correção de viés de popularidade no treino e regras de diversidade. No cenário 4, o guloso nunca exibiu nenhuma das 153 joias; o UCB terminou com CTR maior.</p></details>
+  <details><summary>O que é training-serving skew e como você o detecta?</summary>
+    <p>A característica tem um valor no treino e outro no serviço, por código ou fonte diferentes. No cenário 5, a contagem crua derrubou o NDCG de 0,116 para 0,066 sem nenhum erro. Detecta-se com definição única, características registradas na exibição e comparação de distribuições.</p>
+    <p class="pit"><b>Erro comum:</b> confiar só no alarme de erro do serviço.</p></details>
+  <h3 class="iv-group">Follow-ups</h3>
+  <details><summary>Pré-computar as recomendações ou calcular na hora?</summary>
+    <p>Pré-computar é barato de servir e ignora a sessão; calcular na hora reage à sessão e precisa de ANN e de um ranker rápido. No cenário 5, a sessão subiu o CTR de 16,8% para 28,7%; no 6, o top-200 pré-computado de 100 milhões de usuários ocupa 120 GB.</p></details>
+  <details><summary>Como dividir os dados para avaliar?</summary>
+    <p>Pelo tempo: treino até um dia, teste depois, e características montadas point-in-time. No cenário 2, a divisão aleatória levou a co-ocorrência de 11,0% para 18,4% sem o modelo melhorar.</p></details>
+  <details><summary>Diversidade não piora a métrica?</summary>
+    <p>Piora no curto prazo, quando as preferências são estáveis: no cenário 1, o NDCG caiu de 0,115 para 0,104. Ela se justifica por retenção e descoberta, medidas num A/B com duração suficiente.</p></details>
+  <details><summary>Onde entra o ANN e qual é o preço?</summary>
+    <p>No gerador por vetores: em vez de comparar com todos os itens, olha só as listas mais próximas. No cenário 6, 6 de 30 listas recuperam 98,7% do top-10 exato com 15% das contas.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Demo</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página:</p>
+  <ul>
+    <li><b>Mundo:</b> semente fixa 98; 3.000 usuários em 5 segmentos, cada um com dois tópicos favoritos (70% das vezes entre os 4 típicos do segmento); 1.200 itens em 20 tópicos, com qualidade de 0,3 a 1,0 e popularidade Zipf de expoente 0,9.</li>
+    <li><b>Lançamentos:</b> 15% dos itens são lançados ao longo do período, com impulso de exposição que decai em cerca de 7 dias.</li>
+    <li><b>Eventos:</b> 40 eventos por usuário, escolhidos proporcionalmente a exposição × preferência. A preferência é qualidade × 1,0 no favorito, 0,6 no segundo e 0,05 no resto. O clique online vale 0,5 × preferência.</li>
+    <li><b>Fatoração:</b> BPR com 16 dimensões e 20 épocas.</li>
+  </ul>
+  <p>A saída é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/recommendation/RecommendationDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=98</code>. A demo leva cerca de 3 segundos.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  // Ilustração: catálogo próprio de 30 itens em 6 tópicos. Pesos do ranker iguais aos que a demo escolheu.
+  const TOP = ['ficção científica', 'documentário', 'comédia', 'animação', 'suspense', 'culinária'];
+  const N = ['Órbita', 'Marte Vermelho', 'Androide', 'Estação Zero', 'Portal 9',
+    'Oceanos', 'Planeta Terra', 'A Fábrica', 'Vulcões', 'Desertos',
+    'Família Silva', 'Escritório', 'Stand-up 2', 'Roomies', 'Vizinhos',
+    'Robozinho', 'Ilha dos Bichos', 'Nuvem', 'Pinguins', 'Dragãozinho',
+    'O Corredor', 'Sombras', 'Caso 47', 'Noite Fria', 'A Testemunha',
+    'Massa Fresca', 'Chef em Casa', 'Feira Livre', 'Forno a Lenha', 'Doce de Leite'];
+  const items = N.map((t, i) => ({
+    t, topic: Math.floor(i / 5),
+    pop: [0.9, 0.5, 0.3, 0.15, 0.1][i % 5],
+    q: [0.8, 0.95, 0.6, 0.9, 0.7][(i * 7) % 5],
+    isNew: i % 5 === 4 && [0, 3, 4].includes(Math.floor(i / 5)),
+  }));
+  // co-ocorrência: itens do mesmo tópico e dois pares famosos entre tópicos
+  const co = (a, b) => (items[a].topic === items[b].topic ? 0.6 : 0) + ((a === 0 && b === 5) || (a === 5 && b === 0) || (a === 10 && b === 15) || (a === 15 && b === 10) ? 0.5 : 0);
+  const P = [
+    { fav: [0, 1], hist: [0, 5, 1] },
+    { fav: [2, 3], hist: [10, 11, 15] },
+    { fav: [4, 5], hist: [] },
+  ];
+  let p = 0, sess = -1, rt = true, div = false, ex = false;
+
+  const pref = (person, i) => {
+    const it = items[i], f = P[person].fav;
+    let m = it.topic === f[0] ? 1 : it.topic === f[1] ? 0.6 : 0.05;
+    if (sess >= 0) m = it.topic === sess ? 1 : m * 0.3;
+    return it.q * m;
+  };
+  const tag = (i, person) => {
+    const it = items[i];
+    const cls = it.isNew ? 'new' : (sess >= 0 && it.topic === sess) ? 'sess' : P[person].fav.includes(it.topic) ? 'fav' : '';
+    return `<span class="tp ${cls}">${it.isNew ? 'novo · ' : ''}${TOP[it.topic]}</span>`;
+  };
+
+  function run() {
+    const person = P[p];
+    const sessItems = sess >= 0 ? [0, 1].map(k => sess * 5 + k) : [];
+    const hist = person.hist.concat(rt ? sessItems.concat(sessItems) : []);
+    const seen = new Set(person.hist.concat(sessItems));
+    const prof = new Array(6).fill(0);
+    hist.forEach(i => { prof[items[i].topic] += 1 / hist.length; });
+    const cand = (score) => items.map((_, i) => i).filter(i => !seen.has(i)).sort((a, b) => score(b) - score(a) || a - b).slice(0, 4);
+    const gens = [
+      ['populares', cand(i => items[i].isNew ? -1 : items[i].pop)],
+      ['co-ocorrência', hist.length ? cand(i => items[i].isNew ? -1 : hist.slice(-10).reduce((s, h) => s + co(h, i), 0)) : []],
+      ['vetores (ANN)', hist.length ? cand(i => items[i].isNew ? -1 : prof[items[i].topic] * 0.8 + items[i].pop * 0.4) : []],
+      ['conteúdo', hist.length ? cand(i => prof[items[i].topic] + 0.01 * items[i].pop) : []],
+    ];
+    document.getElementById('gens').innerHTML = gens.map(([name, l]) =>
+      `<div class="lst"><h3>${name}</h3>${l.length ? '<ol>' + l.map(i => `<li>${items[i].t}${tag(i, p)}</li>`).join('') + '</ol>' : '<span class="hint">sem histórico: não gera</span>'}</div>`).join('');
+    const union = [...new Set(gens.flatMap(g => g[1]))];
+    const coS = i => hist.slice(-10).reduce((s, h) => s + co(h, i), 0);
+    const score = i => 1.0 * prof[items[i].topic] + 1.0 * (items[i].isNew ? 0 : items[i].pop) + 0.25 * coS(i);
+    const ranked = union.slice().sort((a, b) => score(b) - score(a) || a - b);
+    document.getElementById('rk').innerHTML = ranked.slice(0, 8).map(i => `<li>${items[i].t}${tag(i, p)} <span class="sc">${score(i).toFixed(2).replace('.', ',')}</span></li>`).join('');
+    let fin = [];
+    if (div) {
+      const per = {};
+      ranked.forEach(i => { const t = items[i].topic; if (fin.length < 5 && (per[t] || 0) < 2) { per[t] = (per[t] || 0) + 1; fin.push(i); } });
+      ranked.forEach(i => { if (fin.length < 5 && !fin.includes(i)) fin.push(i); });
+    } else fin = ranked.slice(0, 5);
+    if (ex) {
+      const nw = items.map((_, i) => i).filter(i => items[i].isNew && !seen.has(i) && !fin.includes(i))
+        .sort((a, b) => (prof[items[b].topic] - prof[items[a].topic]) || a - b)[0];
+      if (nw !== undefined) fin[fin.length - 1] = nw;
+    }
+    document.getElementById('fin').innerHTML = fin.map(i => `<li>${items[i].t}${tag(i, p)}</li>`).join('');
+    const topics = new Set(fin.map(i => items[i].topic)).size;
+    const clk = fin.reduce((s, i) => s + 0.5 * pref(p, i), 0) / Math.max(1, fin.length);
+    document.getElementById('st-u').textContent = union.length;
+    document.getElementById('st-t').textContent = topics;
+    document.getElementById('st-c').textContent = (100 * clk).toFixed(1).replace('.', ',') + '%';
+    document.getElementById('st-n').textContent = fin.filter(i => items[i].isNew).length;
+    const m = document.getElementById('sim-msg');
+    if (!person.hist.length && sess < 0) { m.className = 'msg warn'; m.textContent = 'Cold start: sem histórico, só os populares geram candidatos. Escolha uma sessão para ver o perfil nascer dos primeiros cliques.'; }
+    else if (sess >= 0 && !rt) { m.className = 'msg bad'; m.textContent = 'Batch diário: os cliques desta sessão ainda não chegaram ao perfil, e a lista continua nos gostos de ontem.'; }
+    else if (sess >= 0) { m.className = 'msg ok'; m.textContent = 'Tempo real: os dois cliques da sessão entraram no perfil e puxaram o tópico novo para o topo.'; }
+    else { m.className = 'msg idle'; m.textContent = div ? 'Com a regra de diversidade, o topo deixa de ser de um tópico só.' : 'Os favoritos dominam a lista; ligue a diversidade ou a vaga para item novo para ver as regras agindo.'; }
+  }
+
+  document.querySelectorAll('#ps button').forEach(b => b.addEventListener('click', () => {
+    p = +b.dataset.p;
+    document.querySelectorAll('#ps button').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+    run();
+  }));
+  document.getElementById('sess').addEventListener('change', e => { sess = +e.target.value; run(); });
+  const tog = (id, set) => { const b = document.getElementById(id); b.addEventListener('click', () => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', v ? 'true' : 'false'); set(v); run(); }); };
+  tog('rt', v => { rt = v; });
+  tog('div', v => { div = v; });
+  tog('ex', v => { ex = v; });
+  run();
+})();
+</script>

@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Servindo LLMs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom dos estudos de caso (exemplo 25 e seguintes).
+   Formato leve (96–100): o simulador ilustra com requisições próprias, sem reproduzir a saída Java;
+   os números das seções vêm da demo. Simulador → arquitetura → 6 cenários → comparação →
+   mercado → configurações → produção → entrevista → rodando o exemplo. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (max-width: 520px) { .sim { padding: 16px; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-t { font-size: 0.8rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.key-box { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; z-index: 2;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-mut { fill: var(--muted); }
+svg .cell { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td { white-space: normal; text-align: left; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+<style>
+/* ---------- Simulador: passos da GPU (vagas do lote) + blocos de KV ---------- */
+.tl, .kv { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.tl svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.kv svg { display: block; width: 100%; min-width: 320px; max-width: 560px; height: auto; }
+.tl text, .kv text { font-family: var(--font-mono); font-size: 10px; fill: var(--muted); }
+.tl .c1 { fill: var(--s1); } .tl .c2 { fill: var(--s2); } .tl .pf { fill: var(--accent); }
+.tl .empty { fill: var(--surface); stroke: var(--line); }
+.tl .lbl { fill: var(--surface); font-weight: 600; }
+.kv .free { fill: var(--surface); stroke: var(--line); }
+.kv .c1 { fill: var(--s1); } .kv .c2 { fill: var(--s2); }
+.kv .res1 { fill: var(--s1); opacity: .22; } .kv .res2 { fill: var(--s2); opacity: .22; }
+.kv .lbl { fill: var(--surface); font-weight: 600; }
+.sim-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.queue { font-family: var(--font-mono); font-size: 0.82rem; color: var(--muted); overflow-wrap: anywhere; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
+    <a href="96-maps-routing.html">96 · Mapas e rotas</a>
+    <a href="97-search-engine.html">97 · Motor de busca</a>
+    <a href="98-recommendation-system.html">98 · Recomendação</a>
+    <a href="99-multiplayer-game-server.html">99 · Servidor de jogo</a>
+    <a href="100-llm-serving.html" aria-current="page">100 · Servindo LLMs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 100 · estudo de caso</span>
+  <h1>Servindo LLMs: batching contínuo e KV cache</h1>
+  <p class="lede">Um LLM gera texto um token por vez, e cada token exige ler da memória da GPU todos os pesos do modelo e o contexto já processado de cada conversa (o KV cache). Servir bem é, quase todo, administrar duas coisas: quem entra no próximo passo da GPU e onde cabe o KV de cada sequência. Esta página mede, num modelo de custo declarado, o que cada técnica conhecida ganha e o que cobra.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Vagas do lote e blocos de KV, passo a passo</h2>
+  <p>Doze requisições (A a L) chegam em passos diferentes, cada uma com um prompt e um número de tokens a gerar. Cada coluna da linha do tempo é um passo da GPU; cada linha, uma vaga do lote. Abaixo, os 32 blocos de KV (4 tokens cada; max_len de 32 tokens). Troque o batching e a alocação e avance.</p>
+  <div class="sim">
+    <div class="row">
+      <span class="group-label" style="margin:0">Batching</span>
+      <button type="button" id="b-static" aria-pressed="false">Estático (espera o lote acabar)</button>
+      <button type="button" id="b-cont" aria-pressed="true">Contínuo (entra a cada passo)</button>
+    </div>
+    <div class="row">
+      <span class="group-label" style="margin:0">KV</span>
+      <button type="button" id="k-contig" aria-pressed="false">Contígua: reserva 8 blocos (max_len)</button>
+      <button type="button" id="k-paged" aria-pressed="true">Paginada: bloco a bloco</button>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="step">+1 passo</button>
+      <button type="button" id="step5">+5 passos</button>
+      <button type="button" id="end">Até o fim</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="sim-grid">
+      <div>
+        <span class="group-label">Linha do tempo (P = prefill; letra = gerou um token)</span>
+        <div class="tl"><svg id="tl" viewBox="0 0 640 200" role="img" aria-label="Linha do tempo: cada coluna é um passo da GPU, cada linha uma vaga do lote"></svg></div>
+      </div>
+      <div>
+        <span class="group-label">Blocos de KV (cheio = em uso; claro = reservado e vazio)</span>
+        <div class="kv"><svg id="kv" viewBox="0 0 330 104" role="img" aria-label="32 blocos de KV coloridos pela requisição dona"></svg></div>
+      </div>
+    </div>
+    <p class="queue" id="queue">Fila: —</p>
+    <div class="stats">
+      <div class="stat"><span class="l">passo</span><span class="n" id="st-t">0</span></div>
+      <div class="stat"><span class="l">terminadas</span><span class="n" id="st-done">0 / 12</span></div>
+      <div class="stat"><span class="l">lote médio</span><span class="n" id="st-occ">—</span></div>
+      <div class="stat"><span class="l">vagas vazias com fila</span><span class="n" id="st-idle">0</span></div>
+      <div class="stat"><span class="l">KV usado ÷ reservado</span><span class="n" id="st-kv">—</span></div>
+      <div class="stat"><span class="l">preempções</span><span class="n" id="st-pre">0</span></div>
+    </div>
+    <div class="msg idle" id="sim-msg" aria-live="polite">Avance alguns passos.</div>
+  </div>
+  <p class="hint">O simulador só ilustra, com requisições próprias e um passo sem custo de tempo; os números das seções abaixo vêm da demo Java.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">Do pedido ao token na tela</h2>
+  <p>O cliente manda a conversa inteira a cada volta e recebe os tokens em streaming. Antes da GPU há as camadas de sempre (autenticação, limite, fila), só que o limite e a fila contam tokens, não requisições. Em cada réplica, um agendador monta o lote de cada passo e um gerenciador de blocos guarda o KV — inclusive o de prompts que outras requisições vão reaproveitar.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 390" role="img" aria-label="Arquitetura: cliente, gateway com limite por tokens, roteador com afinidade de prefixo, réplicas com agendador, lote do passo, blocos de KV e prefix cache, e streaming de tokens de volta ao cliente">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker>
+        </defs>
+        <rect x="20" y="40" width="120" height="70" rx="8" class="sbox-soft"/>
+        <text x="34" y="68" class="t-title">Cliente</text>
+        <text x="34" y="88" class="t-small">conversa inteira</text>
+        <rect x="180" y="40" width="160" height="70" rx="8" class="sbox"/>
+        <text x="194" y="68" class="t-title">Gateway</text>
+        <text x="194" y="88" class="t-small">auth, limite em tokens/min</text>
+        <rect x="380" y="40" width="170" height="70" rx="8" class="sbox"/>
+        <text x="394" y="68" class="t-title">Roteador</text>
+        <text x="394" y="88" class="t-small">afinidade + limite de carga</text>
+        <path d="M140 75 H176" class="edge" marker-end="url(#ar)"/>
+        <path d="M340 75 H376" class="edge" marker-end="url(#ar)"/>
+        <path d="M465 110 V150" class="edge" marker-end="url(#ar)"/>
+        <text x="472" y="136" class="t-small">cenário 6</text>
+
+        <rect x="180" y="154" width="700" height="190" rx="10" class="sbox-acc"/>
+        <text x="196" y="178" class="t-title">Réplica (uma ou mais GPUs com o modelo)</text>
+        <rect x="196" y="194" width="150" height="64" rx="6" class="sbox"/>
+        <text x="208" y="216" class="t-small">Agendador</text>
+        <text x="208" y="234" class="t-small">fila → quem entra</text>
+        <text x="208" y="250" class="t-small">no passo (cen. 2)</text>
+        <rect x="368" y="194" width="160" height="64" rx="6" class="sbox"/>
+        <text x="380" y="216" class="t-small">Lote do passo</text>
+        <text x="380" y="234" class="t-small">1 token por decode +</text>
+        <text x="380" y="250" class="t-small">pedaço de prefill (cen. 5)</text>
+        <rect x="550" y="194" width="150" height="64" rx="6" class="sbox"/>
+        <text x="562" y="216" class="t-small">Blocos de KV</text>
+        <text x="562" y="234" class="t-small">paginados,</text>
+        <text x="562" y="250" class="t-small">preempção (cen. 3)</text>
+        <rect x="722" y="194" width="144" height="64" rx="6" class="sbox"/>
+        <text x="734" y="216" class="t-small">Prefix cache</text>
+        <text x="734" y="234" class="t-small">blocos por hash,</text>
+        <text x="734" y="250" class="t-small">LRU (cen. 4)</text>
+        <path d="M346 226 H364" class="edge" marker-end="url(#ar)"/>
+        <path d="M528 226 H546" class="edge" marker-end="url(#ar)"/>
+        <path d="M700 226 H718" class="edge-dash"/>
+        <text x="196" y="290" class="t-small">Passo = max(ler pesos + KV, computar tokens) · cenário 1</text>
+        <text x="196" y="312" class="t-small">Métricas: TTFT (até o 1º token), ITL (entre tokens), tokens/s, fila, KV livre, preempções</text>
+        <path d="M180 330 H80 V114" class="edge-acc" marker-end="url(#ara)"/>
+        <text x="90" y="356" class="t-small">tokens em streaming (SSE ou gRPC)</text>
+      </svg>
+    </div>
+    <figcaption>O limite em tokens segue o <a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a>; descartar carga quando a fila passa do SLO, o <a href="../resilience/32-backpressure-load-shedding.html">exemplo 32</a>; balancear réplicas, o <a href="../traffic/05-load-balancer.html">exemplo 05</a>; o LRU do prefix cache, o <a href="../caching/09-lru-cache.html">exemplo 09</a>.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="c1-h">
+  <span class="eyebrow">Cenário 1</span>
+  <h2 id="c1-h">Prefill × decode: duas cargas diferentes na mesma GPU</h2>
+  <p>O prefill processa o prompt inteiro de uma vez: muitos tokens por leitura de pesos, então quem manda é a computação. O decode gera um token por passo e, para isso, lê de novo os 16 GB de pesos e o KV da sequência: quem manda é a memória. Uma requisição sozinha (prompt de 2.000, saída de 300) tem TTFT de 106,7 ms e depois 8,1 ms por token (TPOT); o total é 2.540,8 ms, 95,8% dele em decode. Num passo de decode com lote 1, a GPU computa 0,7% do tempo.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>lote (500 tokens de contexto cada)</th><th>passo</th><th>tokens/s da GPU</th><th>tokens/s por sequência</th><th>tempo computando</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>8,0 ms</td><td>124</td><td>124,5</td><td>0,7%</td></tr>
+      <tr><td>8</td><td>8,3 ms</td><td>968</td><td>121,0</td><td>5,2%</td></tr>
+      <tr><td>32</td><td>9,0 ms</td><td>3.536</td><td>110,5</td><td>18,9%</td></tr>
+      <tr class="us"><td>64</td><td>10,1 ms</td><td>6.338</td><td>99,0</td><td>33,8%</td></tr>
+      <tr><td>128</td><td>12,2 ms</td><td>10.497</td><td>82,0</td><td>56,0%</td></tr>
+      <tr><td>256</td><td>16,4 ms</td><td>15.621</td><td>61,0</td><td>83,3%</td></tr>
+      <tr><td>512</td><td>27,3 ms</td><td>18.750</td><td>36,6</td><td>100,0%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Ler os pesos custa o mesmo para 1 ou 256 sequências, então o lote divide esse custo: de 1 para 64 sequências, a GPU entrega 51× mais tokens e cada usuário perde só 20% de velocidade. O KV, não: cada sequência traz o seu. Com 64 sequências de 4.000 tokens de contexto, o passo vai a 24,8 ms e 67,7% dele é leitura de KV.</p>
+</section>
+
+<section aria-labelledby="c2-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="c2-h">Batching estático × dinâmico × contínuo</h2>
+  <p>Chat avulso com chegadas Poisson por 300 s; prompt mediano de 500 tokens e saída mediana de 180, com cauda até 1.000. No <b>estático</b>, o lote de 16 espera encher (ou 1 s); no <b>dinâmico</b>, até 32 com janela de 50 ms. Nos dois, o lote roda até a última sequência terminar. No <b>contínuo</b> (iteration-level, a ideia do Orca e do vLLM), até 64 sequências e a vaga de quem termina é ocupada no passo seguinte.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>carga · batching</th><th>tokens/s</th><th>TTFT p50</th><th>TTFT p99</th><th>fim p50</th><th>lote médio</th></tr></thead>
+    <tbody>
+      <tr><td>1,5/s · estático</td><td>386</td><td>3,03 s</td><td>8,74 s</td><td>5,39 s</td><td>3,8</td></tr>
+      <tr><td>1,5/s · dinâmico</td><td>385</td><td>3,05 s</td><td>8,76 s</td><td>5,22 s</td><td>3,7</td></tr>
+      <tr class="us"><td>1,5/s · contínuo</td><td>390</td><td>32 ms</td><td>168 ms</td><td>1,67 s</td><td>3,5</td></tr>
+      <tr><td>6/s · estático</td><td>546</td><td>251,66 s</td><td>526,14 s</td><td>254,99 s</td><td>5,9</td></tr>
+      <tr><td>6/s · dinâmico</td><td>887</td><td>105,27 s</td><td>206,90 s</td><td>107,40 s</td><td>12,2</td></tr>
+      <tr class="us"><td>6/s · contínuo</td><td>1.490</td><td>41 ms</td><td>254 ms</td><td>2,04 s</td><td>16,9</td></tr>
+    </tbody>
+  </table></div>
+  <p>A 1,5/s os três entregam o mesmo throughput (a carga cabe), mas no estático e no dinâmico quem chega espera o lote em andamento acabar: TTFT mediano de 3 s contra 32 ms. A 6/s, o estático e o dinâmico não dão conta — a sequência de 1.000 tokens segura o lote, as vagas de quem já terminou ficam vazias e a fila cresce por 300 s. A GPU aparece "ocupada" quase 100% do tempo em todos os casos: ocupada não quer dizer bem usada.</p>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">Engine.java · schedule() — contínuo</span>
+<pre><span class="c">// a cada passo: primeiro quem foi para a CPU, depois a fila</span>
+<span class="k">while</span> (!swapped.isEmpty() &amp;&amp; running.size() &lt; maxSeqs
+        &amp;&amp; trySwapIn(swapped.peekFirst()))
+    running.add(swapped.pollFirst());
+<span class="k">if</span> (!swapped.isEmpty()) <span class="k">return</span>;
+<span class="hl"><span class="k">while</span> (!waiting.isEmpty() &amp;&amp; running.size() &lt; maxSeqs</span>
+<span class="hl">        &amp;&amp; tryAdmit(waiting.peekFirst()))</span>
+<span class="hl">    running.add(waiting.pollFirst());</span></pre>
+    </div>
+    <div class="codecol"><span class="file-tag">Model.java · custo de um passo</span>
+<pre><span class="c">// premissas: 16 GB de pesos, 2 TB/s, 300 TFLOP/s</span>
+<span class="k">static double</span> stepMs(<span class="k">long</span> tokens, <span class="k">long</span> kvLido) {
+    <span class="k">double</span> mem = WEIGHTS_MS
+            + kvLido * KV_MS_PER_TOKEN;
+    <span class="k">double</span> cpu = tokens * FLOP_MS_PER_TOKEN;
+<span class="hl">    <span class="k">return</span> Math.max(mem, cpu);</span>
+}</pre></div>
+  </div>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="c3-h">KV cache: reserva contígua × blocos paginados</h2>
+  <p>Cada token de contexto ocupa 128 KiB de KV (2 × 32 camadas × 8 cabeças × 128 dimensões × 2 bytes). Com 4 GiB de KV (2.048 blocos de 16 tokens), chat a 10/s por 120 s e até 256 sequências: a reserva contígua separa max_len = 4.096 tokens para cada uma, porque não sabe quanto ela vai gerar; a paginada (a ideia do PagedAttention) dá um bloco por vez e, quando falta, preempta a sequência mais nova.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>alocação</th><th>lote médio</th><th>KV usado ÷ reservado</th><th>tokens/s</th><th>TTFT p50</th><th>TTFT p99</th><th>preempções</th></tr></thead>
+    <tbody>
+      <tr><td>contígua pelo max_len</td><td>7,9</td><td>23,5%</td><td>838</td><td>120,51 s</td><td>240,35 s</td><td>0</td></tr>
+      <tr><td>paginada + recompute</td><td>30,1</td><td>96,7%</td><td>2.071</td><td>11,33 s</td><td>24,64 s</td><td>104</td></tr>
+      <tr class="us"><td>paginada + swap para a CPU</td><td>30,1</td><td>96,8%</td><td>2.109</td><td>9,96 s</td><td>22,23 s</td><td>98</td></tr>
+    </tbody>
+  </table></div>
+  <p>A contígua cabe 8 sequências (32.768 ÷ 4.096) e 76,5% do que ela reserva fica vazio. A paginada põe 3,8× mais sequências no mesmo KV e entrega 2,5× mais tokens. Quando a memória acaba, recompute descarta o KV e refaz o prefill depois (67.915 tokens, 7,3% do prefill total); swap copia o KV para a CPU e volta (17,9 GB pela PCIe). Aqui os dois quase empatam; o swap ganha quando o contexto é longo e caro de refazer, o recompute quando a PCIe é o gargalo. Nesta carga, mesmo paginada, uma GPU não basta: o TTFT p99 de 22 s pede mais réplicas (<a href="../resilience/70-autoscaling.html">exemplo 70</a>).</p>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="c4-h">Prefix caching: não refazer o que já foi feito</h2>
+  <p>Conversas de 1 a 8 voltas (0,25 conversa nova/s por 300 s, 265 requisições), com 3 system prompts de 1.500, 900 e 2.400 tokens. Cada volta reenvia system prompt + histórico + mensagem nova. O prefix cache guarda os blocos cheios do prompt indexados por um hash encadeado (o bloco i só casa se tudo até ele for igual) e despeja por LRU os que ninguém está usando.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>configuração</th><th>prompt vindo do cache</th><th>tokens de prefill feitos</th><th>TTFT p50</th><th>TTFT p99</th></tr></thead>
+    <tbody>
+      <tr><td>sem prefix cache, KV 8 GiB</td><td>0,0%</td><td>596.429</td><td>125,7 ms</td><td>269,0 ms</td></tr>
+      <tr class="us"><td>prefix cache, KV 8 GiB</td><td>88,4%</td><td>69.453</td><td>15,3 ms</td><td>55,0 ms</td></tr>
+      <tr><td>prefix cache, KV 2 GiB</td><td>77,8%</td><td>132.205</td><td>17,2 ms</td><td>134,7 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com o cache, 88,4% dos tokens de prompt não precisam ser computados e o TTFT p50 cai de 125,7 para 15,3 ms. Com KV menor, o LRU despeja o histórico de quem está pensando na próxima mensagem, e o acerto cai para 77,8%. Na demo, a resposta gerada entra no histórico da próxima volta mas não no cache (simplificação declarada); servidores reais costumam guardar também esses blocos.</p>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="c5-h">O prompt longo que trava todo mundo: chunked prefill e desagregação</h2>
+  <p>Chat a 6/s por 120 s mais um documento de 16.000 tokens a cada 2 s (resposta de 100). KV de 16 GiB. Sem chunking, o passo que engole 16.000 tokens leva cerca de 853 ms, e cada sequência que estava gerando espera esse passo para receber o próximo token. O ITL (tempo entre tokens) abaixo é só das conversas curtas.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>configuração</th><th>ITL p50</th><th>ITL p99</th><th>ITL &gt; 50 ms</th><th>TTFT p50 curto</th><th>TTFT médio do documento</th></tr></thead>
+    <tbody>
+      <tr><td>1 GPU, prefill inteiro</td><td>13,3 ms</td><td>856,2 ms</td><td>5,9%</td><td>215,8 ms</td><td>884,8 ms</td></tr>
+      <tr><td>1 GPU, chunked 2.048 tokens/passo</td><td>12,9 ms</td><td>109,2 ms</td><td>16,7%</td><td>225,3 ms</td><td>930,0 ms</td></tr>
+      <tr class="us"><td>1 GPU, chunked 512 tokens/passo</td><td>11,6 ms</td><td>27,3 ms</td><td>0,0%</td><td>245,7 ms</td><td>932,9 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p>O chunking divide o prompt em pedaços que dividem o passo com o decode dos outros. Com pedaço grande (2.048), a trava fica menor mas mais frequente: 16,7% dos tokens chegam com mais de 50 ms, contra 5,9% sem chunking. Com 512, o p99 cai para 27,3 ms; o documento custa 5% a mais de TTFT.</p>
+  <p>Com carga dobrada (chat 12/s e um documento por segundo), a alternativa é desagregar: GPUs só de prefill entregam o KV pronto (16.000 tokens = 2,1 GB, 84 ms a 25 GB/s, premissa) para GPUs só de decode.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>configuração</th><th>ITL p50</th><th>ITL p99</th><th>TTFT p50 curto</th><th>TTFT médio do documento</th></tr></thead>
+    <tbody>
+      <tr><td>2 GPUs iguais, chunked 512</td><td>12,2 ms</td><td>27,3 ms</td><td>121,5 ms</td><td>978,7 ms</td></tr>
+      <tr><td>1 GPU de prefill + 1 de decode</td><td>10,4 ms</td><td>11,7 ms</td><td>19.417,9 ms</td><td>20.024,9 ms</td></tr>
+      <tr class="us"><td>2 GPUs de prefill + 1 de decode</td><td>11,4 ms</td><td>14,3 ms</td><td>44,7 ms</td><td>872,9 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p>Desagregado, o decode nunca divide o passo com um prefill e o ITL p99 cai para 11,7–14,3 ms. Mas a proporção importa: com 1 + 1, a GPU de prefill fica ocupada 94,8% do tempo e a fila leva o TTFT a 19 s; com 2 + 1 (uma GPU a mais), ela fica em 62,1% e o TTFT curto cai para 44,7 ms. Desagregar troca um problema de interferência por um de dimensionamento.</p>
+</section>
+
+<section aria-labelledby="c6-h">
+  <span class="eyebrow">Cenário 6</span>
+  <h2 id="c6-h">Várias réplicas: para onde mandar cada requisição</h2>
+  <p>4 réplicas com prefix cache (4 GiB de KV cada) e conversas a 1,2 nova/s por 300 s. O roteador só enxerga a requisição e a carga de cada réplica; o cache de cada uma é local.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>roteamento</th><th>prompt do cache</th><th>TTFT p50</th><th>TTFT p99</th><th>TTFT ≤ 100 ms</th><th>prefill máx ÷ médio</th></tr></thead>
+    <tbody>
+      <tr><td>round-robin</td><td>74,6%</td><td>21,4 ms</td><td>136,5 ms</td><td>94,9%</td><td>1,06×</td></tr>
+      <tr><td>menos requisições em voo</td><td>74,8%</td><td>21,5 ms</td><td>134,5 ms</td><td>95,3%</td><td>1,39×</td></tr>
+      <tr><td>afinidade pela conversa</td><td>87,1%</td><td>15,4 ms</td><td>87,7 ms</td><td>99,5%</td><td>1,31×</td></tr>
+      <tr class="us"><td>afinidade com limite de carga</td><td>87,0%</td><td>15,6 ms</td><td>87,7 ms</td><td>99,5%</td><td>1,29×</td></tr>
+    </tbody>
+  </table></div>
+  <p>Como os system prompts se repetem em todas as réplicas, até o round-robin acerta 74,6% do cache; o histórico da conversa, porém, só está numa delas. A afinidade leva o acerto a 87,1% e o TTFT p99 de 136,5 para 87,7 ms, ao custo de concentrar trabalho (a réplica mais cheia faz 1,31× o prefill médio). O limite de carga é o freio para quando uma réplica juntar conversas demais; nesta carga ele quase não dispara. Um SLO como "99% com TTFT ≤ 100 ms" vira alerta pelo <a href="../observability/95-slo-error-budgets.html">exemplo 95</a>.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">As técnicas e o que cada uma cobra</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>técnica</th><th>ataca</th><th>custo</th><th>quando vale</th></tr></thead>
+    <tbody>
+      <tr><td>batching contínuo</td><td>vagas paradas e fila atrás do lote</td><td>agendador por passo</td><td>sempre que há mais de um usuário (cenário 2)</td></tr>
+      <tr><td>KV paginado</td><td>reserva pelo max_len</td><td>tabela de blocos; preempção quando falta</td><td>sempre; o ganho cresce com max_len (cenário 3)</td></tr>
+      <tr><td>prefix caching</td><td>refazer system prompt e histórico</td><td>KV ocupado por blocos à espera de reuso</td><td>chat, agentes, few-shot (cenário 4)</td></tr>
+      <tr><td>chunked prefill</td><td>prompt longo travando o decode</td><td>TTFT um pouco maior do prompt longo</td><td>mistura de prompts curtos e longos (cenário 5)</td></tr>
+      <tr><td>desagregação prefill/decode</td><td>interferência entre as duas fases</td><td>mover KV pela rede; dimensionar dois pools</td><td>escala grande, SLO de ITL apertado (cenário 5)</td></tr>
+      <tr><td>afinidade de prefixo no roteador</td><td>cache local que não serve a outra réplica</td><td>desbalanceamento</td><td>várias réplicas com conversas longas (cenário 6)</td></tr>
+      <tr><td>speculative decoding (só citado)</td><td>um token por passo</td><td>modelo rascunho e tokens rejeitados</td><td>lote pequeno, GPU sobrando</td></tr>
+      <tr><td>quantização (só citado)</td><td>bytes de pesos e de KV</td><td>possível perda de qualidade</td><td>quando a memória limita o lote</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="case-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="case-h">Como o mercado usa</h2>
+  <div class="cases">
+    <div class="case"><span class="who">vLLM · projeto aberto (UC Berkeley)</span><h3>PagedAttention e batching contínuo</h3>
+      <p><b>Escolha:</b> KV em blocos de tamanho fixo, com tabela por sequência, e um agendador que monta o lote a cada passo.</p>
+      <p><b>Por quê:</b> o artigo do PagedAttention mostra que sistemas que reservavam contíguo desperdiçavam a maior parte do KV (cenário 3).</p>
+      <p><b>Trade-off:</b> exige kernels de atenção que leem blocos espalhados e uma política de preempção.</p></div>
+    <div class="case"><span class="who">Orca · artigo (OSDI 2022)</span><h3>Agendamento por iteração</h3>
+      <p><b>Escolha:</b> decidir o lote a cada iteração do modelo, e não a cada requisição.</p>
+      <p><b>Por quê:</b> no lote por requisição, a sequência mais longa segura todas as outras (cenário 2).</p>
+      <p><b>Trade-off:</b> sequências em fases diferentes no mesmo passo pedem tratamento à parte na atenção.</p></div>
+    <div class="case"><span class="who">SGLang · projeto aberto</span><h3>RadixAttention para reuso de prefixo</h3>
+      <p><b>Escolha:</b> guardar o KV numa árvore de prefixos, com LRU nas folhas, para reaproveitar entre requisições.</p>
+      <p><b>Por quê:</b> agentes, few-shot e chat repetem prefixos longos (cenário 4).</p>
+      <p><b>Trade-off:</b> o ganho depende de o roteador mandar o prefixo para a réplica que o tem (cenário 6).</p></div>
+    <div class="case"><span class="who">APIs de LLM · provedores em geral</span><h3>Cache de prompt exposto ao cliente</h3>
+      <p><b>Escolha:</b> vários provedores oferecem cache de prompt, com tokens lidos do cache cobrados de forma diferente dos computados.</p>
+      <p><b>Por quê:</b> o prefill evitado é custo de GPU evitado; repassar o ganho incentiva o cliente a pôr a parte fixa do prompt no começo.</p>
+      <p><b>Trade-off:</b> o cache expira e só casa prefixo exato: mudar um caractere no começo do prompt perde tudo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Esses servidores mudam rápido; onde o padrão varia entre versões, a tabela diz isso. Confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>vLLM</td><td class="param"><code>--gpu-memory-utilization</code></td><td>fração da memória da GPU para pesos + KV</td><td>0,9</td><td>subir até 0,98 e ter erro de memória num pico de ativações</td></tr>
+      <tr><td>vLLM</td><td class="param"><code>--max-num-seqs</code></td><td>teto de sequências no lote (cenário 1)</td><td>depende da versão</td><td>teto baixo deixa KV sobrando; alto demais aumenta preempções</td></tr>
+      <tr><td>vLLM</td><td class="param"><code>--max-num-batched-tokens</code></td><td>tokens por passo; com chunked prefill, o tamanho do pedaço (cenário 5)</td><td>depende da versão</td><td>valor alto demais volta a travar o decode</td></tr>
+      <tr><td>vLLM</td><td class="param"><code>--max-model-len</code></td><td>contexto máximo aceito</td><td>o do modelo</td><td>deixar o máximo do modelo sem precisar: menos sequências cabem</td></tr>
+      <tr><td>vLLM</td><td class="param"><code>--block-size</code></td><td>tokens por bloco de KV (cenário 3)</td><td>16</td><td>bloco grande desperdiça a sobra do último bloco de cada sequência</td></tr>
+      <tr><td>vLLM</td><td class="param"><code>--enable-prefix-caching</code></td><td>reuso de blocos de prompt (cenário 4)</td><td>depende da versão</td><td>pôr dados variáveis (data, id do usuário) no começo do prompt</td></tr>
+      <tr><td>vLLM</td><td class="param"><code>--enable-chunked-prefill</code></td><td>prefill em pedaços junto com o decode</td><td>depende da versão</td><td>medir só TTFT e não ver o ITL p99</td></tr>
+      <tr><td>vLLM</td><td class="param"><code>--tensor-parallel-size</code></td><td>divide o modelo entre GPUs</td><td>1</td><td>dividir modelo pequeno e pagar comunicação à toa</td></tr>
+      <tr><td>Text Generation Inference</td><td class="param"><code>--max-batch-total-tokens</code> · <code>--max-concurrent-requests</code></td><td>teto de tokens no lote · requisições aceitas antes de recusar</td><td>calculado na partida · 128</td><td>aceitar mais do que cabe e só aumentar a fila</td></tr>
+      <tr><td>SGLang</td><td class="param">RadixAttention</td><td>prefix cache em árvore, com LRU</td><td>ligado</td><td>roteador sem afinidade: o cache de cada réplica não se encontra</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>TTFT e ITL, não só latência total</h3><p>O usuário sente o primeiro token e o ritmo dos seguintes. Acompanhe p50/p99 dos dois, tokens/s por réplica, fila, KV livre e preempções por minuto.</p></div>
+    <div class="note"><h3>Escalar por fila e KV, não por CPU</h3><p>A GPU parece 100% ocupada mesmo com lote pequeno (cenário 2). Use fila de espera, KV livre ou TTFT como sinal, e conte o tempo de carregar os pesos numa réplica nova (<a href="../resilience/70-autoscaling.html">exemplo 70</a>).</p></div>
+    <div class="note"><h3>Limite e preço em tokens</h3><p>Uma requisição pode custar 100 ou 100.000 tokens. Limite tokens por minuto, cobre <code>max_tokens</code> e recuse cedo o que não cabe no SLO (<a href="../resilience/32-backpressure-load-shedding.html">exemplo 32</a>).</p></div>
+    <div class="note"><h3>Cancelamento libera KV</h3><p>Se o usuário fecha a aba, pare a geração e devolva os blocos; uma conexão de streaming esquecida segura KV de outra pessoa.</p></div>
+    <div class="note"><h3>Prompt amigável ao cache</h3><p>Parte fixa no começo (instruções, ferramentas, documentos), parte variável no fim; e o roteador com afinidade para a conversa voltar à mesma réplica.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Desenhe um serviço que serve um LLM para milhares de usuários com streaming.</summary>
+    <p>Gateway com autenticação e limite em tokens; roteador com afinidade de prefixo e limite de carga; réplicas com batching contínuo, KV paginado e prefix cache; streaming por SSE; autoscaling por fila e KV; métricas de TTFT, ITL e tokens/s.</p></details>
+  <details><summary>Por que o decode é limitado por memória e o prefill por computação?</summary>
+    <p>Cada passo lê todos os pesos. O prefill processa milhares de tokens nessa leitura; o decode, um token por sequência. No cenário 1, o passo de decode com lote 1 computa 0,7% do tempo; o prefill, 100%.</p>
+    <p class="pit"><b>Erro comum:</b> achar que uma GPU mais rápida em FLOPs resolve o decode; o que ajuda é banda de memória e lote maior.</p></details>
+  <details><summary>O que é batching contínuo?</summary>
+    <p>Montar o lote a cada passo: quem termina sai e a vaga é ocupada no passo seguinte. No cenário 2, a 6/s, o TTFT p50 foi de 41 ms contra 105 s do dinâmico.</p></details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Quanto KV ocupa e por que paginar?</summary>
+    <p>2 × camadas × cabeças KV × dimensão × bytes por token (128 KiB nas premissas). Reservar o max_len desperdiça o que a sequência não vai usar: 76,5% vazio no cenário 3; paginado, 3,8× mais sequências no mesmo KV.</p>
+    <p class="fu"><b>Follow-up:</b> e quando o KV acaba no meio da geração? Preempta a sequência mais nova: recompute (refaz o prefill) ou swap (copia para a CPU).</p></details>
+  <details><summary>Como funciona o prefix caching?</summary>
+    <p>Blocos cheios do prompt indexados por hash encadeado, reaproveitados enquanto estiverem na memória, despejados por LRU quando ninguém usa. No cenário 4, 88,4% do prompt veio do cache e o TTFT p50 caiu de 125,7 para 15,3 ms.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o cache é por réplica e rotear por round-robin.</p></details>
+  <details><summary>Um cliente manda documentos de 16 mil tokens e os outros reclamam de engasgos. O que fazer?</summary>
+    <p>Chunked prefill com pedaço pequeno (ITL p99 de 856 para 27 ms no cenário 5) ou desagregar prefill e decode, dimensionando os dois pools.</p>
+    <p class="fu"><b>Follow-up:</b> por que 1 + 1 GPUs desagregadas foi pior? O prefill ficou sem folga; com 2 + 1, o TTFT curto voltou a 44,7 ms.</p></details>
+  <h3 class="iv-group">Follow-ups</h3>
+  <details><summary>Como você rotearia entre réplicas?</summary>
+    <p>Afinidade pela conversa ou pelo prefixo, com limite de carga para não criar réplica quente. No cenário 6: 87,1% de acerto contra 74,6% do round-robin, e TTFT p99 de 87,7 contra 136,5 ms.</p></details>
+  <details><summary>Que métrica usar para autoscaling?</summary>
+    <p>Fila de espera, KV livre ou TTFT p99 — não utilização da GPU, que fica perto de 100% mesmo com lote pequeno. E conte minutos para subir uma réplica com os pesos carregados.</p></details>
+  <details><summary>Um cliente grande está deixando os outros lentos. Como isolar?</summary>
+    <p>Fila e cota por tenant contadas em tokens, agendador que alterna entre tenants em vez de servir por ordem de chegada, e réplicas dedicadas para quem precisa de garantia (<a href="../resilience/63-multi-tenancy.html">exemplo 63</a>).</p>
+    <p class="pit"><b>Erro comum:</b> limitar requisições por segundo: uma requisição de 100.000 tokens passa pelo mesmo limite que uma de 100.</p></details>
+  <details><summary>Como você reduziria o custo por token?</summary>
+    <p>Lote maior (cenário 1), KV paginado para caber mais sequências, prefix cache para evitar prefill, quantização para caber mais KV, speculative decoding quando o lote é pequeno, e roteamento que preserva o cache.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Demo</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página (nenhuma é medição de hardware real):</p>
+  <ul>
+    <li><b>Modelo:</b> 8 bilhões de parâmetros em 16 bits (16 GB de pesos); KV de 128 KiB por token.</li>
+    <li><b>GPU:</b> 2 TB/s de banda de memória e 300 TFLOP/s efetivos; passo = max(ler pesos + KV, computar tokens). A atenção quadrática do prefill é ignorada.</li>
+    <li><b>Transferências:</b> swap GPU ↔ CPU e KV entre nós a 25 GB/s.</li>
+    <li><b>Carga:</b> chegadas Poisson e tamanhos log-normais com semente fixa 100; conversas com nova volta 15 s + exp(15 s) depois da anterior, sem esperar a resposta.</li>
+  </ul>
+  <p>A saída é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/llmserving/LlmServingDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=100</code>. A demo leva cerca de 1 segundo.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  // Ilustração própria: 12 requisições, 8 vagas, 32 blocos de 4 tokens. Não reproduz a demo Java.
+  const REQS = [
+    { n: 'A', arr: 0, p: 10, o: 4 }, { n: 'B', arr: 0, p: 6, o: 16 }, { n: 'C', arr: 0, p: 14, o: 5 }, { n: 'D', arr: 0, p: 8, o: 8 },
+    { n: 'E', arr: 1, p: 12, o: 4 }, { n: 'F', arr: 1, p: 5, o: 12 }, { n: 'G', arr: 2, p: 12, o: 3 }, { n: 'H', arr: 2, p: 9, o: 14 },
+    { n: 'I', arr: 3, p: 16, o: 6 }, { n: 'J', arr: 3, p: 7, o: 9 }, { n: 'K', arr: 4, p: 11, o: 5 }, { n: 'L', arr: 5, p: 18, o: 7 }];
+  const SLOTS = 8, BLOCKS = 32, BT = 4, RES = 8, COLS = 40;
+  const $ = id => document.getElementById(id);
+  let S, mode = { cont: true, paged: true };
+
+  function reset() {
+    S = { t: 0, queue: [], slots: new Array(SLOTS).fill(null), kv: new Array(BLOCKS).fill(-1), hist: [], done: 0, idle: 0, pre: 0, occ: 0, used: 0, alloc: 0,
+      r: REQS.map((q, i) => ({ ...q, i, gen: 0, blocks: [], admitted: false, fin: false })) };
+    draw();
+  }
+  const freeIdx = () => S.kv.map((o, i) => o < 0 ? i : -1).filter(i => i >= 0);
+  function alloc(r, n) {
+    if (!mode.paged) {
+      for (let s = 0; s + RES <= BLOCKS; s++) if (S.kv.slice(s, s + RES).every(o => o < 0)) { for (let k = s; k < s + RES; k++) { S.kv[k] = r.i; r.blocks.push(k); } return true; }
+      return false;
+    }
+    const f = freeIdx(); if (f.length < n) return false;
+    f.slice(0, n).forEach(k => { S.kv[k] = r.i; r.blocks.push(k); }); return true;
+  }
+  function free(r) { r.blocks.forEach(k => S.kv[k] = -1); r.blocks = []; }
+  const running = () => S.slots.filter(Boolean);
+
+  function step() {
+    if (S.done === REQS.length) return;
+    S.r.forEach(r => { if (r.arr === S.t) S.queue.push(r); });
+    const col = new Array(SLOTS).fill(null);
+    // admissão
+    const canAdmit = mode.cont || running().length === 0;
+    if (canAdmit) {
+      for (let s = 0; s < SLOTS && S.queue.length; s++) {
+        if (S.slots[s]) continue;
+        const r = S.queue[0];
+        if (!alloc(r, Math.ceil((r.p + r.gen + 1) / BT))) break;
+        S.queue.shift(); S.slots[s] = r; r.admitted = 'new';
+      }
+    }
+    // crescimento do KV (paginado): sem bloco, preempta a mais nova
+    if (mode.paged) for (let s = 0; s < SLOTS; s++) {
+      const r = S.slots[s]; if (!r || r.admitted === 'new') continue;
+      const need = Math.ceil((r.p + r.gen + 1) / BT) - r.blocks.length;
+      if (need > 0 && !alloc(r, need)) {
+        let v = s, best = -1;
+        S.slots.forEach((x, k) => { if (x && x.order > best) { best = x.order; v = k; } });
+        const victim = S.slots[v]; free(victim); S.slots[v] = null; S.queue.unshift(victim); S.pre++;
+        if (v !== s) alloc(r, need);
+      }
+    }
+    // o passo
+    let order = S.t * 100;
+    for (let s = 0; s < SLOTS; s++) {
+      const r = S.slots[s]; if (!r) continue;
+      if (r.admitted === 'new') { r.admitted = true; r.order = order++; r.gen++; col[s] = { r, pf: true }; }
+      else { r.gen++; col[s] = { r, pf: false }; }
+      if (r.gen >= r.o) { r.fin = true; S.done++; free(r); S.slots[s] = null; }
+    }
+    const busy = col.filter(Boolean).length;
+    S.occ += busy;
+    const cap = mode.paged ? SLOTS : Math.floor(BLOCKS / RES);
+    if (S.queue.length) S.idle += Math.max(0, cap - busy);
+    S.r.forEach(r => { if (r.blocks.length) { S.alloc += r.blocks.length * BT; S.used += Math.min(r.blocks.length * BT, r.p + r.gen); } });
+    S.hist.push(col);
+    S.t++;
+    draw();
+  }
+
+  function draw() {
+    const tl = $('tl'), kv = $('kv'), W = 15, H = 21, X0 = 28, Y0 = 14;
+    const first = Math.max(0, S.hist.length - COLS);
+    let h = '';
+    for (let s = 0; s < SLOTS; s++) h += `<text x="2" y="${Y0 + s * H + 14}">v${s + 1}</text>`;
+    for (let c = 0; c < COLS; c++) {
+      const col = S.hist[first + c];
+      if ((first + c) % 5 === 0) h += `<text x="${X0 + c * W}" y="10">${first + c}</text>`;
+      for (let s = 0; s < SLOTS; s++) {
+        const x = X0 + c * W, y = Y0 + s * H, cell = col && col[s];
+        if (!cell) { h += `<rect class="empty" x="${x}" y="${y}" width="${W - 2}" height="${H - 3}" rx="2"/>`; continue; }
+        const cls = cell.pf ? 'pf' : (cell.r.i % 2 ? 'c2' : 'c1');
+        h += `<rect class="${cls}" x="${x}" y="${y}" width="${W - 2}" height="${H - 3}" rx="2"/><text class="lbl" x="${x + 3}" y="${y + 13}">${cell.pf ? 'P' : cell.r.n}</text>`;
+      }
+    }
+    tl.innerHTML = h;
+    let k = '';
+    for (let b = 0; b < BLOCKS; b++) {
+      const x = 4 + (b % 8) * 40, y = 4 + Math.floor(b / 8) * 24, o = S.kv[b];
+      if (o < 0) { k += `<rect class="free" x="${x}" y="${y}" width="36" height="20" rx="3"/>`; continue; }
+      const r = S.r[o], idx = S.r[o].blocks.indexOf(b), used = idx * BT < r.p + r.gen;
+      k += `<rect class="${(used ? 'c' : 'res') + (o % 2 ? '2' : '1')}" x="${x}" y="${y}" width="36" height="20" rx="3"/>` + (used ? `<text class="lbl" x="${x + 14}" y="${y + 14}">${r.n}</text>` : '');
+    }
+    kv.innerHTML = k;
+    $('queue').textContent = 'Fila: ' + (S.queue.length ? S.queue.map(r => `${r.n} (prompt ${r.p}, gera ${r.o})`).join(' · ') : '—');
+    $('st-t').textContent = S.t;
+    $('st-done').textContent = `${S.done} / ${REQS.length}`;
+    $('st-occ').textContent = S.t ? (S.occ / S.t).toFixed(1).replace('.', ',') : '—';
+    $('st-idle').textContent = S.idle;
+    $('st-kv').textContent = S.alloc ? Math.round(100 * S.used / S.alloc) + '%' : '—';
+    $('st-pre').textContent = S.pre;
+    const m = $('sim-msg');
+    if (S.done === REQS.length) {
+      m.className = 'msg ok';
+      m.textContent = `Todas terminaram em ${S.t} passos, com lote médio de ${(S.occ / S.t).toFixed(1).replace('.', ',')}. ` +
+        (mode.cont ? 'No contínuo, a vaga de quem termina é ocupada no passo seguinte.' : 'No estático, cada lote espera a mais longa: veja as vagas vazias com gente na fila.') +
+        (mode.paged ? (S.pre ? ` Faltou bloco ${S.pre} vez(es): a sequência mais nova voltou para a fila e refaz o prefill.` : '') : ' Com reserva contígua, só 4 sequências cabem nos 32 blocos.');
+    } else if (S.t) {
+      m.className = 'msg ' + (S.idle ? 'warn' : 'idle');
+      m.textContent = S.idle ? `${S.idle} vaga(s) ficaram vazias enquanto havia fila.` : 'Avance mais passos.';
+    } else { m.className = 'msg idle'; m.textContent = 'Avance alguns passos.'; }
+  }
+
+  const press = (on, off) => { $(on).setAttribute('aria-pressed', 'true'); $(off).setAttribute('aria-pressed', 'false'); };
+  $('b-static').onclick = () => { mode.cont = false; press('b-static', 'b-cont'); reset(); };
+  $('b-cont').onclick = () => { mode.cont = true; press('b-cont', 'b-static'); reset(); };
+  $('k-contig').onclick = () => { mode.paged = false; press('k-contig', 'k-paged'); reset(); };
+  $('k-paged').onclick = () => { mode.paged = true; press('k-paged', 'k-contig'); reset(); };
+  $('step').onclick = () => step();
+  $('step5').onclick = () => { for (let i = 0; i < 5; i++) step(); };
+  $('end').onclick = () => { let g = 0; while (S.done < REQS.length && g++ < 500) step(); };
+  $('reset').onclick = reset;
+  window.llmSim = { advance: n => { for (let i = 0; i < (n || 1); i++) step(); return { t: S.t, done: S.done, pre: S.pre }; }, reset, mode };
+  reset();
+})();
+</script>

@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Motor de Busca</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento marrom dos estudos de caso (exemplo 25 e seguintes).
+   Formato leve (96–100): o simulador ilustra com um mini-corpus próprio, sem reproduzir a saída Java;
+   os números das seções vêm da demo. Simulador → arquitetura → 5 cenários → comparação →
+   mercado → configurações → produção → entrevista → rodando o exemplo. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+@media (max-width: 520px) { .sim { padding: 16px; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-t { font-size: 0.8rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.key-box { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums; z-index: 2;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-dash { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 4; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-mut { fill: var(--muted); }
+svg .cell { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td { white-space: normal; text-align: left; }
+table.cfg td.param code { overflow-wrap: normal; }
+pre { font-variant-ligatures: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* ---------- Simulador: duas listas ---------- */
+.lists { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 720px) { .lists { grid-template-columns: minmax(0, 1fr); } }
+.lst { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lst h3 { font-size: 0.95rem; }
+.lst ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.lst li { font-size: 0.9rem; }
+.lst li .ti { font-weight: 500; overflow-wrap: anywhere; }
+.lst li .sc { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); font-variant-ligatures: none; }
+.lst li.drop { opacity: .45; text-decoration: line-through; }
+.lst .empty { font-size: 0.88rem; color: var(--muted); }
+.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600; vertical-align: 1px; }
+.badge.spam { background: var(--bad-soft); color: var(--bad); }
+.badge.copy { background: var(--warn-soft); color: var(--warn); }
+.badge.off { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="25-url-shortener.html">25 · Encurtador de URL</a>
+    <a href="33-news-feed.html">33 · Feed de notícias</a>
+    <a href="34-chat-presence.html">34 · Chat e presença online</a>
+    <a href="35-proximity-search.html">35 · Busca por proximidade</a>
+    <a href="36-leaderboard.html">36 · Leaderboard em tempo real</a>
+    <a href="41-payment-system.html">41 · Sistema de pagamentos</a>
+    <a href="42-ticket-booking.html">42 · Reserva de ingressos</a>
+    <a href="49-autocomplete.html">49 · Autocomplete</a>
+    <a href="50-distributed-scheduler.html">50 · Agendador distribuído de jobs</a>
+    <a href="51-web-crawler.html">51 · Web crawler</a>
+    <a href="52-collaborative-editing.html">52 · Edição colaborativa</a>
+    <a href="59-file-sync.html">59 · Sincronização de arquivos</a>
+    <a href="60-order-matching-engine.html">60 · Motor de ordens de bolsa</a>
+    <a href="61-dynamo-kv-store.html">61 · Key-value store estilo Dynamo</a>
+    <a href="68-notification-system.html">68 · Sistema de notificações</a>
+    <a href="73-ride-matching.html">73 · Matching de corridas</a>
+    <a href="74-video-streaming.html">74 · Streaming de vídeo</a>
+    <a href="75-ad-click-aggregation.html">75 · Agregação de cliques de anúncios</a>
+    <a href="96-maps-routing.html">96 · Mapas e rotas</a>
+    <a href="97-search-engine.html" aria-current="page">97 · Motor de busca</a>
+    <a href="98-recommendation-system.html">98 · Recomendação</a>
+    <a href="99-multiplayer-game-server.html">99 · Servidor de jogo</a>
+    <a href="100-llm-serving.html">100 · Servindo LLMs</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 97 · estudo de caso</span>
+  <h1>Motor de busca de ponta a ponta</h1>
+  <p class="lede">As peças de um buscador já apareceram separadas neste caderno: o <a href="51-web-crawler.html">crawler</a>, o <a href="../storage/39-inverted-index.html">índice invertido</a>, o <a href="49-autocomplete.html">autocomplete</a> e a <a href="../storage/64-vector-search.html">busca vetorial</a>. Esta página junta tudo e olha para as costuras: o que limpar antes de indexar, como dividir o ranking em uma fase barata e outra cara, como espalhar o índice por shards sem perder a cauda de latência, o que um cache de resultados faz com o frescor e como saber se o ranker novo é melhor.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Uma consulta passando pelas duas fases</h2>
+  <p>Doze páginas, com ambiguidade de propósito: "java" é linguagem, ilha e café; "python" é linguagem e cobra. Escolha a consulta. À esquerda, o que o BM25 devolve só olhando as palavras; à direita, a segunda fase reordena esses candidatos usando autoridade, frescor e um classificador de intenção.</p>
+  <div class="sim">
+    <div>
+      <span class="group-label">Consulta</span>
+      <div class="row" id="qs" role="group" aria-label="Consulta">
+        <button type="button" data-q="0" aria-pressed="true">java tutorial</button>
+        <button type="button" data-q="1" aria-pressed="false">java linguagem novidades</button>
+        <button type="button" data-q="2" aria-pressed="false">ilha java viagem</button>
+        <button type="button" data-q="3" aria-pressed="false">python tutorial</button>
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" id="dedup" aria-pressed="true">Remover cópias (SimHash)</button>
+      <button type="button" id="phase2" aria-pressed="true">Segunda fase ligada</button>
+      <label class="hint" for="kk">candidatos para a 2ª fase:</label>
+      <select id="kk"><option value="1">1</option><option value="2">2</option><option value="6" selected>6</option><option value="12">todos</option></select>
+    </div>
+    <div class="lists">
+      <div class="lst"><h3>Fase 1 · BM25</h3><ol id="l1"></ol></div>
+      <div class="lst"><h3 id="l2h">Fase 2 · ranker</h3><ol id="l2"></ol></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">páginas que casam</span><span class="n" id="st-m">—</span></div>
+      <div class="stat"><span class="l">cópias removidas</span><span class="n" id="st-c">—</span></div>
+      <div class="stat"><span class="l">páginas no ranker caro</span><span class="n" id="st-r">—</span></div>
+      <div class="stat"><span class="l">1º lugar é o que a pessoa queria?</span><span class="n" id="st-ok">—</span></div>
+    </div>
+    <div class="msg idle" id="sim-msg" aria-live="polite">Escolha uma consulta.</div>
+  </div>
+  <p class="hint">O simulador usa um mini-corpus próprio e os mesmos pesos do ranker da demo (0,40 × BM25 normalizado + 0,25 × autoridade + 0,15 × frescor + 0,20 × intenção); os números das seções abaixo vêm da demo Java.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">Dois caminhos: o que entra no índice e o que responde a consulta</h2>
+  <p>Do lado de cima, um pipeline em lote e em fluxo transforma páginas em segmentos de índice. Do lado de baixo, cada consulta passa por cache, agregador, shards e ranker em poucas dezenas de milissegundos. Os logs de clique fecham o ciclo, voltando para o treino do ranker.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 400" role="img" aria-label="Arquitetura do motor de busca: ingestão do crawler até os segmentos e serviço de consulta com cache, agregador, shards, ranker e logs de clique">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker>
+        </defs>
+        <text x="20" y="24" class="t-accent">INGESTÃO · CONTÍNUA</text>
+        <rect x="20" y="36" width="130" height="60" rx="8" class="sbox"/>
+        <text x="34" y="60" class="t-title">Crawler</text>
+        <text x="34" y="80" class="t-small">fila de URLs</text>
+        <rect x="180" y="36" width="130" height="60" rx="8" class="sbox"/>
+        <text x="194" y="60" class="t-title">Parser</text>
+        <text x="194" y="80" class="t-small">texto, links</text>
+        <rect x="340" y="36" width="130" height="60" rx="8" class="sbox-acc"/>
+        <text x="354" y="60" class="t-title">Dedup</text>
+        <text x="354" y="80" class="t-mono">SimHash</text>
+        <rect x="500" y="36" width="150" height="60" rx="8" class="sbox"/>
+        <text x="514" y="60" class="t-title">Indexador</text>
+        <text x="514" y="80" class="t-small">refresh → segmento</text>
+        <rect x="680" y="36" width="200" height="60" rx="8" class="sbox-acc"/>
+        <text x="694" y="60" class="t-title">Segmentos + merge</text>
+        <text x="694" y="80" class="t-mono">em camadas</text>
+        <path d="M150 66 H176" class="edge" marker-end="url(#ar)"/>
+        <path d="M310 66 H336" class="edge" marker-end="url(#ar)"/>
+        <path d="M470 66 H496" class="edge" marker-end="url(#ar)"/>
+        <path d="M650 66 H676" class="edge" marker-end="url(#ar)"/>
+        <rect x="180" y="120" width="290" height="44" rx="8" class="sbox-soft"/>
+        <text x="194" y="147" class="t-small">autoridade offline (PageRank, exemplo 91)</text>
+        <path d="M245 96 V116" class="edge-dash" marker-end="url(#ar)"/>
+        <path d="M470 142 H575 V100" class="edge-dash" marker-end="url(#ar)"/>
+
+        <text x="20" y="210" class="t-accent">CONSULTA · MILISSEGUNDOS</text>
+        <rect x="20" y="222" width="110" height="60" rx="8" class="sbox-soft"/>
+        <text x="34" y="246" class="t-title">Usuário</text>
+        <text x="34" y="266" class="t-small">consulta</text>
+        <rect x="160" y="222" width="130" height="60" rx="8" class="sbox"/>
+        <text x="174" y="246" class="t-title">Cache</text>
+        <text x="174" y="266" class="t-small">top-10 pronto</text>
+        <rect x="320" y="222" width="150" height="60" rx="8" class="sbox-acc"/>
+        <text x="334" y="246" class="t-title">Agregador</text>
+        <text x="334" y="266" class="t-mono">scatter-gather</text>
+        <rect x="500" y="212" width="150" height="80" rx="8" class="sbox"/>
+        <text x="514" y="236" class="t-title">Shards × réplicas</text>
+        <text x="514" y="256" class="t-small">fase 1: BM25</text>
+        <text x="514" y="276" class="t-small">top-k de cada</text>
+        <rect x="680" y="222" width="200" height="60" rx="8" class="sbox-acc"/>
+        <text x="694" y="246" class="t-title">Ranker (fase 2)</text>
+        <text x="694" y="266" class="t-small">autoridade, frescor, intenção</text>
+        <path d="M130 252 H156" class="edge" marker-end="url(#ar)"/>
+        <path d="M290 252 H316" class="edge" marker-end="url(#ar)"/>
+        <path d="M470 252 H496" class="edge-acc" marker-end="url(#ara)"/>
+        <path d="M650 252 H676" class="edge" marker-end="url(#ar)"/>
+        <path d="M780 96 V200 H575 V208" class="edge-dash" marker-end="url(#ar)"/>
+        <text x="600" y="194" class="t-small">publica segmentos</text>
+
+        <rect x="500" y="326" width="380" height="54" rx="8" class="sbox-soft"/>
+        <text x="514" y="350" class="t-title">Logs de clique → treino offline</text>
+        <text x="514" y="368" class="t-small">viés de posição corrigido; teste A/B antes de trocar</text>
+        <path d="M780 282 V322" class="edge-dash" marker-end="url(#ar)"/>
+        <path d="M640 326 V300 H720 V286" class="edge-dash" marker-end="url(#ar)"/>
+      </svg>
+    </div>
+    <figcaption>Cada caixa tem uma página própria no caderno: crawler (<a href="51-web-crawler.html">51</a>), índice (<a href="../storage/39-inverted-index.html">39</a>), autoridade por links (<a href="../dataprocessing/91-graph-processing.html">91</a>), cauda de latência (<a href="../traffic/53-tail-latency.html">53</a>). Os cenários abaixo medem as costuras entre elas.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="c1-h">
+  <span class="eyebrow">Cenário 1</span>
+  <h2 id="c1-h">Ingestão: limpar cópias e decidir quando a página aparece</h2>
+  <p>A demo gera uma web de 4.600 páginas: 4.000 originais em 40 tópicos, 200 cópias exatas e 400 quase-cópias (espelhos com 2% das palavras trocadas). O hash do texto inteiro só pega o que é idêntico; o SimHash de 64 bits sobre trincas de palavras pega também o que é quase igual, até começar a descartar originais.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>dedup</th><th>cópias pegas</th><th>originais descartados</th><th>páginas indexadas</th></tr></thead>
+    <tbody>
+      <tr><td>nenhum</td><td>0/600</td><td>0</td><td>4.600</td></tr>
+      <tr><td>hash exato</td><td>230/600</td><td>0</td><td>4.370</td></tr>
+      <tr><td>SimHash, distância ≤ 3</td><td>282/600</td><td>0</td><td>4.318</td></tr>
+      <tr><td>SimHash, distância ≤ 6</td><td>412/600</td><td>0</td><td>4.188</td></tr>
+      <tr class="us"><td>SimHash, distância ≤ 10</td><td>556/600</td><td>0</td><td>4.044</td></tr>
+      <tr><td>SimHash, distância ≤ 16</td><td>580/600</td><td>303</td><td>3.717</td></tr>
+    </tbody>
+  </table></div>
+  <p>O hash exato pega 230, e não 200, porque 30 das quase-cópias não sofreram nenhuma troca. Sem dedup, a cópia não só ocupa disco: <b>11,5%</b> das posições do top-10 nas 100 consultas mais populares eram cópias, e 70 dessas 100 consultas mostravam o mesmo texto duas vezes. Com SimHash ≤ 10, isso cai para 0,8% das posições e 7 consultas, e o índice fica com 349.865 postings em vez de 397.939 (12% menor).</p>
+  <p>Depois, cada página precisa virar parte de um segmento pesquisável. O indexador acumula páginas e faz um <i>refresh</i> que fecha um segmento novo; a política de merge em camadas junta 10 segmentos do mesmo tamanho num maior. Indexando as 4.044 páginas a 20 por segundo:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>refresh</th><th>merge</th><th>segmentos criados</th><th>vivos (média)</th><th>vivos no fim</th><th>escrita total</th><th>espera até aparecer</th></tr></thead>
+    <tbody>
+      <tr><td>1 s</td><td>não</td><td>203</td><td>102,0</td><td>203</td><td>1,00×</td><td>0,5 s</td></tr>
+      <tr class="us"><td>1 s</td><td>sim</td><td>203</td><td>9,4</td><td>5</td><td>2,98×</td><td>0,5 s</td></tr>
+      <tr><td>10 s</td><td>sim</td><td>21</td><td>5,0</td><td>3</td><td>1,99×</td><td>5,0 s</td></tr>
+      <tr><td>60 s</td><td>sim</td><td>4</td><td>1,2</td><td>4</td><td>1,00×</td><td>30,0 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>Cada consulta visita todos os segmentos vivos, então sem merge ela abriria 102 segmentos em média. O merge resolve, mas reescreve cada página quase três vezes. Frescor custa escrita: refresh de 60 s quase não faz merge, e a página nova leva meio minuto para aparecer.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">casestudies/searchengine/Index.java · SimHash</span>
+<pre><span class="c">// cada trinca de palavras vota em 64 bits</span>
+<span class="k">for</span> (<span class="k">int</span> i = 0; i + 2 &lt; tk.length; i++) {
+    <span class="k">long</span> h = mix(trinca(tk, i));
+    <span class="k">for</span> (<span class="k">int</span> b = 0; b &lt; 64; b++)
+<span class="hl">        v[b] += ((h &gt;&gt;&gt; b) &amp; 1) == 1 ? 1 : -1;</span>
+}
+<span class="c">// bit final = sinal da soma; cópia = poucos bits diferentes</span>
+dup = Long.bitCount(sh[d] ^ sh[kept[i]]) &lt;= k;</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">casestudies/searchengine/SearchEngineDemo.java · merge em camadas</span>
+<pre><span class="c">// camada = ordem de grandeza do segmento</span>
+<span class="k">for</span> (<span class="k">int</span> s : seg) perTier[(<span class="k">int</span>) Math.log10(s)]++;
+<span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; 8; k++)
+<span class="hl">    <span class="k">if</span> (perTier[k] &gt;= 10) { tier = k; <span class="k">break</span>; }</span>
+<span class="c">// junta 10 da camada num só e conta a reescrita</span>
+seg.add(sum); rewritten += sum;</pre>
+    </div>
+  </div>
+  <p class="hint">A comparação de todos contra todos da demo serve para 4.600 páginas. Em escala, o SimHash é dividido em blocos de bits e cada bloco vira chave de tabela, para comparar só quem coincide em algum bloco.</p>
+</section>
+
+<section aria-labelledby="c2-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="c2-h">Ranking em duas fases: BM25 barato, ranker caro só no topo</h2>
+  <p>As 100 consultas mais populares têm julgamento (o "gabarito"): spam e páginas de outro tópico valem 0; uma página do tópico vale 1, mais 1 se tem boa qualidade e mais 1 se tem menos de 90 dias. O BM25 só enxerga palavras, e cada consulta casa com 139,0 páginas em média. O ranker de segunda fase vê autoridade, frescor e um classificador de intenção que acerta 85% das vezes, e custa 0,02 ms por página (premissa).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estratégia</th><th>NDCG@10</th><th>spam no top-10</th><th>outro tópico</th><th>páginas no ranker</th><th>custo do ranker</th></tr></thead>
+    <tbody>
+      <tr><td>só BM25</td><td>0,375</td><td>0,9%</td><td>3,0%</td><td>0</td><td>0 ms</td></tr>
+      <tr><td>BM25 top-10 → ranker</td><td>0,443</td><td>0,9%</td><td>3,0%</td><td>10,0</td><td>0,20 ms</td></tr>
+      <tr><td>BM25 top-30 → ranker</td><td>0,605</td><td>0,3%</td><td>2,9%</td><td>30,0</td><td>0,60 ms</td></tr>
+      <tr class="us"><td>BM25 top-100 → ranker</td><td>0,660</td><td>0,0%</td><td>2,6%</td><td>96,2</td><td>1,92 ms</td></tr>
+      <tr><td>BM25 top-300 → ranker</td><td>0,662</td><td>0,0%</td><td>2,5%</td><td>139,0</td><td>2,78 ms</td></tr>
+      <tr><td>ranker em tudo que casa</td><td>0,662</td><td>0,0%</td><td>2,5%</td><td>139,0</td><td>2,78 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p>Reordenar só os 10 primeiros quase não ajuda: o ranker não pode promover o que a primeira fase deixou de fora. Com 100 candidatos, o NDCG sai de 0,375 para 0,660; ir até 300 ganha só mais 0,002. Num índice real a consulta casa com milhões de páginas, e é por isso que o ranker caro nunca roda em tudo: o tamanho da janela de candidatos é o botão entre qualidade e CPU.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">casestudies/searchengine/Index.java · fase 1</span>
+<pre><span class="k">double</span> w = idf(t);
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; pd.length; i++) {
+    <span class="k">double</span> tf = pt[i];
+<span class="hl">    acc[d] += w * tf * (K1 + 1) / (tf + K1 * (1 - B + B * docLen[d] / avgLen));</span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">casestudies/searchengine/Ranking.java · fase 2</span>
+<pre><span class="c">// pesos fixos, como se viessem de um treino offline</span>
+<span class="hl">s[i] = 0.40 * bm25 / max + 0.25 * authority[d]</span>
+     + 0.15 * Math.exp(-ageDays[d] / 90.0)
+     + 0.20 * (topicGuess(qi, d) ? 1 : 0);</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="c3-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="c3-h">Índice distribuído: scatter-gather e a cauda</h2>
+  <p>O índice é dividido por documento: cada shard tem uma fatia das páginas, todo shard responde a toda consulta e o agregador junta os top-10. A demo roda 10.000 consultas pela popularidade com um modelo declarado: cada shard leva 0,5 ms + 0,05 ms por posting lido, com ruído lognormal; 1% das respostas pega uma pausa de 30 a 60 ms (GC, compactação); o agregador gasta 0,05 ms por shard.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>configuração</th><th>p50</th><th>p99</th><th>p99,9</th><th>respostas parciais</th><th>top-10 igual ao completo</th><th>pedidos extras</th></tr></thead>
+    <tbody>
+      <tr><td>1 nó (índice inteiro)</td><td>9,82 ms</td><td>41,00 ms</td><td>68,80 ms</td><td>0%</td><td>100%</td><td>0%</td></tr>
+      <tr><td>4 shards, espera todos</td><td>4,18 ms</td><td>54,41 ms</td><td>63,23 ms</td><td>0%</td><td>100%</td><td>0%</td></tr>
+      <tr><td>16 shards, espera todos</td><td>2,88 ms</td><td>60,19 ms</td><td>62,05 ms</td><td>0%</td><td>100%</td><td>0%</td></tr>
+      <tr><td>64 shards, espera todos</td><td>5,22 ms</td><td>63,43 ms</td><td>64,10 ms</td><td>0%</td><td>100%</td><td>0%</td></tr>
+      <tr><td>16 shards + hedge após 8 ms</td><td>2,88 ms</td><td>10,84 ms</td><td>35,06 ms</td><td>0%</td><td>100%</td><td>0,99%</td></tr>
+      <tr><td>16 shards + prazo de 10 ms</td><td>2,88 ms</td><td>10,80 ms</td><td>10,80 ms</td><td>14,60%</td><td>98,99%</td><td>0%</td></tr>
+      <tr class="us"><td>16 + hedge 8 ms + prazo 10 ms</td><td>2,88 ms</td><td>10,80 ms</td><td>10,80 ms</td><td>1,11%</td><td>99,90%</td><td>0,99%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Dividir corta a mediana (de 9,82 para 2,88 ms com 16 shards), mas piora o p99: esperar 16 shards é esperar o pior deles, e com 1% de pausas a chance de alguma cair na consulta passa de 15%. Com 64 shards até a mediana volta a subir, porque o agregador paga por shard. O hedge (pedir de novo a outra réplica se a primeira passou de 8 ms) custa menos de 1% de pedidos a mais e derruba o p99 para 10,84 ms. O prazo de 10 ms limita a cauda, mas sozinho devolve 14,60% de respostas parciais; junto com o hedge, só 1,11% fica parcial e 99,90% dos top-10 saem iguais ao completo. O mecanismo está no <a href="../traffic/53-tail-latency.html">exemplo 53</a>; aqui ele vira decisão de produto: aceitar resposta parcial.</p>
+  <p>A alternativa é dividir por termo: cada shard guarda as listas inteiras de alguns termos.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>16 shards</th><th>shards por consulta</th><th>itens pela rede por consulta</th><th>shard mais carregado</th></tr></thead>
+    <tbody>
+      <tr class="us"><td>por documento</td><td>16</td><td>até 160 (top-10 de cada)</td><td>6,6% do trabalho</td></tr>
+      <tr><td>por termo</td><td>2,27</td><td>194,6 postings</td><td>11,4% do trabalho</td></tr>
+    </tbody>
+  </table></div>
+  <p>Por termo, a consulta toca só 2,27 shards, mas as listas de postings inteiras atravessam a rede para serem combinadas, e o shard com os termos mais buscados faz 11,4% do trabalho (com carga igual seriam 6,3%). Por isso os buscadores grandes particionam por documento e replicam.</p>
+</section>
+
+<section aria-labelledby="c4-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="c4-h">Cache de resultados × frescor</h2>
+  <p>As consultas seguem Zipf: poucas se repetem muito. A demo simula 200 s de tráfego a 100 consultas por segundo (20.000) entre 2.000 consultas distintas. O índice começa com 3.000 páginas e ganha 5 por segundo, visíveis a cada refresh de 1 s. O cache LRU guarda 500 top-10. "Velha" quer dizer que o cache devolveu um top-10 diferente do que o índice daria naquele instante.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>política</th><th>acertos</th><th>respostas velhas</th><th>buscas no índice</th><th>invalidações à toa</th></tr></thead>
+    <tbody>
+      <tr><td>sem invalidação</td><td>74,7%</td><td>44,32%</td><td>5.055</td><td>—</td></tr>
+      <tr><td>TTL 60 s</td><td>73,8%</td><td>23,43%</td><td>5.232</td><td>—</td></tr>
+      <tr><td>TTL 10 s</td><td>64,2%</td><td>5,00%</td><td>7.161</td><td>—</td></tr>
+      <tr><td>esvazia a cada refresh</td><td>32,4%</td><td>0%</td><td>13.511</td><td>—</td></tr>
+      <tr class="us"><td>invalida por termo das páginas novas</td><td>58,5%</td><td>0%</td><td>8.304</td><td>7.286</td></tr>
+    </tbody>
+  </table></div>
+  <p>Sem invalidação, o cache acerta muito e mente muito: 44,32% das respostas estavam velhas. Esvaziar a cada refresh é correto e quase inútil, porque com refresh de 1 s o cache nunca esquenta. Invalidar só as entradas cujos termos aparecem nas páginas novas mantém 0% de respostas velhas com 58,5% de acerto, mas é grosseiro: 7.286 entradas foram apagadas sem que o top-10 delas tivesse mudado. O TTL curto é o meio-termo de quem aceita um pouco de atraso; a escolha depende de quanto vale o frescor para cada tipo de consulta (notícia × receita de bolo).</p>
+</section>
+
+<section aria-labelledby="c5-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="c5-h">Avaliação: julgamentos, cliques e teste A/B</h2>
+  <p>Julgamento humano é caro e lento; clique é barato e enviesado. A demo usa um modelo de clique por posição (premissa): a pessoa olha a posição 1 com probabilidade 0,95, a 10 com 0,22, e clica no que olhou com 5%, 30%, 55% ou 80% conforme a nota 0 a 3. Em 50.000 sessões com o ranker A (BM25 top-30 → ranker):</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>posição</th><th>nota 0</th><th>nota 1</th><th>nota 2</th><th>nota 3</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>4,5%</td><td>—</td><td>52,1%</td><td>76,1%</td></tr>
+      <tr><td>2</td><td>3,3%</td><td>21,9%</td><td>41,8%</td><td>59,9%</td></tr>
+      <tr><td>3</td><td>3,2%</td><td>19,8%</td><td>33,4%</td><td>47,4%</td></tr>
+      <tr><td>5</td><td>2,0%</td><td>11,6%</td><td>23,0%</td><td>33,4%</td></tr>
+      <tr><td>8</td><td>0,9%</td><td>8,1%</td><td>14,8%</td><td>22,0%</td></tr>
+      <tr><td>10</td><td>1,4%</td><td>6,6%</td><td>12,1%</td><td>17,4%</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">— = menos de 200 exibições nessa combinação.</p>
+  <p>A mesma página excelente (nota 3) recebe 76,1% de cliques em primeiro e 17,4% em décimo. Treinar o ranker com "taxa de clique" crua ensina a ele que a posição atual estava certa. Dividindo cada clique pela chance de a posição ser vista, a demo recupera 5,0%, 29,9%, 55,0% e 79,9%, quase os valores verdadeiros do modelo.</p>
+  <p>Para trocar de ranker, o teste A/B compara B (BM25 top-100 → ranker, NDCG 0,660) com A (top-30, NDCG 0,605), dividindo as sessões ao meio e vendo quem gera mais cliques por sessão. Repetindo cada tamanho 300 vezes:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>sessões no teste</th><th>aponta B</th><th>empata ou aponta A</th></tr></thead>
+    <tbody>
+      <tr><td>300</td><td>66,3%</td><td>33,7%</td></tr>
+      <tr><td>1.000</td><td>77,0%</td><td>23,0%</td></tr>
+      <tr><td>3.000</td><td>85,3%</td><td>14,7%</td></tr>
+      <tr class="us"><td>10.000</td><td>99,3%</td><td>0,7%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Uma melhora de 0,055 no NDCG precisa de cerca de 10.000 sessões para aparecer com segurança nesse modelo. Por isso as empresas usam os julgamentos para triagem rápida e reservam o A/B para as poucas mudanças que passaram por ela.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">As decisões de cada costura</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>costura</th><th>opção barata</th><th>opção cara</th><th>o que decide</th></tr></thead>
+    <tbody>
+      <tr><td>dedup</td><td>hash exato</td><td>SimHash com limiar</td><td>quantas cópias existem × quantos originais você aceita perder</td></tr>
+      <tr><td>refresh</td><td>longo (minutos)</td><td>curto (1 s) + merge</td><td>quanto vale a página aparecer rápido × escrita e segmentos</td></tr>
+      <tr><td>ranking</td><td>só BM25</td><td>janela de candidatos + ranker</td><td>CPU por consulta × qualidade; a janela é o parâmetro</td></tr>
+      <tr><td>partição</td><td>por termo (poucos shards por consulta)</td><td>por documento + réplicas</td><td>rede e pontos quentes × fan-out e cauda</td></tr>
+      <tr><td>cauda</td><td>esperar todos</td><td>hedge + prazo + parcial</td><td>quanto do top-10 você aceita perder por latência</td></tr>
+      <tr><td>cache</td><td>TTL</td><td>invalidação por termo ou por versão</td><td>frescor exigido × taxa de acerto</td></tr>
+      <tr><td>avaliação</td><td>julgamentos offline</td><td>A/B com tráfego real</td><td>velocidade de iteração × confiança no resultado</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="case-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="case-h">Como o mercado usa</h2>
+  <div class="cases">
+    <div class="case"><span class="who">Google · palestra de Jeff Dean (WSDM 2009)</span><h3>Índice por documento, réplicas e cache</h3>
+      <p><b>Escolha:</b> a palestra descreve a evolução do índice para partição por documento, muitas réplicas de cada shard, cache de resultados na frente e, depois, o índice inteiro em memória.</p>
+      <p><b>Por quê:</b> o volume de consultas cresce mais rápido que o índice; réplicas e cache absorvem consultas, shards absorvem documentos (cenários 3 e 4).</p>
+      <p><b>Trade-off:</b> cada consulta toca todos os shards, e a cauda passa a ser o problema.</p></div>
+    <div class="case"><span class="who">Elastic · Elasticsearch</span><h3>Busca "quase em tempo real" por refresh</h3>
+      <p><b>Escolha:</b> o Lucene só enxerga segmentos fechados; o Elasticsearch faz refresh a cada segundo e junta segmentos em segundo plano.</p>
+      <p><b>Por quê:</b> escrever segmentos imutáveis é barato e seguro; o merge recupera a velocidade de leitura (cenário 1).</p>
+      <p><b>Trade-off:</b> em ingestão pesada, o refresh de 1 s gera muitos segmentos pequenos, e a recomendação é aumentá-lo durante a carga.</p></div>
+    <div class="case"><span class="who">Vespa · Yahoo</span><h3>Fases de ranking declaradas no esquema</h3>
+      <p><b>Escolha:</b> o perfil de ranking do Vespa tem <code>first-phase</code> (barata, em todos os que casam) e <code>second-phase</code> (cara, só nos melhores de cada nó).</p>
+      <p><b>Por quê:</b> o modelo caro (árvores de gradiente, redes) só cabe no orçamento numa janela pequena (cenário 2).</p>
+      <p><b>Trade-off:</b> se a primeira fase for ruim, a segunda nunca vê o resultado certo.</p></div>
+    <div class="case"><span class="who">Netflix · blog de engenharia</span><h3>Interleaving antes do A/B</h3>
+      <p><b>Escolha:</b> o time de personalização descreveu o uso de interleaving (misturar as listas de dois rankers na mesma tela) para filtrar candidatos antes do A/B.</p>
+      <p><b>Por quê:</b> o A/B precisa de muito tráfego para diferenças pequenas (cenário 5); a comparação dentro da mesma sessão elimina a variação entre pessoas.</p>
+      <p><b>Trade-off:</b> interleaving diz qual lista é preferida, não o impacto em métricas de negócio; o A/B continua sendo a decisão final.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os valores padrão aparecem só onde são estáveis; versões mudam, então confira a documentação da que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Elasticsearch / OpenSearch</td><td class="param"><code>index.refresh_interval</code></td><td>de quanto em quanto tempo um segmento novo fica pesquisável</td><td><code>1s</code></td><td>manter 1 s numa carga em lote; durante a carga, aumente ou use <code>-1</code> e volte depois</td></tr>
+      <tr><td>Elasticsearch / OpenSearch</td><td class="param"><code>index.number_of_shards</code></td><td>em quantos pedaços o índice é dividido (por documento)</td><td>1</td><td>escolher demais "para crescer": cada shard custa memória e entra em toda consulta</td></tr>
+      <tr><td>Elasticsearch / OpenSearch</td><td class="param"><code>index.number_of_replicas</code></td><td>cópias de cada shard, para leitura e falha</td><td>1</td><td>contar réplicas como capacidade de escrita: toda escrita vai para todas</td></tr>
+      <tr><td>Lucene (TieredMergePolicy)</td><td class="param"><code>segments_per_tier</code></td><td>quantos segmentos parecidos ficam antes de um merge</td><td>10</td><td>baixar para ler mais rápido e multiplicar a escrita</td></tr>
+      <tr><td>Lucene (TieredMergePolicy)</td><td class="param"><code>max_merged_segment</code></td><td>tamanho máximo de um segmento produzido por merge</td><td>5 GB</td><td><code>force_merge</code> para 1 segmento num índice que ainda recebe escrita</td></tr>
+      <tr><td>Elasticsearch / Lucene</td><td class="param">similaridade BM25: <code>k1</code>, <code>b</code></td><td>saturação do tf e peso do tamanho da página</td><td>1,2 · 0,75</td><td>mexer nos dois sem um conjunto de julgamentos para medir</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>rescore.window_size</code></td><td>quantos candidatos por shard a segunda fase reordena</td><td>10</td><td>janela de 10 com um ranker que precisa promover o 40º (cenário 2)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>allow_partial_search_results</code></td><td>responde mesmo se algum shard falhar ou estourar o tempo</td><td><code>true</code></td><td>não mostrar ao cliente que a resposta foi parcial (campo <code>_shards</code>)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>indices.requests.cache.size</code></td><td>cache de resultados por shard, invalidado quando o shard faz refresh</td><td>1% do heap</td><td>esperar acerto alto com refresh de 1 s e escrita constante (cenário 4)</td></tr>
+      <tr><td>Vespa</td><td class="param"><code>second-phase</code> · <code>rerank-count</code></td><td>quantos candidatos por nó vão para a fase cara</td><td>100</td><td>aumentar sem medir a latência da cauda por nó</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Índice é deploy</h3><p>Mudança de analisador, de dedup ou de ranker entra por canário, comparando o top-10 das consultas mais populares entre a versão velha e a nova (<a href="../resilience/57-progressive-delivery.html">exemplo 57</a>).</p></div>
+    <div class="note"><h3>Mostre que foi parcial</h3><p>Resposta com shard faltando é aceitável se o sistema registra e mede quantas foram parciais; sem isso, um shard doente vira qualidade pior sem alarme.</p></div>
+    <div class="note"><h3>Conjunto de julgamentos versionado</h3><p>As consultas julgadas e o NDCG de cada versão do ranker ficam guardados; toda mudança roda contra eles antes de ir para A/B.</p></div>
+    <div class="note"><h3>Frescor por classe de consulta</h3><p>Notícia e preço pedem TTL curto ou invalidação; consultas estáveis aguentam TTL longo. Um único TTL para tudo erra para os dois lados.</p></div>
+    <div class="note"><h3>Latência com e sem cache</h3><p>O p99 das consultas que passam do cache é o que mede a saúde dos shards; o p99 geral esconde a cauda atrás dos acertos (<a href="../observability/95-slo-error-budgets.html">exemplo 95</a>).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Desenhe um buscador de ponta a ponta em cinco minutos.</summary>
+    <p>Crawler e fila de URLs, parser, dedup, indexador gerando segmentos; índice particionado por documento com réplicas; agregador que faz scatter-gather; ranker em duas fases; cache de resultados na frente; logs de clique alimentando o treino. Depois, aprofunde onde o entrevistador apontar.</p></details>
+  <details><summary>Por que não usar o ranker caro em todas as páginas que casam?</summary>
+    <p>Porque a consulta casa com milhões de páginas e o ranker custa por página. A primeira fase barata escolhe uma janela de candidatos; no cenário 2, 100 candidatos dão NDCG 0,660 e 300 dão 0,662.</p>
+    <p class="pit"><b>Erro comum:</b> reordenar só o top-10 e esperar melhora; o ranker não promove o que não recebeu.</p></details>
+  <details><summary>Como você evita mostrar a mesma página duas vezes?</summary>
+    <p>Dedup na ingestão: hash exato para cópias idênticas e SimHash (ou MinHash) para quase-cópias, com limiar escolhido medindo originais perdidos. No cenário 1, sem dedup, 70 de 100 consultas mostravam o mesmo texto duas vezes.</p></details>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Particionar o índice por documento ou por termo?</summary>
+    <p>Por documento, na maioria dos casos: cada shard responde com poucos resultados e a carga fica igual. Por termo, a consulta toca menos shards, mas as listas inteiras atravessam a rede e o termo popular vira ponto quente (cenário 3: 11,4% do trabalho num shard, contra 6,6%).</p>
+    <p class="fu"><b>Follow-up:</b> e a cauda do fan-out? Hedge em outra réplica e prazo com resposta parcial.</p></details>
+  <details><summary>Como uma página nova aparece no resultado em segundos?</summary>
+    <p>O indexador escreve segmentos pequenos a cada refresh e um merge em segundo plano junta os segmentos. Refresh curto dá frescor e custa escrita (cenário 1: 2,98× com refresh de 1 s).</p></details>
+  <details><summary>Como manter um cache de resultados sem servir resultado velho?</summary>
+    <p>Invalidando por versão do índice ou pelos termos das páginas novas, ou aceitando um TTL curto. No cenário 4, sem invalidação 44,32% das respostas estavam velhas; por termo, 0% com 58,5% de acerto.</p>
+    <p class="pit"><b>Erro comum:</b> medir só a taxa de acerto do cache.</p></details>
+  <details><summary>Dá para treinar o ranker só com cliques?</summary>
+    <p>Dá, corrigindo o viés de posição: a página no topo recebe clique por estar no topo. No cenário 5, uma página nota 3 recebe 76,1% de cliques em 1º e 17,4% em 10º; dividindo pela chance de ser vista, a estimativa volta a 79,9%.</p></details>
+  <h3 class="iv-group">Follow-ups</h3>
+  <details><summary>Como você sabe que o ranker novo é melhor?</summary>
+    <p>Primeiro offline, com julgamentos (NDCG); depois com tráfego real. No cenário 5, uma melhora de 0,055 no NDCG precisou de 10.000 sessões para o A/B apontar o vencedor em 99,3% das repetições.</p></details>
+  <details><summary>Onde entra a busca vetorial nesse desenho?</summary>
+    <p>Como outra fonte de candidatos na primeira fase, ao lado do BM25, para consultas em que as palavras não batem mas o sentido sim. As listas são combinadas e a segunda fase reordena tudo junto; o índice vetorial em si está no <a href="../storage/64-vector-search.html">exemplo 64</a>.</p></details>
+  <details><summary>E o autocomplete?</summary>
+    <p>É um serviço separado, com índice de prefixos e popularidade das consultas, chamado a cada tecla; ele reduz consultas mal escritas antes de chegarem aqui (<a href="49-autocomplete.html">exemplo 49</a>).</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Demo</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: semente fixa 97; 40 tópicos com 30 palavras próprias e 8 do tópico vizinho, 2.000 palavras gerais com Zipf; 5% de spam curto que repete as palavras mais buscadas; 2.000 consultas de 2 ou 3 palavras com popularidade Zipf; BM25 com k1 = 1,2 e b = 0,75; ranker caro a 0,02 ms por página; latência dos shards e modelo de clique como descritos nos cenários 3 e 5. A saída é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/casestudies/searchengine/SearchEngineDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=97</code>. A demo leva cerca de 2 segundos.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  // Ilustração: mini-corpus próprio. BM25 e os mesmos pesos da segunda fase da demo.
+  const P = [
+    { t: 'Tutorial de Java: classes e objetos', w: 'java tutorial classes objetos linguagem programação java tutorial', a: .90, age: 400, topic: 'prog' },
+    { t: 'Java 21: novidades da linguagem', w: 'java linguagem novidades records threads virtuais java', a: .80, age: 20, topic: 'prog' },
+    { t: 'Ilha de Java: roteiro de viagem', w: 'ilha java indonésia viagem vulcão praia roteiro java', a: .70, age: 100, topic: 'viagem' },
+    { t: 'Café de Java: origem do grão', w: 'café java grão torra origem viagem fazenda', a: .50, age: 300, topic: 'café' },
+    { t: 'JAVA TUTORIAL GRÁTIS java java', w: 'java java java tutorial tutorial grátis download java linguagem', a: .05, age: 5, topic: 'spam', spam: true },
+    { t: 'Tutorial de Java: classes e objetos (espelho)', w: 'java tutorial classes objetos linguagem programação java tutorial', a: .30, age: 400, topic: 'prog', copy: true },
+    { t: 'Python para iniciantes', w: 'python tutorial iniciantes listas linguagem programação', a: .85, age: 60, topic: 'prog' },
+    { t: 'Píton: a cobra que não é venenosa', w: 'python píton cobra serpente constritora natureza', a: .60, age: 200, topic: 'cobra' },
+    { t: 'Python e Java lado a lado', w: 'python java linguagem comparação tutorial programação', a: .60, age: 30, topic: 'prog' },
+    { t: 'python python tutorial download grátis', w: 'python python python tutorial tutorial grátis download', a: .04, age: 3, topic: 'spam', spam: true },
+    { t: 'Concorrência em Java com threads virtuais', w: 'java threads concorrência linguagem novidades virtuais', a: .75, age: 45, topic: 'prog' },
+    { t: 'Python para iniciantes (cópia)', w: 'python tutorial iniciantes listas linguagem programação', a: .25, age: 60, topic: 'prog', copy: true },
+  ];
+  const Q = [
+    { w: 'java tutorial', intent: 'prog', want: 0 },
+    { w: 'java linguagem novidades', intent: 'prog', want: 1 },
+    { w: 'ilha java viagem', intent: 'viagem', want: 2 },
+    { w: 'python tutorial', intent: 'prog', want: 6 },
+  ];
+  const docs = P.map(p => p.w.split(' '));
+  const avg = docs.reduce((s, d) => s + d.length, 0) / docs.length;
+  let qi = 0, dedup = true, phase2 = true, k = 6;
+
+  function bm25(ids, terms) {
+    const N = ids.length, out = [];
+    for (const i of ids) {
+      let s = 0;
+      for (const t of terms) {
+        const df = ids.filter(j => docs[j].includes(t)).length;
+        if (!df) continue;
+        const tf = docs[i].filter(x => x === t).length;
+        if (!tf) continue;
+        const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
+        s += idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * docs[i].length / avg));
+      }
+      if (s > 0) out.push({ i, s });
+    }
+    return out.sort((a, b) => b.s - a.s || a.i - b.i);
+  }
+
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  function li(i, score, q, extra = '') {
+    const p = P[i];
+    const badges = (p.spam ? '<span class="badge spam">spam</span>' : '') + (p.copy ? '<span class="badge copy">cópia</span>' : '')
+      + (!p.spam && p.topic !== q.intent ? '<span class="badge off">outra intenção</span>' : '');
+    return `<li${extra}><span class="ti">${esc(p.t)}</span>${badges}<br><span class="sc">${score}</span></li>`;
+  }
+
+  function render() {
+    const q = Q[qi], terms = q.w.split(' ');
+    const ids = P.map((_, i) => i).filter(i => !(dedup && P[i].copy));
+    const h1 = bm25(ids, terms);
+    const cand = h1.slice(0, k);
+    document.getElementById('l1').innerHTML = h1.slice(0, 6).map((h, r) =>
+      li(h.i, 'BM25 ' + h.s.toFixed(2).replace('.', ','), q, r >= k && phase2 ? ' class="drop"' : '')).join('');
+    let top;
+    if (phase2) {
+      const max = cand[0].s;
+      top = cand.map(h => ({ i: h.i, s: 0.40 * h.s / max + 0.25 * P[h.i].a + 0.15 * Math.exp(-P[h.i].age / 90) + 0.20 * (P[h.i].topic === q.intent ? 1 : 0) }))
+        .sort((a, b) => b.s - a.s || a.i - b.i);
+      document.getElementById('l2').innerHTML = top.slice(0, 6).map(h => li(h.i, 'nota ' + h.s.toFixed(2).replace('.', ','), q)).join('');
+      document.getElementById('l2h').textContent = `Fase 2 · ranker (${cand.length} candidatos)`;
+    } else {
+      top = h1;
+      document.getElementById('l2').innerHTML = '<li class="empty" style="list-style:none;margin-left:-22px">Segunda fase desligada: a página mostra a lista do BM25.</li>';
+      document.getElementById('l2h').textContent = 'Fase 2 · desligada';
+    }
+    const first = top[0].i, ok = first === q.want;
+    document.getElementById('st-m').textContent = h1.length;
+    document.getElementById('st-c').textContent = dedup ? P.filter(p => p.copy).length : 0;
+    document.getElementById('st-r').textContent = phase2 ? cand.length : 0;
+    document.getElementById('st-ok').textContent = ok ? 'sim' : 'não';
+    const m = document.getElementById('sim-msg');
+    m.className = 'msg ' + (ok ? 'ok' : 'bad');
+    const why = P[first].spam ? 'o 1º lugar é spam que repete as palavras da consulta'
+      : P[first].copy ? 'o 1º lugar é uma cópia'
+      : P[first].topic !== q.intent ? 'o 1º lugar é de outra intenção (a palavra é ambígua)'
+      : 'o 1º lugar casa nas palavras, mas não é o que a pessoa procurava';
+    m.textContent = ok ? `"${P[first].t}" em 1º: palavras, autoridade, frescor e intenção concordam.`
+      : `Errou: ${why}. ` + (phase2 ? (k < 12 ? 'Com 1 candidato, a segunda fase não tem o que reordenar: aumente a janela.' : '') : 'Ligue a segunda fase.');
+  }
+
+  document.querySelectorAll('#qs button').forEach(b => b.addEventListener('click', () => {
+    qi = +b.dataset.q;
+    document.querySelectorAll('#qs button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    render();
+  }));
+  const tog = (id, set) => document.getElementById(id).addEventListener('click', e => {
+    const v = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+    e.currentTarget.setAttribute('aria-pressed', v); set(v); render();
+  });
+  tog('dedup', v => dedup = v);
+  tog('phase2', v => phase2 = v);
+  document.getElementById('kk').addEventListener('change', e => { k = +e.target.value; render(); });
+  render();
+})();
+</script>

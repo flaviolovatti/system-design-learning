@@ -11,14 +11,19 @@ import systemdesign.casestudies.collabedit.CollabEditDemo;
 import systemdesign.casestudies.crawler.CrawlerDemo;
 import systemdesign.casestudies.exchange.ExchangeDemo;
 import systemdesign.casestudies.filesync.FileSyncDemo;
+import systemdesign.casestudies.gameserver.GameServerDemo;
 import systemdesign.casestudies.geosearch.GeoSearchDemo;
 import systemdesign.casestudies.kvstore.KvStoreDemo;
 import systemdesign.casestudies.leaderboard.LeaderboardDemo;
+import systemdesign.casestudies.llmserving.LlmServingDemo;
 import systemdesign.casestudies.newsfeed.NewsFeedDemo;
 import systemdesign.casestudies.notifications.NotificationsDemo;
 import systemdesign.casestudies.payments.PaymentsDemo;
+import systemdesign.casestudies.recommendation.RecommendationDemo;
 import systemdesign.casestudies.ridematching.RideMatchingDemo;
+import systemdesign.casestudies.routing.MapsRoutingDemo;
 import systemdesign.casestudies.scheduler.SchedulerDemo;
+import systemdesign.casestudies.searchengine.SearchEngineDemo;
 import systemdesign.casestudies.ticketing.TicketingDemo;
 import systemdesign.casestudies.urlshortener.UrlShortenerDemo;
 import systemdesign.casestudies.videostreaming.VideoStreamingDemo;
@@ -217,7 +222,12 @@ public final class Launcher {
             new Example("92", "chaos", "Chaos engineering", "resilience/92-chaos-engineering.html", ChaosDemo::main),
             new Example("93", "api-gateway", "API gateway e BFF", "traffic/93-api-gateway.html", ApiGatewayDemo::main),
             new Example("94", "authorization", "Autorização: RBAC × ABAC × ReBAC (Zanzibar)", "traffic/94-authorization-zanzibar.html", AuthorizationDemo::main),
-            new Example("95", "slo", "SLOs, error budgets e alertas", "observability/95-slo-error-budgets.html", SloDemo::main)
+            new Example("95", "slo", "SLOs, error budgets e alertas", "observability/95-slo-error-budgets.html", SloDemo::main),
+            new Example("96", "routing", "Mapas e rotas (Dijkstra, A*, contraction hierarchies)", "casestudies/96-maps-routing.html", MapsRoutingDemo::main),
+            new Example("97", "search-engine", "Motor de busca de ponta a ponta", "casestudies/97-search-engine.html", SearchEngineDemo::main),
+            new Example("98", "recommendation", "Sistema de recomendação", "casestudies/98-recommendation-system.html", RecommendationDemo::main),
+            new Example("99", "game-server", "Servidor de jogo multiplayer", "casestudies/99-multiplayer-game-server.html", GameServerDemo::main),
+            new Example("100", "llm-serving", "Servindo LLMs: batching contínuo e KV cache", "casestudies/100-llm-serving.html", LlmServingDemo::main)
     );
 
     private Launcher() {

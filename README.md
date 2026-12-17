@@ -125,6 +125,11 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 93 | API gateway e BFF             | `traffic/apigateway`                                  | [docs](docs/traffic/93-api-gateway.html) |
 | 94 | Autorização: RBAC × ABAC × ReBAC (Zanzibar) | `traffic/authorization`                               | [docs](docs/traffic/94-authorization-zanzibar.html) |
 | 95 | SLOs, error budgets e alertas | `observability/slo`                                   | [docs](docs/observability/95-slo-error-budgets.html) |
+| 96 | Mapas e rotas (Dijkstra, A*, contraction hierarchies) | `casestudies/routing`                                 | [docs](docs/casestudies/96-maps-routing.html) |
+| 97 | Motor de busca de ponta a ponta | `casestudies/searchengine`                            | [docs](docs/casestudies/97-search-engine.html) |
+| 98 | Sistema de recomendação       | `casestudies/recommendation`                          | [docs](docs/casestudies/98-recommendation-system.html) |
+| 99 | Servidor de jogo multiplayer  | `casestudies/gameserver`                              | [docs](docs/casestudies/99-multiplayer-game-server.html) |
+| 100 | Servindo LLMs: batching contínuo e KV cache | `casestudies/llmserving`                              | [docs](docs/casestudies/100-llm-serving.html) |
 
 ## Estrutura
 
