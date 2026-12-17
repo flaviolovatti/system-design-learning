@@ -124,6 +124,7 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 92 | Chaos engineering             | `resilience/chaos`                                    | [docs](docs/resilience/92-chaos-engineering.html) |
 | 93 | API gateway e BFF             | `traffic/apigateway`                                  | [docs](docs/traffic/93-api-gateway.html) |
 | 94 | Autorização: RBAC × ABAC × ReBAC (Zanzibar) | `traffic/authorization`                               | [docs](docs/traffic/94-authorization-zanzibar.html) |
+| 95 | SLOs, error budgets e alertas | `observability/slo`                                   | [docs](docs/observability/95-slo-error-budgets.html) |
 
 ## Estrutura
 

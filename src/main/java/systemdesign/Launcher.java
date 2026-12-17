@@ -41,6 +41,7 @@ import systemdesign.messaging.timingwheel.TimingWheelDemo;
 import systemdesign.messaging.twophasecommit.TwoPhaseCommitDemo;
 import systemdesign.observability.logs.LogsDemo;
 import systemdesign.observability.metrics.MetricsDemo;
+import systemdesign.observability.slo.SloDemo;
 import systemdesign.observability.tracing.TracingDemo;
 import systemdesign.partitioning.actors.VirtualActorsDemo;
 import systemdesign.partitioning.bft.BftDemo;
@@ -215,7 +216,8 @@ public final class Launcher {
             new Example("91", "pregel", "Processamento de grafos / PageRank (Pregel)", "dataprocessing/91-graph-processing.html", PregelDemo::main),
             new Example("92", "chaos", "Chaos engineering", "resilience/92-chaos-engineering.html", ChaosDemo::main),
             new Example("93", "api-gateway", "API gateway e BFF", "traffic/93-api-gateway.html", ApiGatewayDemo::main),
-            new Example("94", "authorization", "Autorização: RBAC × ABAC × ReBAC (Zanzibar)", "traffic/94-authorization-zanzibar.html", AuthorizationDemo::main)
+            new Example("94", "authorization", "Autorização: RBAC × ABAC × ReBAC (Zanzibar)", "traffic/94-authorization-zanzibar.html", AuthorizationDemo::main),
+            new Example("95", "slo", "SLOs, error budgets e alertas", "observability/95-slo-error-budgets.html", SloDemo::main)
     );
 
     private Launcher() {

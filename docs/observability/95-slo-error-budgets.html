@@ -1,0 +1,922 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SLOs e Error Budgets</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento verde-floresta do tema observabilidade (exemplos 55, 56, 72, 95).
+   Simulador no topo (bancada de alertas + calculadora); depois SLI → noves → janela → burn rate → regras → tráfego baixo → política → SLO composto → SLA → comparação → mercado → configurações → produção → entrevista.
+   Gráfico: par azul/laranja da página 55 (--s1/--s2), revalidado com o validador da skill dataviz em claro e escuro; o acento não é cor de série. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1B5E20;
+  --accent-soft: #DCEFDD;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #7CC48A; --accent-soft: #16301A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #7CC48A; --accent-soft: #16301A; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"], button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="number"] { font: 500 0.88rem var(--font-mono); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 7em; max-width: 100%; }
+.panel[hidden] { display: none; }
+.panel { display: flex; flex-direction: column; gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.tablist { display: flex; flex-wrap: wrap; gap: 6px; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.88rem; }
+.checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.band { fill: var(--line); opacity: 0.55; }
+.zero { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+#aTable { min-width: 760px; }
+#aTable td:first-child { min-width: 210px; }
+td.na { color: var(--muted); }
+td.hit { color: var(--ok); font-weight: 600; }
+td.miss { color: var(--bad); font-weight: 600; }
+td.noisy { color: var(--warn); font-weight: 600; }
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="55-metrics-timeseries.html">55 · Métricas e séries temporais</a>
+    <a href="56-distributed-tracing.html">56 · Tracing distribuído</a>
+    <a href="72-log-pipeline.html">72 · Pipeline de logs</a>
+    <a href="95-slo-error-budgets.html" aria-current="page">95 · SLOs e error budgets</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 95 · observabilidade</span>
+  <h1>SLOs, error budgets e alertas</h1>
+  <p class="lede">Um <strong>SLI</strong> mede a fração de requisições boas entre as válidas. O <strong>SLO</strong> diz quanto dessa fração basta, numa janela: 99,9% em 30 dias, por exemplo. O que sobra até 100% é o <strong>error budget</strong>, a quantidade de falha que o time pode gastar com deploys, experimentos e azar. Com o budget definido, o alerta deixa de perguntar "a taxa de erro está alta?" e passa a perguntar "neste ritmo, o budget acaba antes do fim da janela?". Esse ritmo é o <strong>burn rate</strong>, e é ele que separa o incidente que precisa acordar alguém do pico de dois minutos que não precisa.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Mexa na bancada</h2>
+  <p>Trinta dias de tráfego minuto a minuto, com cinco incidentes conhecidos, um deploy diário que faz 2% de erro por 4 minutos às 14h e 0,02% de erro de fundo. Cada regra de alerta roda sobre a mesma série. Ligue e desligue incidentes, troque o alvo e veja quem alerta, quanto demora e quantas vezes acorda alguém à toa.</p>
+  <div class="sim">
+    <div class="tablist" role="tablist" aria-label="Simuladores">
+      <button role="tab" id="tabA" aria-selected="true" aria-controls="panA">Bancada de alertas</button>
+      <button role="tab" id="tabB" aria-selected="false" aria-controls="panB">Calculadora de budget</button>
+    </div>
+
+    <div class="panel" id="panA" role="tabpanel" aria-labelledby="tabA">
+      <div class="row">
+        <div><span class="group-label">alvo do SLO (30 dias)</span>
+          <select id="aSlo">
+            <option value="0.99">99%</option>
+            <option value="0.995">99,5%</option>
+            <option value="0.999" selected>99,9%</option>
+            <option value="0.9995">99,95%</option>
+            <option value="0.9999">99,99%</option>
+          </select></div>
+        <div><span class="group-label">marcar no gráfico os disparos de</span>
+          <select id="aRule"></select></div>
+      </div>
+      <div><span class="group-label">incidentes e ruído na série</span>
+        <div class="checks" id="aInc"></div></div>
+      <div class="stats">
+        <div class="stat"><span class="l">budget do mês</span><span class="n" id="oBudget">—</span></div>
+        <div class="stat"><span class="l">budget restante no dia 30</span><span class="n" id="oLeft">—</span></div>
+        <div class="stat"><span class="l">disparos da regra marcada</span><span class="n" id="oFires">—</span></div>
+        <div class="stat"><span class="l">disparos falsos dela</span><span class="n" id="oFalse">—</span></div>
+      </div>
+      <div class="table-wrap"><table class="num" id="aTable">
+        <thead><tr><th>regra</th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th><th>reset de A</th><th>falsos</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p class="hint" id="aCons"></p>
+      <div class="chart" id="bChart">
+        <div class="legend"><span><i class="key-line" style="background:var(--s1)"></i>budget restante (janela de 30 dias)</span><span><i class="dot" style="background:var(--s2)"></i>a regra marcada começa a disparar</span><span><i class="key-line" style="background:var(--line);height:10px"></i>incidente</span></div>
+        <svg id="bSvg" viewBox="0 0 720 260" tabindex="0" role="img" aria-label="Budget restante ao longo dos 30 dias, caindo em cada incidente, com os disparos da regra marcada."></svg>
+        <div class="tip" id="bTip"></div>
+      </div>
+      <div class="msg idle" id="aMsg" aria-live="polite"></div>
+    </div>
+
+    <div class="panel" id="panB" role="tabpanel" aria-labelledby="tabB" hidden>
+      <div class="row">
+        <div><span class="group-label">alvo</span>
+          <select id="cT">
+            <option value="0.99">99%</option><option value="0.995">99,5%</option><option value="0.999" selected>99,9%</option>
+            <option value="0.9995">99,95%</option><option value="0.9999">99,99%</option><option value="0.99999">99,999%</option>
+          </select></div>
+        <div><span class="group-label">janela</span>
+          <select id="cW"><option value="30" selected>30 dias</option><option value="28">28 dias</option><option value="7">7 dias</option><option value="1">1 dia</option></select></div>
+        <div><span class="group-label">tráfego (req/s)</span><input type="number" id="cR" value="1000" min="1" step="100"></div>
+        <div><span class="group-label">uma queda de (min)</span><input type="number" id="cQ" value="20" min="0" step="1"></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="l">indisponibilidade permitida</span><span class="n" id="oMin">—</span></div>
+        <div class="stat"><span class="l">requisições que podem falhar</span><span class="n" id="oReq">—</span></div>
+        <div class="stat"><span class="l">a queda consome</span><span class="n" id="oQ">—</span></div>
+      </div>
+      <div class="msg idle" id="cMsg" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sli-h">
+  <span class="eyebrow">A medida</span>
+  <h2 id="sli-h">SLI: o que conta como falha, e onde se mede</h2>
+  <p>Um SLI útil é uma razão: <strong>eventos bons ÷ eventos válidos</strong>. Parece trivial, mas cada palavra é uma decisão. Health checks do balanceador são válidos? Um 404 de um cliente que digitou errado é falha do serviço? Uma resposta 200 que levou 4 segundos é boa? E a requisição que nunca chegou porque a CDN caiu? O cenário 2 mede o mesmo dia de cinco jeitos, com dois problemas reais no meio: o banco fica lento das 10:00 às 10:40 e a CDN perde 60% das requisições das 15:00 às 15:25.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 960 300" role="img" aria-label="Caminho de uma requisição do usuário até o banco, com os quatro pontos onde um SLI pode ser medido.">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <rect class="sbox" x="20" y="110" width="140" height="60" rx="10"/>
+        <text class="t-title" x="90" y="136" text-anchor="middle">usuário</text>
+        <text class="t-small" x="90" y="155" text-anchor="middle">navegador ou app</text>
+        <rect class="sbox" x="220" y="110" width="140" height="60" rx="10"/>
+        <text class="t-title" x="290" y="136" text-anchor="middle">CDN / DNS</text>
+        <text class="t-small" x="290" y="155" text-anchor="middle">borda</text>
+        <rect class="sbox-acc" x="420" y="110" width="150" height="60" rx="10"/>
+        <text class="t-title" x="495" y="136" text-anchor="middle">balanceador</text>
+        <text class="t-small" x="495" y="155" text-anchor="middle">log de acesso, contadores</text>
+        <rect class="sbox" x="630" y="110" width="140" height="60" rx="10"/>
+        <text class="t-title" x="700" y="136" text-anchor="middle">serviço</text>
+        <text class="t-small" x="700" y="155" text-anchor="middle">4xx, 5xx, latência</text>
+        <rect class="sbox" x="830" y="110" width="110" height="60" rx="10"/>
+        <text class="t-title" x="885" y="136" text-anchor="middle">banco</text>
+        <text class="t-small" x="885" y="155" text-anchor="middle">lento 10:00–10:40</text>
+        <path class="edge" d="M160,140 H216" marker-end="url(#ar)"/>
+        <path class="edge" d="M360,140 H416" marker-end="url(#ar)"/>
+        <path class="edge" d="M570,140 H626" marker-end="url(#ar)"/>
+        <path class="edge" d="M770,140 H826" marker-end="url(#ar)"/>
+        <text class="t-bad" x="390" y="100" text-anchor="middle">60% perdidas</text>
+        <text class="t-small" x="390" y="86" text-anchor="middle">15:00–15:25</text>
+        <rect class="sbox-soft" x="220" y="225" width="140" height="50" rx="10"/>
+        <text class="t-title" x="290" y="247" text-anchor="middle">sonda sintética</text>
+        <text class="t-small" x="290" y="264" text-anchor="middle">3 por minuto, /health</text>
+        <path class="edge" d="M290,225 V174" marker-end="url(#ar)"/>
+        <text class="t-accent" x="90" y="40" text-anchor="middle">RUM</text>
+        <text class="t-small" x="90" y="58" text-anchor="middle">vê o que chegou ao usuário,</text>
+        <text class="t-small" x="90" y="74" text-anchor="middle">inclusive a rede ruim dele</text>
+        <path class="edge-acc" d="M90,80 V106" marker-end="url(#ara)"/>
+        <text class="t-accent" x="495" y="40" text-anchor="middle">BONS / VÁLIDOS · LATÊNCIA POR LIMIAR</text>
+        <text class="t-small" x="495" y="58" text-anchor="middle">sem health check, sem 4xx;</text>
+        <text class="t-small" x="495" y="74" text-anchor="middle">não vê o que não chegou</text>
+        <path class="edge-acc" d="M495,80 V106" marker-end="url(#ara)"/>
+        <text class="t-accent" x="290" y="210" text-anchor="end" dx="-80">SINTÉTICO</text>
+        <text class="t-small" x="540" y="240">a sonda passa pela borda mas não toca o banco:</text>
+        <text class="t-small" x="540" y="256">vê a CDN fora, não vê o banco lento</text>
+      </svg>
+    </div>
+    <figcaption>Quatro pontos de medida no mesmo caminho. O cenário 2 conta cada minuto do dia em cada um deles (<code>SliModel.measure()</code>).</figcaption>
+  </figure>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>definição do SLI</th><th>dia inteiro</th><th>banco lento</th><th>CDN fora</th></tr></thead>
+    <tbody>
+      <tr><td>balanceador, ingênuo (tudo conta, 4xx é erro)</td><td>97,051%</td><td>97,024%</td><td>97,129%</td></tr>
+      <tr class="us"><td>balanceador, bons/válidos (sem health check, sem 4xx)</td><td>99,948%</td><td>99,948%</td><td>99,948%</td></tr>
+      <tr><td>balanceador, válida <em>e</em> abaixo de 300 ms</td><td>98,325%</td><td>69,964%</td><td>99,449%</td></tr>
+      <tr><td>cliente (RUM): o que chegou ao navegador</td><td>98,193%</td><td>99,639%</td><td>39,130%</td></tr>
+      <tr><td>sintético: 3 sondas/min no <code>/health</code></td><td>98,843%</td><td>100,000%</td><td>33,333%</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>4xx é do cliente</h3><p>Contar os 3% de 4xx como falha leva o SLI ingênuo a 97,05% num dia sem nenhum problema do serviço: um alvo de 99,9% fica impossível. A exceção é o 429 do seu próprio rate limit (<a href="../ratelimiting/01-rate-limiter-token-bucket.html">exemplo 01</a>), que é falha sua quando o limite está errado.</p></div>
+    <div class="note"><h3>O balanceador é cego para o que não chega</h3><p>Durante os 25 minutos de CDN fora, 120.000 requisições nunca chegaram, e o balanceador continuou marcando 99,95%. RUM viu 39,13%; a sonda sintética, 33,33%.</p></div>
+    <div class="note"><h3>Disponibilidade não vê lentidão</h3><p>O banco lento devolve 200 em 4 segundos. O SLI de disponibilidade não muda; o de latência por limiar cai para 69,96% naqueles 40 minutos. A cauda e por que a média engana estão no <a href="../traffic/53-tail-latency.html">exemplo 53</a>.</p></div>
+    <div class="note"><h3>RUM tem piso, sintético tem resolução</h3><p>RUM inclui 0,3% de falhas da rede do próprio usuário: piso de 99,65% num dia perfeito. A sonda faz 4.320 chamadas por dia, então cada falha vale 0,023%, e o <code>/health</code> nunca toca o banco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="nines-h">
+  <span class="eyebrow">O alvo</span>
+  <h2 id="nines-h">Quanto cabe em cada nove</h2>
+  <p>O budget é só <code>(1 − alvo) × janela</code>. A conta é simples; o que surpreende é a escala. Cada nove a mais divide o budget por 10, e acima de 99,99% ele fica menor que o tempo de detectar e reverter um deploy ruim.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>alvo</th><th>30 dias</th><th>28 dias</th><th>7 dias</th><th>1 dia</th><th>falhas em 30 dias a 1.000 req/s</th></tr></thead>
+    <tbody>
+      <tr><td>99%</td><td>7 h 12 min</td><td>6 h 43 min</td><td>1 h 41 min</td><td>14,4 min</td><td>25.920.000</td></tr>
+      <tr><td>99,5%</td><td>3 h 36 min</td><td>3 h 22 min</td><td>50,4 min</td><td>7,2 min</td><td>12.960.000</td></tr>
+      <tr class="us"><td>99,9%</td><td>43,2 min</td><td>40,3 min</td><td>10,1 min</td><td>1,4 min</td><td>2.592.000</td></tr>
+      <tr><td>99,95%</td><td>21,6 min</td><td>20,2 min</td><td>5,0 min</td><td>43 s</td><td>1.296.000</td></tr>
+      <tr><td>99,99%</td><td>4,3 min</td><td>4,0 min</td><td>1,0 min</td><td>9 s</td><td>259.200</td></tr>
+      <tr><td>99,999%</td><td>26 s</td><td>24 s</td><td>6 s</td><td>1 s</td><td>25.920</td></tr>
+    </tbody>
+  </table></div>
+  <p>Uma queda de 20 minutos consome 46% do budget de 99,9% e 463% do de 99,99%. Com 99,99% (4,32 min por mês), uma queda detectada em 5 minutos e revertida em mais 5 já gasta 231% do budget. Por isso o alvo vem do que o usuário percebe e do que a arquitetura consegue entregar, não de "quanto mais noves, melhor".</p>
+</section>
+
+<section aria-labelledby="win-h">
+  <span class="eyebrow">A janela</span>
+  <h2 id="win-h">Janela rolante × mês calendário</h2>
+  <p>O cenário 3 põe duas quedas a seis dias de distância: 35 minutos em 29 de janeiro e 25 minutos em 3 de fevereiro, com SLO de 99,9%. Medido por mês calendário, cada mês cumpre o SLO. Medido nos últimos 30 dias, o usuário teve 60 minutos de queda em menos de uma semana.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>janela</th><th>budget</th><th>pior momento</th><th>dias violado</th><th>veredito</th></tr></thead>
+    <tbody>
+      <tr><td>calendário, janeiro</td><td>44,64 min</td><td>35 min (78%)</td><td>0</td><td><span class="pill ok">cumprido</span></td></tr>
+      <tr><td>calendário, fevereiro</td><td>40,32 min</td><td>25 min (62%)</td><td>0</td><td><span class="pill ok">cumprido</span></td></tr>
+      <tr class="us"><td>rolante, 30 dias</td><td>43,20 min</td><td>60 min (139%)</td><td>25 (3/fev a 27/fev)</td><td><span class="pill bad">violado</span></td></tr>
+      <tr><td>rolante, 28 dias</td><td>40,32 min</td><td>60 min (149%)</td><td>23 (3/fev a 25/fev)</td><td><span class="pill bad">violado</span></td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Calendário zera a memória</h3><p>Em 1º de fevereiro o budget volta a 100%, e os 35 minutos de 29 de janeiro somem da conta. É o formato natural de um SLA com fatura mensal (cenário 8), mas é ruim para decidir se dá para fazer deploy hoje.</p></div>
+    <div class="note"><h3>28 dias tem sempre quatro fins de semana</h3><p>Uma janela de 28 dias contém o mesmo número de cada dia da semana, então o padrão semanal de tráfego não muda o denominador. 30 dias é mais fácil de explicar. As duas são rolantes; o que importa é escolher uma e não trocar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="burn-h">
+  <span class="eyebrow">O ritmo</span>
+  <h2 id="burn-h">Burn rate: a que velocidade o budget está acabando</h2>
+  <p>Burn rate é a taxa de erro observada dividida pela taxa permitida. Burn 1 gasta o budget inteiro exatamente no fim da janela. Burn 14,4 numa janela de 1 hora significa que aquela hora gastou 2% do budget de 30 dias (14,4 × 1 h ÷ 720 h). Burn 6 por 6 horas gasta 5%; burn 1 por 3 dias, 10%. Esses três pares são os da recomendação do SRE Workbook do Google, e são os que a bancada usa.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 960 330" role="img" aria-label="Contadores de requisições boas e válidas alimentam janelas de 5 minutos a 3 dias; pares de janela longa e curta disparam page ou ticket.">
+        <rect class="sbox" x="20" y="130" width="160" height="70" rx="10"/>
+        <text class="t-title" x="100" y="158" text-anchor="middle">contadores</text>
+        <text class="t-mono" x="100" y="178" text-anchor="middle">válidas, erros</text>
+        <text class="t-small" x="100" y="222" text-anchor="middle">por minuto</text>
+        <rect class="sbox-soft" x="250" y="20" width="200" height="290" rx="12"/>
+        <text class="t-accent" x="350" y="44" text-anchor="middle">JANELAS · Burn.ratio()</text>
+        <g class="t-mono">
+          <text x="270" y="80">5 min</text><text x="270" y="118">30 min</text><text x="270" y="156">1 h</text>
+          <text x="270" y="194">6 h</text><text x="270" y="232">3 dias</text>
+        </g>
+        <text class="t-small" x="270" y="270">soma de prefixo:</text>
+        <text class="t-small" x="270" y="288">qualquer janela custa O(1)</text>
+        <path class="edge" d="M180,165 H246" marker-end="url(#ar)"/>
+        <rect class="sbox-acc" x="520" y="54" width="230" height="60" rx="10"/>
+        <text class="t-title" x="635" y="78" text-anchor="middle">1 h &gt; 14,4 e 5 min &gt; 14,4</text>
+        <text class="t-small" x="635" y="98" text-anchor="middle">2% do budget em 1 hora</text>
+        <rect class="sbox-acc" x="520" y="134" width="230" height="60" rx="10"/>
+        <text class="t-title" x="635" y="158" text-anchor="middle">6 h &gt; 6 e 30 min &gt; 6</text>
+        <text class="t-small" x="635" y="178" text-anchor="middle">5% do budget em 6 horas</text>
+        <rect class="sbox" x="520" y="214" width="230" height="60" rx="10"/>
+        <text class="t-title" x="635" y="238" text-anchor="middle">3 dias &gt; 1 e 6 h &gt; 1</text>
+        <text class="t-small" x="635" y="258" text-anchor="middle">10% do budget em 3 dias</text>
+        <path class="edge" d="M450,84 H516" marker-end="url(#ar)"/>
+        <path class="edge" d="M450,164 H516" marker-end="url(#ar)"/>
+        <path class="edge" d="M450,244 H516" marker-end="url(#ar)"/>
+        <rect class="sbox" x="820" y="94" width="120" height="60" rx="10"/>
+        <text class="t-bad" x="880" y="120" text-anchor="middle">page</text>
+        <text class="t-small" x="880" y="139" text-anchor="middle">acorda alguém</text>
+        <rect class="sbox" x="820" y="214" width="120" height="60" rx="10"/>
+        <text class="t-warn" x="880" y="240" text-anchor="middle">ticket</text>
+        <text class="t-small" x="880" y="259" text-anchor="middle">horário comercial</text>
+        <path class="edge-acc" d="M750,84 H785 V114 H816" marker-end="url(#ara)"/>
+        <path class="edge-acc" d="M750,164 H785 V134 H816" marker-end="url(#ara)"/>
+        <path class="edge" d="M750,244 H816" marker-end="url(#ar)"/>
+      </svg>
+    </div>
+    <figcaption>A janela longa prova que já se gastou budget de verdade; a curta, com 1/12 do tamanho, prova que ainda está gastando. Sem a curta, o alerta continua tocando depois que o problema acabou (<code>Rules.Pair</code>).</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">observability/slo/Burn.java</span>
+<pre><span class="c">// taxa de erro na janela de w minutos que termina em m</span>
+<span class="k">double</span> ratio(<span class="k">int</span> m, <span class="k">int</span> w) {
+    <span class="k">int</span> a = Math.max(0, m - w + 1);
+    <span class="k">double</span> r = pr[m + 1] - pr[a];
+    <span class="k">return</span> r == 0 ? 0 : (pe[m + 1] - pe[a]) / r;
+}
+
+<span class="hl"><span class="k">double</span> burn(<span class="k">int</span> m, <span class="k">int</span> w) { <span class="k">return</span> ratio(m, w) / budget; }</span>
+</pre></div>
+    <div class="codecol"><span class="file-tag">observability/slo/Rules.java</span>
+<pre><span class="k">record</span> Pair(<span class="k">int</span> longW, <span class="k">int</span> shortW, <span class="k">double</span> burn) {
+    <span class="k">boolean</span> fires(Burn b, <span class="k">int</span> m) {
+<span class="hl">        <span class="k">return</span> b.burn(m, longW) &gt; burn &amp;&amp; b.burn(m, shortW) &gt; burn;</span>
+    }
+}
+<span class="k">static final</span> MultiWindow PAGE = <span class="k">new</span> MultiWindow(<span class="c">"page"</span>,
+    List.of(<span class="k">new</span> Pair(60, 5, 14.4), <span class="k">new</span> Pair(360, 30, 6)), 0);
+<span class="k">static final</span> MultiWindow TICKET = <span class="k">new</span> MultiWindow(<span class="c">"ticket"</span>,
+    List.of(<span class="k">new</span> Pair(3 * 1440, 360, 1)), 0);
+</pre></div>
+  </div>
+</section>
+
+<section aria-labelledby="rules-h">
+  <span class="eyebrow">Os alertas</span>
+  <h2 id="rules-h">Cinco regras, a mesma série</h2>
+  <p>A bancada do cenário 5 tem 8.000 req/min de dia e 3.000 à noite (255.600.000 requisições em 30 dias, budget de 255.600 erros com 99,9%). Os incidentes vão do óbvio ao traiçoeiro: E é um pico que gasta 0,3% do budget e não deveria acordar ninguém; C e D gastam quase metade do budget cada um sem nunca passar de 0,5% de erro.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>incidente</th><th>início</th><th>burn</th><th>budget consumido</th></tr></thead>
+    <tbody>
+      <tr><td>A · queda total por 10 min</td><td>dia 2 10:00</td><td>1000,0</td><td>31,3%</td></tr>
+      <tr><td>B · 2% de erro por 6 h</td><td>dia 8 10:00</td><td>20,0</td><td>22,1%</td></tr>
+      <tr><td>C · 0,5% de erro por 3 dias</td><td>dia 12 00:00</td><td>5,0</td><td>47,8%</td></tr>
+      <tr><td>D · 0,2% de erro por 8 dias</td><td>dia 19 00:00</td><td>2,0</td><td>47,8%</td></tr>
+      <tr><td>E · pico de 5% por 2 min</td><td>dia 5 10:00</td><td>50,0</td><td>0,3%</td></tr>
+    </tbody>
+  </table></div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>regra</th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th><th>reset de A</th><th>falsos em 30 dias</th></tr></thead>
+    <tbody>
+      <tr><td>limiar fixo: erro &gt; 1% em 5 min</td><td>1 min</td><td>3 min</td><td>14 h 2 min</td><td>—</td><td>dispara</td><td>4 min</td><td>31</td></tr>
+      <tr><td>erro &gt; SLO (0,1%) em 10 min</td><td>1 min</td><td>1 min</td><td>2 min</td><td>5 min</td><td>dispara</td><td>9 min</td><td>31</td></tr>
+      <tr><td>burn &gt; 14,4 só em 1 h</td><td>1 min</td><td>44 min</td><td>—</td><td>—</td><td>—</td><td>59 min</td><td>0</td></tr>
+      <tr class="us"><td>burn multi-janela (page)</td><td>1 min</td><td>44 min</td><td>—</td><td>—</td><td>—</td><td>29 min</td><td>0</td></tr>
+      <tr class="us"><td>burn multi-janela (ticket)</td><td>2 min</td><td>1 h 58 min</td><td>13 h 3 min</td><td>1,4 dias</td><td>—</td><td>5 h 59 min</td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Tempo até alertar contado do início do incidente; — é não alertar até 1 h depois do fim. "Falsos" roda a mesma regra numa série só com fundo, deploy das 14h e E. O limiar fixo só vê C porque às 14h o deploy diário soma com os 0,5% de C: é sorte, não detecção.</p>
+  <div class="notes">
+    <div class="note"><h3>Limiar fixo e "erro &gt; SLO"</h3><p>Os dois disparam 31 vezes no mês sem incidente real: 30 deploys das 14h e o pico E. Um time que recebe 31 pages falsos por mês para de olhar para o page. E o limiar fixo nunca vê D, que gasta 47,8% do budget.</p></div>
+    <div class="note"><h3>Burn só na janela longa</h3><p>Zero falsos, mas continua tocando 59 minutos depois que A acabou, porque a janela de 1 hora ainda contém os 10 minutos de queda. A janela curta da regra multi-janela corta isso para 29 minutos (o par de 6 h usa uma curta de 30 min).</p></div>
+    <div class="note"><h3>Page para o rápido, ticket para o lento</h3><p>A multi-janela acorda alguém para A (1 min, 3,1% do budget gasto) e B (44 min, 2,7%). C e D viram ticket: C em 13 h 3 min com 7,3% gasto, D em 1,4 dias com 7,3%. Ninguém precisa acordar às 3h por 0,2% de erro, mas alguém precisa olhar antes que ele leve metade do mês.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="low-h">
+  <span class="eyebrow">O caso difícil</span>
+  <h2 id="low-h">Tráfego baixo: um erro já é 10% da janela</h2>
+  <p>Com 2 requisições por minuto, a janela de 5 minutos tem 10 requisições; um único erro sorteado vira 10% de erro, burn 100. O cenário 6 sorteia 0,05% de erro (semente 95) em 86.400 requisições de 30 dias, 50 erros fora da queda, e põe uma queda total de 30 minutos no dia 21.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>variante</th><th>pages falsos</th><th>queda detectada em</th></tr></thead>
+    <tbody>
+      <tr><td>serviço sozinho, regra pura</td><td>4</td><td>1 min</td></tr>
+      <tr><td>serviço sozinho, exige 10 erros na janela longa</td><td>0</td><td>5 min</td></tr>
+      <tr><td>4 serviços parecidos agregados num SLO só</td><td>0</td><td>1 min</td></tr>
+      <tr><td>serviço + 18 req/min sintéticas no caminho real</td><td>0</td><td>1 min</td></tr>
+    </tbody>
+  </table></div>
+  <p>As três saídas têm custo. Exigir um mínimo de erros atrasa a detecção (5 min em vez de 1). Agregar serviços esconde qual deles quebrou. Tráfego sintético só ajuda se passar pelo caminho real, e custa requisições que não são de ninguém. Para um serviço muito pequeno, às vezes a resposta certa é não ter page por SLO e alertar pela sonda.</p>
+</section>
+
+<section aria-labelledby="pol-h">
+  <span class="eyebrow">A decisão</span>
+  <h2 id="pol-h">Política de error budget: o que fazer quando ele acaba</h2>
+  <p>O budget só muda comportamento se houver uma política escrita antes do incidente. O cenário 4 roda 90 dias com 3 deploys por dia contra 99,9% em 30 dias rolantes. Premissas: 5% dos deploys são ruins (20% de erro por 30 minutos, 6,0 minutos de queda equivalentes), 0,02% de erro de fundo (0,29 min/dia) e uma queda de infraestrutura de 25 minutos no dia 41. O sorteio é fixo: 21 dos 270 deploys possíveis seriam ruins, iguais para todas as políticas.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>política</th><th>deploys</th><th>ruins que saíram</th><th>dias congelados</th><th>dias violado</th><th>pico de uso do budget</th></tr></thead>
+    <tbody>
+      <tr><td>sem política</td><td>270</td><td>21</td><td>0</td><td>58</td><td>203%</td></tr>
+      <tr><td>congela ao estourar</td><td>144</td><td>13</td><td>42</td><td>42</td><td>133%</td></tr>
+      <tr class="us"><td>congela + canário acima de 50%</td><td>270</td><td>21</td><td>0</td><td>0</td><td>93%</td></tr>
+      <tr><td>canário sempre (5% do tráfego)</td><td>270</td><td>21</td><td>0</td><td>0</td><td>84%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Congelar sozinho reage tarde: o budget já estourou, o time fica 42 dias sem entregar e o SLO continua violado nesses mesmos 42 dias, porque a janela demora 30 dias para esquecer. O que protege é reduzir o raio de cada deploy: com canário a 5% do tráfego, os mesmos 21 deploys ruins gastam 1/20 do que gastariam. O congelamento vira a última linha, não a primeira. Uma política real costuma incluir ainda: deploys de correção e de segurança sempre liberados, postmortem para qualquer incidente que gaste mais de uma fração definida do budget, e a confiabilidade entrando no planejamento do próximo ciclo.</p>
+</section>
+
+<section aria-labelledby="comp-h">
+  <span class="eyebrow">As dependências</span>
+  <h2 id="comp-h">SLO composto: a cadeia em série multiplica</h2>
+  <p>Se uma requisição precisa que todas as dependências respondam, a disponibilidade máxima é o produto delas. O cenário 7 monta um checkout com gateway 99,95%, autenticação 99,9%, catálogo 99,9%, pedidos 99,95%, banco 99,95%, pagamento externo 99,5% e recomendações 99%.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>arquitetura</th><th>disponibilidade</th><th>indisponibilidade em 30 dias</th></tr></thead>
+    <tbody>
+      <tr><td>tudo em série, inclusive recomendações</td><td>98,161%</td><td>13 h 15 min</td></tr>
+      <tr><td>recomendações com fallback (fora do caminho)</td><td>99,152%</td><td>6 h 6 min</td></tr>
+      <tr><td>+ pagamento assíncrono por fila</td><td>99,650%</td><td>2 h 31 min</td></tr>
+      <tr class="us"><td>+ catálogo em 2 regiões independentes</td><td>99,750%</td><td>1 h 48 min</td></tr>
+    </tbody>
+  </table></div>
+  <p>Duas regiões de 99,9% dão 99,9999% só se as falhas forem independentes, e raramente são: mesmo deploy, mesma configuração, mesma dependência de DNS. Mesmo sem o pagamento, cinco dependências de 99,9–99,95% em série já dão 99,65%. Ou o SLO do serviço fica abaixo do produto, ou a arquitetura muda: fallback e degradação (<a href="../resilience/06-circuit-breaker.html">exemplo 06</a>), trabalho assíncrono por fila, redundância de verdade. Prometer 99,9% em cima de uma cadeia de 99,65% é prometer o que a física não entrega.</p>
+</section>
+
+<section aria-labelledby="sla-h">
+  <span class="eyebrow">O contrato</span>
+  <h2 id="sla-h">SLI × SLO × SLA</h2>
+  <p>O <strong>SLI</strong> é a medida. O <strong>SLO</strong> é o alvo interno, que orienta alertas e prioridades. O <strong>SLA</strong> é o contrato com o cliente, com consequência financeira. O SLO fica mais apertado que o SLA para que o time aja antes da multa. O cenário 8 roda 12 meses com SLO interno de 99,95% e SLA de 99,9% (crédito de 10% abaixo de 99,9% e de 25% abaixo de 99,0%) sobre uma fatura mensal de US$ 100.000.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>mês</th><th>minutos fora</th><th>disponibilidade</th><th>SLO 99,95%</th><th>SLA 99,9%</th></tr></thead>
+    <tbody>
+      <tr><td>3</td><td>38</td><td>99,915%</td><td><span class="pill warn">abaixo</span></td><td>cumprido</td></tr>
+      <tr><td>5</td><td>51</td><td>99,886%</td><td><span class="pill warn">abaixo</span></td><td><span class="pill bad">crédito 10%</span></td></tr>
+      <tr><td>8</td><td>70</td><td>99,843%</td><td><span class="pill warn">abaixo</span></td><td><span class="pill bad">crédito 10%</span></td></tr>
+      <tr><td>11</td><td>480</td><td>98,889%</td><td><span class="pill warn">abaixo</span></td><td><span class="pill bad">crédito 25%</span></td></tr>
+      <tr><td>outros 8 meses</td><td>0 a 22</td><td>99,951% a 100%</td><td>cumprido</td><td>cumprido</td></tr>
+    </tbody>
+  </table></div>
+  <p>Quatro meses abaixo do SLO, três abaixo do SLA, US$ 45.000 de créditos em US$ 1.200.000 faturados. O mês 3 é o caso para o qual a folga existe: o SLO avisou e o contrato não foi quebrado.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Estratégias de alerta lado a lado</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>estratégia</th><th>detecta rápido</th><th>detecta lento (C, D)</th><th>ruído</th><th>reset</th><th>quando usar</th></tr></thead>
+    <tbody>
+      <tr><td>limiar fixo de taxa de erro</td><td><span class="pill ok">sim</span></td><td><span class="pill bad">não</span></td><td><span class="pill bad">31 falsos</span></td><td>rápido</td><td>nunca como page principal; serve para dashboards</td></tr>
+      <tr><td>erro acima do SLO em janela curta</td><td><span class="pill ok">sim</span></td><td><span class="pill ok">sim</span></td><td><span class="pill bad">31 falsos</span></td><td>rápido</td><td>nunca: alerta para cada pico que o budget absorveria</td></tr>
+      <tr><td>burn rate, uma janela</td><td><span class="pill ok">sim</span></td><td><span class="pill bad">não</span></td><td><span class="pill ok">0</span></td><td><span class="pill warn">59 min</span></td><td>primeiro passo, quando só há uma janela calculada</td></tr>
+      <tr class="us"><td>burn rate multi-janela, page + ticket</td><td><span class="pill ok">sim</span></td><td><span class="pill ok">ticket</span></td><td><span class="pill ok">0</span></td><td>29 min</td><td>padrão para serviços com tráfego suficiente</td></tr>
+      <tr><td>sonda sintética</td><td><span class="pill ok">sim</span></td><td><span class="pill bad">não</span></td><td>baixo</td><td>rápido</td><td>tráfego baixo e falhas antes do balanceador</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de livros, blogs de engenharia e documentação pública. Números exatos e nomes de produto mudam; o desenho por trás é o desta página.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · SRE Book e SRE Workbook</span><h3>Onde o error budget nasceu</h3>
+      <p><b>Problema:</b> desenvolvimento quer lançar rápido, operação quer estabilidade, e a discussão não tinha critério.</p>
+      <p><b>Escolha:</b> um SLO por serviço, o budget como o espaço de risco que o time pode gastar e uma política escrita que, ao estourar, prioriza confiabilidade sobre funcionalidade (com exceção para correções urgentes). O Workbook descreve a progressão de regras de alerta até o burn rate multi-janela com os pares 14,4/6/1 usados aqui.</p>
+      <p><b>Trade-off:</b> a política só funciona com acordo prévio de produto e liderança; no cenário 4, congelar sozinho custou 42 dias sem deploy.</p></div>
+    <div class="case"><span class="who">Prometheus · Sloth e Pyrra</span><h3>Gerar as regras em vez de escrevê-las</h3>
+      <p><b>Problema:</b> uma regra multi-janela por SLO são várias recording rules e alertas, fáceis de errar à mão.</p>
+      <p><b>Escolha:</b> ferramentas como Sloth e Pyrra recebem um arquivo curto (alvo, janela, consulta de erros e de total) e geram as recording rules por janela e os alertas de page e ticket do Prometheus.</p>
+      <p><b>Trade-off:</b> a qualidade continua dependendo da consulta do SLI; gerar regras perfeitas sobre o SLI ingênuo do cenário 2 só alerta com precisão a coisa errada.</p></div>
+    <div class="case"><span class="who">Provedores de nuvem · SLAs públicos</span><h3>Crédito em faixas, não reembolso</h3>
+      <p><b>Problema:</b> o cliente quer uma garantia; o provedor quer limitar o risco financeiro.</p>
+      <p><b>Escolha:</b> os SLAs de serviços de nuvem costumam definir disponibilidade mensal e créditos em faixas sobre a fatura daquele serviço, geralmente só se o cliente pedir e com exclusões (manutenção anunciada, falhas do próprio cliente).</p>
+      <p><b>Trade-off:</b> o crédito é pequeno perto do prejuízo do cliente: no cenário 8, um mês com 8 horas fora custa 25% de uma fatura. Quem depende do serviço precisa de redundância, não do SLA.</p></div>
+    <div class="case"><span class="who">Plataformas de observabilidade</span><h3>SLO como objeto de primeira classe</h3>
+      <p><b>Problema:</b> times querem ver budget restante e burn rate sem montar consultas.</p>
+      <p><b>Escolha:</b> Datadog, Grafana, Google Cloud Monitoring, New Relic e Dynatrace, entre outros, têm um objeto SLO com janela rolante ou calendário, gráfico de budget restante e alertas de burn rate. A especificação aberta OpenSLO descreve o mesmo em YAML, independente de fornecedor.</p>
+      <p><b>Trade-off:</b> a ferramenta calcula; ela não escolhe o SLI nem o alvo. O trabalho difícil continua sendo o cenário 2.</p></div>
+    <div class="case"><span class="who">Times de produto · SLO de latência</span><h3>"99% abaixo de 300 ms", não "p99 &lt; 300 ms"</h3>
+      <p><b>Problema:</b> o percentil de um dashboard não se soma entre instâncias nem entre janelas.</p>
+      <p><b>Escolha:</b> contar requisições abaixo do limiar como eventos bons, usando um histograma com um bucket exatamente no limiar. A razão se soma como a de disponibilidade, e o mesmo burn rate funciona.</p>
+      <p><b>Trade-off:</b> o limiar precisa existir como fronteira de bucket; os buckets padrão das bibliotecas do Prometheus não têm 0,3 s. Histogramas e agregação estão no <a href="55-metrics-timeseries.html">exemplo 55</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os padrões aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa. Coleta e armazenamento das métricas estão no <a href="55-metrics-timeseries.html">exemplo 55</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Prometheus</td><td class="param"><code>scrape_interval</code> · <code>evaluation_interval</code></td><td>de quanto em quanto tempo coleta e avalia regras; o "minuto" da bancada</td><td>1m · 1m</td><td>uma janela de 5 min com coleta a cada 1 min tem só 5 amostras; <code>rate()</code> precisa de pelo menos duas no intervalo</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>record:</code> por janela</td><td>pré-calcula a razão de erro de cada janela (5m, 30m, 1h, 6h, 3d) para o alerta não varrer dias de dados</td><td>—</td><td>calcular a janela de 3 dias direto no alerta, a cada avaliação</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>for:</code> na regra de alerta</td><td>exige a condição verdadeira por um tempo antes de disparar</td><td>0</td><td>usar <code>for: 1h</code> no lugar da janela longa: atrasa a queda total A em 1 hora e não mede budget</td></tr>
+      <tr><td>Prometheus</td><td class="param"><code>keep_firing_for</code></td><td>mantém o alerta ativo depois que a condição some (versões recentes)</td><td>0</td><td>esconder o efeito da janela curta e voltar ao reset de 59 min</td></tr>
+      <tr><td>bibliotecas Prometheus</td><td class="param">buckets do histograma (<code>le</code>)</td><td>fronteiras de latência; o SLI de latência precisa de uma no limiar</td><td>0,005 a 10 s (11 buckets)</td><td>limiar de 300 ms sem bucket de 0,3: o SLI vira interpolação</td></tr>
+      <tr><td>Alertmanager</td><td class="param"><code>group_wait</code> · <code>group_interval</code> · <code>repeat_interval</code></td><td>espera antes da primeira notificação, entre atualizações do grupo e para repetir</td><td>30s · 5m · 4h</td><td>repetir a cada 4 h um ticket de 3 dias vira ruído; page e ticket pedem rotas diferentes</td></tr>
+      <tr><td>Alertmanager</td><td class="param"><code>inhibit_rules</code></td><td>suprime um alerta quando outro mais grave do mesmo serviço está ativo</td><td>nenhuma</td><td>receber page e ticket do mesmo incidente A ao mesmo tempo</td></tr>
+      <tr><td>Sloth</td><td class="param"><code>objective</code> · <code>sli.events.error_query</code> · <code>total_query</code></td><td>alvo e consultas de erros e total; gera regras e alertas multi-janela</td><td>janela de 30 dias</td><td>consulta de total contando health checks (cenário 2, linha ingênua)</td></tr>
+      <tr><td>Pyrra</td><td class="param"><code>target</code> · <code>window</code> · <code>indicator.ratio</code></td><td>o mesmo modelo, com interface para ver o budget</td><td>—</td><td>trocar a janela depois de meses e perder a comparação histórica</td></tr>
+      <tr><td>OpenSLO</td><td class="param"><code>timeWindow</code> (<code>isRolling</code>) · <code>budgetingMethod</code></td><td>janela rolante ou calendário; budget por eventos (<code>Occurrences</code>) ou por fatias de tempo (<code>Timeslices</code>)</td><td>—</td><td>misturar os dois métodos: por fatias, um minuto ruim de madrugada vale o mesmo que um minuto ruim no pico</td></tr>
+      <tr><td>Google Cloud Monitoring</td><td class="param"><code>rollingPeriod</code> · <code>calendarPeriod</code> · <code>select_slo_burn_rate</code></td><td>janela do SLO e o seletor de burn rate usado em políticas de alerta</td><td>—</td><td>criar uma só política de burn com janela longa e descobrir o reset de 59 min</td></tr>
+      <tr><td>Datadog</td><td class="param">SLO por métrica ou por monitor · janelas 7, 30 e 90 dias</td><td>SLO por contagem de eventos ou por tempo em que um monitor está bom; alerta de burn rate</td><td>—</td><td>SLO por monitor de limiar fixo herda os 31 falsos do monitor</td></tr>
+      <tr><td>AWS ALB</td><td class="param"><code>HTTPCode_Target_5XX_Count</code> · <code>HTTPCode_ELB_5XX_Count</code></td><td>5xx devolvidos pelos alvos × gerados pelo próprio balanceador (sem alvo saudável, timeout)</td><td>—</td><td>contar só os do alvo e perder justamente a queda em que nenhum alvo responde</td></tr>
+      <tr><td>Blackbox exporter</td><td class="param"><code>modules</code> · intervalo de coleta da sonda</td><td>sonda HTTP sintética de fora do serviço</td><td>—</td><td>sondar <code>/health</code>, que não toca o banco (cenário 2: 100% durante o banco lento)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Poucos SLOs, nas jornadas</h3><p>Um SLO por jornada que o usuário reconhece (login, busca, checkout), não um por endpoint. Mais de uns poucos por serviço vira painel que ninguém olha.</p></div>
+    <div class="note"><h3>Começar pelo histórico</h3><p>Medir algumas semanas antes de fixar o alvo. Um alvo acima do que o sistema entrega hoje começa estourado; um muito abaixo nunca orienta nada.</p></div>
+    <div class="note"><h3>Page só por sintoma</h3><p>Page vem do SLO (o usuário está sofrendo). CPU alta, fila crescendo e disco enchendo viram ticket ou painel. Causas acordam pessoas para problemas que o usuário não sente.</p></div>
+    <div class="note"><h3>Cada page tem runbook</h3><p>Link no alerta para o painel do SLO, o trace de exemplo (<a href="56-distributed-tracing.html">exemplo 56</a>) e os logs (<a href="72-log-pipeline.html">exemplo 72</a>). Um page sem o que fazer a seguir é só barulho caro.</p></div>
+    <div class="note"><h3>Revisar trimestralmente</h3><p>Alvo, SLI e política mudam com o produto. Pages que ninguém agiu e incidentes que nenhum alerta pegou são os dois sinais de que a regra está errada.</p></div>
+    <div class="note"><h3>Testar o alerta</h3><p>Rodar o histórico de incidentes passados contra a regra nova, como faz a bancada. Um alerta que nunca disparou pode estar quebrado.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Qual a diferença entre SLI, SLO e SLA?</summary>
+    <p>SLI é a medida (fração de requisições boas entre as válidas). SLO é o alvo interno numa janela (99,9% em 30 dias). SLA é o contrato com consequência financeira, normalmente mais frouxo que o SLO. No cenário 8, o SLO de 99,95% foi violado em 4 meses e o SLA de 99,9% em 3; o mês 3 é a folga funcionando.</p>
+    <p class="fu"><b>Follow-up:</b> todo serviço precisa de SLA? Não. SLA só existe onde há contrato; SLO deveria existir em todo serviço que alguém usa, inclusive interno.</p>
+    <p class="pit"><b>Erro comum:</b> usar o mesmo número para SLO e SLA; o primeiro sinal de problema já chega com multa.</p></details>
+  <details><summary>Como você define o SLI de uma API?</summary>
+    <p>Eventos bons ÷ válidos, medidos o mais perto possível do usuário que ainda dê para confiar. Válidos excluem health checks e erros do cliente (4xx, exceto 429 do seu rate limit); bons são respostas sem 5xx e, num SLI de latência, abaixo de um limiar. No cenário 2, a mesma definição no balanceador dá 99,948% e a ingênua 97,051%.</p>
+    <p class="fu"><b>Follow-up:</b> e o que não chega ao balanceador? RUM ou sonda sintética como SLI complementar: na CDN fora, o balanceador mostrou 99,95% e o RUM 39,13%.</p>
+    <p class="pit"><b>Erro comum:</b> usar a média de latência ou CPU como SLI; nenhuma das duas é uma razão de eventos bons, e nenhuma vira budget.</p></details>
+  <details><summary>O que é error budget e para que ele serve?</summary>
+    <p>É <code>1 − SLO</code> aplicado à janela: com 99,9% em 30 dias, 43,2 minutos ou 0,1% das requisições. Ele transforma "estável o bastante" num número que se gasta: sobrando budget, o time arrisca mais (deploys, experimentos); acabando, prioriza confiabilidade.</p>
+    <p class="fu"><b>Follow-up:</b> budget sobrando no fim do mês é bom? Sobra grande e constante indica alvo frouxo ou time conservador demais; o budget existe para ser gasto.</p>
+    <p class="pit"><b>Erro comum:</b> tratar budget como meta de zero falhas; sem ele, toda discussão sobre risco volta a ser opinião.</p></details>
+  <details><summary>Por que não mirar 100%?</summary>
+    <p>Porque nenhuma cadeia entrega: o usuário tem rede, a CDN tem falhas, as dependências têm seus próprios SLOs. No cenário 7, cinco dependências de 99,9–99,95% em série já dão 99,65%. E cada nove custa caro: de 99,9% para 99,99%, o budget cai de 43,2 para 4,32 minutos por mês, menos que detectar e reverter um deploy.</p>
+    <p class="fu"><b>Follow-up:</b> como escolher entre 99,9% e 99,95%? Pelo que o usuário percebe e pelo histórico; se o sistema entrega 99,93% hoje, 99,95% é um compromisso de trabalho, não uma medida.</p>
+    <p class="pit"><b>Erro comum:</b> prometer o alvo da dependência mais confiável, não o produto de todas.</p></details>
+  <details><summary>Janela rolante ou mês calendário?</summary>
+    <p>Rolante para operar (alertas, decidir deploy); calendário para relatório e contrato. No cenário 3, duas quedas a seis dias de distância deixam cada mês calendário dentro do SLO, enquanto a janela rolante de 30 dias fica 25 dias violada.</p>
+    <p class="fu"><b>Follow-up:</b> 28 ou 30 dias? 28 tem sempre quatro de cada dia da semana; 30 é mais intuitivo. Escolher uma e manter.</p>
+    <p class="pit"><b>Erro comum:</b> decidir "dá para fazer deploy" olhando o mês calendário, que acabou de zerar no dia 1º.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que é burn rate, e de onde vem o 14,4?</summary>
+    <p>Taxa de erro observada ÷ taxa permitida. Burn 1 esgota o budget no fim da janela. 14,4 é o burn que, mantido por 1 hora, gasta 2% de um budget de 30 dias (14,4 × 1 ÷ 720). Os outros pares seguem a mesma conta: 6 por 6 horas gasta 5%, 1 por 3 dias gasta 10%.</p>
+    <p class="fu"><b>Follow-up:</b> e se o SLO for de 7 dias? A mesma fração de budget em 1 hora pede outro burn: 2% de 168 h em 1 h é burn 3,36. Os números saem da janela, não são mágicos.</p>
+    <p class="pit"><b>Erro comum:</b> copiar 14,4 para um SLO de outra janela sem refazer a conta.</p></details>
+  <details><summary>Por que cada regra tem duas janelas?</summary>
+    <p>A longa prova que já se gastou budget de verdade (filtra picos como E); a curta, com 1/12 do tamanho, prova que ainda está gastando (o alerta solta quando o problema acaba). Na bancada, burn só em 1 h ficou 59 minutos tocando depois de A; com a janela curta, 29 minutos.</p>
+    <p class="fu"><b>Follow-up:</b> por que 29 e não 5? Porque o par de 6 h também dispara para A e a curta dele é de 30 min. Se o reset importa, dá para deixar o par de 6 h só como ticket.</p>
+    <p class="pit"><b>Erro comum:</b> resolver alerta preso com <code>for:</code> ou silenciando, em vez de pôr a janela curta.</p></details>
+  <details><summary>Por que não alertar quando o erro passa de 1%?</summary>
+    <p>Porque 1% não diz nada sobre o budget: na bancada, o limiar fixo disparou 31 vezes no mês sem incidente real (o deploy das 14h e o pico E) e nunca viu D, que gastou 47,8% do budget a 0,2% de erro. Burn rate mede o que importa: o ritmo em que o alvo vai ser perdido.</p>
+    <p class="fu"><b>Follow-up:</b> e alertar em qualquer erro acima do SLO? Pior: 0,1% numa janela de 10 min dispara para todo pico que o budget absorveria (31 falsos).</p>
+    <p class="pit"><b>Erro comum:</b> subir o limiar até o ruído sumir; ele some junto com a detecção dos incidentes lentos.</p></details>
+  <details><summary>Como alertar num serviço com pouco tráfego?</summary>
+    <p>Com 2 req/min, um erro sorteado já é 10% da janela de 5 minutos: no cenário 6, a regra pura deu 4 pages falsos em 30 dias. Saídas: exigir um mínimo de erros na janela longa (0 falsos, mas a queda é vista em 5 min em vez de 1), agregar serviços parecidos num SLO (0 falsos, perde a localização) ou gerar tráfego sintético pelo caminho real (0 falsos, custo de requisições).</p>
+    <p class="fu"><b>Follow-up:</b> e se nada disso couber? Sem page por SLO; sonda sintética para o page e SLO só para relatório.</p>
+    <p class="pit"><b>Erro comum:</b> sintético no <code>/health</code>, que dilui a taxa sem passar pelo que quebra.</p></details>
+  <details><summary>Como fazer um SLO de latência?</summary>
+    <p>Como razão de eventos: "99% das requisições válidas abaixo de 300 ms em 30 dias". Bons são as abaixo do limiar, contadas por um histograma com bucket exatamente em 0,3 s. No cenário 2, o banco lento não move a disponibilidade e derruba esse SLI para 69,96% em 40 minutos.</p>
+    <p class="fu"><b>Follow-up:</b> por que não "p99 &lt; 300 ms"? Percentis não se somam entre instâncias nem janelas, e não dão budget; a razão dá.</p>
+    <p class="pit"><b>Erro comum:</b> limiar sem bucket correspondente: os buckets padrão do Prometheus vão de 0,25 para 0,5 s.</p></details>
+
+  <h3 class="iv-group">Follow-ups de desenho</h3>
+  <details><summary>Seu serviço depende de seis outros. Qual SLO você promete?</summary>
+    <p>No máximo o produto das dependências no caminho síncrono, com margem. No cenário 7, a cadeia toda dá 98,161%; tirando recomendações do caminho (fallback) e pagamento para uma fila, 99,650%; com o catálogo em duas regiões, 99,750%. O número que se promete vem depois das mudanças de arquitetura.</p>
+    <p class="fu"><b>Follow-up:</b> e se a dependência é externa, com SLA de 99,5%? Tirá-la do caminho síncrono, ou aceitar que o seu SLO fica abaixo de 99,5%.</p>
+    <p class="pit"><b>Erro comum:</b> somar redundância como se as falhas fossem independentes; duas regiões com o mesmo deploy caem juntas.</p></details>
+  <details><summary>O budget estourou. E agora?</summary>
+    <p>A política decide, e ela precisa estar escrita antes: congelar deploys de funcionalidade (correções e segurança continuam), dedicar o próximo ciclo à causa, postmortem para o que gastou mais. Mas o cenário 4 mostra o limite: congelar ao estourar deixou o time 42 dias parado e o SLO violado nesses mesmos 42 dias. Canário acima de 50% de uso evitou o estouro sem parar nenhum deploy.</p>
+    <p class="fu"><b>Follow-up:</b> quem decide congelar? Combinado antes entre engenharia e produto; na hora do estouro, a regra decide, não a pessoa mais sênior da sala.</p>
+    <p class="pit"><b>Erro comum:</b> política que só congela; ela pune o estouro e não reduz o raio do próximo deploy ruim.</p></details>
+  <details><summary>Onde você mede o SLI: balanceador, cliente ou sonda?</summary>
+    <p>O balanceador como SLI principal (preciso, barato, tem todo o tráfego que chegou); RUM para o que não chega e para a experiência real, sabendo que tem piso de ruído (99,65% no cenário 2); sonda sintética para tráfego baixo e para detectar quedas antes do balanceador, passando pelo caminho que importa.</p>
+    <p class="fu"><b>Follow-up:</b> por que não usar o RUM como SLO principal? Ele mistura a rede do usuário com a sua; o alvo vira refém de algo que o time não controla.</p>
+    <p class="pit"><b>Erro comum:</b> medir só os 5xx dos alvos e perder os que o próprio balanceador gera quando nenhum alvo responde.</p></details>
+  <details><summary>Como você escolhe o alvo de um serviço novo?</summary>
+    <p>Medir algumas semanas, olhar o que os usuários reclamam e o que as dependências permitem, e começar um pouco abaixo do histórico. Revisar a cada trimestre: subir o alvo é fácil quando sobra budget; descer depois de prometer é difícil.</p>
+    <p class="fu"><b>Follow-up:</b> e sem histórico? Começar com um alvo conservador, só como ticket, e promover para page depois de ver como as regras se comportam.</p>
+    <p class="pit"><b>Erro comum:</b> copiar 99,99% de outro serviço; o novo começa com o budget estourado e o time aprende a ignorar o SLO.</p></details>
+  <details><summary>CPU a 95% deveria acordar alguém?</summary>
+    <p>Não por si só. Page é para sintoma: o usuário está sofrendo, e o burn rate do SLO diz quanto. CPU alta, fila crescendo e disco enchendo são causas possíveis; vão para ticket, painel ou autoscaling (<a href="../resilience/70-autoscaling.html">exemplo 70</a>). Se a CPU alta machuca o usuário, o SLO dispara.</p>
+    <p class="fu"><b>Follow-up:</b> e o disco que vai encher em 2 horas? Esse é exceção legítima: uma falha certa e iminente que o SLO ainda não vê. Poucos alertas de causa assim, cada um com runbook.</p>
+    <p class="pit"><b>Erro comum:</b> um page por métrica de infraestrutura; o time recebe dezenas por semana e para de responder.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tráfego modelado por minuto (8.000 req/min das 8h às 22h e 3.000 no resto), contagens esperadas sem sorteio nos cenários 2, 3, 5 e 7, e sementes fixas (95) nos cenários 4 e 6. As janelas começam limpas no início de cada série. A bancada do cenário 5 junta cinco incidentes num mês só para comparar regras; não é um mês real. Os créditos do cenário 8 seguem um contrato inventado, não o de nenhum provedor.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/observability/slo/SloDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=95</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmtN = (x) => Math.round(x).toLocaleString("pt-BR");
+  const fx = (x, d) => x.toFixed(d).replace(".", ",");
+  const pct = (x, d) => fx(100 * x, d) + "%";
+
+  // Mesmo formato de SloDemo.dur(min).
+  function dur(min) {
+    if (min < 1) return fx(min * 60, 0) + " s";
+    if (min < 60) return min === Math.floor(min) ? fx(min, 0) + " min" : fx(min, 1) + " min";
+    if (min < 1440) {
+      let h = Math.trunc(min / 60), mm = Math.round(min - 60 * h);
+      if (mm === 60) { h++; mm = 0; }
+      return mm === 0 ? h + " h" : h + " h " + mm + " min";
+    }
+    return fx(min / 1440, 1) + " dias";
+  }
+
+  // ---------- Timeline.java ----------
+  const DAY = 1440, N = DAY * 30, BASE = 0.0002, BLIP_AT = 14 * 60, BLIP_LEN = 4, BLIP_RATE = 0.02;
+  const INC = [
+    { id: "A", label: "A · queda total 10 min", start: 1 * DAY + 600, len: 10, rate: 1.0, page: true },
+    { id: "E", label: "E · pico 5% por 2 min", start: 4 * DAY + 600, len: 2, rate: 0.05, page: false },
+    { id: "B", label: "B · 2% por 6 h", start: 7 * DAY + 600, len: 360, rate: 0.02, page: true },
+    { id: "C", label: "C · 0,5% por 3 dias", start: 11 * DAY, len: 3 * DAY, rate: 0.005, page: true },
+    { id: "D", label: "D · 0,2% por 8 dias", start: 18 * DAY, len: 8 * DAY, rate: 0.002, page: true }];
+  INC.forEach((i) => i.end = i.start + i.len);
+  const rpm = (m) => { const h = Math.floor((m % DAY) / 60); return h >= 8 && h < 22 ? 8000 : 3000; };
+
+  function timeline(incs, blips) {
+    const req = new Float64Array(N), err = new Float64Array(N);
+    for (let m = 0; m < N; m++) {
+      req[m] = rpm(m);
+      let rate = BASE;
+      const t = m % DAY;
+      if (blips && t >= BLIP_AT && t < BLIP_AT + BLIP_LEN) rate = Math.max(rate, BLIP_RATE);
+      for (const i of incs) if (m >= i.start && m < i.end) rate = Math.max(rate, i.rate);
+      err[m] = req[m] * rate;
+    }
+    return { req, err };
+  }
+  const errors = (tl, from, to) => { let s = 0; for (let m = from; m < to; m++) s += tl.err[m]; return s; };
+
+  // ---------- Burn.java ----------
+  function burnOf(tl, slo) {
+    const pr = new Float64Array(N + 1), pe = new Float64Array(N + 1);
+    for (let m = 0; m < N; m++) { pr[m + 1] = pr[m] + tl.req[m]; pe[m + 1] = pe[m] + tl.err[m]; }
+    const budget = 1 - slo;
+    const ratio = (m, w) => { const a = Math.max(0, m - w + 1), r = pr[m + 1] - pr[a]; return r === 0 ? 0 : (pe[m + 1] - pe[a]) / r; };
+    return { pr, pe, budget, ratio, burn: (m, w) => ratio(m, w) / budget };
+  }
+
+  // ---------- Rules.java ----------
+  const pair = (b, m, L, S, x) => b.burn(m, L) > x && b.burn(m, S) > x;
+  const RULES = [
+    { name: "limiar fixo: erro > 1% em 5 min", fires: (b, m) => b.ratio(m, 5) > 0.01 },
+    { name: "erro > SLO em 10 min", fires: (b, m) => b.burn(m, 10) > 1.0 },
+    { name: "burn > 14,4 só em 1 h", fires: (b, m) => b.burn(m, 60) > 14.4 },
+    { name: "burn multi-janela (page)", fires: (b, m) => pair(b, m, 60, 5, 14.4) || pair(b, m, 360, 30, 6) },
+    { name: "burn multi-janela (ticket)", fires: (b, m) => pair(b, m, 3 * DAY, 360, 1) }];
+
+  const firesArr = (r, b) => { const f = new Uint8Array(N); for (let m = 0; m < N; m++) f[m] = r.fires(b, m) ? 1 : 0; return f; };
+  const episodes = (f) => { const out = []; let s = -1; for (let m = 0; m < N; m++) { if (f[m] && s < 0) s = m; if (!f[m] && s >= 0) { out.push([s, m]); s = -1; } } if (s >= 0) out.push([s, N]); return out; };
+
+  // SloDemo.detect: primeiro minuto disparado que não seja o alarme do deploy das 14h esticado.
+  function detect(fw, fwo, i) {
+    for (let m = i.start; m < Math.min(N, i.end + 60); m++) {
+      if (!fw[m] || fwo[m]) continue;
+      let s = m; while (s > 0 && fw[s - 1]) s--;
+      if (!fwo[s]) return m;
+    }
+    return -1;
+  }
+
+  // ---------- Bancada ----------
+  const on = { A: true, E: true, B: true, C: true, D: true, blip: true };
+  const incBox = $("aInc");
+  [...INC.map((i) => [i.id, i.label]), ["blip", "deploy diário das 14h"]].forEach(([k, l]) => {
+    const lab = document.createElement("label");
+    lab.innerHTML = `<input type="checkbox" data-k="${k}" checked> ${l}`;
+    incBox.appendChild(lab);
+  });
+  RULES.forEach((r, i) => { const o = document.createElement("option"); o.value = i; o.textContent = r.name; if (i === 3) o.selected = true; $("aRule").appendChild(o); });
+
+  let last = null;
+  function bench() {
+    const slo = +$("aSlo").value;
+    const incs = INC.filter((i) => on[i.id]);
+    const t = timeline(incs, on.blip), base = timeline([], on.blip);
+    const quiet = timeline(incs.filter((i) => !i.page), on.blip);
+    const b = burnOf(t, slo), bb = burnOf(base, slo), bq = burnOf(quiet, slo);
+    let total = 0; for (let m = 0; m < N; m++) total += t.req[m];
+    const budgetErr = (1 - slo) * total;
+    const rows = [], fireSets = [];
+    for (const r of RULES) {
+      const fw = firesArr(r, b), fwo = firesArr(r, bb);
+      fireSets.push(fw);
+      const cells = ["A", "B", "C", "D", "E"].map((id) => {
+        const i = INC.find((x) => x.id === id);
+        if (!on[id]) return { t: "fora", c: "na" };
+        const m = detect(fw, fwo, i);
+        if (!i.page) return m < 0 ? { t: "—", c: "hit" } : { t: "dispara", c: "noisy" };
+        return m < 0 ? { t: "—", c: "miss" } : { t: dur(m - i.start + 1), c: "hit", m };
+      });
+      let reset = "—";
+      const a = INC[0];
+      if (on.A) { const ma = detect(fw, fwo, a); if (ma >= 0) { let e = ma; while (e < N && fw[e]) e++; reset = dur(Math.max(0, e - a.end)); } }
+      const fq = firesArr(r, bq);
+      const falsos = episodes(fq).length;
+      let busy = 0; for (let m = 0; m < N; m++) busy += fq[m];
+      const always = busy > N / 2;
+      if (always) { cells.forEach((c) => { if (c.c !== "na") { c.t = "sempre"; c.c = "noisy"; } }); reset = "—"; }
+      rows.push({ r, cells, reset, falsos: always ? "o mês todo" : falsos, always, fw, fwo });
+    }
+    last = { t, b, budgetErr, rows, slo, base };
+    render();
+  }
+
+  function render() {
+    const { t, b, budgetErr, rows, slo, base } = last;
+    const tb = $("aTable").querySelector("tbody");
+    tb.innerHTML = rows.map((row, k) => `<tr${k >= 3 ? ' class="us"' : ""}><td>${row.r.name}</td>${row.cells.map((c) => `<td class="${c.c}">${c.t}</td>`).join("")}<td>${row.reset}</td><td class="${row.falsos ? "noisy" : ""}">${row.falsos}</td></tr>`).join("");
+    const used = b.pe[N] / budgetErr;
+    $("oBudget").textContent = fmtN(budgetErr) + " erros";
+    $("oLeft").textContent = pct(1 - used, 1);
+    const sel = +$("aRule").value, row = rows[sel];
+    const eps = episodes(row.fw);
+    $("oFires").textContent = eps.length;
+    $("oFalse").textContent = row.falsos;
+    $("aCons").textContent = "Budget consumido por incidente: " + INC.filter((i) => on[i.id]).map((i) =>
+      `${i.id} ${pct((errors(t, i.start, i.end) - errors(base, i.start, i.end)) / budgetErr, 1)} (burn ${fx(i.rate / (1 - slo), 1)})`).join(" · ") + ".";
+    const ids = ["A", "B", "C", "D", "E"], missIds = ids.filter((id, k) => row.cells[k].c === "miss");
+    const misses = missIds.length, noisy = row.falsos;
+    const msg = $("aMsg");
+    if (BASE > 1 - slo) { msg.className = "msg bad"; msg.textContent = `O erro de fundo (0,02%) já passa do que ${pct(slo, 2)} permite (${pct(1 - slo, 2)}): o SLO estoura sem incidente nenhum, e regras ligadas ao alvo ficam disparadas o mês todo. O alvo está acima do que o sistema entrega.`; }
+    else if (row.always) { msg.className = "msg bad"; msg.textContent = `${row.r.name}: fica disparada o mês todo só com o ruído de fundo.`; }
+    else if (sel === 3 && noisy <= 3 && misses && missIds.every((id) => id === "C" || id === "D")) { msg.className = "msg ok"; msg.textContent = `${row.r.name}: acorda alguém para o que é rápido; ${missIds.join(" e ")} queimam devagar e ficam com a regra de ticket. ${noisy} disparo(s) falso(s).`; }
+    else if (noisy > 3) { msg.className = "msg bad"; msg.textContent = `${row.r.name}: ${noisy} disparos falsos em 30 dias. Um time que recebe isso aprende a ignorar o alerta.`; }
+    else if (misses) { msg.className = "msg warn"; msg.textContent = `${row.r.name}: não vê ${missIds.join(", ")}, que gasta(m) budget de verdade.`; }
+    else { msg.className = "msg ok"; msg.textContent = `${row.r.name}: pega todos os incidentes ligados que importam, com ${noisy} disparo(s) falso(s).`; }
+    drawChart(eps);
+  }
+
+  // ---------- Gráfico: budget restante por hora ----------
+  const W = 720, H = 260, P = { l: 46, r: 12, t: 14, b: 28 };
+  function drawChart(eps) {
+    const { b, budgetErr } = last;
+    const pts = [];
+    for (let h = 0; h <= 720; h++) pts.push(1 - b.pe[Math.min(N, h * 60)] / budgetErr);
+    const lo = Math.min(0, Math.floor(Math.min(...pts) * 2) / 2), hi = 1;
+    const x = (h) => P.l + (W - P.l - P.r) * h / 720, y = (v) => P.t + (H - P.t - P.b) * (hi - v) / (hi - lo);
+    let s = "";
+    INC.filter((i) => on[i.id]).forEach((i) => {
+      const x0 = x(i.start / 60), x1 = Math.max(x0 + 2, x(i.end / 60));
+      s += `<rect class="band" x="${x0}" y="${P.t}" width="${x1 - x0}" height="${H - P.t - P.b}"/><text class="axis-t" x="${(x0 + x1) / 2}" y="${H - P.b - 6}" text-anchor="middle">${i.id}</text>`;
+    });
+    for (let v = hi; v >= lo - 1e-9; v -= 0.5) s += `<line class="grid" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="axis-t" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v * 100)}%</text>`;
+    s += `<line class="zero" x1="${P.l}" x2="${W - P.r}" y1="${y(0)}" y2="${y(0)}"/>`;
+    for (let d = 0; d < 30; d += 5) s += `<text class="axis-t" x="${x(d * 24)}" y="${H - 8}" text-anchor="middle">dia ${d + 1}</text>`;
+    s += `<text class="axis-t" x="${x(720)}" y="${H - 8}" text-anchor="end">fim</text>`;
+    s += `<polyline fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" points="${pts.map((v, h) => x(h).toFixed(1) + "," + y(v).toFixed(1)).join(" ")}"/>`;
+    eps.forEach(([m]) => { const v = 1 - b.pe[m + 1] / budgetErr; s += `<circle cx="${x(m / 60).toFixed(1)}" cy="${y(v).toFixed(1)}" r="4.5" fill="var(--s2)" stroke="var(--surface)" stroke-width="2"/>`; });
+    s += `<line id="bX" class="grid" y1="${P.t}" y2="${H - P.b}" x1="0" x2="0" style="stroke:var(--muted);visibility:hidden"/>`;
+    $("bSvg").innerHTML = s;
+    const svg = $("bSvg"), tip = $("bTip");
+    svg.onmousemove = (ev) => {
+      const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
+      const h = Math.max(0, Math.min(720, Math.round((px - P.l) / (W - P.l - P.r) * 720)));
+      const m = Math.min(N - 1, h * 60), firing = last.rows[+$("aRule").value].fw[m];
+      $("bX").setAttribute("x1", x(h)); $("bX").setAttribute("x2", x(h)); $("bX").style.visibility = "visible";
+      tip.innerHTML = `dia ${Math.floor(h / 24) + 1} ${String(h % 24).padStart(2, "0")}:00<br><i style="background:var(--s1)"></i>budget restante ${pct(pts[h], 1)}<br>${firing ? '<i style="background:var(--s2)"></i>regra disparada' : "regra quieta"}`;
+      tip.style.opacity = 1;
+      const left = Math.min(r.width - 170, Math.max(0, (x(h) / W) * r.width + 10));
+      tip.style.left = left + "px"; tip.style.top = "30px";
+    };
+    svg.onmouseleave = () => { tip.style.opacity = 0; $("bX").style.visibility = "hidden"; };
+  }
+
+  incBox.addEventListener("change", (e) => { on[e.target.dataset.k] = e.target.checked; bench(); });
+  $("aSlo").addEventListener("change", bench);
+  $("aRule").addEventListener("change", render);
+
+  // ---------- Calculadora (Nines.java) ----------
+  function calc() {
+    const tg = +$("cT").value, w = +$("cW").value, rps = Math.max(0, +$("cR").value || 0), q = Math.max(0, +$("cQ").value || 0);
+    const bm = (1 - tg) * w * 1440.0;
+    $("oMin").textContent = dur(bm);
+    $("oReq").textContent = fmtN(Math.round((1 - tg) * w * 86400.0 * rps));
+    $("oQ").textContent = fx(100 * q / bm, 0) + "% do budget";
+    const m = $("cMsg");
+    if (q > bm) { m.className = "msg bad"; m.textContent = `Uma única queda de ${q} min já estoura o budget de ${dur(bm)}.`; }
+    else if (q > bm / 2) { m.className = "msg warn"; m.textContent = `Sobra ${dur(bm - q)} para todo o resto da janela.`; }
+    else if (q === 0) { m.className = "msg idle"; m.textContent = "Escolha a duração de uma queda para ver quanto do budget ela gasta."; }
+    else { m.className = "msg ok"; m.textContent = `Cabem ${Math.floor(bm / q)} quedas assim na janela.`; }
+  }
+  ["cT", "cW", "cR", "cQ"].forEach((id) => $(id).addEventListener("input", calc));
+
+  // ---------- Abas ----------
+  const tabs = [["tabA", "panA"], ["tabB", "panB"]];
+  tabs.forEach(([t, p]) => $(t).addEventListener("click", () => {
+    tabs.forEach(([t2, p2]) => { $(t2).setAttribute("aria-selected", t2 === t); $(p2).hidden = t2 !== t; });
+  }));
+
+  window.sloSim = { bench: () => last, rows: () => last.rows.map((r) => [r.r.name, ...r.cells.map((c) => c.t), r.reset, r.falsos]) };
+  bench(); calc();
+})();
+</script>
