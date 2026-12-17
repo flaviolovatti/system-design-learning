@@ -121,6 +121,7 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 89 | Cuckoo filter                 | `storage/cuckoo`                                      | [docs](docs/storage/89-cuckoo-filter.html) |
 | 90 | Otimizador de consultas (custo, joins, estatísticas) | `storage/queryoptimizer`                              | [docs](docs/storage/90-query-optimizer.html) |
 | 91 | Processamento de grafos / PageRank (Pregel) | `dataprocessing/pregel`                               | [docs](docs/dataprocessing/91-graph-processing.html) |
+| 92 | Chaos engineering             | `resilience/chaos`                                    | [docs](docs/resilience/92-chaos-engineering.html) |
 
 ## Estrutura
 

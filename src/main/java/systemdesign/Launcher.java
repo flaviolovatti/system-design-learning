@@ -68,6 +68,7 @@ import systemdesign.ratelimiting.tokenbucket.TokenBucketDemo;
 import systemdesign.resilience.autoscaling.AutoscalingDemo;
 import systemdesign.resilience.backpressure.BackpressureDemo;
 import systemdesign.resilience.bulkhead.BulkheadDemo;
+import systemdesign.resilience.chaos.ChaosDemo;
 import systemdesign.resilience.circuitbreaker.CircuitBreakerDemo;
 import systemdesign.resilience.multitenancy.MultiTenancyDemo;
 import systemdesign.resilience.progressivedelivery.ProgressiveDeliveryDemo;
@@ -209,7 +210,8 @@ public final class Launcher {
             new Example("88", "aries", "WAL e recuperação ARIES", "storage/88-wal-aries-recovery.html", AriesDemo::main),
             new Example("89", "cuckoo", "Cuckoo filter", "storage/89-cuckoo-filter.html", CuckooFilterDemo::main),
             new Example("90", "query-optimizer", "Otimizador de consultas (custo, joins, estatísticas)", "storage/90-query-optimizer.html", QueryOptimizerDemo::main),
-            new Example("91", "pregel", "Processamento de grafos / PageRank (Pregel)", "dataprocessing/91-graph-processing.html", PregelDemo::main)
+            new Example("91", "pregel", "Processamento de grafos / PageRank (Pregel)", "dataprocessing/91-graph-processing.html", PregelDemo::main),
+            new Example("92", "chaos", "Chaos engineering", "resilience/92-chaos-engineering.html", ChaosDemo::main)
     );
 
     private Launcher() {

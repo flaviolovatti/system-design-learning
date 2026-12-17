@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chaos engineering</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento violeta do tema resiliência (exemplos 06–08, 32, 57, 63, 70).
+   Simulador de experimento (controle × experimento, raio progressivo, guarda) no topo; depois modelo → peças → ruído → dependência não crítica → raio e guardas → retry storm → cache frio → fallbacks → zona → cadência → camadas → mercado → configurações → em produção → entrevista → rodando o exemplo.
+   Séries do gráfico: --s-dem (controle, laranja) e --s-cap (experimento, violeta), o par validado da página 08. */
+:root {
+  --bg: #F3F2F8;
+  --surface: #FFFFFF;
+  --fg: #1B1830;
+  --muted: #5E5A78;
+  --line: #DAD6E8;
+  --grid: #ECEAF3;
+  --accent: #7A3FB5;
+  --accent-soft: #EEE4F8;
+  --s-cap: #7A3FB5;
+  --s-dem: #D9822B;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #ECEAF3;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45; --grid: #262238;
+    --accent: #C29BF2; --accent-soft: #2B1F42; --s-cap: #A77BE6; --s-dem: #D2843E;
+    --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #141221;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #110F1B; --surface: #1A1729; --fg: #E7E4F2; --muted: #A09BB8; --line: #302B45; --grid: #262238;
+  --accent: #C29BF2; --accent-soft: #2B1F42; --s-cap: #A77BE6; --s-dem: #D2843E;
+  --ok: #3EC085; --ok-soft: #12301F; --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #141221;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 20px; }
+.controls label { font-size: 0.82rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; background: var(--bg); border-left: 4px solid var(--line); }
+.msg.bad { background: var(--bad-soft); border-left-color: var(--bad); }
+.msg.ok { background: var(--ok-soft); border-left-color: var(--ok); }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+@media (max-width: 560px) { .axis-t { font-size: 19px; } }
+.tip { position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem; padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; font-variant-numeric: tabular-nums; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.4; }
+svg .box-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.8; }
+svg .box-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.4; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .mk { fill: currentColor; }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0; font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="06-circuit-breaker.html">06 · Circuit breaker</a>
+    <a href="07-bulkhead.html">07 · Bulkhead</a>
+    <a href="08-retry-backoff.html">08 · Retry com backoff</a>
+    <a href="32-backpressure-load-shedding.html">32 · Backpressure e load shedding</a>
+    <a href="57-progressive-delivery.html">57 · Canary, feature flags e deploy progressivo</a>
+    <a href="63-multi-tenancy.html">63 · Multi-tenancy e isolamento</a>
+    <a href="70-autoscaling.html">70 · Autoscaling</a>
+    <a href="92-chaos-engineering.html" aria-current="page">92 · Chaos engineering</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 92 · resiliência</span>
+  <h1>Chaos engineering</h1>
+  <p class="lede">Timeout, retry com orçamento, fallback, réplica em outra zona: cada defesa é código que só roda no dia ruim. Se nenhum dia ruim acontece, ninguém sabe se ela funciona, até o dia em que precisa funcionar. Chaos engineering é provocar esse dia de propósito, pequeno, medido e com botão de parar: escrever uma hipótese sobre o comportamento do sistema, injetar uma falha real numa fatia do tráfego, comparar com um grupo controle e abortar sozinho se a hipótese cair.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Rode um experimento</h2>
+  <p>A loja recebe 1.000 req/s na página de produto. A recomendação é uma dependência "não crítica": se falhar, a página deveria sair sem ela. O simulador roda o mesmo modelo da demo em Java (<code>Experiment.java</code>, semente 42), requisição a requisição: escolha a falha, as defesas do serviço, o plano de raio de explosão e a guarda que aborta o experimento.</p>
+  <div class="sim">
+    <div class="controls">
+      <label>Falha injetada na recomendação
+        <select id="fault">
+          <option value="LAT300">+300 ms de latência</option>
+          <option value="LAT2000" selected>+2 s de latência</option>
+          <option value="DOWN">fora do ar (erro imediato)</option>
+        </select>
+      </label>
+      <label>Timeout da chamada
+        <select id="to">
+          <option value="0" selected>sem timeout</option>
+          <option value="1500">1.500 ms (maior que o deadline)</option>
+          <option value="200">200 ms</option>
+        </select>
+      </label>
+      <label>Fallback (página sem recomendação)
+        <select id="fb">
+          <option value="1" selected>funciona</option>
+          <option value="0">quebrado (nunca foi exercitado)</option>
+        </select>
+      </label>
+      <label>Raio de explosão
+        <select id="plan">
+          <option value="0" selected>progressivo 1 → 5 → 25 → 100%</option>
+          <option value="1">direto 100%</option>
+        </select>
+      </label>
+      <label>Guarda (abort automático)
+        <select id="guard">
+          <option value="NONE">nenhuma</option>
+          <option value="REL">relativa: experimento × controle</option>
+          <option value="REL_ABS" selected>relativa + SLO absoluto</option>
+        </select>
+      </label>
+    </div>
+    <div class="msg" id="msg" aria-live="polite"></div>
+    <div class="chart" id="chart">
+      <div class="legend" aria-hidden="true"><span><i class="key" style="background:var(--s-dem)"></i>sucesso do controle</span><span><i class="key" style="background:var(--s-cap)"></i>sucesso do experimento</span><span><i class="key" style="background:var(--bad);height:10px;width:2px"></i>abort</span><span><i class="key" style="background:var(--accent-soft);height:10px;width:10px"></i>fração no experimento</span></div>
+      <svg id="svg" viewBox="0 0 720 280" tabindex="0" role="img" aria-label="Taxa de sucesso do controle e do experimento a cada 5 segundos"></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">abortou em</span><span class="n" id="sA">—</span></div>
+      <div class="stat"><span class="l">fração máxima</span><span class="n" id="sF">—</span></div>
+      <div class="stat"><span class="l">erros a mais</span><span class="n" id="sE">—</span></div>
+      <div class="stat"><span class="l">503 do pool (todos)</span><span class="n" id="sR">—</span></div>
+      <div class="stat"><span class="l">páginas degradadas</span><span class="n" id="sD">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) o padrão: a guarda de SLO para tudo no primeiro segundo, com 43 erros a mais. (2) Guarda "nenhuma": o plano chega a 100% e o pool esgota, com 503 também no controle. (3) Direto 100% com guarda só relativa: sem grupo controle, ela nunca dispara. (4) Timeout 200 ms: a hipótese se confirma e o experimento vai até o fim. Com fallback quebrado, o mesmo timeout não salva nada. Passe o mouse ou use as setas no gráfico.</p>
+</section>
+
+<section aria-labelledby="mod-h">
+  <h2 id="mod-h">O modelo: o que o simulador e a demo assumem</h2>
+  <p>Tempo simulado em segundos, 300 s por experimento; ele começa em t = 30 s e cada estágio dura 60 s. Chegam 1.000 req/s, divididas entre controle e experimento por sorteio. Cada requisição ocupa uma thread de um pool compartilhado de 600 (3 instâncias × 200): 50 ms de handler mais 30 ms da recomendação. O cliente desiste em 1.000 ms, mas a thread fica presa até a chamada interna voltar ou estourar o timeout. Pela Lei de Little, threads em uso = taxa × tempo de ocupação; acima de 600, a fração 600/demanda é aceita e o resto recebe 503, nos dois grupos. Há 0,2% de erro de fundo. Depois de um abort, a falha ainda dura 3 s (rollback).</p>
+  <p>Cada requisição usa exatamente três sorteios (grupo, admissão, erro). Por isso a execução com falha e a execução "dia normal" com a mesma semente veem os mesmos números aleatórios, e "erros a mais" é a diferença exata entre as duas.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <h2 id="arch-h">As peças de um experimento</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 760 330" role="img" aria-labelledby="arch-t">
+        <title id="arch-t">Arquitetura: tráfego dividido em controle e experimento, injetor na chamada à recomendação, métricas alimentando a guarda que aborta</title>
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+        <rect class="box" x="20" y="120" width="110" height="60" rx="8"/>
+        <text class="t-title" x="75" y="146" text-anchor="middle">clientes</text>
+        <text class="t-small" x="75" y="164" text-anchor="middle">1.000 req/s</text>
+        <rect class="box-acc" x="180" y="40" width="170" height="70" rx="8"/>
+        <text class="t-title" x="265" y="64" text-anchor="middle">grupo experimento</text>
+        <text class="t-small" x="265" y="82" text-anchor="middle">u1 &lt; fração do estágio</text>
+        <text class="t-small" x="265" y="98" text-anchor="middle">1% → 5% → 25% → 100%</text>
+        <rect class="box" x="180" y="190" width="170" height="60" rx="8"/>
+        <text class="t-title" x="265" y="214" text-anchor="middle">grupo controle</text>
+        <text class="t-small" x="265" y="232" text-anchor="middle">o resto, sem falha</text>
+        <rect class="box-warn" x="400" y="110" width="160" height="80" rx="8"/>
+        <text class="t-title" x="480" y="134" text-anchor="middle">frontend</text>
+        <text class="t-small" x="480" y="152" text-anchor="middle">pool compartilhado: 600</text>
+        <text class="t-small" x="480" y="168" text-anchor="middle">deadline do cliente 1 s</text>
+        <rect class="box-bad" x="610" y="40" width="130" height="70" rx="8"/>
+        <text class="t-title" x="675" y="64" text-anchor="middle">recomendação</text>
+        <text class="t-small" x="675" y="82" text-anchor="middle">injetor: +2 s,</text>
+        <text class="t-small" x="675" y="98" text-anchor="middle">+300 ms ou erro</text>
+        <rect class="box" x="610" y="190" width="130" height="60" rx="8"/>
+        <text class="t-title" x="675" y="214" text-anchor="middle">fallback</text>
+        <text class="t-small" x="675" y="232" text-anchor="middle">página sem o bloco</text>
+        <rect class="box-acc" x="180" y="275" width="380" height="45" rx="8"/>
+        <text class="t-title" x="370" y="296" text-anchor="middle">orquestrador: hipótese, plano e guarda</text>
+        <text class="t-mono" x="370" y="312" text-anchor="middle">Experiment.check(t) → abortAt</text>
+        <path class="edge" d="M130,140 L178,80" marker-end="url(#ar)"/>
+        <path class="edge" d="M130,160 L178,215" marker-end="url(#ar)"/>
+        <path class="edge" d="M350,80 L398,130" marker-end="url(#ar)"/>
+        <path class="edge" d="M350,215 L398,170" marker-end="url(#ar)"/>
+        <path class="edge" d="M560,130 L608,85" marker-end="url(#ar)"/>
+        <path class="edge" d="M560,170 L608,215" marker-end="url(#ar)" stroke-dasharray="4 3"/>
+        <path class="edge" d="M480,190 L480,273" marker-end="url(#ar)" stroke-dasharray="4 3"/>
+        <text class="t-small" x="488" y="240">métricas por grupo</text>
+        <path class="edge" d="M560,300 L700,300 L700,112" marker-end="url(#ar)" stroke-dasharray="4 3"/>
+        <text class="t-small" x="606" y="292">abort → tira a falha</text>
+      </svg>
+    </div>
+    <figcaption>O experimento tem três partes além da falha: um grupo controle que recebe o mesmo tráfego sem a falha, métricas separadas por grupo e uma guarda que tira a falha sozinha. O pool do frontend é compartilhado, e é por ele que uma falha no grupo experimento pode vazar para o controle (cenário 2).</figcaption>
+  </figure>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 760 170" role="img" aria-labelledby="loop-t">
+        <title id="loop-t">Ciclo do experimento: hipótese, falha, raio pequeno, medir, guarda, ampliar ou abortar, corrigir</title>
+        <rect class="box-acc" x="10" y="50" width="120" height="64" rx="8"/><text class="t-title" x="70" y="76" text-anchor="middle">1. hipótese</text><text class="t-small" x="70" y="94" text-anchor="middle">métrica de negócio</text>
+        <rect class="box" x="160" y="50" width="120" height="64" rx="8"/><text class="t-title" x="220" y="76" text-anchor="middle">2. falha real</text><text class="t-small" x="220" y="94" text-anchor="middle">latência, kill, zona</text>
+        <rect class="box" x="310" y="50" width="120" height="64" rx="8"/><text class="t-title" x="370" y="76" text-anchor="middle">3. raio 1%</text><text class="t-small" x="370" y="94" text-anchor="middle">controle × exp.</text>
+        <rect class="box-warn" x="460" y="50" width="120" height="64" rx="8"/><text class="t-title" x="520" y="76" text-anchor="middle">4. guarda</text><text class="t-small" x="520" y="94" text-anchor="middle">a cada segundo</text>
+        <rect class="box-bad" x="620" y="10" width="130" height="56" rx="8"/><text class="t-title" x="685" y="34" text-anchor="middle">abortar</text><text class="t-small" x="685" y="52" text-anchor="middle">e corrigir o defeito</text>
+        <rect class="box" x="620" y="100" width="130" height="56" rx="8"/><text class="t-title" x="685" y="124" text-anchor="middle">ampliar</text><text class="t-small" x="685" y="142" text-anchor="middle">5% → 25% → 100%</text>
+        <path class="edge" d="M130,82 L158,82" marker-end="url(#ar)"/><path class="edge" d="M280,82 L308,82" marker-end="url(#ar)"/><path class="edge" d="M430,82 L458,82" marker-end="url(#ar)"/>
+        <path class="edge" d="M580,70 L618,40" marker-end="url(#ar)"/><path class="edge" d="M580,94 L618,126" marker-end="url(#ar)"/>
+        <path class="edge" d="M620,140 L520,140 L520,116" marker-end="url(#ar)" stroke-dasharray="4 3"/>
+      </svg>
+    </div>
+    <figcaption>Ampliar é voltar à guarda com mais tráfego; abortar não é fracasso, é o experimento achando um defeito. O fracasso é achar o defeito com 100% do tráfego.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="c1-h">
+  <h2 id="c1-h">1. A hipótese e o ruído: quando uma diferença é diferença</h2>
+  <p>A hipótese de estado estável tem de ser uma frase que uma métrica decide: "com a recomendação lenta, a taxa de erro do grupo experimento não passa a do controle em mais de δ". Mas com 1% do tráfego, a janela de 30 s tem só ~300 requisições, e a 0,2% de erro de fundo isso dá 0,6 erro esperado: um único erro a mais já move a taxa em 0,33 ponto. A demo roda um teste A/A (nenhuma falha de verdade) com 200 sementes e conta quantos experimentos a guarda abortaria à toa:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>δ da guarda</th><th>sem amostra mínima</th><th>mínimo de 200</th><th>mínimo de 1.000</th></tr></thead>
+    <tbody>
+      <tr><td>0,5 ponto</td><td>71,00%</td><td>60,00%</td><td>0,00%</td></tr>
+      <tr class="us"><td>1,0 ponto</td><td>25,00%</td><td>10,50%</td><td>0,00%</td></tr>
+      <tr><td>2,0 pontos</td><td>8,00%</td><td>0,00%</td><td>0,00%</td></tr>
+    </tbody>
+  </table></div>
+  <p>O "0%" com mínimo de 1.000 não é precisão: com 1% do tráfego a janela de 30 s nunca junta 1.000 requisições, e a guarda fica cega. Do outro lado, com δ = 1 ponto e mínimo de 200, uma falha real é vista assim:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>efeito real no experimento</th><th>detectada (200 sementes)</th><th>tempo médio até abortar</th></tr></thead>
+    <tbody>
+      <tr><td>+0,5 ponto</td><td>96,50%</td><td>73,2 s</td></tr>
+      <tr><td>+1,0 ponto</td><td>100,00%</td><td>35,0 s</td></tr>
+      <tr><td>+2,0 pontos</td><td>100,00%</td><td>21,5 s</td></tr>
+      <tr><td>+5,0 pontos</td><td>100,00%</td><td>20,4 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>A partir de +2 pontos o tempo encosta em ~20 s: é o tempo de juntar 200 requisições a 10 por segundo. Guarda é um teste estatístico: δ e amostra mínima trocam falso alarme por tempo de reação, e ambos dependem da fração de tráfego. Antes de culpar a falha, rode o A/A.</p>
+</section>
+
+<section aria-labelledby="c2-h">
+  <h2 id="c2-h">2. A dependência "não crítica" que derruba tudo</h2>
+  <p>Recomendação com +2 s em 30% do tráfego, por 120 s, sem guarda. "Threads" é a demanda pela Lei de Little no primeiro segundo do experimento; o pool tem 600.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>configuração</th><th>threads</th><th>sucesso exp.</th><th>sucesso controle</th><th>degradadas</th><th>503</th></tr></thead>
+    <tbody>
+      <tr><td>sem timeout</td><td>671</td><td>0,00%</td><td>96,47%</td><td>0</td><td>12.678</td></tr>
+      <tr><td>timeout 1.500 ms (&gt; deadline)</td><td>521</td><td>0,00%</td><td>99,79%</td><td>0</td><td>0</td></tr>
+      <tr class="us"><td>timeout 200 ms + fallback</td><td>131</td><td>99,87%</td><td>99,79%</td><td>36.185</td><td>0</td></tr>
+      <tr><td>timeout 200 ms + fallback quebrado</td><td>131</td><td>0,00%</td><td>99,79%</td><td>0</td><td>0</td></tr>
+      <tr><td>+300 ms, timeout 200 ms + fallback</td><td>131</td><td>99,87%</td><td>99,79%</td><td>36.185</td><td>0</td></tr>
+      <tr><td>+300 ms, sem timeout</td><td>161</td><td>99,87%</td><td>99,79%</td><td>0</td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <p>Três defeitos latentes aparecem de uma vez. <b>Sem timeout</b>, cada requisição do experimento prende a thread por 2,05 s, o pool passa de 600 e o <em>controle</em> perde 3,5%: o raio de explosão vazou do grupo experimento. <b>Timeout de 1.500 ms</b> cabe no pool, mas é maior que o deadline de 1.000 ms do cliente, e toda página do experimento falha do mesmo jeito. <b>Fallback quebrado</b> com timeout certo: o timeout dispara, o fallback lança exceção, e a dependência "opcional" vira obrigatória. Isolar o pool (exemplo <a href="07-bulkhead.html">07</a>) e abrir o circuito (<a href="06-circuit-breaker.html">06</a>) são correções; o experimento é o que mostra que elas faltam.</p>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">Experiment.java · tempo de thread do experimento</span>
+<pre><span class="k">int</span> lat = faultLatency();
+<span class="k">if</span> (lat &lt; 0) <span class="k">return</span> HANDLER + 5;
+<span class="c">// sem timeout, a thread espera a dependência inteira</span>
+<span class="hl">if (timeoutMs == 0 || lat &lt;= timeoutMs) return HANDLER + lat;</span>
+<span class="k">return</span> HANDLER + timeoutMs;</pre></div>
+    <div class="codecol"><span class="file-tag">Experiment.java · pool compartilhado (Lei de Little)</span>
+<pre><span class="k">double</span> demand = RATE * (f * holdE
+        + (1 - f) * (HANDLER + REC_NORMAL)) / 1000.0;
+<span class="c">// acima de 600, a fração 600/demanda entra; vale para os dois grupos</span>
+<span class="hl">double r = Math.min(1.0, POOL / demand);</span></pre>
+</div>
+  </div>
+</section>
+
+<section aria-labelledby="c3-h">
+  <h2 id="c3-h">3. Raio de explosão progressivo e guardas</h2>
+  <p>A mesma falha (+2 s, sem timeout), agora com plano e guarda. Guarda relativa: experimento − controle &gt; 1 ponto com ≥ 200 requisições na janela de 30 s. Guarda de SLO: sucesso total &lt; 99% nos últimos 10 s (a ideia de burn rate do exemplo <a href="../observability/95-slo-error-budgets.html">95</a>, em versão curta).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>plano</th><th>guarda</th><th>abortou</th><th>motivo</th><th>fração máx.</th><th>erros a mais</th><th>503 do pool</th></tr></thead>
+    <tbody>
+      <tr><td>progressivo</td><td>nenhuma</td><td>não</td><td>—</td><td>100%</td><td>78.301</td><td>42.324</td></tr>
+      <tr><td>progressivo</td><td>relativa</td><td>t = 49 s</td><td>relativa</td><td>1%</td><td>239</td><td>0</td></tr>
+      <tr class="us"><td>progressivo</td><td>relativa + SLO</td><td>t = 31 s</td><td>SLO</td><td>1%</td><td>43</td><td>0</td></tr>
+      <tr><td>direto 100%</td><td>nenhuma</td><td>não</td><td>—</td><td>100%</td><td>239.522</td><td>169.622</td></tr>
+      <tr><td>direto 100%</td><td>relativa</td><td>não</td><td>—</td><td>100%</td><td>239.522</td><td>169.622</td></tr>
+      <tr><td>direto 100%</td><td>relativa + SLO</td><td>t = 31 s</td><td>SLO</td><td>100%</td><td>3.992</td><td>2.834</td></tr>
+    </tbody>
+  </table></div>
+  <p>Começar em 1% e ter guarda corta o custo de 239.522 erros para 43, um fator de ~5.600. A guarda relativa sozinha precisa de 19 s para juntar 200 requisições a 1%; a de SLO reage no primeiro segundo porque 1% do tráfego falhando inteiro já é 1% de erro total, o orçamento inteiro de um SLO de 99%. As duas se completam: a de SLO não vê efeito pequeno numa fatia pequena (+2 pontos em 1% é 0,02% do total), e a relativa não vê nada quando não há controle. "Direto 100% com guarda relativa" nunca aborta: sem grupo controle, não há com o que comparar.</p>
+  <p>Com timeout de 200 ms e fallback funcionando, o mesmo plano com guarda de SLO vai até 100% sem abortar: 0 erros a mais e 78.301 páginas degradadas. A hipótese se confirma, e esse é o resultado que se quer ver na maior parte dos experimentos.</p>
+  <div class="codecol"><span class="file-tag">Experiment.java · check(t), a guarda avaliada a cada segundo</span>
+<pre><span class="k">if</span> (eN &gt;= minN &amp;&amp; cN &gt; 0
+        &amp;&amp; (<span class="k">double</span>) eE / eN - (<span class="k">double</span>) cE / cN &gt; delta) {
+<span class="hl">    abortAt = t + 1; abortReason = "relativa"; return;</span>
+}
+<span class="k">if</span> (guard == Guard.REL_ABS) {
+    <span class="c">// sucesso dos dois grupos juntos nos últimos 10 s</span>
+<span class="hl">    if (n &gt; 0 &amp;&amp; (double) (n - e) / n &lt; SLO) { abortAt = t + 1; abortReason = "SLO"; }</span>
+}</pre></div>
+</section>
+
+<section aria-labelledby="c4-h">
+  <h2 id="c4-h">4. Tempestade de retries: o abort que não desfaz</h2>
+  <p>Modelo de fluxo, sem sorteio: frontend → checkout → pagamentos, 1.000 pedidos/s, pagamentos aguenta 1.200 chamadas/s. Premissa declarada: acima da capacidade o serviço degrada (fila, contenção, trabalho para clientes que já desistiram), e a vazão útil cai 50% da capacidade a cada 100% de sobrecarga, com piso de 30%. O experimento injeta 30% de erro em pagamentos de t = 60 a 120 s.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>política</th><th>pico (chamadas/s)</th><th>sucesso na injeção</th><th>sucesso em t = 300 s</th><th>recupera após</th></tr></thead>
+    <tbody>
+      <tr><td>sem retry</td><td>1.000</td><td>70,00%</td><td>100,00%</td><td>0 s</td></tr>
+      <tr><td>3 retries só no checkout</td><td>3.599</td><td>29,21%</td><td>36,00%</td><td>não volta (13 min)</td></tr>
+      <tr><td>3 retries em 2 camadas</td><td>14.013</td><td>29,96%</td><td>36,00%</td><td>não volta (13 min)</td></tr>
+      <tr class="us"><td>2 camadas, orçamento de 10%</td><td>1.210</td><td>83,67%</td><td>100,00%</td><td>0 s</td></tr>
+      <tr><td>2 camadas, retries desligados em t = 300 s</td><td>14.013</td><td>29,96%</td><td>100,00%</td><td>180 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>Com retries sem orçamento, o sistema fica <b>metaestável</b>: a falha injetada acaba em t = 120 s, mas a carga de retries mantém pagamentos acima da capacidade e o sucesso fica em 36% pelos 13 minutos seguintes. Retry ajuda numa falha isolada e piora numa sobrecarga, e é isso que o experimento mostra. Tirar a falha não basta: o plano de abort precisa de uma ação que corte a carga (desligar retries, load shedding do exemplo <a href="32-backpressure-load-shedding.html">32</a>), e o sistema só volta quando ela acontece (180 s depois do fim da injeção, na última linha). O orçamento de retries do exemplo <a href="08-retry-backoff.html">08</a> é a defesa preventiva: 1.210 chamadas/s no pico e 83,67% de sucesso durante a falha, melhor que sem retry.</p>
+  <div class="codecol"><span class="file-tag">RetryStorm.java · tentativas de uma camada, com orçamento</span>
+<pre><span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; attempts; i++) { a += p; p *= e; }
+<span class="k">double</span> fail = p;
+<span class="c">// repetições limitadas a budget × primeiras tentativas</span>
+<span class="hl">if (budget &gt;= 0 &amp;&amp; a - 1 &gt; budget) { a = 1 + budget; fail = e - budget * (1 - e); }</span></pre>
+</div>
+</section>
+
+<section aria-labelledby="c5-h">
+  <h2 id="c5-h">5. Cache frio depois de reiniciar</h2>
+  <p>100.000 produtos com popularidade Zipf, 2.000 leituras/s, TTL de 300 s com ±30 s de jitter, e um banco que atende 400 leituras/s e recusa o excedente. Em regime, o hit ratio é 90,51%: o banco foi dimensionado para os ~10% de miss. O experimento reinicia o cache.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>variante</th><th>hit no 1º min</th><th>erros no 1º min</th><th>erros em 10 min</th><th>pico no banco</th><th>30 s sem erro a partir de</th></tr></thead>
+    <tbody>
+      <tr><td>sem falha (referência)</td><td>90,50%</td><td>0</td><td>0</td><td>382/s</td><td>t = 0 s</td></tr>
+      <tr><td>1 nó reinicia vazio</td><td>71,15%</td><td>10.979</td><td>10.979</td><td>400/s</td><td>t = 51 s</td></tr>
+      <tr class="us"><td>3 nós, perde 1 (1/3 das chaves)</td><td>85,30%</td><td>771</td><td>771</td><td>400/s</td><td>t = 4 s</td></tr>
+      <tr><td>1 nó vazio + single-flight</td><td>72,70%</td><td>9.189</td><td>9.189</td><td>400/s</td><td>t = 51 s</td></tr>
+      <tr><td>1 nó vazio + aquece as 5.000 mais lidas</td><td>80,46%</td><td>1.273</td><td>1.273</td><td>400/s</td><td>t = 27 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>A pergunta "e se o cache cair?" é uma pergunta sobre o banco. Com um nó só, reiniciar custa 10.979 leituras falhas em 51 s. Single-flight corta 16% (misses repetidas da mesma chave no mesmo segundo esperam a primeira), mas não muda o tempo: o gargalo é a quantidade de chaves distintas. O que resolve é perder menos chaves de uma vez (3 nós com hash, exemplos <a href="../caching/78-cache-cluster.html">78</a> e <a href="../partitioning/04-consistent-hashing.html">04</a>: 771 erros) ou subir o nó já aquecido com as chaves mais lidas (1.273). O experimento de verdade é reiniciar um nó de cache numa janela de pouco tráfego, com a guarda olhando o erro do banco.</p>
+</section>
+
+<section aria-labelledby="c6-h">
+  <h2 id="c6-h">6. Fallbacks que nunca rodaram</h2>
+  <p>Seis dependências opcionais, cada uma com fallback. Premissa declarada: cada dependência falha de verdade cerca de uma vez a cada 200 dias. A demo sorteia 90 dias de produção (semente 11) e roda um experimento por dependência: fora do ar, 1% do tráfego, timeout de 200 ms, guarda relativa + SLO.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>dependência</th><th>fallback</th><th>falhas reais em 90 dias</th><th>experimento</th><th>requisições afetadas</th></tr></thead>
+    <tbody>
+      <tr><td>recomendações</td><td>lista dos mais vendidos</td><td>0</td><td><span class="pill ok">ok</span></td><td>0</td></tr>
+      <tr><td>avaliações</td><td>esconde o bloco</td><td>0</td><td><span class="pill bad">quebrado</span></td><td>44</td></tr>
+      <tr><td>frete estimado</td><td>"calcule no carrinho"</td><td>0</td><td><span class="pill ok">ok</span></td><td>0</td></tr>
+      <tr><td>cupons</td><td>página sem cupom</td><td>2</td><td><span class="pill bad">quebrado</span></td><td>38</td></tr>
+      <tr><td>estoque em tempo real</td><td>último estoque em cache</td><td>1</td><td><span class="pill bad">quebrado</span></td><td>40</td></tr>
+      <tr><td>busca de parecidos</td><td>esconde o carrossel</td><td>0</td><td><span class="pill ok">ok</span></td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <p>Quatro dos seis fallbacks nunca rodaram em 90 dias, e três estavam quebrados: o template espera uma lista e recebe <code>null</code>; o fallback lê uma chave de configuração que foi renomeada; o cache do fallback está na mesma região que caiu. Os de cupons e estoque foram exercitados por falhas reais três vezes no período, e cada uma virou incidente. Cada experimento custou ~40 requisições. Os defeitos estavam lá o tempo todo; o experimento só escolhe o dia e o tamanho do estrago.</p>
+</section>
+
+<section aria-labelledby="c7-h">
+  <h2 id="c7-h">7. Perda de zona e N+1</h2>
+  <p>Três zonas de 1.000 req/s (10 instâncias de 100 req/s cada). A zona C cai; o health check do balanceador a tira em 30 s. Até lá, 1/3 do tráfego vai para ela e falha. Depois, A e B recebem tudo e recusam o que passar de 2.000 req/s. Com autoscaling, a reposição chega 5 min depois da detecção (decisão + boot + aquecimento, ver exemplo <a href="70-autoscaling.html">70</a>), limitada pela cota de instâncias da conta. Janela de 15 min.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>utilização antes</th><th>reação</th><th>perdidas (30 s de detecção)</th><th>perdidas depois</th><th>segundos ruins</th></tr></thead>
+    <tbody>
+      <tr><td>50,0%</td><td>sem autoscaling</td><td>15.000</td><td>0</td><td>30</td></tr>
+      <tr class="us"><td>66,7%</td><td>sem autoscaling</td><td>20.000</td><td>0</td><td>30</td></tr>
+      <tr><td>75,0%</td><td>sem autoscaling</td><td>22.500</td><td>217.500</td><td>900</td></tr>
+      <tr><td>75,0%</td><td>autoscaling, cota 40</td><td>22.500</td><td>75.000</td><td>330</td></tr>
+      <tr><td>75,0%</td><td>autoscaling, cota 22</td><td>22.500</td><td>103.500</td><td>900</td></tr>
+      <tr><td>80,0%</td><td>sem autoscaling</td><td>24.000</td><td>348.000</td><td>900</td></tr>
+      <tr><td>80,0%</td><td>autoscaling, cota 40</td><td>24.000</td><td>120.000</td><td>330</td></tr>
+      <tr><td>80,0%</td><td>autoscaling, cota 22</td><td>24.000</td><td>234.000</td><td>900</td></tr>
+    </tbody>
+  </table></div>
+  <p>N+1 com três zonas é rodar a no máximo 2/3 de utilização: abaixo disso, perder uma zona custa só os 30 s de detecção. Acima, as duas zonas que sobram ficam sobrecarregadas até a reposição chegar, e o autoscaling não ajuda antes do boot. Com cota de 22 instâncias, a reposição chega mas não basta: a falha dura a janela inteira. Cota, IPs livres na sub-rede e capacidade da zona são o tipo de coisa que só aparece quando alguém realmente desliga uma zona. Por isso esse é o experimento clássico de game day. A recuperação de região inteira é assunto do exemplo <a href="../storage/66-backup-disaster-recovery.html">66</a>.</p>
+</section>
+
+<section aria-labelledby="c8-h">
+  <h2 id="c8-h">8. Game day trimestral × experimentos contínuos</h2>
+  <p>Defeitos latentes entram em produção com os deploys e somem de dois jeitos: um experimento acha o defeito, ou um evento real o expõe e vira incidente. Premissas declaradas: 3% dos dias introduzem um defeito; cada defeito vivo é exposto por um evento real com probabilidade 1/45 por dia; o game day acha 80% dos defeitos vivos; o experimento semanal automatizado acha 60%; o caos no CI pega 50% dos defeitos na entrada. Média de 1.000 anos simulados (semente 92).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estratégia</th><th>defeitos/ano</th><th>achados/ano</th><th>incidentes/ano</th><th>dias-defeito/ano</th></tr></thead>
+    <tbody>
+      <tr><td>sem caos</td><td>10,72</td><td>0,00</td><td>9,48</td><td>409,3</td></tr>
+      <tr><td>game day trimestral</td><td>10,79</td><td>3,43</td><td>6,48</td><td>273,4</td></tr>
+      <tr><td>experimento semanal automatizado</td><td>10,83</td><td>8,97</td><td>1,66</td><td>69,6</td></tr>
+      <tr class="us"><td>caos no CI + semanal em produção</td><td>10,84</td><td>9,92</td><td>0,81</td><td>34,7</td></tr>
+    </tbody>
+  </table></div>
+  <p>O game day acha mais por sessão (80% contra 60%), mas um defeito vive em média 45 dias até um evento real o expor, e um game day por trimestre chega tarde para a maioria. O experimento semanal, mesmo menos completo, corta os incidentes de 9,48 para 1,66 por ano: frequência vence profundidade. Game day continua valendo para o que não dá para automatizar (perda de zona, o processo humano de resposta, o runbook), e o contínuo cobre a regressão que o deploy de terça introduziu.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <h2 id="cmp-h">Onde injetar: as camadas da falha</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>camada</th><th>falhas típicas</th><th>o que revela</th><th>como se injeta</th><th>raio mínimo</th></tr></thead>
+    <tbody>
+      <tr><td>infraestrutura</td><td>matar instância/pod, encher disco, CPU ou memória, perder zona</td><td>redundância real, health checks, reposição, cotas (cenário 7)</td><td>API da nuvem, agente no host, operador no Kubernetes</td><td>uma instância</td></tr>
+      <tr><td>rede</td><td>latência, perda de pacote, partição, DNS lento</td><td>timeouts, retries, partição tratada (exemplos <a href="../partitioning/11-raft-consensus.html">11</a> e <a href="../partitioning/10-quorum-replication.html">10</a>)</td><td>netem/tc, sidecar ou proxy de falhas</td><td>um par de hosts</td></tr>
+      <tr><td>aplicação</td><td>erro ou latência numa chamada, exceção num caminho</td><td>fallback, degradação, pool compartilhado (cenários 2 e 6)</td><td>fault injection no service mesh ou na biblioteca, ligada por header ou flag</td><td>uma requisição marcada</td></tr>
+      <tr><td>dependência</td><td>serviço de terceiro lento ou fora, cache frio</td><td>o quanto o "não crítico" é crítico (cenários 2 e 5)</td><td>proxy na frente da dependência, ou desligar no ambiente</td><td>um grupo de usuários</td></tr>
+      <tr><td>estado e tempo</td><td>relógio adiantado, certificado vencido, réplica atrasada</td><td>dependência de relógio, rotação de segredos, leitura da réplica</td><td>ambiente isolado; em produção, só em réplica fora do caminho</td><td>uma réplica</td></tr>
+    </tbody>
+  </table></div>
+  <p>Quanto mais alta a camada, menor o raio que dá para controlar: uma falha por header atinge exatamente as requisições marcadas, e matar uma instância atinge todo mundo que está nela. Comece pela camada que permite começar pequeno.</p>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Seis jeitos conhecidos de fazer chaos engineering. Os detalhes de cada um mudam com o tempo; o que fica é a escolha de projeto.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix · Chaos Monkey e ChAP</span><h3>Da instância morta ao experimento com controle</h3>
+      <p><b>Problema:</b> na migração para a nuvem, instâncias sumiam sem aviso, e serviços que não aguentavam isso só eram descobertos em incidente.</p>
+      <p><b>Escolha:</b> o Chaos Monkey mata instâncias em horário comercial, com engenheiros por perto. Depois vieram a perda de região e o ChAP, uma plataforma que divide o tráfego em controle e experimento e injeta falhas por requisição, comparando uma métrica de negócio (inícios de reprodução por segundo).</p>
+      <p><b>Por quê:</b> matar instância obriga a redundância; o experimento com controle mede o efeito de verdade (cenários 1 e 3).</p>
+      <p><b>Trade-off:</b> a plataforma é cara de construir; começa com algo simples e cresce com a confiança.</p></div>
+    <div class="case"><span class="who">Amazon · GameDay e AWS FIS</span><h3>Ensaiar a falha e ter condição de parada</h3>
+      <p><b>Problema:</b> falhas grandes (zona, dependência central) não acontecem com frequência suficiente para treinar o time.</p>
+      <p><b>Escolha:</b> GameDays planejados que derrubam partes reais da infraestrutura, e o Fault Injection Service, em que cada experimento declara alvos, ações e <i>stop conditions</i> ligadas a alarmes.</p>
+      <p><b>Por quê:</b> o alarme vira a guarda automática do cenário 3, e o ensaio expõe cota e capacidade (cenário 7).</p>
+      <p><b>Trade-off:</b> stop condition só protege se o alarme medir o que o usuário sente.</p></div>
+    <div class="case"><span class="who">Google · DiRT</span><h3>Testar também as pessoas e os processos</h3>
+      <p><b>Problema:</b> a redundância técnica existia, mas a resposta humana (quem decide, onde está o runbook, quem tem acesso) nunca tinha sido testada.</p>
+      <p><b>Escolha:</b> exercícios anuais de recuperação de desastre em vários times ao mesmo tempo, incluindo cenários como um prédio inacessível ou uma pessoa-chave indisponível.</p>
+      <p><b>Por quê:</b> o que o experimento automático não cobre é exatamente o que o game day cobre (cenário 8).</p>
+      <p><b>Trade-off:</b> é caro, raro e exige patrocínio da liderança; não substitui o contínuo.</p></div>
+    <div class="case"><span class="who">LinkedIn · LinkedOut e Waterbear</span><h3>Falha por requisição, a partir do navegador</h3>
+      <p><b>Problema:</b> saber como a página se comporta quando um serviço específico falha, sem afetar outros usuários.</p>
+      <p><b>Escolha:</b> injeção de falhas na camada de chamadas entre serviços, ligada para requisições marcadas, inclusive de funcionários, para ver a página degradada.</p>
+      <p><b>Por quê:</b> o raio mínimo da camada de aplicação: uma requisição (cenários 2 e 6).</p>
+      <p><b>Trade-off:</b> depende de as chamadas passarem por uma biblioteca ou proxy comum.</p></div>
+    <div class="case"><span class="who">Kubernetes · Chaos Mesh e LitmusChaos</span><h3>Experimento como recurso declarativo</h3>
+      <p><b>Problema:</b> times queriam rodar experimentos sem ter acesso a cada host.</p>
+      <p><b>Escolha:</b> operadores que leem recursos como PodChaos e NetworkChaos (seletor de pods, modo, duração) e aplicam a falha, com agendamento e fluxos de vários passos.</p>
+      <p><b>Por quê:</b> experimento versionado, revisado e repetível vira teste contínuo (cenário 8).</p>
+      <p><b>Trade-off:</b> o operador tem privilégio alto no cluster; o acesso a ele precisa de controle.</p></div>
+    <div class="case"><span class="who">Service mesh · Istio e Envoy</span><h3>Fault injection sem mudar o código</h3>
+      <p><b>Problema:</b> testar timeout e fallback de um serviço exige que a dependência falhe sob demanda.</p>
+      <p><b>Escolha:</b> regras de roteamento que injetam atraso fixo ou erro HTTP numa porcentagem das requisições, podendo casar por header.</p>
+      <p><b>Por quê:</b> é exatamente a falha do simulador, com o raio controlado pela porcentagem.</p>
+      <p><b>Trade-off:</b> a falha acontece no proxy, então não testa o que acontece dentro da dependência; e uma regra esquecida em produção é um incidente auto-infligido.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo decidem o alvo, o raio, a duração e a parada de um experimento. Os valores padrão aparecem só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>AWS FIS</td><td class="param"><code>stopConditions</code></td><td>alarmes que interrompem o experimento quando disparam: a guarda do cenário 3</td><td>nenhuma (precisa declarar)</td><td>rodar sem stop condition, ou com um alarme que mede CPU em vez do que o usuário sente</td></tr>
+      <tr><td>AWS FIS</td><td class="param"><code>targets.selectionMode</code></td><td>quantos alvos entre os que casam: <code>ALL</code>, <code>COUNT(n)</code>, <code>PERCENT(n)</code></td><td>sem padrão</td><td>usar <code>ALL</code> no primeiro experimento; o raio começa em um</td></tr>
+      <tr><td>Chaos Mesh</td><td class="param"><code>mode</code> · <code>value</code></td><td>quantos pods entre os selecionados: <code>one</code>, <code>all</code>, <code>fixed</code>, <code>fixed-percent</code>, <code>random-max-percent</code></td><td>sem padrão</td><td>seletor por label largo demais pega pods de outros serviços</td></tr>
+      <tr><td>Chaos Mesh</td><td class="param"><code>duration</code></td><td>quanto tempo a falha fica ativa antes de ser revertida</td><td>sem duração, fica até remover o recurso</td><td>esquecer a duração e deixar a falha ligada depois do expediente</td></tr>
+      <tr><td>Chaos Mesh NetworkChaos</td><td class="param"><code>action: delay</code> · <code>latency</code> · <code>jitter</code></td><td>atraso na rede dos pods alvo (cenário 2)</td><td>sem padrão</td><td>atrasar a rede inteira do pod em vez de só a rota para a dependência</td></tr>
+      <tr><td>Chaos Mesh NetworkChaos</td><td class="param"><code>action: partition</code> · <code>direction</code></td><td>corta o tráfego entre dois grupos de pods, em uma ou nas duas direções</td><td><code>to</code></td><td>partição de mão única gera comportamento que ninguém previu; documente qual foi testada</td></tr>
+      <tr><td>LitmusChaos</td><td class="param"><code>TOTAL_CHAOS_DURATION</code> · <code>PODS_AFFECTED_PERC</code></td><td>duração e porcentagem de pods afetados no experimento</td><td>confira por experimento</td><td>tratar o padrão do catálogo como adequado ao seu serviço</td></tr>
+      <tr><td>Istio VirtualService</td><td class="param"><code>fault.delay.fixedDelay</code> · <code>percentage.value</code></td><td>atraso injetado numa porcentagem das requisições da rota</td><td>sem falha</td><td>regra de teste esquecida na rota de produção</td></tr>
+      <tr><td>Istio VirtualService</td><td class="param"><code>fault.abort.httpStatus</code> · <code>match.headers</code></td><td>erro HTTP injetado, só nas requisições que casam com o header</td><td>sem falha</td><td>injetar no caller e no callee ao mesmo tempo e não saber qual efeito se mediu</td></tr>
+      <tr><td>Envoy fault filter</td><td class="param"><code>x-envoy-fault-delay-request</code> · <code>x-envoy-fault-abort-request</code></td><td>falha controlada por header de cada requisição</td><td>headers aceitos só se o filtro estiver configurado para isso</td><td>deixar clientes externos mandarem o header; filtre na borda</td></tr>
+      <tr><td>Toxiproxy</td><td class="param"><code>latency</code> · <code>timeout</code> · <code>reset_peer</code> · <code>toxicity</code></td><td>proxy TCP com falhas para testes e CI; <code>toxicity</code> é a fração de conexões afetadas</td><td><code>toxicity</code> 1.0</td><td>testar só com toxicity 1.0, que nunca mostra o pool compartilhado do cenário 2</td></tr>
+      <tr><td>Linux tc / netem</td><td class="param"><code>delay 200ms 20ms</code> · <code>loss 1%</code></td><td>atraso, variação e perda de pacote numa interface</td><td>—</td><td>aplicar na interface errada e cortar o próprio acesso ao host</td></tr>
+      <tr><td>Kubernetes</td><td class="param"><code>PodDisruptionBudget.minAvailable</code></td><td>limita interrupções voluntárias que usam a API de eviction</td><td>sem PDB</td><td>achar que o PDB protege de <code>delete</code> direto de pod ou de falha de nó; não protege</td></tr>
+      <tr><td>Chaos Monkey for Spring Boot</td><td class="param"><code>chaos.monkey.enabled</code> · <code>assaults.latencyRangeStart/End</code></td><td>ataques de latência, exceção ou kill dentro da aplicação Spring</td><td>desligado</td><td>ligar por perfil em produção sem querer</td></tr>
+      <tr><td>Gremlin e similares</td><td class="param">halt / blast radius</td><td>parada manual e automática, e limite de alvos por ataque</td><td>confira no produto</td><td>confiar só no botão manual; a guarda automática reage em segundos (cenário 3)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Observabilidade antes do caos</h3><p>Sem métrica por grupo (controle × experimento) e de negócio, não há hipótese para testar, só falha. Se o painel não mostra o efeito, o experimento não começa.</p></div>
+    <div class="note"><h3>Abort automático e testado</h3><p>Guarda relativa e de SLO, avaliadas em segundos, que tiram a falha sem humano. Teste o próprio abort: um experimento que não para é um incidente.</p></div>
+    <div class="note"><h3>Raio pequeno e crescente</h3><p>Uma requisição, uma instância, 1% do tráfego, depois mais. 43 erros contra 239.522 no cenário 3.</p></div>
+    <div class="note"><h3>Plano para o que o abort não desfaz</h3><p>Sistemas metaestáveis (cenário 4) e caches frios (cenário 5) não voltam quando a falha sai. Tenha a ação de recuperação pronta: desligar retries, shedding, reaquecer.</p></div>
+    <div class="note"><h3>Avise e agende</h3><p>Horário comercial, plantão ciente, sem coincidir com deploy grande ou campanha. Chaos engineering não é surpresa para o time de operação.</p></div>
+    <div class="note"><h3>Cada achado vira ticket</h3><p>O experimento que aborta encontrou um defeito: registre, corrija, rode de novo. Sem isso, o programa só gera incidentes pequenos.</p></div>
+    <div class="note"><h3>Automatize o que dá</h3><p>Experimentos no CI e semanais em produção para as falhas conhecidas; game day para zona, região e o processo humano (cenário 8).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="int-h">
+  <span class="eyebrow">Entrevista</span>
+  <h2 id="int-h">Perguntas de entrevista</h2>
+  <div>
+    <h3 class="iv-group">Básicas</h3>
+    <details><summary>O que é chaos engineering e no que difere de teste de carga ou de falha?</summary>
+      <p>É experimentação: uma hipótese sobre o comportamento do sistema sob uma falha real, testada em produção (ou o mais perto possível) com grupo controle, raio pequeno e abort automático. Teste de falha verifica um caso conhecido num ambiente montado; o experimento procura o que ninguém sabia. No cenário 6, três de seis fallbacks quebrados passavam em qualquer revisão de código.</p>
+      <p class="fu"><b>Follow-up:</b> "Então é só matar máquina?" Matar instância é um tipo de falha. Latência, dependência fora, cache frio e perda de zona revelam outros defeitos (cenários 2, 5 e 7).</p>
+      <p class="pit"><b>Erro comum:</b> definir chaos engineering como "quebrar coisas em produção". Sem hipótese e sem guarda, é só incidente.</p></details>
+    <details><summary>O que é a hipótese de estado estável?</summary>
+      <p>Uma afirmação sobre uma métrica de negócio que deve se manter durante a falha: "a taxa de sucesso do checkout do grupo experimento fica a menos de 1 ponto da do controle". A métrica de negócio (pedidos, reproduções, logins) pega efeitos que a de infraestrutura não pega.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que não CPU e latência?" Porque o usuário não sente CPU; e uma página degradada pode ter latência ótima e não vender nada.</p>
+      <p class="pit"><b>Erro comum:</b> escrever uma hipótese que nenhuma métrica decide, como "o sistema continua resiliente".</p></details>
+    <details><summary>Por que um grupo controle?</summary>
+      <p>Para separar o efeito da falha do ruído e do resto do mundo: o tráfego muda, deploys acontecem, o erro de fundo oscila. No cenário 1, com 1% do tráfego, uma guarda de 0,5 ponto sem amostra mínima aborta 71% dos experimentos sem falha nenhuma.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o controle também piorar?" Então a falha vazou (cenário 2), e só a guarda absoluta de SLO percebe.</p>
+      <p class="pit"><b>Erro comum:</b> comparar o experimento com "a semana passada" em vez de com um controle simultâneo.</p></details>
+    <details><summary>O que é raio de explosão e como controlá-lo?</summary>
+      <p>É quanto do sistema e dos usuários a falha pode atingir. Controla-se pela fração do tráfego, pelo número de alvos, pela camada (uma requisição marcada é menor que uma instância) e pela duração. Progressivo com guarda custou 43 erros; direto em 100% sem guarda, 239.522 (cenário 3).</p>
+      <p class="fu"><b>Follow-up:</b> "1% é sempre seguro?" Não: se a falha prende um recurso compartilhado, 1% pode derrubar 100% (cenário 2, a 30%).</p>
+      <p class="pit"><b>Erro comum:</b> medir o raio só pela fração do tráfego e esquecer pools, filas e caches compartilhados.</p></details>
+    <details><summary>Game day ou experimento contínuo?</summary>
+      <p>Os dois, para coisas diferentes. O game day testa falhas grandes e o processo humano; o contínuo pega regressões introduzidas por deploys. No cenário 8, o semanal automatizado corta incidentes de 9,48 para 1,66 por ano, e o trimestral para 6,48.</p>
+      <p class="fu"><b>Follow-up:</b> "Por que o trimestral rende pouco?" Um defeito vive em média ~45 dias até um evento real o expor; a maioria aparece entre dois game days.</p>
+      <p class="pit"><b>Erro comum:</b> fazer um game day por ano e achar que o sistema está validado.</p></details>
+
+    <h3 class="iv-group">Aprofundamento</h3>
+    <details><summary>Como você desenha a guarda que aborta um experimento?</summary>
+      <p>Duas guardas: relativa (experimento − controle &gt; δ com amostra mínima) para efeitos na fatia, e absoluta de SLO ou burn rate para o sistema inteiro. Avaliadas a cada poucos segundos, com ação automática. A relativa sozinha nunca dispara sem controle (direto 100%), e a absoluta sozinha não vê +2 pontos em 1% do tráfego.</p>
+      <p class="fu"><b>Follow-up:</b> "Como escolher δ e a amostra mínima?" Com um teste A/A: o falso alarme aceitável define δ, e a amostra mínima define o tempo de reação (cenário 1: ~20 s para 200 requisições a 1%).</p>
+      <p class="pit"><b>Erro comum:</b> amostra mínima que a janela nunca junta na fração escolhida; a guarda fica cega e parece estável.</p></details>
+    <details><summary>Por que uma dependência "não crítica" derruba o serviço inteiro?</summary>
+      <p>Porque compartilha recursos com o caminho crítico: threads, conexões, memória. Sem timeout, cada chamada lenta prende uma thread, a Lei de Little leva o pool de 600 para 671 e todo mundo recebe 503 (cenário 2). Timeout maior que o deadline do chamador também não serve: a página falha do mesmo jeito.</p>
+      <p class="fu"><b>Follow-up:</b> "Qual a correção?" Timeout menor que o orçamento do chamador, fallback testado, pool isolado (bulkhead, exemplo <a href="07-bulkhead.html">07</a>) e circuit breaker (<a href="06-circuit-breaker.html">06</a>).</p>
+      <p class="pit"><b>Erro comum:</b> classificar a dependência como opcional no diagrama e nunca testar o caminho em que ela falha.</p></details>
+    <details><summary>O experimento abortou, a falha saiu, e o sistema continua caído. O que houve?</summary>
+      <p>Metaestabilidade: a própria reação à falha (retries, filas, cache frio) mantém o sistema sobrecarregado. No cenário 4, retries em duas camadas levam pagamentos a 14.013 chamadas/s, e o sucesso fica em 36% pelos 13 minutos seguintes à falha. Só volta quando os retries são desligados.</p>
+      <p class="fu"><b>Follow-up:</b> "Como prevenir?" Orçamento de retries (1.210 chamadas/s no pico), retry só numa camada, load shedding e circuit breaker.</p>
+      <p class="pit"><b>Erro comum:</b> ter como plano de abort só "remover a falha".</p></details>
+    <details><summary>Como você testaria a perda de uma zona?</summary>
+      <p>Primeiro a conta: com três zonas, rodar a no máximo 2/3 de utilização (cenário 7). Depois um game day: drenar a zona no balanceador, não desligar tudo de uma vez, com guarda de SLO e plano de volta. Observar detecção, redistribuição, autoscaling e cotas.</p>
+      <p class="fu"><b>Follow-up:</b> "E se o autoscaling resolver?" Só depois do boot, e só se a cota permitir: com cota de 22, a falha durou a janela inteira.</p>
+      <p class="pit"><b>Erro comum:</b> contar com capacidade que só existe se o autoscaling conseguir instâncias no pior minuto da nuvem.</p></details>
+    <details><summary>Rodar em produção ou em staging?</summary>
+      <p>O objetivo é produção, porque é lá que estão o tráfego, os dados e as configurações reais. Staging e CI servem para os experimentos que já se sabe que devem passar, pegando metade dos defeitos na entrada (cenário 8), e para ensaiar o próprio experimento antes de levá-lo à produção.</p>
+      <p class="fu"><b>Follow-up:</b> "E se a empresa não aceitar produção?" Comece em staging com tráfego espelhado, depois requisições internas marcadas em produção, depois 1%.</p>
+      <p class="pit"><b>Erro comum:</b> concluir que o sistema aguenta porque aguentou em staging, com outra escala e outro cache.</p></details>
+
+    <h3 class="iv-group">Follow-ups do entrevistador</h3>
+    <details><summary>"Queremos começar com chaos engineering amanhã." Por onde?</summary>
+      <p>Pela observabilidade e pelo inventário: quais dependências, quais fallbacks, quais timeouts. Depois um experimento pequeno com hipótese escrita: matar uma instância de um serviço sem estado, em horário comercial, com plantão avisado. Daí para falhas de dependência com 1% do tráfego e guarda automática.</p>
+      <p class="pit"><b>Erro comum:</b> começar pela perda de região porque é o cenário mais impressionante.</p></details>
+    <details><summary>"Nosso experimento abortou 25% das vezes sem achar nada."</summary>
+      <p>É a guarda tomando ruído por efeito (cenário 1: δ de 1 ponto sem amostra mínima aborta 25% de A/A). Rode A/A, exija amostra mínima, aumente a fração ou a janela, ou compare a métrica certa.</p>
+      <p class="pit"><b>Erro comum:</b> afrouxar o δ até parar de abortar e perder a capacidade de ver efeito real.</p></details>
+    <details><summary>"Como provar que o fallback funciona sem esperar a dependência cair?"</summary>
+      <p>Injetando a falha da dependência numa fatia pequena e marcada, com guarda, de forma recorrente. No cenário 6, cada experimento custou ~40 requisições e achou três fallbacks quebrados que 90 dias de produção não tinham exercitado.</p>
+      <p class="pit"><b>Erro comum:</b> confiar em teste unitário do fallback com mocks, que não pega configuração renomeada nem dependência na mesma região.</p></details>
+    <details><summary>"Qual métrica você colocaria na guarda?"</summary>
+      <p>A mesma da hipótese, por grupo: sucesso do fluxo de negócio, como checkout concluído ou página renderizada. E uma guarda absoluta do sistema inteiro ligada ao SLO, para quando a falha vazar para o controle.</p>
+      <p class="pit"><b>Erro comum:</b> guardar pelo erro do serviço injetado, que vai subir por definição.</p></details>
+    <details><summary>"Isso não é perigoso demais para um banco ou um hospital?"</summary>
+      <p>O perigo é a falha real chegar sem ensaio. A disciplina é o que torna o experimento seguro: hipótese, raio mínimo, guarda automática, horário combinado, exclusão de fluxos regulados quando necessário, e começar por ambientes de menor risco.</p>
+      <p class="pit"><b>Erro comum:</b> tratar "não testar" como opção sem risco.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas de todos os números desta página: tempo simulado, sem relógio real, e a mesma saída em toda execução. O experimento dos cenários 1, 2, 3 e 6 usa o gerador mulberry32 (semente 42 no cenário 3 e no simulador, 1 a 200 no cenário 1, 100 a 105 no cenário 6). Os cenários 5, 6 e 8 usam <code>SplittableRandom</code> com sementes 2024, 11 e 92. Os cenários 4 e 7 são modelos de fluxo, sem sorteio. Capacidades, latências e probabilidades são premissas do modelo, não medições de um sistema real.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/resilience/chaos/ChaosDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=92</code>.</p>
+</section>
+
+</main>
+<script>
+(() => {
+  // ---- mulberry32, idêntico a Rng.java ----
+  function Rng(seed) { let a = seed | 0;
+    this.next = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+  // ---- o mesmo modelo de Experiment.java ----
+  const RATE = 1000, T = 300, START = 30, POOL = 600, HANDLER = 50, REC_NORMAL = 30, DEADLINE = 1000, ROLLBACK = 3;
+  const BASE_ERR = 0.002, SLO = 0.99, ABS_WINDOW = 10, WINDOW = 30, MIN_N = 200, DELTA = 0.01;
+  const PROGRESSIVE = [0.01, 0.05, 0.25, 1.0], DIRECT = [1, 1, 1, 1], STAGE = 60;
+
+  function run(c, faultOn) {
+    const lat = c.fault === 'LAT300' ? 300 : c.fault === 'LAT2000' ? 2000 : -1;
+    let hold, out;
+    if (lat < 0) { hold = HANDLER + 5; out = HANDLER + 5 > DEADLINE ? 2 : (c.fb ? 1 : 2); }
+    else if (c.to === 0 || lat <= c.to) { hold = HANDLER + lat; out = HANDLER + lat > DEADLINE ? 2 : 0; }
+    else { hold = HANDLER + c.to; out = HANDLER + c.to > DEADLINE ? 2 : (c.fb ? 1 : 2); }
+    const stages = c.plan === 1 ? DIRECT : PROGRESSIVE;
+    const stageF = t => { if (t < START) return 0; const k = Math.floor((t - START) / STAGE); return k < stages.length ? stages[k] : 0; };
+    const r0 = { expN: new Int32Array(T), expErr: new Int32Array(T), ctlN: new Int32Array(T), ctlErr: new Int32Array(T),
+      deg: new Int32Array(T), rej: new Int32Array(T), frac: new Float64Array(T), abortAt: -1, reason: '', maxF: 0 };
+    const rng = new Rng(42);
+    for (let t = 0; t < T; t++) {
+      let f = stageF(t);
+      if (r0.abortAt >= 0 && t >= r0.abortAt + ROLLBACK) f = 0;
+      r0.frac[t] = f; if (f > r0.maxF) r0.maxF = f;
+      const active = faultOn && f > 0;
+      const holdE = active ? hold : HANDLER + REC_NORMAL;
+      const demand = RATE * (f * holdE + (1 - f) * (HANDLER + REC_NORMAL)) / 1000.0;
+      const r = Math.min(1.0, POOL / demand);
+      for (let i = 0; i < RATE; i++) {
+        const u1 = rng.next(), u2 = rng.next(), u3 = rng.next();
+        const exp = u1 < f; let err, deg = false;
+        if (u2 >= r) { err = true; r0.rej[t]++; }
+        else if (exp && active) { if (out === 2) err = true; else { err = u3 < BASE_ERR; deg = !err && out === 1; } }
+        else err = u3 < BASE_ERR;
+        if (exp) { r0.expN[t]++; if (err) r0.expErr[t]++; } else { r0.ctlN[t]++; if (err) r0.ctlErr[t]++; }
+        if (deg) r0.deg[t]++;
+      }
+      if (c.guard !== 'NONE' && r0.abortAt < 0 && stageF(t) > 0) {
+        const a = Math.max(START, t - WINDOW + 1); let eN = 0, eE = 0, cN = 0, cE = 0;
+        for (let s = a; s <= t; s++) { eN += r0.expN[s]; eE += r0.expErr[s]; cN += r0.ctlN[s]; cE += r0.ctlErr[s]; }
+        if (eN >= MIN_N && cN > 0 && eE / eN - cE / cN > DELTA) { r0.abortAt = t + 1; r0.reason = 'relativa'; }
+        else if (c.guard === 'REL_ABS') {
+          const b = Math.max(START, t - ABS_WINDOW + 1); let n = 0, e = 0;
+          for (let s = b; s <= t; s++) { n += r0.expN[s] + r0.ctlN[s]; e += r0.expErr[s] + r0.ctlErr[s]; }
+          if (n > 0 && (n - e) / n < SLO) { r0.abortAt = t + 1; r0.reason = 'SLO'; }
+        }
+      }
+    }
+    const sum = a => a.reduce((x, y) => x + y, 0);
+    r0.totalErr = sum(r0.expErr) + sum(r0.ctlErr); r0.totalRej = sum(r0.rej); r0.totalDeg = sum(r0.deg);
+    return r0;
+  }
+  function simulate(c) {
+    const e = run(c, true), b = run(c, false);
+    return { e, abortAt: e.abortAt, reason: e.reason, maxF: Math.round(e.maxF * 100), extra: e.totalErr - b.totalErr, rej: e.totalRej, deg: e.totalDeg };
+  }
+  window.chaosSim = { simulate };
+
+  // ---- interface ----
+  const $ = id => document.getElementById(id);
+  const fmt = v => v.toLocaleString('pt-BR');
+  const svg = $('svg'), tip = $('tip');
+  const W = 720, H = 280, L = 46, R = 12, TOP = 12, B = 34, BUCKET = 5, NB = T / BUCKET;
+  const xs = t => L + (W - L - R) * t / T, ys = v => TOP + (H - TOP - B) * (1 - v);
+  let cur = null;
+
+  function cfg() { return { fault: $('fault').value, to: +$('to').value, fb: $('fb').value === '1', plan: +$('plan').value, guard: $('guard').value }; }
+
+  function series(e) {
+    const ex = [], ct = [];
+    for (let k = 0; k < NB; k++) {
+      let eN = 0, eE = 0, cN = 0, cE = 0;
+      for (let t = k * BUCKET; t < (k + 1) * BUCKET; t++) { eN += e.expN[t]; eE += e.expErr[t]; cN += e.ctlN[t]; cE += e.ctlErr[t]; }
+      ex.push(eN ? 1 - eE / eN : null); ct.push(cN ? 1 - cE / cN : null);
+    }
+    return { ex, ct };
+  }
+  function path(vals) {
+    let d = '', pen = false;
+    vals.forEach((v, k) => { if (v === null) { pen = false; return; }
+      const x = xs(k * BUCKET + BUCKET / 2).toFixed(1), y = ys(v).toFixed(1); d += (pen ? 'L' : 'M') + x + ',' + y; pen = true; });
+    return d;
+  }
+  function draw() {
+    const c = cfg(), s = simulate(c); cur = s;
+    const { ex, ct } = series(s.e); cur.ex = ex; cur.ct = ct;
+    let g = '';
+    // faixas de fração
+    let t0 = 0;
+    for (let t = 1; t <= T; t++) {
+      if (t === T || s.e.frac[t] !== s.e.frac[t0]) {
+        const f = s.e.frac[t0];
+        if (f > 0) { g += `<rect x="${xs(t0).toFixed(1)}" y="${TOP}" width="${(xs(t) - xs(t0)).toFixed(1)}" height="${H - TOP - B}" fill="var(--accent-soft)" opacity="${(0.35 + 0.65 * Math.sqrt(f)).toFixed(2)}"/>`;
+          g += `<line x1="${xs(t0).toFixed(1)}" x2="${xs(t0).toFixed(1)}" y1="${TOP}" y2="${H - B}" stroke="var(--surface)" stroke-width="2"/>`;
+          g += `<text class="axis-t" x="${((xs(t0) + xs(t)) / 2).toFixed(1)}" y="${TOP + 14}" text-anchor="middle">${Math.round(f * 100)}%</text>`; }
+        t0 = t;
+      }
+    }
+    for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+      g += `<line x1="${L}" x2="${W - R}" y1="${ys(v)}" y2="${ys(v)}" stroke="var(--grid)"/>`;
+      g += `<text class="axis-t" x="${L - 6}" y="${ys(v) + 4}" text-anchor="end">${v * 100}%</text>`;
+    }
+    for (let t = 0; t <= T; t += 60) g += `<text class="axis-t" x="${xs(t)}" y="${H - B + 18}" text-anchor="middle">${t} s</text>`;
+    if (s.abortAt >= 0) g += `<line x1="${xs(s.abortAt)}" x2="${xs(s.abortAt)}" y1="${TOP}" y2="${H - B}" stroke="var(--bad)" stroke-width="2" stroke-dasharray="5 3"/>`;
+    g += `<path d="${path(ct)}" fill="none" stroke="var(--s-dem)" stroke-width="2"/>`;
+    g += `<path d="${path(ex)}" fill="none" stroke="var(--s-cap)" stroke-width="2.4"/>`;
+    const pts = ex.filter(v => v !== null).length;
+    if (pts <= 12) ex.forEach((v, k) => { if (v !== null) g += `<circle cx="${xs(k * BUCKET + BUCKET / 2).toFixed(1)}" cy="${ys(v).toFixed(1)}" r="4" fill="var(--s-cap)"/>`; });
+    g += `<line id="cur" x1="0" x2="0" y1="${TOP}" y2="${H - B}" stroke="var(--muted)" stroke-width="1" opacity="0"/>`;
+    svg.innerHTML = g;
+    $('sA').textContent = s.abortAt < 0 ? 'não abortou' : `t = ${s.abortAt} s (${s.reason})`;
+    $('sF').textContent = s.maxF + '%';
+    $('sE').textContent = fmt(s.extra);
+    $('sR').textContent = fmt(s.rej);
+    $('sD').textContent = fmt(s.deg);
+    const m = $('msg');
+    if (s.abortAt >= 0) { m.className = 'msg bad'; m.textContent = `Hipótese refutada: a guarda ${s.reason === 'SLO' ? 'de SLO' : 'relativa'} abortou em t = ${s.abortAt} s, com ${s.maxF}% do tráfego no experimento. Erros a mais: ${fmt(s.extra)}. O defeito foi achado; agora é corrigir e rodar de novo.`; }
+    else if (s.extra > 0) { m.className = 'msg bad'; m.textContent = `Ninguém parou o experimento: ${fmt(s.extra)} erros a mais${s.rej ? ` e ${fmt(s.rej)} respostas 503 do pool, também no controle` : ''}. ${c.guard === 'REL' && c.plan === 1 ? 'Sem grupo controle, a guarda relativa não tem com o que comparar.' : ''}`; }
+    else { m.className = 'msg ok'; m.textContent = `Hipótese confirmada: o experimento chegou a ${s.maxF}% sem erros a mais${s.deg ? `, com ${fmt(s.deg)} páginas degradadas (sem recomendação)` : ''}.`; }
+  }
+  ['fault', 'to', 'fb', 'plan', 'guard'].forEach(id => $(id).addEventListener('change', draw));
+
+  let focusK = -1;
+  function show(k) {
+    if (!cur) return; k = Math.max(0, Math.min(NB - 1, k)); focusK = k;
+    const x = xs(k * BUCKET + BUCKET / 2), line = svg.querySelector('#cur');
+    line.setAttribute('x1', x); line.setAttribute('x2', x); line.setAttribute('opacity', '1');
+    const p = v => v === null ? '—' : (v * 100).toFixed(1).replace('.', ',') + '%';
+    tip.textContent = `${k * BUCKET}–${(k + 1) * BUCKET} s · controle ${p(cur.ct[k])} · experimento ${p(cur.ex[k])}`;
+    const box = svg.getBoundingClientRect(), px = x / W * box.width;
+    tip.style.left = Math.max(0, Math.min(box.width - tip.offsetWidth, px - tip.offsetWidth / 2)) + 'px';
+    tip.style.top = '28px'; tip.style.opacity = '1';
+  }
+  svg.addEventListener('mousemove', ev => { const b = svg.getBoundingClientRect(); const t = ((ev.clientX - b.left) / b.width * W - L) / (W - L - R) * T; show(Math.floor(t / BUCKET)); });
+  svg.addEventListener('mouseleave', () => { tip.style.opacity = '0'; const l = svg.querySelector('#cur'); if (l) l.setAttribute('opacity', '0'); });
+  svg.addEventListener('keydown', ev => { if (ev.key === 'ArrowRight') { show(focusK + 1); ev.preventDefault(); } if (ev.key === 'ArrowLeft') { show(focusK < 0 ? 0 : focusK - 1); ev.preventDefault(); } });
+  draw();
+})();
+</script>
