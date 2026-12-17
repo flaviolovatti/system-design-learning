@@ -26,6 +26,7 @@ import systemdesign.dataprocessing.cdc.CdcDemo;
 import systemdesign.dataprocessing.columnar.ColumnarDemo;
 import systemdesign.dataprocessing.lakehouse.LakehouseDemo;
 import systemdesign.dataprocessing.mapreduce.MapReduceDemo;
+import systemdesign.dataprocessing.pregel.PregelDemo;
 import systemdesign.dataprocessing.streaming.StreamingDemo;
 import systemdesign.messaging.deadletter.DeadLetterQueueDemo;
 import systemdesign.messaging.durableexecution.DurableExecutionDemo;
@@ -207,7 +208,8 @@ public final class Launcher {
             new Example("87", "actors", "Virtual actors (estilo Orleans)", "partitioning/87-virtual-actors.html", VirtualActorsDemo::main),
             new Example("88", "aries", "WAL e recuperação ARIES", "storage/88-wal-aries-recovery.html", AriesDemo::main),
             new Example("89", "cuckoo", "Cuckoo filter", "storage/89-cuckoo-filter.html", CuckooFilterDemo::main),
-            new Example("90", "query-optimizer", "Otimizador de consultas (custo, joins, estatísticas)", "storage/90-query-optimizer.html", QueryOptimizerDemo::main)
+            new Example("90", "query-optimizer", "Otimizador de consultas (custo, joins, estatísticas)", "storage/90-query-optimizer.html", QueryOptimizerDemo::main),
+            new Example("91", "pregel", "Processamento de grafos / PageRank (Pregel)", "dataprocessing/91-graph-processing.html", PregelDemo::main)
     );
 
     private Launcher() {

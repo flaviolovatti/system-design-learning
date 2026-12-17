@@ -120,6 +120,7 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 88 | WAL e recuperação ARIES       | `storage/aries`                                       | [docs](docs/storage/88-wal-aries-recovery.html) |
 | 89 | Cuckoo filter                 | `storage/cuckoo`                                      | [docs](docs/storage/89-cuckoo-filter.html) |
 | 90 | Otimizador de consultas (custo, joins, estatísticas) | `storage/queryoptimizer`                              | [docs](docs/storage/90-query-optimizer.html) |
+| 91 | Processamento de grafos / PageRank (Pregel) | `dataprocessing/pregel`                               | [docs](docs/dataprocessing/91-graph-processing.html) |
 
 ## Estrutura
 

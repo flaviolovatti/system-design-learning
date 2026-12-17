@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Grafos e Pregel</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento slate do tema processamento de dados (exemplos 37–38, 43–44, 65, 91).
+   Simulador de superpassos no topo; depois o modelo BSP → PageRank → combiners → diâmetro → particionamento → Pregel × MapReduce → checkpoints → síncrono × assíncrono → comparação → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #4B5D73;
+  --accent-soft: #E3E8EF;
+  --s1: #1F6FB2;
+  --s2: #C46F1A;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #9DB0C6; --accent-soft: #1E2732; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #9DB0C6; --accent-soft: #1E2732; --s1: #5AA3E0; --s2: #D2843E; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.stage { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.panel { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.panel h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.panel h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.78rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 10px; border-radius: 3px; border: 1px solid var(--line); display: inline-block; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.4; }
+svg .box-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-old { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-old { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-old { fill: var(--muted); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+
+/* ---------- Simulador de superpassos ---------- */
+.gwrap { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 8px; min-width: 0; overflow-x: auto; }
+.gwrap svg { display: block; width: 100%; min-width: 560px; height: auto; color: var(--fg); }
+.gwrap .e { fill: none; stroke: var(--line); stroke-width: 1.6; }
+.gwrap .e.msg { stroke: var(--accent); stroke-width: 3; }
+.gwrap .e.msg.remote { stroke-dasharray: 6 4; }
+.gwrap .ar { fill: var(--muted); }
+.gwrap .wl { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.gwrap .v circle { fill: var(--surface); stroke-width: 3; }
+.gwrap .v.w0 circle { stroke: var(--s1); }
+.gwrap .v.w1 circle { stroke: var(--s2); }
+.gwrap .v.halted circle { fill: var(--bg); stroke-dasharray: 4 3; }
+.gwrap .v.ran circle { fill: var(--accent-soft); }
+.gwrap .v .nm { font-family: var(--font-display); font-weight: 700; font-size: 15px; text-anchor: middle; }
+.gwrap .v .val { font-family: var(--font-mono); font-size: 12px; text-anchor: middle; font-variant-ligatures: none; paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.gwrap .wtxt { font-family: var(--font-mono); font-size: 10.5px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.hist { max-height: 17em; overflow-y: auto; }
+.hist table { font-size: 0.8rem; }
+.hist td, .hist th { padding: 5px 8px; }
+.hist tr.cur td { background: var(--accent-soft); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.stage.one { grid-template-columns: minmax(0, 1fr); }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="37-stream-windows-watermarks.html">37 · Janelas e watermarks</a>
+    <a href="38-change-data-capture.html">38 · Change data capture</a>
+    <a href="43-mapreduce.html">43 · MapReduce</a>
+    <a href="44-columnar-storage.html">44 · Armazenamento colunar</a>
+    <a href="65-lakehouse-table-format.html">65 · Lakehouse e formato de tabela</a>
+    <a href="91-graph-processing.html" aria-current="page">91 · Grafos e Pregel</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 91 · processamento de dados</span>
+  <h1>Processamento de grafos: Pregel e PageRank</h1>
+  <p class="lede">PageRank, menor caminho e componentes conexos são iterativos: cada rodada depende da anterior e dos vizinhos. No <a href="43-mapreduce.html">MapReduce</a>, cada rodada vira um job que relê o grafo inteiro do disco. O <strong>Pregel</strong>, do Google, inverteu o ponto de vista: o grafo fica na memória, espalhado por workers, e você escreve o que <strong>um vértice</strong> faz num <strong>superpasso</strong>: lê as mensagens que recebeu, atualiza o próprio valor e manda mensagens aos vizinhos. Uma <strong>barreira</strong> separa um superpasso do outro. É o modelo BSP (bulk synchronous parallel), e ele está por trás do Giraph, do GraphX e de boa parte do que se faz com grafos grandes.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Pense como um vértice</h2>
+  <p>Dez vértices em dois workers. Cada clique em <em>Próximo superpasso</em> roda um superpasso do mesmo motor da demo em Java (<code>Pregel.run</code>): os vértices ativos ou que receberam mensagem rodam <code>compute()</code>, mandam mensagens e votam para parar. As arestas em destaque carregaram mensagem neste superpasso; tracejadas, cruzaram de um worker para o outro.</p>
+  <div class="sim">
+    <div class="row">
+      <div>
+        <span class="group-label">Algoritmo</span>
+        <div class="row tabs" role="group" aria-label="Algoritmo">
+          <button type="button" data-alg="cc" aria-pressed="true">Componentes conexos</button>
+          <button type="button" data-alg="sssp" aria-pressed="false">Menor caminho a partir de A</button>
+          <button type="button" data-alg="pr" aria-pressed="false">PageRank</button>
+        </div>
+      </div>
+      <div>
+        <span class="group-label">Workers</span>
+        <select id="part" aria-label="Particionamento">
+          <option value="mod" selected>por id % 2 (w0 = A C E G I)</option>
+          <option value="range">por intervalo (w0 = A–E)</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="step">Próximo superpasso</button>
+      <button type="button" id="runAll">Rodar até o fim</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Antes do superpasso 0: cada vértice tem só o valor inicial. Clique em Próximo superpasso.</div>
+    <div class="stage one">
+      <div class="gwrap">
+        <svg id="graph" viewBox="0 0 800 300" role="img" aria-label="Grafo de 10 vértices em dois workers, com valores e mensagens do superpasso atual">
+          <defs>
+            <marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ar"/></marker>
+          </defs>
+          <g id="edges"></g>
+          <g id="verts"></g>
+        </svg>
+        <div class="legend" aria-hidden="true">
+          <span><i class="sw" style="border:3px solid var(--s1)"></i>worker w0</span>
+          <span><i class="sw" style="border:3px solid var(--s2)"></i>worker w1</span>
+          <span><i class="sw" style="background:var(--accent-soft)"></i>rodou compute() neste superpasso</span>
+          <span><i class="sw" style="border-style:dashed"></i>votou para parar</span>
+          <span><i class="sw" style="background:var(--accent);height:3px;border:none"></i>mensagem local</span>
+          <span><i class="sw" style="background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 10px);height:3px;border:none"></i>mensagem remota</span>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Superpassos <span id="algName">componentes conexos</span></h3>
+        <div class="hist table-wrap"><table class="num">
+          <thead><tr><th>sup.</th><th>ativos</th><th>msgs</th><th>remotas</th><th>comb.</th><th>rem. comb.</th></tr></thead>
+          <tbody id="hist"></tbody>
+        </table></div>
+        <p class="hint" id="totals">—</p>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">superpasso</span><span class="n" id="sStep">—</span></div>
+      <div class="stat"><span class="l">vértices ativos</span><span class="n" id="sAct">—</span></div>
+      <div class="stat"><span class="l">mensagens no total</span><span class="n" id="sMsg">0</span></div>
+      <div class="stat"><span class="l">remotas no total</span><span class="n" id="sRem">0</span></div>
+      <div class="stat"><span class="l">remotas com combiner</span><span class="n" id="sComb">0</span></div>
+    </div>
+  </div>
+  <p class="hint">Em telas estreitas, role o grafo para o lado. Nos componentes conexos, cada vértice começa com o próprio nome como rótulo e adota o menor que ouvir; quando nada muda, para. No menor caminho, só A começa ativo de verdade; os outros acordam quando chega uma distância melhor. O PageRank mantém todos ativos até o erro entre iterações cair abaixo de 0,001. Os totais do simulador são os mesmos do cenário 1 da demo.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">O modelo: superpassos, mensagens e barreira</h2>
+  <p>Um <strong>master</strong> coordena; cada <strong>worker</strong> guarda uma partição dos vértices com suas arestas de saída. Num superpasso, cada worker roda <code>compute()</code> nos seus vértices ativos. As mensagens para vértices do mesmo worker ficam na memória; as outras vão pela rede, de preferência já somadas por um <strong>combiner</strong>. Na barreira, todos esperam o último terminar. Só então as mensagens ficam visíveis, e os <strong>agregadores</strong> (somas globais, como a massa dos vértices sem saída) chegam ao master. O programa acaba quando todos os vértices votaram para parar e não há mensagem em trânsito.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 960 360" role="img" aria-label="Superpasso BSP: master com agregadores, três workers rodando compute, mensagens locais e remotas, combiner e barreira">
+        <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+        <marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker></defs>
+        <rect class="box-acc" x="360" y="14" width="240" height="52" rx="10"/>
+        <text class="t-title" x="480" y="36" text-anchor="middle">master</text>
+        <text class="t-mono" x="480" y="54" text-anchor="middle">Program.master() · agregadores</text>
+        <text class="t-accent" x="30" y="100">SUPERPASSO s</text>
+        <g>
+          <rect class="box" x="30" y="112" width="250" height="150" rx="10"/>
+          <text class="t-title" x="46" y="134">worker 0</text>
+          <text class="t-mono" x="46" y="156">para cada vértice ativo ou</text>
+          <text class="t-mono" x="46" y="172">com mensagem: compute()</text>
+          <rect class="box-soft" x="46" y="186" width="218" height="30" rx="6"/>
+          <text class="t-mono" x="56" y="205">send(u, x) · voteToHalt(v)</text>
+          <text class="t-small" x="46" y="244">mensagens para o próprio worker</text>
+          <text class="t-small" x="46" y="258">ficam na memória</text>
+        </g>
+        <g>
+          <rect class="box" x="355" y="112" width="250" height="150" rx="10"/>
+          <text class="t-title" x="371" y="134">worker 1</text>
+          <text class="t-mono" x="371" y="156">compute() nos seus vértices</text>
+          <rect class="box-soft" x="371" y="176" width="218" height="40" rx="6"/>
+          <text class="t-mono" x="381" y="193">combiner: soma ou mínimo</text>
+          <text class="t-mono" x="381" y="209">por vértice de destino</text>
+          <text class="t-small" x="371" y="244">uma mensagem por destino</text>
+          <text class="t-small" x="371" y="258">e por worker de origem</text>
+        </g>
+        <g>
+          <rect class="box" x="680" y="112" width="250" height="150" rx="10"/>
+          <text class="t-title" x="696" y="134">worker 2</text>
+          <text class="t-mono" x="696" y="156">compute() nos seus vértices</text>
+          <rect class="box-bad" x="696" y="176" width="218" height="40" rx="6"/>
+          <text class="t-mono" x="706" y="193">hub: muitas arestas aqui</text>
+          <text class="t-mono" x="706" y="209">= o worker mais lento</text>
+          <text class="t-small" x="696" y="244">todos esperam por ele</text>
+          <text class="t-small" x="696" y="258">na barreira</text>
+        </g>
+        <path class="edge-acc" d="M280,200 C315,200 320,200 352,200" marker-end="url(#m2)" stroke-dasharray="6 4"/>
+        <path class="edge-acc" d="M605,196 C640,196 645,196 677,196" marker-end="url(#m2)" stroke-dasharray="6 4"/>
+        <text class="t-small" x="316" y="190" text-anchor="middle">rede</text>
+        <text class="t-small" x="641" y="186" text-anchor="middle">rede</text>
+        <path class="edge" d="M155,112 L420,66" marker-end="url(#m1)"/>
+        <path class="edge" d="M480,112 L480,66" marker-end="url(#m1)"/>
+        <path class="edge" d="M805,112 L540,66" marker-end="url(#m1)"/>
+        <text class="t-small" x="300" y="106">aggregate(slot, x)</text>
+        <line x1="30" y1="300" x2="930" y2="300" style="stroke:var(--accent);stroke-width:3"/>
+        <text class="t-title" x="30" y="290">barreira</text>
+        <text class="t-small" x="120" y="290">ninguém começa s + 1 antes de todos terminarem s; as mensagens de s só são lidas em s + 1</text>
+        <text class="t-accent" x="30" y="324">SUPERPASSO s + 1</text>
+        <text class="t-small" x="30" y="346">fim: todos votaram para parar e não há mensagem pendente (ou o master manda parar: PageRank convergiu)</text>
+      </svg>
+    </div>
+    <figcaption>Cada caixa corresponde a um trecho de <code>Pregel.java</code>: o laço de <code>run()</code> (compute por vértice), <code>send()</code> (contagem local, remota e combinada) e a troca de caixas de entrada depois da barreira. O tempo de um superpasso é o do worker mais lento mais a barreira: na demo, 1 µs por vértice, 0,1 µs por mensagem enviada ou recebida, 1 µs a mais por mensagem remota e 2 ms de barreira.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Pregel.java · o laço de um superpasso</span>
+<pre><span class="k">for</span> (<span class="k">int</span> v = 0; v &lt; g.n; v++) {
+    <span class="k">if</span> (halted[v] &amp;&amp; !hasIn[v]) <span class="k">continue</span>; <span class="c">// dormindo e sem correio</span>
+    halted[v] = <span class="k">false</span>;               <span class="c">// mensagem acorda o vértice</span>
+    cur = v;
+<span class="hl">    prog.compute(<span class="k">this</span>, v, hasIn[v], hasIn[v] ? inbox[v] : 0);</span>
+}
+<span class="c">// barreira: o que foi mandado em s vira a caixa de entrada de s + 1</span>
+<span class="k">double</span>[] t = inbox; inbox = next; next = t;
+System.arraycopy(aggNext, 0, agg, 0, agg.length);
+superstep++;
+<span class="k">if</span> (prog.master(<span class="k">this</span>)) <span class="k">break</span>;   <span class="c">// ex.: PageRank convergiu</span>
+<span class="k">if</span> (!pending) <span class="k">break</span>;              <span class="c">// todos pararam, sem mensagens</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Pregel.java · send() conta com e sem combiner</span>
+<pre><span class="k">void</span> send(<span class="k">int</span> u, <span class="k">double</span> val) {
+    <span class="k">int</span> wFrom = part[cur], wTo = part[u];
+    rawSends++;
+    <span class="k">if</span> (wTo != wFrom) rawRemote++;
+    <span class="k">int</span> bit = 1 &lt;&lt; wFrom;
+<span class="hl">    <span class="k">if</span> ((mask[u] &amp; bit) == 0) { mask[u] |= bit; <span class="c">/* 1ª deste worker */</span> }</span>
+    <span class="c">// a entrega sempre combina: soma (PageRank) ou mínimo</span>
+    <span class="k">if</span> (!hasNext[u]) { hasNext[u] = <span class="k">true</span>; next[u] = val; }
+    <span class="k">else if</span> (prog.combine() == SUM) next[u] += val;
+    <span class="k">else if</span> (val &lt; next[u]) next[u] = val;
+}</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pr-alg-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="pr-alg-h">PageRank: o algoritmo, os vértices sem saída e quando parar</h2>
+  <p>O posto de uma página é a chance de um navegante aleatório estar nela: com probabilidade 0,85 ele segue um link da página atual, e com 0,15 pula para uma página qualquer. Como vértice: no superpasso 0, cada um tem 1/n e divide esse valor entre os links de saída. Em cada superpasso seguinte, soma o que chegou e calcula <code>0,15/n + 0,85 × soma</code>. O grafo da demo é sintético, "tipo web": 20.000 vértices em sites com ids contíguos, 145.542 arestas (grau médio 7,28), 2.000 vértices sem link de saída (10,0%), um hub com 5.397 links de entrada e portais com até 1.163 de saída.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Algorithms.java · PageRank.compute</span>
+<pre><span class="k">if</span> (p.superstep &gt;= 1) {
+    <span class="k">double</span> dang = mode == REDISTRIBUTE ? p.agg[0] / n : 0;
+<span class="hl">    <span class="k">double</span> nv = (1 - d) / n + d * (msg + dang);</span>
+    p.aggregate(1, Math.abs(nv - p.value[v]));  <span class="c">// erro L1</span>
+    p.value[v] = nv;
+}
+<span class="k">if</span> (p.superstep &lt; maxIter) {
+    <span class="k">int</span> out = p.g.outDeg(v);
+    <span class="k">if</span> (out == 0) p.aggregate(0, p.value[v]); <span class="c">// massa sem saída</span>
+    <span class="k">else for</span> (<span class="k">int</span> i = p.g.off[v]; i &lt; p.g.off[v + 1]; i++)
+        p.send(p.g.adj[i], p.value[v] / out);
+} <span class="k">else</span> p.voteToHalt(v);</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Algorithms.java · master decide parar</span>
+<pre><span class="k">public boolean</span> master(Pregel p) {
+    <span class="k">int</span> it = p.superstep - 1;
+    <span class="k">if</span> (it &lt; 1) <span class="k">return false</span>;
+    deltas.add(p.agg[1]);
+<span class="hl">    <span class="k">return</span> p.agg[1] &lt; tol || it &gt;= maxIter;</span>
+}</pre>
+      <p class="hint">Dois agregadores fazem o trabalho global: a massa dos vértices sem saída (somada num superpasso, redistribuída no seguinte) e o erro L1 entre iterações, que o master usa para decidir quando parar.</p>
+    </div>
+  </div>
+  <h3>O que fazer com quem não tem link de saída</h3>
+  <p>Um vértice sem saída recebe posto e não repassa nada. Três jeitos de lidar com isso, 30 iterações cada, comparados com a referência exata redistribuída:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>variante</th><th>soma dos postos</th><th>top 10 igual à referência</th><th>erro L1 depois de normalizar</th></tr></thead>
+    <tbody>
+      <tr class="us"><td>redistribuir a massa entre todos (agregador)</td><td>1,0000</td><td>10/10</td><td>8,63e-08</td></tr>
+      <tr><td>ignorar (a massa vaza)</td><td>0,6508</td><td>10/10</td><td>1,01e-04</td></tr>
+      <tr><td>laço para si mesmo</td><td>1,0000</td><td><span class="pill bad">1/10</span></td><td>6,32e-01</td></tr>
+    </tbody>
+  </table></div>
+  <p>Ignorar perde 35% da massa, mas não muda o ranking: a referência redistribuída dividida pela que vaza dá 1,536823568 em <strong>todos</strong> os vértices. Redistribuir igualmente só soma um termo uniforme, que vira uma constante multiplicando a solução. Já o laço para si mesmo muda o problema: o vértice sem saída guarda o próprio posto, e 7 dos 10 primeiros passam a ser vértices sem saída (na referência, nenhum).</p>
+  <h3>Quando parar</h3>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>critério</th><th>iterações</th><th>erro real contra a referência</th><th>top 10 igual</th></tr></thead>
+    <tbody>
+      <tr><td>erro entre iterações &lt; 1e-2</td><td>7</td><td>8,87e-03</td><td>10/10</td></tr>
+      <tr><td>erro entre iterações &lt; 1e-3</td><td>11</td><td>1,06e-03</td><td>10/10</td></tr>
+      <tr><td>erro entre iterações &lt; 1e-4</td><td>15</td><td>1,36e-04</td><td>10/10</td></tr>
+      <tr><td>erro entre iterações &lt; 1e-6</td><td>24</td><td>1,56e-06</td><td>10/10</td></tr>
+      <tr class="us"><td>30 iterações fixas (o exemplo do artigo do Pregel)</td><td>30</td><td>8,63e-08</td><td>10/10</td></tr>
+    </tbody>
+  </table></div>
+  <p>O erro entre iterações cai a cada rodada por um fator entre 0,44 e 0,61 neste grafo, mais rápido que o limite teórico de 0,85: 3,89e-01 na primeira, 1,25e-03 na décima, 7,15e-06 na vigésima. O top 10 já é idêntico ao da referência a partir da <strong>iteração 4</strong>: se o produto só mostra os primeiros, poucas iterações bastam; se usa o posto de todos como sinal, a cauda precisa de mais.</p>
+  <div class="msg warn">PageRank não é grau de entrada. O 1º colocado (vértice 12039, 5.397 links de entrada) tem só <strong>6 links de saída</strong>, e cada um recebe um sexto do seu posto. Por isso, 6 dos outros 9 do top 10 são vértices que recebem link dele, quatro deles com apenas 7 links de entrada.</div>
+</section>
+
+<section aria-labelledby="comb-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="comb-h">Combiners: menos mensagens, e o hub que deixa de ser gargalo</h2>
+  <p>PageRank só precisa da <strong>soma</strong> do que chega; componentes conexos e menor caminho, só do <strong>mínimo</strong>. Então o worker pode juntar, antes de mandar, todas as mensagens que vão para o mesmo vértice. Um superpasso típico do PageRank com 8 workers por hash:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th></th><th>mensagens</th><th>remotas</th><th>bytes na rede (12 B cada)</th><th>superpasso modelado</th></tr></thead>
+    <tbody>
+      <tr><td>sem combiner</td><td>145.542</td><td>127.331 (87,5%)</td><td>1,53 MB</td><td>24,91 ms</td></tr>
+      <tr class="us"><td>com combiner (soma)</td><td>86.536</td><td>75.733</td><td>0,91 MB (40,5% menos)</td><td>17,19 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p>O ganho maior é no hub. Sem combiner, o vértice 12039 recebe <strong>5.397</strong> mensagens por superpasso, todas processadas pelo worker dele; com combiner, recebe no máximo <strong>8</strong>, uma por worker. Nos componentes conexos (combiner = mínimo), o total cai de 1.024.936 para 475.462 mensagens (53,6% menos).</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>workers</th><th>remotas sem combiner</th><th>remotas com combiner</th><th>redução</th></tr></thead>
+    <tbody>
+      <tr><td>2</td><td>73.089</td><td>19.019</td><td>74,0%</td></tr>
+      <tr><td>8</td><td>127.331</td><td>75.733</td><td>40,5%</td></tr>
+      <tr><td>32</td><td>140.963</td><td>114.054</td><td>19,1%</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Quanto mais workers, menos mensagens para o mesmo destino saem do mesmo worker, e menos o combiner junta. O combiner só vale para operações associativas e comutativas (soma, mínimo, máximo); o motor pode aplicá-lo ou não, então o programa tem que dar o mesmo resultado nos dois casos.</p>
+</section>
+
+<section aria-labelledby="diam-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="diam-h">Quantos superpassos: o diâmetro manda</h2>
+  <p>Uma informação anda uma aresta por superpasso. Componentes conexos e menor caminho levam, no mínimo, tantos superpassos quanto a maior distância que a informação precisa percorrer. Em grafos "de mundo pequeno", como a web e redes sociais, isso é pouco. Em malhas, como estradas, é muito.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>grafo · algoritmo</th><th>superpassos</th><th>mensagens</th><th>observação</th></tr></thead>
+    <tbody>
+      <tr><td>tipo web · componentes conexos</td><td>6</td><td>1.024.936</td><td>7 componentes</td></tr>
+      <tr><td>tipo web · menor caminho do vértice 0</td><td>19</td><td>354.872</td><td>19.920 alcançados; 2,4× as 145.542 arestas</td></tr>
+      <tr><td>tipo web · PageRank até erro &lt; 1e-4</td><td>16</td><td>2.328.672</td><td>todos ativos em todo superpasso</td></tr>
+      <tr><td>grade 100 × 100 · componentes conexos</td><td>200</td><td>3.960.000</td><td>diâmetro 198</td></tr>
+      <tr><td>grade 100 × 100 · menor caminho do canto</td><td>200</td><td>39.600</td><td>uma frente de onda por superpasso</td></tr>
+    </tbody>
+  </table></div>
+  <p>Vértices ativos por superpasso, no menor caminho do grafo web: 20.000 no superpasso 0 (todos rodam uma vez e só o vértice 0 manda), depois 8, 71, 334, 1.200, 4.076, 11.077, 17.663, 18.734 no pico e, no fim, 43 e 10. O menor caminho com pesos manda 2,4 mensagens por aresta porque uma distância pode melhorar várias vezes antes de assentar.</p>
+  <p>Na grade, os componentes conexos levam 1.000,7 ms modelados, dos quais <strong>400,0 ms (40,0%) são só barreira</strong>: 200 superpassos × 2 ms, com pouca coisa para fazer em cada um. No grafo web, a barreira é 12,1% de 98,9 ms. Para grafos de diâmetro grande, existem atalhos como pointer jumping, ou ferramentas de outra família, como contraction hierarchies para rotas.</p>
+</section>
+
+<section aria-labelledby="part-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="part-h">Particionamento: hash, intervalo ou vertex-cut</h2>
+  <p>Dividir os vértices (<strong>edge-cut</strong>: a aresta que liga dois workers vira mensagem remota) ou dividir as arestas (<strong>vertex-cut</strong>: o vértice com arestas em vários workers vira uma réplica mestra e espelhos, que sincronizam a cada superpasso). O <a href="../partitioning/29-sharding.html">exemplo 29</a> discute a escolha de chave em geral; aqui o que importa são as mensagens e o worker mais lento.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 960 250" role="img" aria-label="Edge-cut: hub inteiro num worker com todas as arestas. Vertex-cut: arestas do hub divididas entre workers, com réplicas sincronizando com a mestra">
+        <defs><marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="mk-acc"/></marker></defs>
+        <text class="t-accent" x="20" y="24">EDGE-CUT · O HUB INTEIRO NUM WORKER</text>
+        <rect class="box-bad" x="20" y="40" width="200" height="190" rx="10"/>
+        <text class="t-title" x="34" y="62">worker 0</text>
+        <circle cx="120" cy="140" r="26" class="box-acc"/>
+        <text class="t-title" x="120" y="145" text-anchor="middle">hub</text>
+        <rect class="box" x="250" y="40" width="160" height="88" rx="10"/>
+        <text class="t-title" x="264" y="62">worker 1</text>
+        <rect class="box" x="250" y="142" width="160" height="88" rx="10"/>
+        <text class="t-title" x="264" y="164">worker 2</text>
+        <path class="edge-acc" d="M146,130 L250,84" marker-end="url(#m3)"/>
+        <path class="edge-acc" d="M146,136 L250,100" marker-end="url(#m3)"/>
+        <path class="edge-acc" d="M146,146 L250,180" marker-end="url(#m3)"/>
+        <path class="edge-acc" d="M146,152 L250,200" marker-end="url(#m3)"/>
+        <text class="t-small" x="30" y="212">16.000 envios saem daqui;</text>
+        <text class="t-small" x="30" y="226">o combiner não junta destinos diferentes</text>
+        <line class="divider" x1="470" y1="20" x2="470" y2="235"/>
+        <text class="t-accent" x="500" y="24">VERTEX-CUT · AS ARESTAS DO HUB DIVIDIDAS</text>
+        <rect class="box" x="500" y="40" width="140" height="190" rx="10"/>
+        <text class="t-title" x="514" y="62">worker 0</text>
+        <circle cx="570" cy="140" r="24" class="box-acc"/>
+        <text class="t-mono" x="570" y="144" text-anchor="middle">mestra</text>
+        <rect class="box" x="660" y="40" width="140" height="190" rx="10"/>
+        <text class="t-title" x="674" y="62">worker 1</text>
+        <circle cx="730" cy="140" r="24" class="box-old"/>
+        <text class="t-mono" x="730" y="144" text-anchor="middle">espelho</text>
+        <rect class="box" x="820" y="40" width="120" height="190" rx="10"/>
+        <text class="t-title" x="834" y="62">worker 2</text>
+        <circle cx="880" cy="140" r="24" class="box-old"/>
+        <text class="t-mono" x="880" y="144" text-anchor="middle">espelho</text>
+        <path class="edge" d="M594,132 C640,110 670,110 706,132" marker-end="url(#m3)"/>
+        <path class="edge" d="M706,148 C670,170 640,170 594,148" marker-end="url(#m3)"/>
+        <text class="t-small" x="650" y="102" text-anchor="middle">valor novo</text>
+        <text class="t-small" x="650" y="190" text-anchor="middle">soma parcial</text>
+        <text class="t-small" x="514" y="212">cada worker cuida de ~1/8 das arestas;</text>
+        <text class="t-small" x="514" y="226">custo: 2 mensagens por espelho por superpasso</text>
+      </svg>
+    </div>
+    <figcaption>No vertex-cut (<code>Models.vertexCut</code>), cada worker soma as contribuições das arestas que tem; os espelhos mandam a soma parcial para a mestra (gather), que calcula o valor novo e o devolve (scatter). Fator de replicação = réplicas por vértice em média. A demo conta 2 barreiras por superpasso nesse modelo.</figcaption>
+  </figure>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estratégia (8 workers, PageRank com combiner)</th><th>remotas ÷ arestas</th><th>lento ÷ média</th><th>superpasso</th><th>replicação</th><th>maior fatia de arestas</th></tr></thead>
+    <tbody>
+      <tr><td colspan="6"><b>grafo tipo web</b></td></tr>
+      <tr><td>hash do id (edge-cut)</td><td>52,0%</td><td>1,02×</td><td>17,19 ms</td><td>1,00</td><td>13,1%</td></tr>
+      <tr><td>intervalo de ids (edge-cut)</td><td>10,4%</td><td>1,12×</td><td>9,43 ms</td><td>1,00</td><td>13,1%</td></tr>
+      <tr class="us"><td>intervalo equilibrado por arestas</td><td>10,2%</td><td>1,09×</td><td>9,17 ms</td><td>1,00</td><td>12,5%</td></tr>
+      <tr><td>vertex-cut aleatório (hash da aresta)</td><td>145,4%</td><td>1,01×</td><td>42,35 ms</td><td>6,29</td><td>12,6%</td></tr>
+      <tr><td>vertex-cut guloso (PowerGraph)</td><td>62,8%</td><td>1,01×</td><td>24,05 ms</td><td>3,28</td><td>12,5%</td></tr>
+      <tr><td colspan="6"><b>o mesmo grafo com um supernó (vértice 0 com 16.000 links de saída)</b></td></tr>
+      <tr><td>hash do id (edge-cut)</td><td>50,7%</td><td>1,45×</td><td>25,05 ms</td><td>1,00</td><td>21,4%</td></tr>
+      <tr><td>intervalo de ids (edge-cut)</td><td>17,3%</td><td><span class="pill bad">2,33×</span></td><td>22,02 ms</td><td>1,00</td><td>21,0%</td></tr>
+      <tr><td>intervalo equilibrado por arestas</td><td>18,3%</td><td><span class="pill bad">2,06×</span></td><td>20,17 ms</td><td>1,00</td><td>12,5%</td></tr>
+      <tr><td>vertex-cut aleatório (hash da aresta)</td><td>135,2%</td><td>1,02×</td><td>44,16 ms</td><td>6,46</td><td>12,6%</td></tr>
+      <tr><td>vertex-cut guloso (PowerGraph)</td><td>61,3%</td><td><span class="pill ok">1,02×</span></td><td>25,77 ms</td><td>3,47</td><td>12,5%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Três lições. <strong>Localidade vale muito</strong>: os sites têm ids contíguos e 75% dos links ficam no próprio site; dividir por intervalo corta as mensagens remotas de 52,0% para 10,4% e quase divide o superpasso por dois. <strong>Supernó desequilibra o edge-cut</strong>: com o vértice de 16.000 links, o worker dele leva 2,33× a média, e equilibrar a contagem de arestas não resolve (2,06×), porque os envios dele saem todos do mesmo lugar. <strong>O vertex-cut equilibra, mas cobra</strong>: o guloso fica em 1,02×, com fator de replicação 3,47 e duas barreiras. Neste tamanho, a sincronização ainda custa mais do que o desequilíbrio (25,77 contra 20,17 ms); ele compensa quando os supernós são uma fração maior do grafo, como em redes sociais com celebridades.</p>
+</section>
+
+<section aria-labelledby="mr-h">
+  <span class="eyebrow">Cenário 6</span>
+  <h2 id="mr-h">Pregel × MapReduce iterativo × Spark</h2>
+  <p>Modelo em escala declarada: 50 milhões de vértices com o grau médio medido (7,28), 8 máquinas, disco de 200 MB/s e rede de 125 MB/s por máquina, vértice de 16 B, aresta de 8 B e mensagem de 12 B. As frações de mensagens remotas vêm do cenário 3 (87,5% sem combiner, 52,0% com). Só disco, rede e overhead fixo entram na conta; a CPU por aresta é a mesma nos três.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>motor</th><th>carga do grafo</th><th>por iteração</th><th>30 iterações</th></tr></thead>
+    <tbody>
+      <tr><td>MapReduce (Hadoop): relê o grafo, embaralha contribuições e estrutura, grava no DFS com 3 réplicas, 15 s de agendamento por job</td><td>—</td><td>44,2 s</td><td>1.326,7 s (22,1 min)</td></tr>
+      <tr><td>Spark com o grafo em cache: só as contribuições combinadas passam pelo shuffle, 0,3 s por estágio</td><td>2,3 s</td><td>5,4 s</td><td>164,7 s (2,7 min)</td></tr>
+      <tr class="us"><td>Pregel com o grafo em memória: só as mensagens remotas combinadas, mais a barreira</td><td>2,3 s</td><td>2,3 s</td><td>70,5 s (1,2 min)</td></tr>
+    </tbody>
+  </table></div>
+  <p>MapReduce fica 18,8× mais lento que o Pregel, e o Spark, 2,3×. O que pesa no MapReduce não são as contribuições: é reler e regravar o grafo a cada iteração (o reducer precisa da lista de vizinhos para a próxima rodada) e o agendamento de um job por iteração. Truques como o "schimmy" (juntar a estrutura do grafo no reducer lendo direto do DFS, sem embaralhar) diminuem a diferença, mas não a eliminam.</p>
+</section>
+
+<section aria-labelledby="ck-h">
+  <span class="eyebrow">Cenário 7</span>
+  <h2 id="ck-h">Tolerância a falha: checkpoint a cada k superpassos</h2>
+  <p>Na mesma escala, um superpasso custa 2,27 s. O checkpoint grava os valores dos vértices e as mensagens recebidas (a entrada do próximo superpasso) no DFS com 3 réplicas: <strong>7,86 s</strong>, mais de 3 superpassos. Um worker cai no superpasso 23 de 30; a falha leva 30 s para ser detectada, o substituto recarrega a partição do grafo e <strong>todos</strong> voltam ao último checkpoint.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>checkpoint</th><th>checkpoints gravados</th><th>tempo sem falha</th><th>tempo com a falha</th><th>superpassos refeitos</th></tr></thead>
+    <tbody>
+      <tr><td>nunca</td><td>0</td><td>70,5 s</td><td>155,2 s</td><td>23</td></tr>
+      <tr><td>a cada 1</td><td>29</td><td>298,6 s</td><td>335,1 s</td><td>1</td></tr>
+      <tr><td>a cada 2</td><td>14</td><td>180,6 s</td><td>217,1 s</td><td>1</td></tr>
+      <tr><td>a cada 5</td><td>5</td><td>109,9 s</td><td>150,9 s</td><td>3</td></tr>
+      <tr class="us"><td>a cada 10</td><td>2</td><td>86,3 s</td><td>127,3 s</td><td>3</td></tr>
+      <tr><td>a cada 15</td><td>1</td><td>78,4 s</td><td>130,8 s</td><td>8</td></tr>
+    </tbody>
+  </table></div>
+  <p>Checkpoint em todo superpasso custa mais que a própria falha: 298,6 s sem falha nenhuma, contra 155,2 s de quem nunca grava e perde 23 superpassos. A regra de Young dá o intervalo ótimo, √(2 × custo do checkpoint × MTBF): com MTBF de 4 horas para o cluster, são 476 s, cerca de 209 superpassos, mais que o job inteiro. Para um job de 1 minuto, refazer é mais barato do que se proteger; checkpoint vale para jobs longos ou clusters grandes, em que a chance de falha durante o job é alta. A recuperação confinada (só a partição perdida refaz, com as mensagens que os outros guardaram em log) reduz o trabalho refeito, ao custo de gravar esse log a cada superpasso.</p>
+</section>
+
+<section aria-labelledby="async-h">
+  <span class="eyebrow">Cenário 8</span>
+  <h2 id="async-h">Síncrono (Jacobi) × Gauss-Seidel × delta</h2>
+  <p>No BSP, o superpasso s só vê valores de s − 1 (iteração de Jacobi). Motores assíncronos, como o GraphLab, deixam um vértice usar o valor novo do vizinho assim que ele existe (Gauss-Seidel), ou só propagar quando há mudança relevante (delta). Mesma formulação nos três (sem redistribuir, com ranking igual ao do cenário 2), até o erro L1 contra a referência ficar abaixo de 1e-6:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>método</th><th>iterações ou superpassos</th><th>mensagens ou leituras de aresta</th></tr></thead>
+    <tbody>
+      <tr><td>Jacobi (BSP)</td><td>49</td><td>7.131.558</td></tr>
+      <tr class="us"><td>Gauss-Seidel, vértices em ordem de id</td><td>27</td><td>3.929.634</td></tr>
+      <tr><td>Gauss-Seidel, ordem inversa</td><td>26</td><td>3.784.092</td></tr>
+    </tbody>
+  </table></div>
+  <p>Usar o valor mais novo quase divide o trabalho por dois, mas isso tem um preço. A ordem importa (26 ou 27 varreduras aqui), e num motor distribuído assíncrono a ordem depende de quem chega primeiro: duas execuções dão resultados ligeiramente diferentes, além de exigir travas ou consistência por vértice. O BSP troca velocidade por um resultado reprodutível.</p>
+  <p>O delta (residual push) manda mensagem só quando o resíduo que o vértice ainda não repassou passa de um limiar ε, e vota para parar:</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>delta, do zero</th><th>superpassos</th><th>erro L1 final</th><th>mensagens</th><th>Jacobi até o mesmo erro</th></tr></thead>
+    <tbody>
+      <tr><td>ε = 1e-9</td><td>54</td><td>4,37e-05</td><td>4.810.215</td><td>35 iterações, 5.093.970</td></tr>
+      <tr><td>ε = 1e-10</td><td>70</td><td>4,36e-06</td><td>6.086.484</td><td>44 iterações, 6.403.848</td></tr>
+      <tr><td>ε = 1e-11</td><td>77</td><td>4,37e-07</td><td>7.362.882</td><td>52 iterações, 7.568.184</td></tr>
+    </tbody>
+  </table></div>
+  <p>Do zero, o delta quase empata: de 2,7% a 5,6% menos mensagens, mais superpassos e 9,6% a 12,8% mais vértices computados. Neste grafo, a massa se espalha por todo lado ao mesmo tempo. O caso em que ele serve é a <strong>atualização incremental</strong>: entram 200 arestas novas (0,1%), e o cálculo parte da solução anterior, que agora tem erro 4,50e-03.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>atualização com 200 arestas novas</th><th>superpassos</th><th>erro final</th><th>mensagens</th><th>Jacobi a quente</th><th>Jacobi do zero</th></tr></thead>
+    <tbody>
+      <tr><td>delta a quente, ε = 1e-10</td><td>46</td><td>4,30e-06</td><td>2.792.745 (76,6% do Jacobi a quente)</td><td>25 iterações, 3.643.550</td><td>44 iterações, 6.412.648</td></tr>
+      <tr><td>delta a quente, ε = 1e-11</td><td>56</td><td>4,39e-07</td><td>4.103.683 (82,8%)</td><td>34 iterações, 4.955.228</td><td>53 iterações, 7.724.326</td></tr>
+    </tbody>
+  </table></div>
+  <p>O ganho grande vem de <strong>partir da solução anterior</strong>, com qualquer método: 25 iterações a quente contra 44 do zero. O delta poupa mais 23% das mensagens. Num grafo de mundo pequeno, 0,1% de arestas novas ainda mexe no grafo inteiro: em 46 superpassos foram 535.996 vértices computados, perto de 27 por vértice.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Qual modelo para qual trabalho com grafo</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>modelo</th><th>bom para</th><th>sofre com</th><th>exemplos</th></tr></thead>
+    <tbody>
+      <tr><td>Pregel / BSP, edge-cut</td><td>algoritmos iterativos sobre o grafo inteiro (PageRank, componentes, rótulos) em grafos maiores que uma máquina</td><td>diâmetro grande (muitos superpassos), supernós, worker lento na barreira</td><td>Pregel, Apache Giraph, GraphX Pregel API</td></tr>
+      <tr><td>GAS com vertex-cut</td><td>grafos com lei de potência forte, celebridades com milhões de arestas</td><td>replicação (memória e sincronização) em grafos pouco desiguais</td><td>PowerGraph, GraphX (particionamento por aresta)</td></tr>
+      <tr><td>assíncrono (Gauss-Seidel, delta)</td><td>convergir com menos trabalho, atualizações incrementais</td><td>resultado depende da ordem; consistência por vértice; depuração</td><td>GraphLab</td></tr>
+      <tr><td>MapReduce iterativo</td><td>uma ou duas passadas, ou quando o grafo só existe no data lake</td><td>reler e regravar o grafo a cada iteração</td><td>Hadoop, Spark sem cache</td></tr>
+      <tr><td>uma máquina grande</td><td>grafos que cabem na memória (centenas de milhões de arestas)</td><td>crescer além da RAM</td><td>bibliotecas em memória, algoritmos com CSR</td></tr>
+      <tr><td>banco de grafos</td><td>consultas locais: vizinhos, caminhos curtos a partir de um vértice, padrões</td><td>análises globais sobre o grafo inteiro</td><td>Neo4j e similares</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Descrições conservadoras, do que é público e estável. Os detalhes mudam entre versões; confira a documentação da que você usa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Google · Pregel (2010)</span><h3>O artigo que definiu o modelo</h3>
+      <p>Vértices com valor, mensagens entre superpassos, <b>voteToHalt</b>, combiners, agregadores e mudanças de topologia, num cluster de máquinas comuns. Tolerância a falha por <b>checkpoint</b> no início de alguns superpassos, com volta ao último checkpoint quando um worker cai. O exemplo de PageRank do artigo roda 30 superpassos fixos.</p></div>
+    <div class="case"><span class="who">Apache Giraph · Facebook</span><h3>Pregel aberto em escala de rede social</h3>
+      <p>Implementação aberta do modelo, sobre a infraestrutura do Hadoop. O Facebook descreveu publicamente o uso do Giraph em grafos de <b>centenas de bilhões a um trilhão de arestas</b>, com melhorias como computação multithread por worker, mensagens serializadas em blocos e particionamento mais cuidadoso para os supernós.</p></div>
+    <div class="case"><span class="who">Apache Spark · GraphX</span><h3>Grafo como duas tabelas</h3>
+      <p>Vértices e arestas como RDDs, com uma API <b>Pregel</b> em cima de joins e agregações. O grafo é particionado <b>por aresta</b> (estratégias como <code>EdgePartition2D</code> e <code>RandomVertexCut</code>), com tabelas de roteamento das réplicas dos vértices. A vantagem é misturar ETL, SQL e grafo no mesmo job; o custo é mais overhead por iteração que um motor dedicado.</p></div>
+    <div class="case"><span class="who">PowerGraph · GraphLab</span><h3>Vertex-cut e execução assíncrona</h3>
+      <p>Mostrou que, em grafos de lei de potência, dividir as arestas (vertex-cut) equilibra melhor do que dividir os vértices, e propôs o modelo <b>gather-apply-scatter</b>. O GraphLab também oferece execução assíncrona com consistência por vértice, que converge com menos trabalho em algoritmos como PageRank dinâmico.</p></div>
+    <div class="case"><span class="who">Twitter · WTF (2013)</span><h3>Uma máquina basta, às vezes</h3>
+      <p>O artigo do sistema "Who to Follow" descreve recomendações calculadas com o grafo inteiro de seguidores <b>na memória de uma única máquina</b> (biblioteca Cassovary), evitando o custo de distribuir. É o argumento contra distribuir cedo demais: com CSR compacto, centenas de milhões ou alguns bilhões de arestas cabem numa máquina grande.</p></div>
+    <div class="case"><span class="who">Bancos de grafos · Neo4j</span><h3>Consulta local × análise global</h3>
+      <p>Bancos de grafos respondem bem a consultas que partem de um vértice e andam poucos saltos. Para análises globais, como PageRank e componentes, o Neo4j oferece uma biblioteca separada (Graph Data Science), que projeta o grafo na memória em formato compacto e roda os algoritmos lá, longe do caminho transacional.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o que esta página estuda. Os padrões aparecem só onde são estáveis e bem conhecidos; confira a documentação da versão que você usa.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Giraph</td><td class="param"><code>giraph.checkpointFrequency</code></td><td>a cada quantos superpassos grava checkpoint</td><td>0 (desligado)</td><td>ligar em 1 num job curto: o checkpoint pode custar mais que vários superpassos (cenário 7)</td></tr>
+      <tr><td>Giraph</td><td class="param"><code>giraph.numComputeThreads</code></td><td>threads de compute por worker</td><td>1</td><td>um worker por núcleo com uma thread cada: mais mensagens remotas e mais memória duplicada</td></tr>
+      <tr><td>Giraph</td><td class="param"><code>giraph.useOutOfCoreGraph</code></td><td>deixa partições do grafo irem para o disco</td><td>false</td><td>ligar e esperar o mesmo tempo: é a válvula para não estourar memória, não para correr</td></tr>
+      <tr><td>Giraph</td><td class="param"><code>giraph.maxNumberOfSupersteps</code></td><td>teto de superpassos</td><td>—</td><td>confiar só no voteToHalt: um bug de convergência vira job sem fim</td></tr>
+      <tr><td>Spark GraphX</td><td class="param"><code>Pregel(graph, initialMsg, maxIterations, activeDirection)</code></td><td>API Pregel; <code>activeDirection</code> diz de que lado das arestas os vértices ativos precisam estar</td><td><code>Int.MaxValue</code> · <code>EdgeDirection.Either</code></td><td>deixar <code>maxIterations</code> no máximo com um algoritmo que oscila</td></tr>
+      <tr><td>Spark GraphX</td><td class="param"><code>pageRank(tol, resetProb)</code> · <code>staticPageRank(numIter, resetProb)</code></td><td>PageRank até tolerância ou com número fixo de iterações</td><td><code>resetProb</code> 0,15</td><td>confundir <code>resetProb</code> (0,15) com o damping (0,85)</td></tr>
+      <tr><td>Spark GraphX</td><td class="param"><code>partitionBy(PartitionStrategy)</code></td><td>vertex-cut: <code>EdgePartition2D</code>, <code>EdgePartition1D</code>, <code>RandomVertexCut</code>, <code>CanonicalRandomVertexCut</code></td><td>o particionamento de entrada</td><td>não particionar: as arestas ficam como vieram do arquivo e a replicação explode</td></tr>
+      <tr><td>Spark</td><td class="param"><code>SparkContext.setCheckpointDir</code> · <code>graph.checkpoint()</code></td><td>corta a linhagem do RDD gravando no armazenamento</td><td>sem checkpoint</td><td>iterar centenas de vezes sem checkpoint: a linhagem cresce e a recuperação recomputa tudo</td></tr>
+      <tr><td>Neo4j GDS</td><td class="param"><code>gds.pageRank</code>: <code>maxIterations</code> · <code>dampingFactor</code> · <code>tolerance</code></td><td>limite de iterações, damping e tolerância de convergência</td><td>20 · 0,85 · 1e-7</td><td>rodar sobre o banco transacional sem projeção em memória: a projeção é o que torna o algoritmo viável</td></tr>
+      <tr><td>NetworkX</td><td class="param"><code>pagerank(G, alpha, max_iter, tol)</code></td><td>PageRank em uma máquina, em Python</td><td>0,85 · 100 · 1e-6</td><td>usar em grafo de dezenas de milhões de arestas: serve para prototipar, não para produção</td></tr>
+      <tr><td>Qualquer motor</td><td class="param">damping <code>d</code></td><td>chance de seguir um link; 1 − d é o pulo aleatório</td><td>0,85 (convenção)</td><td>subir para 0,99: a convergência fica muito mais lenta e o ranking, mais sensível a armadilhas de links</td></tr>
+      <tr><td>Qualquer motor</td><td class="param">vértices sem saída</td><td>redistribuir a massa (agregador) ou deixar vazar e normalizar no fim</td><td>—</td><td>laço para si mesmo: muda o ranking (cenário 2: 7 dos 10 primeiros passaram a ser vértices sem saída)</td></tr>
+      <tr><td>Qualquer motor</td><td class="param">critério de parada</td><td>número fixo de iterações ou erro entre iterações abaixo de uma tolerância</td><td>—</td><td>tolerância absoluta que não escala com n: o mesmo 1e-6 é frouxo ou rígido dependendo do tamanho do grafo</td></tr>
+      <tr><td>Qualquer motor</td><td class="param">combiner</td><td>junta mensagens para o mesmo destino antes de mandar</td><td>depende do motor</td><td>combiner que não é associativo e comutativo: o resultado passa a depender de quando o motor decide aplicá-lo</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Em telas estreitas, role a tabela para o lado.</p>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Meça o worker mais lento, não a média</h3><p>O superpasso dura o tempo do worker mais lento. Acompanhe, por superpasso, o máximo e a média de vértices, arestas e mensagens por worker. Uma razão máximo ÷ média acima de 1,5 é sinal de supernó ou de partição torta (cenário 5: 2,33× com o supernó).</p></div>
+    <div class="note"><h3>Procure supernós antes de rodar</h3><p>Um histograma de graus de entrada e de saída mostra os vértices que vão segurar a barreira. Entrada grande se resolve com combiner; saída grande precisa de vertex-cut, de dividir o vértice em pedaços ou de tratá-lo à parte.</p></div>
+    <div class="note"><h3>Localidade vale mais que equilíbrio perfeito</h3><p>Quando os ids carregam localidade (mesmo site, mesma região, mesma comunidade), particionar por intervalo corta as mensagens remotas (52,0% para 10,4% no cenário 5). Hash é o padrão seguro; intervalo ou particionamento por comunidade é otimização que precisa de medida.</p></div>
+    <div class="note"><h3>Memória é o limite real</h3><p>Grafo, valores, caixas de entrada e de saída precisam caber. Sem combiner, a caixa de entrada de um superpasso tem uma mensagem por aresta. Dimensione com folga para as mensagens, não só para o grafo, ou use um motor com partições fora da memória.</p></div>
+    <div class="note"><h3>Parta da solução anterior</h3><p>PageRank recalculado todo dia sobre um grafo que mudou pouco deve começar dos valores de ontem: no cenário 8, 25 iterações contra 44. Guarde os valores finais junto com a versão do grafo.</p></div>
+    <div class="note"><h3>Talvez não precise distribuir</h3><p>Um grafo de 500 milhões de arestas em CSR ocupa alguns GB. Uma máquina com bastante memória e um algoritmo em memória costuma ganhar de um cluster pequeno, sem barreira e sem rede. Distribua quando o grafo, ou o tempo de recomputar, deixar de caber.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é o modelo Pregel?</summary>
+    <p>Um modelo de computação em grafos em que o programa descreve o que um vértice faz num superpasso: lê as mensagens recebidas, atualiza o próprio valor, manda mensagens e pode votar para parar. Os superpassos são separados por barreiras (BSP); as mensagens de um superpasso só são vistas no seguinte. O programa termina quando todos pararam e não há mensagens.</p>
+    <p class="fu"><b>Follow-up:</b> um vértice que votou para parar pode voltar? Sim: uma mensagem o acorda. No menor caminho do grafo web, o pico de 18.734 ativos vem de vértices acordados por distâncias melhores.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o vértice lê o valor dos vizinhos. Ele só vê mensagens, e só as do superpasso anterior.</p></details>
+  <details><summary>Por que não usar MapReduce para PageRank?</summary>
+    <p>Porque cada iteração vira um job que relê o grafo do disco, embaralha contribuições e estrutura pela rede e grava tudo de volta com replicação. No modelo do cenário 6, foram 44,2 s por iteração contra 2,3 s do Pregel, que mantém o grafo na memória e só manda as mensagens: 18,8× no total de 30 iterações.</p>
+    <p class="fu"><b>Follow-up:</b> e o Spark? Com o grafo em cache, só as contribuições passam pelo shuffle: 5,4 s por iteração, 2,3× o Pregel.</p>
+    <p class="pit"><b>Erro comum:</b> culpar só o disco. Agendar um job por iteração (15 s no modelo) pesa tanto quanto.</p></details>
+  <details><summary>O que é um combiner e quando ele pode ser usado?</summary>
+    <p>Uma função que junta, no worker de origem, as mensagens para o mesmo vértice de destino antes de mandar. Serve para operações associativas e comutativas, como soma (PageRank) e mínimo (menor caminho, componentes). No cenário 3, cortou 40,5% dos bytes remotos e reduziu as 5.397 mensagens do hub para no máximo 8.</p>
+    <p class="fu"><b>Follow-up:</b> por que o ganho cai com mais workers? Porque menos mensagens para o mesmo destino saem do mesmo worker: 74,0% de redução com 2 workers, 19,1% com 32.</p>
+    <p class="pit"><b>Erro comum:</b> usar combiner com média. A média de médias não é a média; mande soma e contagem.</p></details>
+  <details><summary>Como tratar vértices sem link de saída no PageRank?</summary>
+    <p>Somar a massa deles num agregador e redistribuí-la igualmente no superpasso seguinte. Ignorar faz a soma cair (0,6508 no cenário 2), mas, como redistribuir igualmente só multiplica a solução por uma constante, o ranking fica o mesmo e basta normalizar no fim.</p>
+    <p class="fu"><b>Follow-up:</b> e se o vértice apontar para si mesmo? Aí ele guarda o próprio posto, e o ranking muda: 7 dos 10 primeiros viraram vértices sem saída.</p>
+    <p class="pit"><b>Erro comum:</b> remover os vértices sem saída do grafo e esquecer que outros passam a não ter saída também.</p></details>
+  <details><summary>Quantas iterações de PageRank são necessárias?</summary>
+    <p>Depende do que se usa do resultado. No cenário 2, o top 10 já é o da referência na iteração 4; o erro entre iterações passa de 1e-4 na 15ª e de 1e-6 na 24ª; 30 iterações fixas dão erro real de 8,63e-08. O critério por tolerância adapta o trabalho ao grafo.</p>
+    <p class="fu"><b>Follow-up:</b> o erro entre iterações é o erro real? Fica perto: com tolerância 1e-4, o erro real foi 1,36e-04.</p>
+    <p class="pit"><b>Erro comum:</b> usar a mesma tolerância absoluta para grafos de tamanhos muito diferentes.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que o diâmetro importa tanto no BSP?</summary>
+    <p>Porque a informação anda uma aresta por superpasso, e cada superpasso paga uma barreira. Componentes conexos levaram 6 superpassos no grafo web e 200 numa grade 100 × 100; na grade, 40,0% do tempo foi barreira. Grafos de mundo pequeno são o caso bom; malhas viárias são o caso ruim.</p>
+    <p class="fu"><b>Follow-up:</b> como reduzir? Pointer jumping (cada vértice aponta para o representante do representante), contrair o grafo antes ou usar estruturas específicas, como contraction hierarchies em rotas.</p>
+    <p class="pit"><b>Erro comum:</b> escalar com mais workers um job dominado por barreira: o número de superpassos não muda.</p></details>
+  <details><summary>Edge-cut ou vertex-cut?</summary>
+    <p>Edge-cut põe cada vértice num worker, e a aresta que cruza vira mensagem remota. Vertex-cut põe cada aresta num worker, e o vértice com arestas em vários vira réplicas que sincronizam. No cenário 5, com um supernó de 16.000 links, o edge-cut por intervalo teve o worker mais lento em 2,33× a média; o vertex-cut guloso, 1,02×, com fator de replicação 3,47.</p>
+    <p class="fu"><b>Follow-up:</b> então vertex-cut sempre? Não: no grafo sem supernó, ele levou 24,05 ms contra 9,17 ms do intervalo equilibrado, porque a sincronização custa mais que o desequilíbrio que ele resolve.</p>
+    <p class="pit"><b>Erro comum:</b> medir só o equilíbrio e esquecer o custo da replicação em memória e em rede.</p></details>
+  <details><summary>Como o Pregel tolera falhas e qual intervalo de checkpoint usar?</summary>
+    <p>Grava checkpoints (valores, arestas e mensagens recebidas) a cada k superpassos; quando um worker cai, todos voltam ao último checkpoint e refazem o caminho. O intervalo equilibra o custo de gravar com o trabalho perdido; a regra de Young, √(2 × custo × MTBF), deu 476 s, mais que o job inteiro, no cenário 7.</p>
+    <p class="fu"><b>Follow-up:</b> dá para não fazer todos voltarem? Sim, com recuperação confinada: os outros workers guardam em log as mensagens que mandaram, e só a partição perdida refaz.</p>
+    <p class="pit"><b>Erro comum:</b> checkpoint em todo superpasso "por segurança": 298,6 s sem falha nenhuma, contra 70,5 s sem checkpoint.</p></details>
+  <details><summary>Síncrono ou assíncrono?</summary>
+    <p>Síncrono (Jacobi, BSP) é determinístico e simples de depurar. Assíncrono (Gauss-Seidel) usa valores novos assim que existem e converge com menos trabalho: 27 varreduras contra 49 iterações no cenário 8. O preço é que o resultado depende da ordem de execução, que num sistema distribuído varia, e é preciso cuidar da consistência entre vizinhos.</p>
+    <p class="fu"><b>Follow-up:</b> e o delta? Do zero, empatou com o Jacobi; numa atualização incremental, mandou 76,6% das mensagens do Jacobi a quente.</p>
+    <p class="pit"><b>Erro comum:</b> chamar de "assíncrono" um BSP sem barreira global: sem regras de consistência, o resultado pode nem convergir.</p></details>
+  <details><summary>Como o menor caminho com pesos funciona no Pregel?</summary>
+    <p>A fonte começa com 0 e o resto com infinito. Quem recebe uma distância menor que a sua atualiza e manda distância + peso aos vizinhos; senão, só para. O combiner é o mínimo. É Bellman-Ford distribuído: uma distância pode melhorar várias vezes, por isso foram 354.872 mensagens para 145.542 arestas.</p>
+    <p class="fu"><b>Follow-up:</b> e Dijkstra? Ele processa em ordem de distância, o que exige uma fila global: não combina com superpassos independentes. Variantes como delta-stepping ficam no meio do caminho.</p>
+    <p class="pit"><b>Erro comum:</b> esperar que o número de superpassos seja o número de saltos: com pesos, pode ser maior.</p></details>
+
+  <h3 class="iv-group">Follow-ups de desenho</h3>
+  <details><summary>Desenhe um PageRank diário para um grafo de 10 bilhões de arestas.</summary>
+    <p>Grafo em formato compacto no data lake, versionado por dia. Job Pregel (Giraph ou GraphX) com particionamento que respeite localidade e trate os supernós; combiner de soma; agregador para a massa sem saída; parada por tolerância com teto de iterações; partida a quente com os valores do dia anterior; checkpoint espaçado se o job for longo. Saída publicada como tabela, com o ranking servido por outro sistema.</p>
+    <p class="fu"><b>Follow-up:</b> como saber se o resultado está certo? Soma dos postos perto de 1, comparação do top-k com o dia anterior e um subgrafo pequeno calculado por uma implementação de referência.</p>
+    <p class="pit"><b>Erro comum:</b> servir o ranking direto do motor de grafos. Ele é feito para lotes, não para consultas.</p></details>
+  <details><summary>O job ficou 3× mais lento sem mudar o código. O que você investiga?</summary>
+    <p>O worker mais lento por superpasso: um vértice novo com muitas arestas (supernó) ou uma partição que cresceu. Depois, o número de superpassos (o grafo mudou de forma ou a convergência piorou), a memória (partições indo para o disco, coleta de lixo) e a rede.</p>
+    <p class="fu"><b>Follow-up:</b> e se for um supernó? Combiner, se o problema for entrada; vertex-cut ou dividir o vértice, se for saída.</p>
+    <p class="pit"><b>Erro comum:</b> olhar só o tempo médio por worker.</p></details>
+  <details><summary>Como você calcularia componentes conexos de um grafo de estradas?</summary>
+    <p>Propagação de rótulo no BSP precisaria de centenas de superpassos (200 numa grade de 100 × 100, com 40% do tempo em barreira). Melhor: union-find em uma máquina, se couber; pointer jumping ou algoritmos de contração, se precisar distribuir; ou aproveitar a estrutura geográfica e particionar por região, juntando as bordas no fim.</p>
+    <p class="fu"><b>Follow-up:</b> e se o grafo mudar pouco por dia? Union-find incremental para inserções; remoções são bem mais difíceis.</p>
+    <p class="pit"><b>Erro comum:</b> escolher o motor antes de olhar o diâmetro do grafo.</p></details>
+  <details><summary>Quando você não usaria um motor de grafos distribuído?</summary>
+    <p>Quando o grafo cabe numa máquina (centenas de milhões ou alguns bilhões de arestas em CSR), quando a consulta é local (vizinhos de um usuário, caminho curto a partir de um ponto, coisa de banco de grafos) ou quando o trabalho é uma única passada, que um job de SQL ou MapReduce resolve sem iteração.</p>
+    <p class="fu"><b>Follow-up:</b> e o "Who to Follow" do Twitter? Foi o exemplo público de grafo inteiro numa máquina só, para evitar o custo de distribuir.</p>
+    <p class="pit"><b>Erro comum:</b> distribuir por padrão e pagar barreira, rede e replicação num grafo que caberia na RAM.</p></details>
+  <details><summary>Como você testaria um programa de vértice?</summary>
+    <p>Como a demo: um grafo pequeno, com os valores de cada superpasso conferidos à mão (cenário 1), e uma referência simples fora do motor (o laço de <code>referencePageRank</code>). Teste o mesmo programa com e sem combiner, com partições diferentes e com números diferentes de workers: o resultado tem que ser o mesmo.</p>
+    <p class="fu"><b>Follow-up:</b> e em escala? Compare invariantes: soma dos postos, número de componentes, distâncias de uma amostra calculadas com BFS ou Dijkstra local.</p>
+    <p class="pit"><b>Erro comum:</b> testar só com um worker: mensagens remotas, combiners e ordem de chegada ficam de fora.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: grafo sintético gerado com SplitMix64 e semente 91 (20.000 vértices em sites com ids contíguos, 10% sem links de saída, grau de saída de cauda longa até 200, 75% dos links dentro do site e o resto para o grafo todo, 80% deles por ligação preferencial, 3 portais com 2.000 tentativas de link); pesos de aresta de 1 a 9 por hash; workers por hash do id (8, salvo indicação). Motor BSP em memória, vértices rodando em ordem de id. Tempo modelado: 1 µs por vértice computado, 0,1 µs por mensagem enviada ou recebida, 1 µs a mais por mensagem remota e 2 ms por barreira; o superpasso é o worker mais lento mais a barreira. Os cenários 6 e 7 usam um modelo em escala declarada (50 milhões de vértices, 8 máquinas, disco 200 MB/s, rede 125 MB/s, 15 s de agendamento por job do MapReduce, 0,3 s por estágio do Spark, detecção de falha em 30 s, MTBF de 4 h). A saída é a mesma em toda execução. O simulador reproduz em JavaScript o motor e os programas do cenário 1.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/dataprocessing/pregel/PregelDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=91</code>.</p>
+</section>
+
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const NAMES = "ABCDEFGHIJ".split("");
+  // Mesmas arestas de Graph.small() em Java: [origem, destino, peso]
+  const EDGES = [[0,1,4],[0,2,1],[2,1,2],[1,3,5],[2,3,8],[3,4,3],[4,5,1],[5,3,2],[3,9,2],[4,9,6],[6,7,1],[7,8,2],[8,6,1]];
+  const POS = [[60,150],[190,70],[190,230],[330,150],[470,80],[470,225],[610,200],[720,140],[720,260],[330,48]];
+  // Onde fica o valor de cada vértice: [dx, dy, âncora], num lado sem aresta
+  const LAB = [[0,42,"middle"],[0,-32,"middle"],[0,42,"middle"],[0,42,"middle"],[34,5,"start"],[0,42,"middle"],[0,42,"middle"],[-34,5,"end"],[34,5,"start"],[-34,5,"end"]];
+  const N = 10;
+
+  function build(sym) {
+    const list = [];
+    for (const [u, v, w] of EDGES) { list.push([u, v, w]); if (sym) list.push([v, u, w]); }
+    list.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const adj = Array.from({ length: N }, () => []);
+    for (const [u, v, w] of list) adj[u].push([v, w]);
+    return adj;
+  }
+  const DIR = build(false), SYM = build(true);
+
+  // Programas de vértice: a mesma lógica de Algorithms.java
+  const PROGS = {
+    cc: { name: "componentes conexos", combine: "min", g: SYM, max: 50,
+      init: (v) => v,
+      compute(p, v, has, msg) {
+        const changed = p.s === 0 || (has && msg < p.value[v]);
+        if (changed) { if (p.s > 0) p.value[v] = msg; for (const [u] of p.g[v]) p.send(u, p.value[v]); }
+        p.halt(v);
+      } },
+    sssp: { name: "menor caminho a partir de A", combine: "min", g: DIR, max: 50,
+      init: (v) => (v === 0 ? 0 : Infinity),
+      compute(p, v, has, msg) {
+        const improved = p.s === 0 ? v === 0 : has && msg < p.value[v];
+        if (improved) { if (p.s > 0) p.value[v] = msg; for (const [u, w] of p.g[v]) p.send(u, p.value[v] + w); }
+        p.halt(v);
+      } },
+    pr: { name: "PageRank", combine: "sum", g: DIR, max: 60, tol: 1e-3, maxIter: 50,
+      init: () => 1 / N,
+      compute(p, v, has, msg) {
+        const d = 0.85;
+        if (p.s >= 1) {
+          const nv = (1 - d) / N + d * (msg + p.agg[0] / N);
+          p.aggregate(1, Math.abs(nv - p.value[v]));
+          p.value[v] = nv;
+        }
+        if (p.s < this.maxIter) {
+          const out = p.g[v].length;
+          if (out === 0) p.aggregate(0, p.value[v]);
+          else for (const [u] of p.g[v]) p.send(u, p.value[v] / out);
+        } else p.halt(v);
+      },
+      master(p) { const it = p.s - 1; if (it < 1) return false; return p.agg[1] < this.tol || it >= this.maxIter; } }
+  };
+
+  // Motor BSP: a mesma ordem de Pregel.run (vértices em ordem de id, entrega combinada)
+  function run(alg, part) {
+    const prog = PROGS[alg];
+    const p = { g: prog.g, s: 0, value: [], agg: [0, 0], aggNext: [0, 0] };
+    const halted = new Array(N).fill(false);
+    let inbox = new Array(N).fill(0), next = new Array(N).fill(0);
+    let hasIn = new Array(N).fill(false), hasNext = new Array(N).fill(false);
+    const mask = new Array(N).fill(0);
+    for (let v = 0; v < N; v++) p.value[v] = prog.init(v);
+    const steps = [];
+    let cur = 0, raw = 0, rawR = 0, used = [];
+    p.halt = (v) => { halted[v] = true; };
+    p.aggregate = (k, x) => { p.aggNext[k] += x; };
+    p.send = (u, val) => {
+      const wf = part[cur], wt = part[u];
+      raw++; if (wt !== wf) rawR++;
+      used.push([cur, u, wt !== wf]);
+      const bit = 1 << wf;
+      if ((mask[u] & bit) === 0) mask[u] |= bit;
+      if (!hasNext[u]) { hasNext[u] = true; next[u] = val; }
+      else if (prog.combine === "sum") next[u] += val;
+      else if (val < next[u]) next[u] = val;
+    };
+    while (p.s < prog.max) {
+      p.aggNext = [0, 0]; raw = 0; rawR = 0; used = [];
+      const ran = [];
+      for (let v = 0; v < N; v++) {
+        if (halted[v] && !hasIn[v]) continue;
+        halted[v] = false; cur = v; ran.push(v);
+        prog.compute(p, v, hasIn[v], hasIn[v] ? inbox[v] : 0);
+      }
+      let comb = 0, combR = 0;
+      for (let u = 0; u < N; u++) {
+        if (!mask[u]) continue;
+        for (let w = 0; w < 2; w++) if (mask[u] & (1 << w)) { comb++; if (w !== part[u]) combR++; }
+        mask[u] = 0;
+      }
+      steps.push({ s: p.s, ran, raw, rawR, comb, combR, used, value: p.value.slice(), halted: halted.slice() });
+      [inbox, next] = [next, inbox];
+      [hasIn, hasNext] = [hasNext, hasIn];
+      hasNext.fill(false);
+      p.agg = p.aggNext.slice();
+      let pending = false;
+      for (let v = 0; v < N && !pending; v++) pending = hasIn[v] || !halted[v];
+      p.s++;
+      if (prog.master && prog.master(p)) break;
+      if (!pending) break;
+    }
+    return steps;
+  }
+
+  const PARTS = {
+    mod: Array.from({ length: N }, (_, v) => v % 2),
+    range: Array.from({ length: N }, (_, v) => (v < 5 ? 0 : 1))
+  };
+  // Arredonda como o Formatter do Java: meio para cima sobre a representação decimal mais curta.
+  function fix3(x) {
+    const str = String(x);
+    if (/e/i.test(str)) return x.toFixed(3);
+    let [ip, fp = ""] = str.split(".");
+    if (fp.length <= 3) return ip + "." + fp.padEnd(3, "0");
+    let digits = (ip + fp.slice(0, 3)).split("").map(Number);
+    if (Number(fp[3]) >= 5) {
+      let k = digits.length - 1;
+      while (k >= 0) { if (digits[k] === 9) { digits[k] = 0; k--; } else { digits[k]++; break; } }
+      if (k < 0) digits.unshift(1);
+    }
+    const t = digits.join("");
+    return t.slice(0, t.length - 3) + "." + t.slice(-3);
+  }
+  const fmtVal = (alg, x) => alg === "cc" ? NAMES[x] : alg === "sssp" ? (x === Infinity ? "∞" : String(x)) : fix3(x).replace(".", ",");
+
+  let alg = "cc", partKey = "mod", steps = run(alg, PARTS[partKey]), shown = -1;
+
+  // Desenho
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+  function drawStatic() {
+    const ge = $("edges"), gv = $("verts");
+    ge.textContent = ""; gv.textContent = "";
+    const sym = alg === "cc";
+    for (const [u, v, w] of EDGES) {
+      const [x1, y1] = POS[u], [x2, y2] = POS[v];
+      const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy), r = 26;
+      const a = [x1 + dx / L * r, y1 + dy / L * r], b = [x2 - dx / L * (r + 2), y2 - dy / L * (r + 2)];
+      const line = el("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: "e", id: "e" + Math.min(u, v) + "_" + Math.max(u, v) });
+      if (!sym) line.setAttribute("marker-end", "url(#arw)");
+      ge.appendChild(line);
+      if (alg === "sssp") ge.appendChild(el("text", { x: (x1 + x2) / 2 + dy / L * 11, y: (y1 + y2) / 2 - dx / L * 11 + 4, class: "wtxt" }, String(w)));
+    }
+    for (let v = 0; v < N; v++) {
+      const g = el("g", { class: "v w" + PARTS[partKey][v], id: "v" + v });
+      g.appendChild(el("circle", { cx: POS[v][0], cy: POS[v][1], r: 24 }));
+      g.appendChild(el("text", { x: POS[v][0], y: POS[v][1] + 5, class: "nm" }, NAMES[v]));
+      const [dx, dy, anchor] = LAB[v];
+      g.appendChild(el("text", { x: POS[v][0] + dx, y: POS[v][1] + dy, class: "val", id: "val" + v, "text-anchor": anchor, style: "text-anchor:" + anchor }, ""));
+      gv.appendChild(g);
+    }
+    gv.appendChild(el("text", { x: 610, y: 30, class: "wl" }, "outro componente"));
+  }
+
+  function render() {
+    const st = shown >= 0 ? steps[shown] : null;
+    const values = st ? st.value : Array.from({ length: N }, (_, v) => PROGS[alg].init(v));
+    for (let v = 0; v < N; v++) {
+      $("val" + v).textContent = fmtVal(alg, values[v]);
+      const g = $("v" + v);
+      g.classList.toggle("ran", !!st && st.ran.includes(v));
+      g.classList.toggle("halted", !!st && st.halted[v]);
+    }
+    document.querySelectorAll("#edges .e").forEach((e) => e.classList.remove("msg", "remote"));
+    if (st) for (const [u, v, remote] of st.used) {
+      const e = $("e" + Math.min(u, v) + "_" + Math.max(u, v));
+      if (e) { e.classList.add("msg"); if (remote) e.classList.add("remote"); }
+    }
+    const rows = steps.slice(0, shown + 1).map((s, i) =>
+      `<tr${i === shown ? ' class="cur"' : ""}><td>${s.s}</td><td>${s.ran.length}</td><td>${s.raw}</td><td>${s.rawR}</td><td>${s.comb}</td><td>${s.combR}</td></tr>`).join("");
+    $("hist").innerHTML = rows;
+    const upto = steps.slice(0, shown + 1);
+    const sum = (k) => upto.reduce((a, s) => a + s[k], 0);
+    $("sStep").textContent = st ? String(st.s) : "—";
+    $("sAct").textContent = st ? String(st.ran.length) : "—";
+    $("sMsg").textContent = sum("raw");
+    $("sRem").textContent = sum("rawR");
+    $("sComb").textContent = sum("combR");
+    $("algName").textContent = PROGS[alg].name;
+    const done = shown === steps.length - 1;
+    $("totals").textContent = done
+      ? `Fim: ${steps.length} superpassos, ${sum("raw")} mensagens (${sum("rawR")} remotas); com combiner ${sum("comb")} e ${sum("combR")}.`
+      : shown < 0 ? `${steps.length} superpassos até o fim.` : `Superpasso ${st.s}; o programa termina no superpasso ${steps.length - 1}.`;
+    $("step").disabled = done;
+    $("runAll").disabled = done;
+    const m = $("msg");
+    if (!st) { m.className = "msg idle"; m.textContent = "Antes do superpasso 0: cada vértice tem só o valor inicial. Clique em Próximo superpasso."; }
+    else if (done) { m.className = "msg ok"; m.textContent = alg === "pr"
+      ? `O master viu o erro L1 abaixo de 0,001 e parou. G, H e I ficam com o mesmo posto (o ciclo divide tudo igualmente); A, que não recebe link, fica só com o pulo aleatório.`
+      : `Todos votaram para parar e não há mensagem pendente: o programa terminou no superpasso ${st.s}.`; }
+    else { m.className = "msg warn"; m.textContent = `Superpasso ${st.s}: ${st.ran.length} vértices rodaram compute(); ${st.raw} mensagens, ${st.rawR} para o outro worker (${st.combR} depois do combiner). Elas só serão lidas no superpasso ${st.s + 1}.`; }
+  }
+
+  function resetAll() { steps = run(alg, PARTS[partKey]); shown = -1; drawStatic(); render(); }
+  document.querySelectorAll("[data-alg]").forEach((b) => b.addEventListener("click", () => {
+    alg = b.dataset.alg;
+    document.querySelectorAll("[data-alg]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    resetAll();
+  }));
+  $("part").addEventListener("change", () => { partKey = $("part").value; resetAll(); });
+  $("step").addEventListener("click", () => { if (shown < steps.length - 1) { shown++; render(); } });
+  $("runAll").addEventListener("click", () => { shown = steps.length - 1; render(); });
+  $("reset").addEventListener("click", () => { shown = -1; render(); });
+  resetAll();
+
+  // Gancho de teste: as mesmas linhas que PregelDemo imprime no cenário 1
+  window.pregelSim = {
+    trace(a, pk) {
+      const st = run(a, PARTS[pk]);
+      const pad = (x, n) => String(x).padStart(n, " ");
+      const lines = st.map((s) => `  s${String(s.s).padEnd(2, " ")} ativos ${pad(s.ran.length, 2)} | msgs ${pad(s.raw, 2)} (remotas ${pad(s.rawR, 2)}) | com combiner ${pad(s.comb, 2)} (remotas ${pad(s.combR, 2)}) |` +
+        s.value.map((x, v) => ` ${NAMES[v]}=${fmtVal(a, x)}`).join(""));
+      const t = (k) => st.reduce((acc, s) => acc + s[k], 0);
+      lines.push(`  total: ${st.length} superpassos, ${t("raw")} mensagens, ${t("rawR")} remotas; com combiner ${t("comb")} e ${t("combR")}`);
+      return lines.join("\n");
+    }
+  };
+})();
+</script>
+</html>
