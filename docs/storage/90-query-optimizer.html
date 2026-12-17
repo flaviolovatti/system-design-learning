@@ -1,0 +1,1024 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Otimizador de consultas</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30, 39, 40, 58, 64, 66, 88, 89, 90).
+   Simulador no topo (modelo de custo do cenário 3; ordem de joins do cenário 5); depois pipeline → reescrita → custo e ponto de virada → estatísticas → correlação → joins → ordem dos joins → estatística velha → prepared statements → comparação → mercado → configurações → produção → entrevista.
+   Gráfico com duas séries: azul (index scan) e laranja (bitmap scan), o mesmo par das páginas 17 e 89, validado com o validador da dataviz em claro e escuro; o seq scan é uma linha de referência tracejada em cinza. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --s-idx: #1F6FB2;
+  --s-bmp: #C46F1A;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    --s-idx: #5AA3E0; --s-bmp: #D2843E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  --s-idx: #5AA3E0; --s-bmp: #D2843E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"], button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="number"] { font: 500 0.88rem var(--font-mono); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 7em; max-width: 100%; }
+.panel[hidden] { display: none; }
+.panel { display: flex; flex-direction: column; gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Simulador ---------- */
+input[type="range"] { accent-color: var(--accent); max-width: 100%; }
+#aPresets button, #bTables button { padding: 5px 10px; font-size: 0.8rem; }
+.chartbox { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.chart svg .ln { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.chart svg .dot { stroke: var(--surface); stroke-width: 2; }
+.chart svg .xh { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.stat .n { overflow-wrap: anywhere; }
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
+    <a href="88-wal-aries-recovery.html">88 · WAL e ARIES</a>
+    <a href="89-cuckoo-filter.html">89 · Cuckoo filter</a>
+    <a href="90-query-optimizer.html" aria-current="page">90 · Otimizador de consultas</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 90 · armazenamento</span>
+  <h1>Otimizador de consultas</h1>
+  <p class="lede">SQL diz <strong>o que</strong> você quer, não <strong>como</strong> buscar. Entre o texto e o resultado, o otimizador reescreve a consulta, monta milhares de planos possíveis (por onde ler cada tabela, que algoritmo de join, em que ordem) e escolhe o de menor <strong>custo estimado</strong>. A estimativa depende de saber quantas linhas cada passo vai produzir, e isso vem de <strong>estatísticas</strong> que são amostras, ficam velhas e supõem colunas independentes. Quase todo plano ruim em produção é uma estimativa de linhas errada, não um modelo de custo errado. Esta página mede isso: o mesmo executor roda os planos e conta páginas e tuplas, e o custo medido usa os mesmos pesos que o planejador usou para estimar.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Escolha o plano como o planejador</h2>
+  <p>A primeira aba é o modelo de custo do cenário 3: a tabela <code>pedidos</code> com 500.000 linhas em 10.000 páginas e índices de 1.667 folhas. Mude a fração de linhas que o filtro devolve, a coluna (a correlação física dela) e o <code>random_page_cost</code>, e veja quando o planejador troca de caminho. Nos valores padrão, os números são os da tabela "estimado" do <code>QueryOptimizerDemo</code>. A segunda aba é o cenário 5: monte uma ordem de joins clicando nas tabelas e compare com a programação dinâmica.</p>
+  <div class="sim">
+    <div class="tabs" role="tablist" aria-label="Modo do simulador">
+      <button role="tab" id="tabA" aria-selected="true" aria-controls="panA">Seq × índice</button>
+      <button role="tab" id="tabB" aria-selected="false" aria-controls="panB">Ordem dos joins</button>
+    </div>
+
+    <div class="panel" id="panA" role="tabpanel" aria-labelledby="tabA">
+      <div class="row">
+        <label><span class="group-label">coluna do filtro</span><select id="aCol"><option value="0.0088" selected>valor (correlação 0,0088)</option><option value="1">dia (correlação 1,0000)</option><option value="0.5">hipotética (correlação 0,5)</option></select></label>
+        <label><span class="group-label">random_page_cost</span><select id="aRpc"><option value="4" selected>4 (padrão, disco)</option><option value="2">2</option><option value="1.1">1,1 (SSD, comum)</option></select></label>
+      </div>
+      <div>
+        <label for="aSel" class="group-label">fração de linhas que o filtro devolve: <b id="aSelTxt">1,00%</b> (<span id="aRows">5.000</span> linhas)</label>
+        <input type="range" id="aSel" min="0" max="400" step="1" value="200" style="width:100%" aria-label="Fração de linhas que o filtro devolve">
+        <div class="row" style="margin-top:6px" id="aPresets" aria-label="Frações do cenário 3"></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="l">seq scan</span><span class="n" id="aSeq">—</span></div>
+        <div class="stat"><span class="l">index scan</span><span class="n" id="aIdx">—</span></div>
+        <div class="stat"><span class="l">bitmap scan</span><span class="n" id="aBmp">—</span></div>
+        <div class="stat"><span class="l">index-only scan</span><span class="n" id="aIo">—</span></div>
+      </div>
+      <div class="msg idle" id="aMsg" aria-live="polite">—</div>
+      <div class="chartbox">
+        <div class="legend"><span><i class="key-line" style="background:var(--muted);height:0;border-top:2px dashed var(--muted)"></i>seq scan</span><span><i class="key-line" style="background:var(--s-idx)"></i>index scan</span><span><i class="key-line" style="background:var(--s-bmp)"></i>bitmap scan</span></div>
+        <div class="chart" id="aChart"><svg viewBox="0 0 720 300" role="img" aria-labelledby="aChartT"><title id="aChartT">Custo estimado de cada caminho de acesso pela fração de linhas, em escala logarítmica nos dois eixos</title></svg></div>
+        <p class="hint">Eixos em escala logarítmica. A linha vertical marca a fração escolhida. O index-only scan não aparece no gráfico: ele fica abaixo de todos porque não vai ao heap.</p>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="l">virada: index scan</span><span class="n" id="aTi">—</span></div>
+        <div class="stat"><span class="l">virada: bitmap scan</span><span class="n" id="aTb">—</span></div>
+        <div class="stat"><span class="l">medido no Java (index scan)</span><span class="n" id="aMed">—</span></div>
+      </div>
+    </div>
+
+    <div class="panel" id="panB" role="tabpanel" aria-labelledby="tabB" hidden>
+      <p class="hint">Cadeia cidades – clientes – pedidos – itens – produtos – categorias, com <code>cidades.estado = 'AC'</code>, <code>pedidos.dia &gt;= 335</code> e <code>categorias.nome = 'Livros'</code>. Cada clique junta uma tabela ao resultado (plano left-deep). Só vale juntar uma tabela ligada ao que já está no plano: o resto seria produto cartesiano.</p>
+      <div class="row" id="bTables" aria-label="Tabelas"></div>
+      <div class="row">
+        <button id="bUndo">Desfazer</button>
+        <button id="bClear">Limpar</button>
+        <span class="hint">preencher com:</span>
+        <button id="bWritten">ordem do FROM</button>
+        <button id="bGreedy">guloso</button>
+        <button id="bBest">melhor left-deep</button>
+        <button id="bWorst">pior left-deep</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="l">C_out do seu plano</span><span class="n" id="bCost">—</span></div>
+        <div class="stat"><span class="l">× ótimo bushy (7.839)</span><span class="n" id="bRatio">—</span></div>
+        <div class="stat"><span class="l">tabelas no plano</span><span class="n" id="bCount">0 de 6</span></div>
+      </div>
+      <div class="msg idle" id="bMsg" aria-live="polite">Clique numa tabela para começar.</div>
+      <div class="table-wrap"><table class="num" id="bSteps">
+        <thead><tr><th>passo</th><th>junta</th><th>linhas estimadas</th><th>C_out acumulado</th></tr></thead>
+        <tbody><tr><td colspan="4" class="hint">—</td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">Do texto ao plano</h2>
+  <p>Toda consulta passa pelas mesmas etapas. O <strong>parser</strong> transforma o texto numa árvore. A <strong>reescrita</strong> aplica regras que sempre ajudam: empurrar filtros para perto das tabelas, transformar subconsultas em joins, eliminar o que não muda o resultado. O <strong>planejador</strong> enumera caminhos de acesso, algoritmos e ordens de join e calcula o custo de cada um com as estatísticas do catálogo. O <strong>executor</strong> roda o plano vencedor. O <code>EXPLAIN</code> mostra o plano e as estimativas; o <code>EXPLAIN ANALYZE</code> também roda e mostra as linhas reais ao lado.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 300" role="img" aria-labelledby="archT archD">
+        <title id="archT">Pipeline do otimizador de consultas</title>
+        <desc id="archD">O SQL entra no parser, que gera uma árvore. A reescrita empurra filtros e transforma EXISTS em semi-join. O planejador enumera planos e calcula custos consultando o catálogo de estatísticas, que o ANALYZE preenche a partir de uma amostra da tabela. O executor roda o plano escolhido e o EXPLAIN ANALYZE compara linhas estimadas e reais.</desc>
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+        <rect class="sbox" x="14" y="40" width="120" height="64" rx="10"/>
+        <text class="t-title" x="74" y="66" text-anchor="middle">SQL</text>
+        <text class="t-small" x="74" y="86" text-anchor="middle">o que você quer</text>
+        <path class="edge" d="M134,72 L164,72" marker-end="url(#ar)"/>
+        <rect class="sbox-soft" x="168" y="40" width="130" height="64" rx="10"/>
+        <text class="t-title" x="233" y="66" text-anchor="middle">parser</text>
+        <text class="t-small" x="233" y="86" text-anchor="middle">texto → árvore</text>
+        <path class="edge" d="M298,72 L328,72" marker-end="url(#ar)"/>
+        <rect class="sbox-soft" x="332" y="40" width="160" height="64" rx="10"/>
+        <text class="t-title" x="412" y="66" text-anchor="middle">reescrita</text>
+        <text class="t-small" x="412" y="86" text-anchor="middle">pushdown, semi-join</text>
+        <text class="t-accent" x="412" y="122" text-anchor="middle">cenário 1</text>
+        <path class="edge" d="M492,72 L522,72" marker-end="url(#ar)"/>
+        <rect class="sbox-acc" x="526" y="30" width="200" height="84" rx="10"/>
+        <text class="t-title" x="626" y="56" text-anchor="middle">planejador</text>
+        <text class="t-small" x="626" y="76" text-anchor="middle">enumera acesso, join, ordem</text>
+        <text class="t-small" x="626" y="94" text-anchor="middle">custo = páginas + CPU</text>
+        <text class="t-accent" x="626" y="132" text-anchor="middle">Cost.java · JoinOrder.java</text>
+        <path class="edge-acc" d="M726,72 L756,72" marker-end="url(#arA)"/>
+        <rect class="sbox" x="760" y="40" width="126" height="64" rx="10"/>
+        <text class="t-title" x="823" y="66" text-anchor="middle">executor</text>
+        <text class="t-small" x="823" y="86" text-anchor="middle">conta páginas</text>
+        <text class="t-accent" x="823" y="122" text-anchor="middle">Cost.*Exec</text>
+        <!-- catálogo -->
+        <rect class="sbox-soft" x="526" y="190" width="200" height="74" rx="10"/>
+        <text class="t-title" x="626" y="214" text-anchor="middle">catálogo de estatísticas</text>
+        <text class="t-small" x="626" y="234" text-anchor="middle">ndistinct · MCV · histograma</text>
+        <text class="t-small" x="626" y="252" text-anchor="middle">correlação física · reltuples</text>
+        <text class="t-accent" x="626" y="282" text-anchor="middle">Stats.java</text>
+        <path class="edge" d="M626,190 L626,152" marker-end="url(#ar)"/>
+        <text class="t-small" x="616" y="174" text-anchor="end">seletividade, linhas</text>
+        <rect class="sbox" x="760" y="196" width="126" height="62" rx="10"/>
+        <text class="t-title" x="823" y="222" text-anchor="middle">tabela</text>
+        <text class="t-small" x="823" y="242" text-anchor="middle">ANALYZE: amostra</text>
+        <path class="edge" d="M760,227 L730,227" marker-end="url(#ar)"/>
+        <path class="edge" d="M823,104 L823,192" marker-end="url(#ar)"/>
+        <!-- explain -->
+        <rect class="sbox-soft" x="168" y="190" width="324" height="74" rx="10"/>
+        <text class="t-title" x="330" y="214" text-anchor="middle">EXPLAIN × EXPLAIN ANALYZE</text>
+        <text class="t-small" x="330" y="234" text-anchor="middle">só o plano e as estimativas × roda e mostra</text>
+        <text class="t-small" x="330" y="252" text-anchor="middle">linhas reais por nó: onde a estimativa errou</text>
+      </svg>
+    </div>
+    <figcaption>O planejador não executa nada: ele só multiplica seletividades e soma custos. Por isso uma estatística errada leva a um plano errado com toda a confiança. As classes do exemplo seguem a mesma divisão: <code>Stats</code> faz o papel do ANALYZE, <code>Cost</code> tem as fórmulas de estimativa e o executor que conta, <code>JoinOrder</code> enumera as ordens.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="rw-h">
+  <span class="eyebrow">Cenário 1</span>
+  <h2 id="rw-h">Reescrever antes de escolher</h2>
+  <p>A consulta busca pedidos acima de R$ 1.000 de clientes do Acre que tenham o produto 0, com um <code>EXISTS</code> correlacionado. Sem índice em <code>itens</code>, cada execução da subconsulta lê a tabela inteira (1.499.292 linhas em 14.993 páginas). Os três planos devolvem as mesmas 11 linhas.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>plano</th><th>linhas que o join recebe</th><th>custo até o join</th><th>execuções da subconsulta</th><th>custo total</th></tr></thead>
+    <tbody>
+      <tr><td>A. como escrito: junta tudo, depois filtra</td><td>600.000</td><td>26.250</td><td>283</td><td>10.633.764</td></tr>
+      <tr><td>B. filtros empurrados para baixo do join</td><td>16.338</td><td>18.794</td><td>283</td><td>10.626.307</td></tr>
+      <tr class="us"><td>C. pushdown + <code>EXISTS</code> vira semi-join</td><td>16.338</td><td>18.794</td><td>1</td><td>52.581</td></tr>
+    </tbody>
+  </table></div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Saída do cenário 1: EXPLAIN ANALYZE do plano C</span>
+<pre>Hash Semi Join                         est.     12   reais     11
+  -&gt; Hash Join (p.cliente_id = c.id)   est.    286   reais    283
+       -&gt; Seq Scan pedidos             est. 14.048   reais 14.359
+            Filter: valor &gt; 1000
+       -&gt; Hash
+            -&gt; Seq Scan clientes       est.  2.037   reais  1.979
+                 Filter: estado = 'AC'
+  -&gt; Hash
+       -&gt; Seq Scan itens               est. 21.190   reais 21.114
+            Filter: produto_id = 0</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Pushdown: menos linhas no join</h3><p>Filtrar antes de juntar faz o join receber 16.338 linhas em vez de 600.000. Até o join, isso custou 1,4× menos. O ganho é pequeno aqui porque as duas tabelas são lidas inteiras de qualquer jeito; ele cresce quando o filtro permite usar um índice.</p></div>
+      <div class="note"><h3>Subconsulta virou semi-join: 202×</h3><p>Executar o <code>EXISTS</code> uma vez por linha leu <code>itens</code> 283 vezes. Como semi-join, <code>itens</code> é lido uma vez, os pedidos com o produto 0 viram uma tabela hash, e cada linha só faz uma consulta nela. O plano C custou 202,1× menos que o B.</p></div>
+      <div class="note"><h3>O que o EXPLAIN ANALYZE mostra</h3><p>Aqui as estimativas acertaram nó a nó (14.048 × 14.359, 286 × 283). Quando um plano é lento, o primeiro passo é procurar o nó onde "est." e "reais" se separam por uma ordem de grandeza: dali para cima, tudo foi escolhido com o número errado.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cost-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="cost-h">O modelo de custo e o ponto de virada</h2>
+  <p>O custo é medido em unidades em que ler uma página em sequência vale 1. Uma página aleatória vale <code>random_page_cost</code> (4 por padrão), processar uma tupla vale 0,01 e avaliar um operador vale 0,0025. O seq scan custa sempre o mesmo: 10.000 páginas + 500.000 × 0,0125 = 16.250, qualquer que seja o filtro. O index scan custa por linha devolvida, e o preço por linha depende de a ordem do índice bater ou não com a ordem física da tabela: a <strong>correlação</strong>.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/storage/queryoptimizer/Cost.java</span>
+<pre><span class="k">static double</span> indexScan(<span class="k">double</span> sel, <span class="k">double</span> rows, <span class="k">double</span> pages,
+                        <span class="k">double</span> leafPages, <span class="k">double</span> corr, <span class="k">double</span> rpc) {
+    <span class="k">double</span> tuples = sel * rows;
+<span class="hl">    <span class="k">double</span> maxIO = mlPages(pages, tuples) * rpc;   <span class="c">// espalhado</span></span>
+    <span class="k">double</span> minPages = Math.ceil(sel * pages);
+<span class="hl">    <span class="k">double</span> minIO = rpc + Math.max(0, minPages - 1) * SEQ; <span class="c">// contíguo</span></span>
+    <span class="k">double</span> io = maxIO + corr * corr * (minIO - maxIO);
+    <span class="k">return</span> indexPart(sel, rows, leafPages, rpc) + io
+         + tuples * CPU_TUPLE;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/storage/queryoptimizer/Cost.java (executor)</span>
+<pre><span class="c">// mesma página: grátis; a seguinte: sequencial; outra: aleatória</span>
+<span class="k">void</span> read(<span class="k">long</span> page) {
+    <span class="k">if</span> (page == last) <span class="k">return</span>;
+<span class="hl">    <span class="k">if</span> (page == last + 1) m.seq++; <span class="k">else</span> m.rand++;</span>
+    last = page;
+}
+
+<span class="c">// index scan medido: folha e heap, entrada a entrada</span>
+<span class="k">for</span> (<span class="k">int</span> i = from; i &lt; to; i++) {
+    leaf.read(i / Index.PER_LEAF);
+    heap.read(ix.row(i) / ix.rowsPerPage);
+    m.idx++; m.ops++; m.tup++;
+}</pre>
+    </div>
+  </div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>fração</th><th>linhas</th><th>index valor est.</th><th>index valor medido</th><th>páginas aleatórias</th><th>bitmap valor est.</th><th>bitmap valor medido</th><th>index dia est.</th><th>index dia medido</th><th>index-only medido</th></tr></thead>
+    <tbody>
+      <tr><td>0,01%</td><td>50</td><td>205</td><td>205</td><td>51</td><td>194</td><td>205</td><td>9</td><td>9</td><td>5</td></tr>
+      <tr><td>0,10%</td><td>500</td><td>1.969</td><td>1.978</td><td>490</td><td>1.647</td><td>1.884</td><td>30</td><td>27</td><td>14</td></tr>
+      <tr><td>0,50%</td><td>2.500</td><td>8.971</td><td>9.625</td><td>2.372</td><td>5.834</td><td>7.380</td><td>133</td><td>109</td><td>56</td></tr>
+      <tr><td>1,00%</td><td>5.000</td><td>16.154</td><td>18.735</td><td>4.595</td><td>8.579</td><td>11.353</td><td>259</td><td>211</td><td>108</td></tr>
+      <tr><td>2,00%</td><td>10.000</td><td>26.977</td><td>36.343</td><td>8.850</td><td>10.673</td><td>13.595</td><td>514</td><td>415</td><td>212</td></tr>
+      <tr><td>5,00%</td><td>25.000</td><td>40.770</td><td>86.349</td><td>20.767</td><td>10.836</td><td>11.851</td><td>1.277</td><td>1.028</td><td>525</td></tr>
+      <tr><td>10,00%</td><td>50.000</td><td>41.540</td><td>165.632</td><td>39.440</td><td>11.668</td><td>11.281</td><td>2.546</td><td>2.048</td><td>1.045</td></tr>
+      <tr><td>20,00%</td><td>100.000</td><td>43.083</td><td>320.626</td><td>75.718</td><td>13.336</td><td>12.340</td><td>5.089</td><td>4.090</td><td>2.087</td></tr>
+      <tr><td>50,00%</td><td>250.000</td><td>47.708</td><td>806.577</td><td>190.793</td><td>18.336</td><td>15.840</td><td>12.714</td><td>10.215</td><td>5.212</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Seq scan: 16.250 estimado e 16.250 medido em todas as linhas. Correlação física medida pelo ANALYZE: valor 0,0088 (ordem aleatória), dia 1,0000 (a tabela foi gravada em ordem de dia). O filtro em <code>valor</code> pega os menores valores; o filtro em <code>dia</code> pega os dias mais recentes.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>a partir de que fração o seq scan fica mais barato</th><th>estimado</th><th>medido</th></tr></thead>
+    <tbody>
+      <tr><td>index scan em valor (heap em ordem aleatória)</td><td>1,01%</td><td>0,89%</td></tr>
+      <tr><td>bitmap scan em valor (lê cada página uma vez, em ordem)</td><td>38,61%</td><td>53,61%</td></tr>
+      <tr><td>index scan em dia (heap na mesma ordem do índice)</td><td>65,28%</td><td>82,13%</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Perto de 1%, para índice aleatório</h3><p>Com a tabela em ordem aleatória em relação ao índice, cada linha devolvida custa uma página aleatória. A 1% de 500.000 linhas já são 4.595 leituras aleatórias, e o seq scan, que lê tudo em sequência, empata. A virada medida foi 0,89%.</p></div>
+    <div class="note"><h3>A estimativa desconta o cache</h3><p>Acima de uns 5%, o index scan estimado para de crescer (40.770 a 47.708), e o medido dispara (até 806.577). A fórmula de Mackert-Lohman supõe que uma página já lida volta do cache e conta no máximo as 10.000 páginas da tabela. O executor daqui não tem cache. Na prática, o certo fica entre os dois e depende de <code>effective_cache_size</code> e da memória de verdade.</p></div>
+    <div class="note"><h3>Bitmap: o meio-termo</h3><p>O bitmap scan junta as linhas do índice, ordena por página e lê cada página uma vez, em ordem. Ele nunca é o melhor dos extremos, mas perde pouco nos dois: a 10%, custou 11.281 medido contra 165.632 do index scan aleatório. É o que o Postgres escolhe na faixa do meio.</p></div>
+    <div class="note"><h3>Index-only: não vai ao heap</h3><p>Se o índice tem todas as colunas que a consulta pede e o visibility map diz que as páginas estão todas visíveis, nada é lido do heap: 5.212 a 50%. Por isso índices "cobrindo" a consulta (<code>INCLUDE</code>) mudam o ponto de virada. A estrutura do índice está no <a href="30-btree.html">exemplo 30</a>.</p></div>
+  </div>
+</section>
+<section aria-labelledby="st-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="st-h">Estatísticas: de onde vem o número de linhas</h2>
+  <p>O <code>ANALYZE</code> não lê a tabela toda: lê uma amostra de 300 × <code>default_statistics_target</code> linhas (30.000 com o padrão 100). Dela saem quatro coisas por coluna: quantos valores distintos a tabela deve ter (<strong>ndistinct</strong>), a lista dos valores mais comuns com suas frequências (<strong>MCV</strong>), um <strong>histograma equi-depth</strong> com o resto (100 baldes com o mesmo número de linhas cada) e a <strong>correlação</strong> entre a ordem dos valores e a ordem física.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>coluna</th><th>distintos reais</th><th>distintos na amostra</th><th>ndistinct estimado</th><th>valores na MCV</th><th>correlação física</th></tr></thead>
+    <tbody>
+      <tr><td><code>pedidos.status</code></td><td>6</td><td>6</td><td>6</td><td>6</td><td>0,8597</td></tr>
+      <tr><td><code>pedidos.valor</code></td><td>3.344</td><td>1.574</td><td>1.598</td><td>100</td><td>0,0088</td></tr>
+      <tr><td><code>pedidos.cliente_id</code></td><td>99.343</td><td>25.922</td><td>85.607</td><td>100</td><td>0,0039</td></tr>
+      <tr><td><code>clientes.estado</code></td><td>27</td><td>27</td><td>27</td><td>27</td><td>0,0778</td></tr>
+      <tr><td><code>clientes.cidade</code></td><td>1.000</td><td>1.000</td><td>1.000</td><td>100</td><td>0,0046</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">O ndistinct sai do estimador de Haas e Stokes, que olha quantos valores apareceram uma vez só na amostra. Em <code>pedidos.valor</code>, a cauda longa de valores raros quase não aparece em 30.000 linhas, e a estimativa fica em metade do real (1.598 × 3.344). <code>status</code> tem correlação 0,8597 porque <code>pendente</code> e <code>enviado</code> só existem nos últimos 20 dias, que estão no fim da tabela.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>predicado</th><th>reais</th><th>sem estatística</th><th>uniforme (min, max, ndistinct)</th><th>MCV + histograma</th></tr></thead>
+    <tbody>
+      <tr><td><code>status = 'estorno'</code></td><td>482</td><td>2.500 (5,2)</td><td>83.333 (172,9)</td><td>600 (1,2)</td></tr>
+      <tr><td><code>status = 'pendente'</code></td><td>12.169</td><td>2.500 (4,9)</td><td>83.333 (6,8)</td><td>12.417 (1,0)</td></tr>
+      <tr><td><code>valor &gt; 5000</code></td><td>102</td><td>166.667 (1.634,0)</td><td>252.917 (2.479,6)</td><td>1.869 (18,3)</td></tr>
+      <tr><td><code>valor &lt; 50</code></td><td>66.097</td><td>166.667 (2,5)</td><td>2.324 (28,4)</td><td>67.526 (1,0)</td></tr>
+      <tr><td><code>valor BETWEEN 100 AND 120</code></td><td>36.286</td><td>2.500 (14,5)</td><td>1.038 (35,0)</td><td>37.366 (1,0)</td></tr>
+      <tr><td><code>cidade = 'Campinas'</code></td><td>2.149</td><td>500 (4,3)</td><td>100 (21,5)</td><td>2.247 (1,0)</td></tr>
+      <tr><td><code>cidade = 'cidade-940'</code></td><td>19</td><td>500 (26,3)</td><td>100 (5,3)</td><td>52 (2,7)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Entre parênteses, o <strong>q-error</strong>: max(estimado/real, real/estimado). 1,0 é acerto exato; ele é simétrico, e errar 10× para cima ou para baixo pesa igual. "Sem estatística" usa os padrões do Postgres para uma coluna nunca analisada: 0,5% para igualdade, 1/3 para desigualdade, 0,5% para intervalo.</p>
+  <div class="notes">
+    <div class="note"><h3>A MCV resolve o comum</h3><p>Com <code>status</code> inteiro na MCV, <code>pendente</code> sai com q-error 1,0. O modelo uniforme supõe 1/6 para cada status, e um valor que é 0,1% da tabela vira 83.333 linhas (172,9×).</p></div>
+    <div class="note"><h3>O histograma erra na cauda</h3><p>O último balde de <code>valor</code> vai de 1.840 a 10.116. Dentro dele, o Postgres interpola em linha reta, como se os valores estivessem espalhados por igual; na distribuição log-normal, quase tudo fica perto de 1.840. Por isso <code>valor &gt; 5000</code> deu 1.869 contra 102 reais (18,3×). Subir o alvo de estatística da coluna estreita esse balde.</p></div>
+    <div class="note"><h3>Fora da MCV, a média do resto</h3><p>Uma cidade fora da lista recebe a frequência média das que não estão nela: (1 − soma da MCV) / (ndistinct − tamanho da MCV). Para <code>cidade-940</code> isso deu 52 contra 19 reais: aceitável, porque a média dos raros não erra muito para nenhum deles.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="corr-h">
+  <span class="eyebrow">Cenário 6</span>
+  <h2 id="corr-h">Colunas correlacionadas: a independência erra, e o erro sobe pelos joins</h2>
+  <p>Para combinar dois filtros, o planejador multiplica as seletividades: supõe que as colunas são <strong>independentes</strong>. Cidade e estado não são: em Campinas, o estado é sempre SP. Multiplicar a fração de Campinas pela fração de SP conta SP duas vezes. As estatísticas estendidas (<code>CREATE STATISTICS ... (dependencies)</code>) medem o grau de dependência funcional; aqui ele deu 1,0000 na amostra, e a estimativa vira só a fração de Campinas.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>predicado em clientes</th><th>reais</th><th>independência</th><th>com dependência</th></tr></thead>
+    <tbody>
+      <tr><td><code>cidade = 'Campinas' AND estado = 'SP'</code></td><td>2.149</td><td>489 (4,4)</td><td>2.247 (1,0)</td></tr>
+      <tr><td><code>cidade = 'Rio Branco' AND estado = 'AC'</code></td><td>483</td><td>10 (50,5)</td><td>470 (1,0)</td></tr>
+      <tr><td><code>cidade = 'Campinas' AND estado = 'RJ'</code></td><td>0</td><td>186 (185,6)</td><td>2.247 (2.246,7)</td></tr>
+      <tr><td><code>status = 'pendente' AND dia &gt;= 335</code> (pedidos)</td><td>12.169</td><td>1.029 (11,8)</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+  <p>O erro é pior quanto menor o estado: o Acre tem 2% dos clientes, e a independência dividiu Rio Branco por 50. A terceira linha mostra o limite das dependências: elas supõem que os valores pedidos são compatíveis. Campinas no RJ não existe, mas a estatística de dependência responde "a cidade decide, então é a fração de Campinas". Para pares incompatíveis, o que ajuda é a lista MCV multivariada (<code>CREATE STATISTICS ... (mcv)</code>, Postgres 12+), que guarda as combinações comuns de verdade.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>clientes (São Paulo, SP) ⋈ pedidos (pendente, dia ≥ 335) ⋈ itens</th><th>reais</th><th>independência</th><th>com dependência em clientes</th></tr></thead>
+    <tbody>
+      <tr><td>clientes filtrados</td><td>4.313</td><td>934 (4,6)</td><td>4.293 (1,0)</td></tr>
+      <tr><td>⋈ pedidos filtrados</td><td>512</td><td>10 (53,2)</td><td>44 (11,6)</td></tr>
+      <tr><td>⋈ itens</td><td>1.560</td><td>29 (54,1)</td><td>133 (11,8)</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Os erros se multiplicam</h3><p>Em clientes o erro é 4,6×; nos pedidos, 11,8× (pendente só existe nos últimos 20 dias, e o filtro de dia já pega todos eles). O join junta os dois: 53,2× no segundo nível. Um join só por chave estrangeira não corrige nada, então o erro chega ao topo (54,1×) e cada decisão acima foi tomada com ele.</p></div>
+    <div class="note"><h3>Consertar um lado não basta</h3><p>A dependência em clientes zerou o primeiro erro, mas os 11,8× dos pedidos continuaram. Estatísticas estendidas são por tabela: não existe estatística que relacione colunas de tabelas diferentes, e é por isso que consultas com muitos joins são onde os otimizadores mais erram.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="join-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="join-h">Algoritmos de join: quem ganha depende do tamanho</h2>
+  <p><code>pedidos ⋈ clientes ON c.id = p.cliente_id</code>, com as N primeiras linhas de pedidos já em memória e índice em <code>clientes(id)</code>. Só o custo do join, medido. Toda linha de pedidos casa com exatamente um cliente, e os quatro algoritmos devolvem as mesmas N linhas.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>N de fora</th><th>nested loop</th><th>NL com índice</th><th>hash join</th><th>merge join</th><th>vencedor</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>2.500</td><td>8</td><td>2.500</td><td>2.500</td><td>NL com índice</td></tr>
+      <tr><td>10</td><td>25.000</td><td>80</td><td>2.500</td><td>2.500</td><td>NL com índice</td></tr>
+      <tr><td>100</td><td>250.000</td><td>802</td><td>2.501</td><td>2.505</td><td>NL com índice</td></tr>
+      <tr><td>1.000</td><td>2.500.000</td><td>7.989</td><td>2.513</td><td>2.563</td><td>hash join</td></tr>
+      <tr><td>10.000</td><td>25.000.000</td><td>79.892</td><td>2.625</td><td>3.325</td><td>hash join</td></tr>
+      <tr><td>100.000</td><td>250.000.000</td><td>798.896</td><td>3.750</td><td>12.250</td><td>hash join</td></tr>
+      <tr><td>500.000</td><td>1.250.000.000</td><td>3.995.166</td><td>8.750</td><td>61.134</td><td>hash join</td></tr>
+    </tbody>
+  </table></div>
+  <div class="split">
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>NL com índice: custo por linha</h3><p>Cada linha de fora faz uma busca no índice: uma folha e uma página de heap, quase sempre aleatórias, perto de 8 unidades. É imbatível com poucas linhas (8 contra 2.500 para uma linha só) e cresce em linha reta com N.</p></div>
+      <div class="note"><h3>Hash join: custo fixo + quase nada por linha</h3><p>Lê <code>clientes</code> uma vez (1.250 páginas + 100.000 tuplas = 2.500) e monta a tabela hash com o lado menor. Depois, cada linha custa uma operação. Passa a ganhar entre 100 e 1.000 linhas. Se o lado da construção não couber em <code>work_mem</code>, divide em lotes e grava em disco.</p></div>
+      <div class="note"><h3>Merge join: bom com tudo ordenado</h3><p><code>clientes</code> já sai em ordem de id, mas os pedidos precisam ser ordenados por <code>cliente_id</code>: a ordenação de 500.000 linhas é o que leva o merge a 61.134. Se os dois lados viessem de índices na ordem do join, ele ganharia do hash e ainda entregaria o resultado ordenado.</p></div>
+      <div class="note"><h3>Nested loop simples: só para tabelas minúsculas</h3><p>Relê a tabela de dentro para cada linha de fora. Ninguém escolhe de propósito com tabelas grandes, mas ele aparece quando não há índice e a estimativa de linhas de fora é 1.</p></div>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Saída do cenário 4: o plano certo para a estimativa errada</span>
+<pre>O planejador estimou 100 linhas e escolheu NL com índice.
+Se vierem mais:
+    1.000 linhas (10×):
+      NL com índice custa 7.989;
+      o melhor (hash join) custa 2.513
+<span class="hl">      → 3,2× mais caro</span>
+  100.000 linhas (1000×):
+      NL com índice custa 798.896;
+      o melhor (hash join) custa 3.750
+<span class="hl">      → 213,0× mais caro</span></pre>
+      <p class="hint">O NL com índice é a escolha mais frágil: barato se a estimativa estiver certa, e o custo cresce junto com o erro. O hash join é o contrário: nunca é o mais barato com poucas linhas, mas aguenta qualquer erro para cima. Por isso sistemas como o SQL Server (adaptive join) e o Spark (AQE) decidem o algoritmo durante a execução, quando já sabem quantas linhas vieram.</p>
+    </div>
+  </div>
+</section>
+<section aria-labelledby="ord-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="ord-h">Ordem dos joins: o espaço de busca</h2>
+  <p>Com o algoritmo de cada join resolvido, falta a ordem. Seis tabelas em cadeia (cidades – clientes – pedidos – itens – produtos – categorias) e três filtros: <code>cidades.estado = 'AC'</code> (29 de 1.000), <code>pedidos.dia &gt;= 335</code> (41.096 de 500.000) e <code>categorias.nome = 'Livros'</code> (1 de 50). O custo aqui é o clássico <strong>C_out</strong>: a soma das linhas de todos os resultados intermediários, com cardinalidades estimadas pela regra |A ⋈ B| = |A| · |B| / max(ndistinct). O resultado final estimado é de 72 linhas, qualquer que seja a ordem.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estratégia</th><th>C_out estimado</th><th>× ótimo</th><th>ordem ou árvore</th></tr></thead>
+    <tbody>
+      <tr><td>como escrito no FROM</td><td>49.510</td><td>6,3×</td><td style="text-align:left;white-space:normal">pedidos → clientes → cidades → itens → produtos → categorias</td></tr>
+      <tr><td>pior ordem left-deep válida</td><td>1.750.222</td><td>223,3×</td><td style="text-align:left;white-space:normal">itens → produtos → pedidos → clientes → cidades → categorias</td></tr>
+      <tr><td>guloso (menor resultado a cada passo)</td><td>35.103</td><td>4,5×</td><td style="text-align:left;white-space:normal">categorias → produtos → itens → pedidos → clientes → cidades</td></tr>
+      <tr><td>programação dinâmica, left-deep (System R)</td><td>11.314</td><td>1,4×</td><td style="text-align:left;white-space:normal">cidades → clientes → pedidos → itens → produtos → categorias</td></tr>
+      <tr class="us"><td>programação dinâmica, bushy</td><td>7.839</td><td>1,0×</td><td style="text-align:left;white-space:normal">(categorias ⋈ produtos) ⋈ (((cidades ⋈ clientes) ⋈ pedidos) ⋈ itens)</td></tr>
+    </tbody>
+  </table></div>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 820 330" role="img" aria-labelledby="treeT treeD">
+        <title id="treeT">Plano bushy ótimo do cenário 5</title>
+        <desc id="treeD">Árvore de join. À esquerda, categorias com 1 linha junta com produtos com 5.000, dando 100 linhas. À direita, cidades com 29 junta com clientes com 100.000, dando 2.900; isso junta com pedidos filtrados, 41.096, dando 1.192; isso junta com itens, 1.500.000, dando 3.575. As duas subárvores se juntam no topo, com 72 linhas.</desc>
+        <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+        <g class="edge">
+          <path d="M410,48 L210,104"/><path d="M410,48 L590,104"/>
+          <path d="M210,128 L110,188"/><path d="M210,128 L300,188"/>
+          <path d="M590,128 L500,170"/><path d="M590,128 L720,280"/>
+          <path d="M500,194 L410,232"/><path d="M500,194 L600,280"/>
+          <path d="M410,256 L360,280"/><path d="M410,256 L470,280"/>
+        </g>
+        <rect class="sbox-acc" x="340" y="18" width="140" height="34" rx="9"/><text class="t-title" x="410" y="40" text-anchor="middle">⋈ · 72 linhas</text>
+        <rect class="sbox" x="140" y="100" width="140" height="32" rx="9"/><text class="t-title" x="210" y="121" text-anchor="middle">⋈ · 100</text>
+        <rect class="sbox" x="520" y="100" width="140" height="32" rx="9"/><text class="t-title" x="590" y="121" text-anchor="middle">⋈ · 3.575</text>
+        <rect class="sbox-soft" x="40" y="186" width="140" height="44" rx="9"/><text class="t-title" x="110" y="206" text-anchor="middle">categorias</text><text class="t-small" x="110" y="222" text-anchor="middle">1 (Livros)</text>
+        <rect class="sbox-soft" x="230" y="186" width="140" height="44" rx="9"/><text class="t-title" x="300" y="206" text-anchor="middle">produtos</text><text class="t-small" x="300" y="222" text-anchor="middle">5.000</text>
+        <rect class="sbox" x="430" y="166" width="140" height="32" rx="9"/><text class="t-title" x="500" y="187" text-anchor="middle">⋈ · 1.192</text>
+        <rect class="sbox" x="340" y="228" width="140" height="32" rx="9"/><text class="t-title" x="410" y="249" text-anchor="middle">⋈ · 2.900</text>
+        <rect class="sbox-soft" x="300" y="278" width="110" height="44" rx="9"/><text class="t-title" x="355" y="298" text-anchor="middle">cidades</text><text class="t-small" x="355" y="314" text-anchor="middle">29 (AC)</text>
+        <rect class="sbox-soft" x="420" y="278" width="110" height="44" rx="9"/><text class="t-title" x="475" y="298" text-anchor="middle">clientes</text><text class="t-small" x="475" y="314" text-anchor="middle">100.000</text>
+        <rect class="sbox-soft" x="545" y="278" width="110" height="44" rx="9"/><text class="t-title" x="600" y="298" text-anchor="middle">pedidos</text><text class="t-small" x="600" y="314" text-anchor="middle">41.096 (dia ≥ 335)</text>
+        <rect class="sbox-soft" x="665" y="278" width="110" height="44" rx="9"/><text class="t-title" x="720" y="298" text-anchor="middle">itens</text><text class="t-small" x="720" y="314" text-anchor="middle">1.500.000</text>
+        <text class="t-accent" x="30" y="40">JoinOrder.bushyTree()</text>
+        <text class="t-small" x="30" y="62">C_out = 100 + 2.900 + 1.192</text>
+        <text class="t-small" x="30" y="78">+ 3.575 + 72 = 7.839</text>
+      </svg>
+    </div>
+    <figcaption>O ótimo bushy reduz cada ponta da cadeia separadamente: categorias com produtos dá 100 linhas, e cidades do Acre com clientes, pedidos recentes e itens dá 3.575. Só depois as duas metades se juntam. Num plano left-deep isso é impossível: o resultado sempre cresce a partir de uma ponta, e a outra ponta só filtra no fim.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Programação dinâmica: o melhor plano de cada subconjunto</h3><p>O System R calcula o melhor plano para cada subconjunto ligado de tabelas, do menor para o maior, reaproveitando os menores. Aqui foram 15 subconjuntos, 30 extensões left-deep e 35 pares bushy, em vez de testar 720 ordens. O Postgres faz isso com bushy permitido.</p></div>
+      <div class="note"><h3>O guloso tropeça cedo</h3><p>Começar pela menor tabela (categorias, 1 linha) parece óbvio, mas levou o plano a passar por itens com 30.000 linhas no terceiro passo. Ficou 4,5× pior que o ótimo, e pior até que o meio-termo da DP left-deep.</p></div>
+      <div class="note"><h3>Ordem do FROM não é pista</h3><p>Num otimizador baseado em custo, a ordem em que você escreve as tabelas não deveria importar: ela custou 6,3× aqui. O Postgres só respeita a ordem escrita acima de <code>join_collapse_limit</code> (8) tabelas, e é aí que reescrever a consulta passa a mudar o plano.</p></div>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Saída do cenário 5: o espaço cresce mais rápido que a DP</span>
+<pre> n         n! (left-deep)        árvores bushy
+ 4                     24                  120
+ 6                    720               30.240
+ 8                 40.320           17.297.280
+10              3.628.800       17.643.225.600
+12            479.001.600   28.158.588.057.600
+15  1.307.674.368.000   3.497.296.636.753.920.000
+
+subconjuntos da DP     cadeia   estrela   clique
+ n = 6                     21        37       63
+ n = 10                    55       521    1.023
+ n = 15                   120    16.398   32.767</pre>
+      <p class="hint">Contagens com as tabelas isoladas. A DP só olha subconjuntos ligados: numa cadeia são poucos, numa estrela ou num clique dobram a cada tabela. Por isso o Postgres troca a DP pelo <strong>GEQO</strong> (algoritmo genético) a partir de <code>geqo_threshold</code> = 12 tabelas, e outros sistemas usam heurísticas ou limite de tempo.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="stale-h">
+  <span class="eyebrow">Cenário 7</span>
+  <h2 id="stale-h">Estatística velha: o mês que o planejador não viu</h2>
+  <p>O último <code>ANALYZE</code> rodou com 458.905 pedidos (dias 0 a 334). Depois entraram 41.095 pedidos dos dias 335 a 364, e o autovacuum ainda não reanalisou: ele espera 50 + 10% × 458.905 = 45.941 linhas alteradas. A consulta de sempre, "pedidos do último mês com o cliente", cai inteira fora do histograma.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estatística</th><th>linhas estimadas</th><th>NL com índice (est.)</th><th>hash join (est.)</th><th>escolhe</th><th>custo medido do escolhido</th></tr></thead>
+    <tbody>
+      <tr><td>velha (máximo do histograma: dia 334)</td><td>1</td><td>8</td><td>2.500</td><td>NL com índice</td><td>328.382</td></tr>
+      <tr class="us"><td>depois do ANALYZE</td><td>39.572</td><td>317.269</td><td>2.995</td><td>hash join</td><td>3.014</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Reais: 41.095 linhas. O plano escolhido com a estatística velha custou 109,0× mais que o hash join. Nada mudou na consulta, nos índices nem no hardware: só o tempo passou.</p>
+  <div class="notes">
+    <div class="note"><h3>Dados que crescem num sentido</h3><p>Datas, ids sequenciais e timestamps sempre caem depois do máximo do histograma. É o caso mais comum de estatística velha, porque justamente as consultas sobre "o recente" são as mais frequentes.</p></div>
+    <div class="note"><h3>O Postgres tem um remendo</h3><p>Quando a constante cai fora do histograma e a coluna tem índice B-tree, o planejador consulta o índice para descobrir o mínimo e o máximo reais (<code>get_actual_variable_range</code>). Isso salva o caso de <code>dia &gt;= 335</code> com índice. Sem índice na coluna, ou noutros sistemas, não há esse remendo.</p></div>
+    <div class="note"><h3>Rode ANALYZE depois de cargas</h3><p>Depois de uma carga em lote, rode <code>ANALYZE</code> antes de liberar as consultas, e em tabelas que só crescem baixe <code>autovacuum_analyze_scale_factor</code> por tabela. Com 10%, uma tabela de 1 bilhão de linhas só reanalisa a cada 100 milhões de alterações.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="prep-h">
+  <span class="eyebrow">Cenário 8</span>
+  <h2 id="prep-h">Prepared statements: plano genérico, custom e parameter sniffing</h2>
+  <p>Um prepared statement pode ser planejado a cada execução, com o valor do parâmetro (<strong>plano custom</strong>), ou planejado uma vez e reusado (<strong>plano genérico</strong>). Planejar sempre custa tempo de planejamento; reusar custa errar quando o melhor plano depende do valor. <code>PREPARE q(int) AS SELECT * FROM pedidos WHERE valor &gt; $1</code>, 1.000 execuções com o parâmetro sorteado: 495 × 5000, 256 × 2000, 152 × 500 e 97 × 50.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>$1</th><th>peso</th><th>reais</th><th>estimadas</th><th>seq scan</th><th>index scan</th><th>bitmap scan</th><th>plano custom</th></tr></thead>
+    <tbody>
+      <tr><td>5000</td><td>50%</td><td>102</td><td>1.869</td><td>16.250</td><td>414</td><td>405</td><td>bitmap scan</td></tr>
+      <tr><td>2000</td><td>25%</td><td>2.344</td><td>2.965</td><td>16.250</td><td>9.425</td><td>7.072</td><td>bitmap scan</td></tr>
+      <tr><td>500</td><td>15%</td><td>56.889</td><td>55.680</td><td>16.250</td><td>226.337</td><td>11.390</td><td>bitmap scan</td></tr>
+      <tr><td>50</td><td>10%</td><td>431.648</td><td>430.152</td><td>16.250</td><td>1.521.817</td><td>20.079</td><td>seq scan</td></tr>
+    </tbody>
+  </table></div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estratégia</th><th>custo medido (1.000 execuções)</th><th>× custom</th></tr></thead>
+    <tbody>
+      <tr class="us"><td>custom a cada execução (planeja sempre)</td><td>5.323.393</td><td>1,0×</td></tr>
+      <tr><td><code>plan_cache_mode = auto</code> (0 genéricas)</td><td>5.323.393</td><td>1,0×</td></tr>
+      <tr><td><code>force_generic_plan</code> (seletividade padrão 1/3 → bitmap scan)</td><td>5.689.807</td><td>1,1×</td></tr>
+      <tr><td>sniffing: plano do 1º valor = 5000 (bitmap scan)</td><td>5.689.807</td><td>1,1×</td></tr>
+      <tr><td>sniffing: plano do 1º valor = 50 (seq scan)</td><td>16.250.005</td><td>3,1×</td></tr>
+      <tr><td>sem bitmap scan: plano do 1º valor = 5000 (index scan)</td><td>184.637.024</td><td>34,7×</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Sniffing: o primeiro valor decide para sempre</h3><p>"Parameter sniffing" é planejar com o valor da primeira execução e reusar esse plano. Se o primeiro foi <code>50</code>, todas as outras 999 fazem seq scan: 3,1×. Num otimizador sem bitmap heap scan, que é o caso do SQL Server (ele busca linha a linha, com key lookup), o plano do valor raro é um index scan, e aplicado a <code>valor &gt; 50</code> custa 1.521.817: 34,7× no total.</p></div>
+    <div class="note"><h3>O auto do Postgres</h3><p>O Postgres planeja as 5 primeiras execuções com o valor. Depois, compara o custo estimado do plano genérico (15.557, com seletividade padrão de 1/3) com a média dos custom mais o custo de planejar (5 unidades). Aqui a média dos custom ficou sempre abaixo, e ele nunca trocou: 0 genéricas.</p></div>
+    <div class="note"><h3>O bitmap amorteceu o erro</h3><p>Com bitmap scan disponível, até o plano errado perde pouco: lê cada página uma vez, então nunca fica muito acima do seq scan (20.079 contra 16.250 com <code>valor &gt; 50</code>). É uma razão de o sniffing doer menos no Postgres do que em sistemas que só têm o index scan linha a linha.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Quando cada operador ganha</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>operador</th><th>custo cresce com</th><th>ganha quando</th><th>perde quando</th><th>nesta página</th></tr></thead>
+    <tbody>
+      <tr><td>seq scan</td><td>tamanho da tabela, nunca com o filtro</td><td>o filtro devolve uma fração grande, ou a tabela é pequena</td><td>o filtro é seletivo e existe índice</td><td>16.250 sempre; ganha do index scan aleatório acima de 0,89%</td></tr>
+      <tr><td>index scan</td><td>linhas devolvidas × (1 − correlação²)</td><td>poucas linhas, ou heap na ordem do índice</td><td>muitas linhas espalhadas: uma página aleatória por linha</td><td>806.577 a 50% em <code>valor</code>; 10.215 a 50% em <code>dia</code></td></tr>
+      <tr><td>bitmap scan</td><td>páginas distintas, lidas em ordem</td><td>faixa do meio; combina vários índices com AND/OR</td><td>pouquíssimas linhas (sobrecarga) ou quase tudo</td><td>11.281 a 10%; virada medida em 53,61%</td></tr>
+      <tr><td>index-only scan</td><td>folhas do índice</td><td>o índice cobre as colunas e as páginas estão visíveis</td><td>tabela muito atualizada, visibility map desmarcado</td><td>5.212 a 50%</td></tr>
+      <tr><td>NL com índice</td><td>linhas de fora × busca no índice</td><td>lado de fora pequeno</td><td>a estimativa de fora estava baixa</td><td>8 com 1 linha; 213,0× pior com 1000× mais linhas</td></tr>
+      <tr><td>hash join</td><td>soma dos dois lados</td><td>lados médios e grandes, igualdade</td><td>lado de construção maior que <code>work_mem</code>; só serve para <code>=</code></td><td>vence de 1.000 linhas para cima</td></tr>
+      <tr><td>merge join</td><td>ordenação + soma dos lados</td><td>os dois lados já ordenados pela chave</td><td>precisa ordenar muita coisa</td><td>61.134 com 500.000 linhas por causa da ordenação</td></tr>
+    </tbody>
+  </table></div>
+</section>
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Descrições conservadoras, do que é público e estável. Os detalhes mudam entre versões; confira a documentação da que você usa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">IBM · System R (Selinger et al., 1979)</span><h3>A origem de tudo</h3>
+      <p>O artigo que definiu o otimizador baseado em custo: <b>programação dinâmica</b> sobre ordens left-deep, custo como páginas + CPU ponderada, seletividades padrão quando não há estatística e <b>"interesting orders"</b> (guardar o plano mais barato também por ordem de saída, porque um merge join adiante pode aproveitá-la). Quase todo otimizador relacional desce dele.</p></div>
+    <div class="case"><span class="who">PostgreSQL</span><h3>DP até 12 tabelas, genético depois</h3>
+      <p>Enumeração no estilo System R com árvores bushy, custos com os pesos desta página (<code>seq_page_cost</code>, <code>random_page_cost</code>, <code>cpu_*</code>), estatísticas em <code>pg_statistic</code> com MCV, histograma e correlação, e <b>estatísticas estendidas</b> (<code>CREATE STATISTICS</code>) para dependências entre colunas. Acima de <code>geqo_threshold</code> tabelas, usa o otimizador genético GEQO.</p></div>
+    <div class="case"><span class="who">Microsoft SQL Server</span><h3>Cascades e o problema do sniffing</h3>
+      <p>Otimizador no modelo <b>Cascades</b> (regras de transformação sobre uma memo de grupos equivalentes), com orçamento de busca. É o sistema onde o termo <b>parameter sniffing</b> ficou famoso; as saídas conhecidas são <code>OPTION (RECOMPILE)</code>, <code>OPTIMIZE FOR</code>, o <b>Query Store</b> para fixar planos e, nas versões recentes, planos sensíveis a parâmetro e o <b>adaptive join</b>, que escolhe entre hash e nested loop durante a execução.</p></div>
+    <div class="case"><span class="who">Oracle Database</span><h3>Bind peeking e cursores adaptativos</h3>
+      <p>Faz <b>bind variable peeking</b> (planeja olhando o primeiro valor, o mesmo sniffing) e o <b>adaptive cursor sharing</b>, que percebe que valores diferentes pedem planos diferentes e passa a manter mais de um. <b>SQL plan baselines</b> deixam aceitar só planos já verificados, para que uma estatística nova não troque o plano sem aviso.</p></div>
+    <div class="case"><span class="who">MySQL 8</span><h3>Histogramas sob demanda</h3>
+      <p>O otimizador usa estatísticas do índice do InnoDB, amostradas por páginas, e <b>histogramas</b> criados explicitamente com <code>ANALYZE TABLE ... UPDATE HISTOGRAM</code> para colunas sem índice. O hash join entrou na versão 8.0. <code>EXPLAIN ANALYZE</code> e <code>EXPLAIN FORMAT=TREE</code> mostram o plano em árvore, como o do cenário 1.</p></div>
+    <div class="case"><span class="who">Apache Spark · Calcite</span><h3>Otimizar no meio da execução</h3>
+      <p>O Catalyst do Spark aplica regras (pushdown, poda de colunas) e pode reordenar joins por custo quando há estatísticas. O <b>Adaptive Query Execution</b> reotimiza entre estágios com o tamanho real dos dados: troca sort-merge join por broadcast hash join e junta partições pequenas. O Apache Calcite oferece o mesmo arcabouço de regras e custo para Hive, Flink e outros.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o que esta página estuda. Os padrões aparecem só onde são estáveis e bem conhecidos; confira a documentação da versão que você usa.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>random_page_cost</code></td><td>preço de uma página fora de sequência, relativo a <code>seq_page_cost</code></td><td>4</td><td>manter 4 em SSD: o planejador foge de índices que seriam baratos; em SSD é comum usar perto de 1,1</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>seq_page_cost</code></td><td>unidade da escala de custo</td><td>1</td><td>mexer nele em vez de nos outros: tudo é relativo a ele</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>cpu_tuple_cost</code> · <code>cpu_index_tuple_cost</code> · <code>cpu_operator_cost</code></td><td>custo de CPU por tupla, por entrada de índice e por operador</td><td>0,01 · 0,005 · 0,0025</td><td>ajustar sem medir: raramente são o problema; quase sempre é a estimativa de linhas</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>effective_cache_size</code></td><td>quanto de cache o planejador supõe para páginas relidas (não aloca nada)</td><td>4 GB</td><td>deixar baixo numa máquina grande: index scans parecem caros demais (cenário 3)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>default_statistics_target</code> · <code>ALTER COLUMN ... SET STATISTICS</code></td><td>tamanho da MCV, número de baldes e da amostra (300 × alvo)</td><td>100</td><td>subir globalmente: ANALYZE e planejamento mais lentos; suba só nas colunas com cauda longa</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE STATISTICS (ndistinct, dependencies, mcv)</code></td><td>estatísticas entre colunas da mesma tabela</td><td>nenhuma</td><td>criar e esquecer o <code>ANALYZE</code>: a estatística fica vazia até a próxima análise</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>autovacuum_analyze_scale_factor</code> · <code>autovacuum_analyze_threshold</code></td><td>quando o autovacuum reanalisa: limiar + fator × linhas</td><td>0,1 · 50</td><td>tabela grande que só cresce: espera 10% de mudança (cenário 7)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>work_mem</code></td><td>memória por operação de hash ou ordenação antes de ir para disco</td><td>4 MB</td><td>subir muito: vale por operação e por conexão, não por consulta</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>join_collapse_limit</code> · <code>from_collapse_limit</code></td><td>até quantas tabelas o planejador reordena livremente</td><td>8 · 8</td><td>consulta com 10 joins explícitos: acima do limite, a ordem escrita vira o plano</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>geqo_threshold</code></td><td>a partir de quantas tabelas troca a DP pelo algoritmo genético</td><td>12</td><td>planos diferentes entre execuções da mesma consulta grande (o GEQO tem sorteio)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>plan_cache_mode</code></td><td>auto, <code>force_custom_plan</code> ou <code>force_generic_plan</code> para prepared statements</td><td>auto</td><td>culpar o banco quando um ORM prepara tudo: as 5 primeiras execuções decidem o caminho (cenário 8)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>enable_nestloop</code> · <code>enable_seqscan</code> · …</td><td>desencorajam um tipo de operador (custo enorme, não proibição)</td><td>on</td><td>deixar desligado em produção: serve para diagnóstico, não como conserto</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>EXPLAIN (ANALYZE, BUFFERS)</code></td><td>roda a consulta e mostra linhas reais, tempo e páginas lidas por nó</td><td>—</td><td>rodar ANALYZE num <code>UPDATE</code> ou <code>DELETE</code> fora de uma transação revertida: ele executa de verdade</td></tr>
+      <tr><td>MySQL 8</td><td class="param"><code>ANALYZE TABLE t UPDATE HISTOGRAM ON col</code></td><td>cria histograma para a coluna</td><td>100 baldes</td><td>esperar que seja atualizado sozinho: histograma só muda quando você manda</td></tr>
+      <tr><td>MySQL 8</td><td class="param"><code>innodb_stats_persistent_sample_pages</code></td><td>páginas amostradas por índice para as estatísticas persistentes</td><td>20</td><td>índices grandes com distribuição torta estimados com 20 páginas</td></tr>
+      <tr><td>SQL Server</td><td class="param"><code>OPTION (RECOMPILE)</code> · <code>OPTIMIZE FOR</code></td><td>recompila a cada execução ou planeja para um valor fixo</td><td>—</td><td>pôr <code>RECOMPILE</code> numa consulta de milhares por segundo: o tempo de compilação domina</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Em telas estreitas, role a tabela para o lado.</p>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Leia o plano de baixo para cima</h3><p>No <code>EXPLAIN ANALYZE</code>, procure o nó mais baixo em que estimado e real divergem por 10× ou mais. Esse é o defeito; tudo acima dele é consequência. Consertar o custo de um nó de cima, sem consertar a estimativa de baixo, só troca um plano ruim por outro.</p></div>
+    <div class="note"><h3>Guarde os planos das consultas importantes</h3><p>Um plano muda sem deploy: basta um ANALYZE com amostra diferente ou dados novos. Registre os planos das consultas críticas (<code>auto_explain</code>, Query Store, <code>pg_stat_statements</code> para achar as mais caras) e compare quando a latência mudar.</p></div>
+    <div class="note"><h3>Desconfie de colunas que andam juntas</h3><p>Cidade e estado, modelo e marca, status e data: onde uma coluna quase determina a outra, crie estatísticas estendidas. O cenário 6 mostrou 50,5× de erro numa única tabela, que viram 54,1× depois de dois joins.</p></div>
+    <div class="note"><h3>ANALYZE faz parte da carga</h3><p>Toda carga em lote, migração ou criação de tabela temporária grande deve terminar com ANALYZE. Uma tabela temporária nunca é analisada pelo autovacuum.</p></div>
+    <div class="note"><h3>Hints são o último recurso</h3><p>Forçar um plano congela uma decisão que foi certa com os dados de hoje. Prefira corrigir a estimativa (estatística, índice, reescrita). Se precisar fixar, use um mecanismo que avise quando o plano não puder mais ser usado, como plan baselines ou Query Store.</p></div>
+    <div class="note"><h3>O custo não é tempo</h3><p>Custo é uma unidade interna para comparar planos da mesma consulta. Ele não diz quantos milissegundos a consulta leva, e não se compara entre consultas diferentes. Para isso, meça tempo real com <code>EXPLAIN ANALYZE</code> e métricas.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que faz um otimizador baseado em custo?</summary>
+    <p>Gera planos equivalentes para a mesma consulta (caminho de acesso por tabela, algoritmo e ordem de join), estima o custo de cada um com estatísticas e um modelo de custo e executa o mais barato. O custo é páginas lidas, sequenciais ou aleatórias, mais CPU por tupla e por operador.</p>
+    <p class="fu"><b>Follow-up:</b> e um otimizador por regras? Aplica transformações fixas ("use índice se existir"), sem olhar quantas linhas virão. Isso quebra exatamente onde o cenário 3 mostra: índice com 50% das linhas custou 806.577 contra 16.250 do seq scan.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o otimizador "sabe" o tempo da consulta. Ele só compara estimativas entre planos.</p></details>
+  <details><summary>Por que o banco às vezes ignora um índice que existe?</summary>
+    <p>Porque, com muitas linhas, ler a tabela em sequência sai mais barato do que uma página aleatória por linha. Com a tabela em ordem aleatória em relação ao índice, a virada medida foi 0,89% das linhas. Também pode ser estimativa errada, tipo de dado diferente no filtro ou uma função aplicada à coluna.</p>
+    <p class="fu"><b>Follow-up:</b> e se a tabela estiver na ordem do índice? A virada vai para 82,13%: cada página traz dezenas de linhas seguidas.</p>
+    <p class="pit"><b>Erro comum:</b> forçar o índice com hint sem olhar quantas linhas o filtro devolve.</p></details>
+  <details><summary>De onde vem a estimativa de linhas?</summary>
+    <p>Das estatísticas coletadas pelo ANALYZE numa amostra: ndistinct, valores mais comuns com frequência, histograma equi-depth e correlação física. Igualdade usa a MCV ou a média do resto; intervalo usa o histograma; vários filtros são multiplicados, supondo independência.</p>
+    <p class="fu"><b>Follow-up:</b> e sem estatística? Valores padrão: 0,5% para igualdade e 1/3 para desigualdade. No cenário 2, isso errou até 1.634×.</p>
+    <p class="pit"><b>Erro comum:</b> achar que as estatísticas são exatas. São de uma amostra de 30.000 linhas: o ndistinct de <code>valor</code> saiu metade do real.</p></details>
+  <details><summary>Quando usar nested loop, hash join e merge join?</summary>
+    <p>Nested loop com índice para lado de fora pequeno; hash join para lados médios e grandes com igualdade; merge join quando os dois lados já vêm ordenados pela chave. No cenário 4, o NL com índice venceu até 100 linhas e o hash a partir de 1.000.</p>
+    <p class="fu"><b>Follow-up:</b> e join por desigualdade (<code>a.x &lt; b.y</code>)? Hash não serve; sobram nested loop e, em alguns casos, merge.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que hash join é "sempre o melhor". Com 1 linha de fora, ele custou 2.500 contra 8.</p></details>
+  <details><summary>Qual a diferença entre EXPLAIN e EXPLAIN ANALYZE?</summary>
+    <p><code>EXPLAIN</code> mostra o plano escolhido e as estimativas, sem rodar. <code>EXPLAIN ANALYZE</code> roda a consulta e mostra, por nó, linhas reais, tempo e (com <code>BUFFERS</code>) páginas lidas. A comparação estimado × real por nó é o principal instrumento de diagnóstico.</p>
+    <p class="fu"><b>Follow-up:</b> como usar com um <code>DELETE</code>? Dentro de <code>BEGIN ... ROLLBACK</code>, porque ele executa de verdade.</p>
+    <p class="pit"><b>Erro comum:</b> olhar só o custo total e não as linhas por nó.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que colunas correlacionadas quebram a estimativa?</summary>
+    <p>Porque o planejador multiplica seletividades. Com <code>cidade = 'Rio Branco' AND estado = 'AC'</code>, multiplicar as duas frações deu 10 linhas contra 483 reais (50,5×): a fração do Acre foi contada duas vezes. Estatísticas de dependência levam a 470.</p>
+    <p class="fu"><b>Follow-up:</b> e se as colunas forem de tabelas diferentes? Não há estatística entre tabelas; o erro dos pedidos (11,8×) passou intacto pelo join.</p>
+    <p class="pit"><b>Erro comum:</b> achar que dependência resolve tudo. Com <code>Campinas AND RJ</code>, que não existe, ela estimou 2.247.</p></details>
+  <details><summary>Como o erro de estimativa se propaga pelos joins?</summary>
+    <p>A saída de um join é estimada a partir das entradas estimadas, então o erro de cada lado se multiplica. No cenário 6, 4,6× em clientes e 11,8× em pedidos viraram 53,2× no join e 54,1× no topo. Quanto mais alto o nó, pior a estimativa e mais caro o erro.</p>
+    <p class="fu"><b>Follow-up:</b> por que isso importa? Porque algoritmo e ordem dos nós de cima são escolhidos com esse número: subestimar 1000× fez o NL com índice custar 213,0× o hash join.</p>
+    <p class="pit"><b>Erro comum:</b> procurar o problema no nó do topo, onde o tempo aparece, e não no primeiro nó que errou.</p></details>
+  <details><summary>Como o otimizador escolhe a ordem dos joins?</summary>
+    <p>Com programação dinâmica: o melhor plano de cada subconjunto de tabelas é montado a partir dos melhores planos dos subconjuntos menores, sem produto cartesiano. Para 6 tabelas em cadeia, foram 15 subconjuntos em vez de 720 ordens, e o bushy ótimo custou 7.839 contra 49.510 da ordem do FROM.</p>
+    <p class="fu"><b>Follow-up:</b> e com 20 tabelas? A DP explode em estrela e clique (2<sup>n</sup>); o Postgres troca para o algoritmo genético a partir de 12 tabelas.</p>
+    <p class="pit"><b>Erro comum:</b> achar que a ordem escrita no FROM é a ordem executada.</p></details>
+  <details><summary>Left-deep ou bushy?</summary>
+    <p>Left-deep junta sempre uma tabela nova ao resultado acumulado: espaço menor, bom para pipelines com NL com índice. Bushy permite juntar dois resultados intermediários: no cenário 5, ele reduziu cada ponta da cadeia separadamente e chegou a 7.839, contra 11.314 do melhor left-deep.</p>
+    <p class="fu"><b>Follow-up:</b> por que o System R ficava só no left-deep? Para limitar a busca com o hardware de 1979; o espaço bushy é muito maior (30.240 árvores contra 720 ordens com 6 tabelas).</p>
+    <p class="pit"><b>Erro comum:</b> confundir "bushy" com paralelismo: é só a forma da árvore.</p></details>
+  <details><summary>O que é parameter sniffing e como mitigar?</summary>
+    <p>É planejar um prepared statement com o primeiro valor e reusar o plano para todos. Se o primeiro valor era raro, o plano com índice vira desastre para um valor comum: 34,7× no cenário 8, num otimizador sem bitmap scan. Mitigações: recompilar por execução, planejar para um valor típico, manter planos por faixa de valor ou deixar o banco escolher, como o <code>plan_cache_mode = auto</code>.</p>
+    <p class="fu"><b>Follow-up:</b> por que não recompilar sempre? Custa planejamento em toda execução; em consultas de milhares por segundo, isso domina.</p>
+    <p class="pit"><b>Erro comum:</b> "resolver" limpando o cache de planos: o próximo primeiro valor decide de novo.</p></details>
+
+  <h3 class="iv-group">Follow-ups de desenho</h3>
+  <details><summary>Uma consulta ficou lenta de um dia para o outro sem deploy. O que você investiga?</summary>
+    <p>Se o plano mudou. As causas usuais: estatística nova (ANALYZE com outra amostra), estatística velha com dados novos fora do histograma (cenário 7: 109,0×), crescimento que cruzou um ponto de virada, ou um prepared statement planejado com um valor atípico. Compare o plano de hoje com o guardado e procure o nó em que estimado e real divergem.</p>
+    <p class="fu"><b>Follow-up:</b> e se o plano for o mesmo? Aí é dado (mais linhas, bloat), cache frio, contenção ou hardware.</p>
+    <p class="pit"><b>Erro comum:</b> criar um índice novo antes de olhar o plano.</p></details>
+  <details><summary>Como você deixaria o otimizador menos frágil a estimativas erradas?</summary>
+    <p>Preferindo operadores que degradam devagar (hash join aguenta erro para cima; o NL com índice não), decidindo durante a execução com o tamanho real (adaptive join, AQE do Spark), reotimizando quando o real diverge muito do estimado, e guardando planos verificados para não trocar sem teste.</p>
+    <p class="fu"><b>Follow-up:</b> qual o custo disso? Mais complexidade no executor e menos previsibilidade: o plano do EXPLAIN pode não ser o que roda.</p>
+    <p class="pit"><b>Erro comum:</b> achar que mais estatística resolve tudo: correlação entre tabelas e valores de parâmetro não aparecem em estatística nenhuma.</p></details>
+  <details><summary>Num sistema distribuído (Spark, um banco shardeado), o que muda no modelo de custo?</summary>
+    <p>A rede entra no custo: mover dados entre nós (shuffle) costuma dominar. Os joins ganham variantes: broadcast (mandar a tabela pequena a todos), shuffle hash e co-localizado (as duas tabelas já particionadas pela chave). A estimativa de tamanho decide entre broadcast e shuffle, com o mesmo risco de errar.</p>
+    <p class="fu"><b>Follow-up:</b> e o particionamento? Escolher a chave de partição pela chave dos joins mais frequentes evita shuffle; os <a href="../partitioning/29-sharding.html">exemplo 29 (sharding)</a> trata disso.</p>
+    <p class="pit"><b>Erro comum:</b> estimar "a tabela pequena" pelo tamanho total, sem o filtro: um broadcast de 10 GB derruba os executores.</p></details>
+  <details><summary>Você precisa de uma consulta sobre 15 tabelas que roda milhares de vezes por segundo. Como planeja?</summary>
+    <p>Planejar 15 tabelas é caro e instável (genético, com sorteio). Prepare a consulta e verifique o plano genérico; se o melhor plano não depende dos parâmetros, reusar é ótimo. Se depende, separe em consultas por faixa ou fixe a ordem dos joins na reescrita. Reduza o número de tabelas com desnormalização ou visões materializadas onde fizer sentido.</p>
+    <p class="fu"><b>Follow-up:</b> e se a ordem fixada envelhecer? Monitore a latência e os planos com a mesma disciplina de um índice.</p>
+    <p class="pit"><b>Erro comum:</b> deixar o ORM gerar a consulta e só olhar o plano depois do incidente.</p></details>
+  <details><summary>Como você testaria um modelo de custo?</summary>
+    <p>Como esta página faz: rodar os planos alternativos e medir o que eles realmente leem, e comparar o ranking estimado com o medido. No cenário 3, a virada estimada do index scan aleatório foi 1,01% e a medida 0,89%: ranking certo. No bitmap, 38,61% contra 53,61%. Benchmarks como o Join Order Benchmark mostram que o erro de cardinalidade pesa muito mais que o do modelo de custo.</p>
+    <p class="fu"><b>Follow-up:</b> como medir a qualidade da estimativa? Com o q-error por nó, numa carga real, e olhando a cauda, não a média.</p>
+    <p class="pit"><b>Erro comum:</b> medir só com cache quente: o custo das leituras aleatórias some e o modelo parece certo.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tabelas sintéticas em colunas, geradas com SplitMix64 e semente 90 (clientes 100.000 linhas, 80 por página; pedidos 500.000, 50 por página, gravados em ordem de dia; itens 1.499.292, 100 por página). Índices como folhas de B+tree com 300 entradas por página; páginas internas consideradas em cache. Custo "a frio": sem buffer pool, cada página que não é a mesma ou a seguinte da anterior conta como leitura aleatória. Pesos padrão do Postgres; fórmulas de estimativa simplificadas do <code>costsize.c</code> e do <code>selfuncs.c</code>; regra da MCV simplificada. Tabela hash com 40 bytes por linha e <code>work_mem</code> de 4 MB. O cenário 5 usa C_out sobre um catálogo fixo, não o executor. A saída é a mesma em toda execução. O simulador reproduz em JavaScript as fórmulas de <code>Cost.indexScan</code>, <code>Cost.bitmapScan</code>, <code>Cost.indexOnly</code> e o catálogo de <code>JoinOrder</code>.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/queryoptimizer/QueryOptimizerDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=90</code>.</p>
+</section>
+
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt0 = (x) => Math.round(x).toLocaleString("pt-BR");
+  const pct = (x, d = 2) => (x * 100).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d }) + "%";
+  const tabs = [["tabA", "panA"], ["tabB", "panB"]];
+  tabs.forEach(([t, p]) => $(t).addEventListener("click", () => {
+    tabs.forEach(([t2, p2]) => { $(t2).setAttribute("aria-selected", String(t2 === t)); $(p2).hidden = t2 !== t; });
+  }));
+
+  // ---------- Cost.java: estimativas, mesma ordem de operações ----------
+  const SEQ = 1.0, CPU_TUPLE = 0.01, CPU_INDEX = 0.005, CPU_OP = 0.0025;
+  const N = 500000, PAGES = 10000, LEAF = 1667;
+  const mlPages = (t, n) => Math.ceil(Math.min(2 * t * n / (2 * t + n), t));
+  const indexPart = (sel, rows, leaf, rpc) => { const tuples = sel * rows; const ip = Math.max(1, Math.ceil(sel * leaf)); return ip * rpc + tuples * (CPU_INDEX + CPU_OP); };
+  const seqScan = (pages, rows, quals) => pages * SEQ + rows * (CPU_TUPLE + quals * CPU_OP);
+  function indexScan(sel, rows, pages, leaf, corr, rpc) {
+    const tuples = sel * rows;
+    const maxIO = mlPages(pages, tuples) * rpc;
+    const minPages = Math.ceil(sel * pages);
+    const minIO = rpc + Math.max(0, minPages - 1) * SEQ;
+    const io = maxIO + corr * corr * (minIO - maxIO);
+    return indexPart(sel, rows, leaf, rpc) + io + tuples * CPU_TUPLE;
+  }
+  function bitmapScan(sel, rows, pages, leaf, rpc) {
+    const tuples = sel * rows;
+    const pf = mlPages(pages, tuples);
+    const perPage = pf >= 2 ? rpc - (rpc - SEQ) * Math.sqrt(pf / pages) : rpc;
+    return indexPart(sel, rows, leaf, rpc) + pf * perPage + tuples * (CPU_TUPLE + CPU_OP);
+  }
+  const indexOnly = (sel, rows, leaf, rpc) => indexPart(sel, rows, leaf, rpc) + sel * rows * CPU_TUPLE;
+
+  // grade do slider: a mesma do cálculo do ponto de virada no Java (400 passos, 10^-5,7 a 1)
+  const kOf = (j) => Math.max(1, Math.round(N * Math.pow(10, -5.7 + 5.7 * j / 400)));
+  const PRESETS = [0.0001, 0.001, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5];
+  const MED = { // medido pelo executor no Java, random_page_cost = 4
+    "0.0088": [205, 1978, 9625, 18735, 36343, 86349, 165632, 320626, 806577],
+    "1": [9, 27, 109, 211, 415, 1028, 2048, 4090, 10215]
+  };
+  let sel = 0.01, preset = 3;
+  PRESETS.forEach((p, i) => {
+    const b = document.createElement("button");
+    b.textContent = pct(p, p < 0.01 ? 2 : 0).replace(",00%", "%");
+    b.addEventListener("click", () => { sel = p; preset = i; syncSlider(); renderA(); });
+    $("aPresets").appendChild(b);
+  });
+  function syncSlider() {
+    let best = 0;
+    for (let j = 0; j <= 400; j++) if (Math.abs(Math.log(kOf(j) / N) - Math.log(sel)) < Math.abs(Math.log(kOf(best) / N) - Math.log(sel))) best = j;
+    $("aSel").value = best;
+  }
+  $("aSel").addEventListener("input", () => { sel = kOf(+$("aSel").value) / N; preset = -1; renderA(); });
+  $("aCol").addEventListener("change", renderA);
+  $("aRpc").addEventListener("change", renderA);
+
+  function turning(f, seq) {
+    for (let j = 0; j <= 400; j++) { const s = kOf(j) / N; if (f(s) > seq) return s; }
+    return -1;
+  }
+  const turnTxt = (s) => s < 0 ? "nunca" : pct(s);
+
+  function renderA() {
+    const corr = +$("aCol").value, rpc = +$("aRpc").value;
+    const seq = seqScan(PAGES, N, 1);
+    const c = { seq, idx: indexScan(sel, N, PAGES, LEAF, corr, rpc), bmp: bitmapScan(sel, N, PAGES, LEAF, rpc), io: indexOnly(sel, N, LEAF, rpc) };
+    $("aSelTxt").textContent = pct(sel);
+    $("aRows").textContent = fmt0(sel * N);
+    $("aSeq").textContent = fmt0(c.seq); $("aIdx").textContent = fmt0(c.idx); $("aBmp").textContent = fmt0(c.bmp); $("aIo").textContent = fmt0(c.io);
+    const opts = [["seq scan", c.seq], ["index scan", c.idx], ["bitmap scan", c.bmp]];
+    opts.sort((a, b) => a[1] - b[1]);
+    const el = $("aMsg");
+    el.className = "msg ok";
+    el.textContent = `Sem index-only (a consulta pede colunas fora do índice), o planejador escolhe ${opts[0][0]}: ${fmt0(opts[0][1])}, contra ${fmt0(opts[1][1])} do ${opts[1][0]} e ${fmt0(opts[2][1])} do ${opts[2][0]}.`;
+    $("aTi").textContent = turnTxt(turning((s) => indexScan(s, N, PAGES, LEAF, corr, rpc), seq));
+    $("aTb").textContent = turnTxt(turning((s) => bitmapScan(s, N, PAGES, LEAF, rpc), seq));
+    const key = String(corr);
+    $("aMed").textContent = preset >= 0 && rpc === 4 && MED[key] ? fmt0(MED[key][preset]) : "só nas frações do cenário 3, com rpc 4";
+    $("aMed").style.fontSize = preset >= 0 && rpc === 4 && MED[key] ? "" : "0.8rem";
+    drawChart(corr, rpc);
+  }
+
+  function drawChart(corr, rpc) {
+    const svg = $("aChart").querySelector("svg");
+    const W = 720, H = 300, L = 74, R = 14, T = 14, B = 40;
+    const x = (s) => L + (Math.log10(s) + 4) / 4 * (W - L - R);
+    const y = (c) => T + (1 - (Math.log10(Math.max(c, 1)) / 6)) * (H - T - B);
+    let g = `<title id="aChartT">Custo estimado de cada caminho de acesso pela fração de linhas, em escala logarítmica nos dois eixos</title>`;
+    for (let e = 0; e <= 6; e++) {
+      g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(10 ** e)}" y2="${y(10 ** e)}"/>`;
+      g += `<text class="axis-t" x="${L - 8}" y="${y(10 ** e) + 4}" text-anchor="end">${(10 ** e).toLocaleString("pt-BR")}</text>`;
+    }
+    [[0.0001, "0,01%"], [0.001, "0,1%"], [0.01, "1%"], [0.1, "10%"], [1, "100%"]].forEach(([s, t]) => {
+      g += `<text class="axis-t" x="${x(s)}" y="${H - B + 18}" text-anchor="middle">${t}</text>`;
+    });
+    g += `<text class="axis-t" x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">fração de linhas devolvidas</text>`;
+    const pts = (f) => { let d = ""; for (let i = 0; i <= 160; i++) { const s = 10 ** (-4 + 4 * i / 160); d += (i ? "L" : "M") + x(s).toFixed(1) + "," + y(f(s)).toFixed(1); } return d; };
+    const seq = seqScan(PAGES, N, 1);
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(seq)}" y2="${y(seq)}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 4"/>`;
+    g += `<path class="ln" d="${pts((s) => bitmapScan(s, N, PAGES, LEAF, rpc))}" stroke="var(--s-bmp)"/>`;
+    g += `<path class="ln" d="${pts((s) => indexScan(s, N, PAGES, LEAF, corr, rpc))}" stroke="var(--s-idx)"/>`;
+    g += `<line class="xh" x1="${x(sel)}" x2="${x(sel)}" y1="${T}" y2="${H - B}"/>`;
+    [[indexScan(sel, N, PAGES, LEAF, corr, rpc), "var(--s-idx)"], [bitmapScan(sel, N, PAGES, LEAF, rpc), "var(--s-bmp)"], [seq, "var(--muted)"]].forEach(([c, col]) => {
+      g += `<circle class="dot" cx="${x(sel)}" cy="${y(c)}" r="5" fill="${col}"/>`;
+    });
+    svg.innerHTML = g;
+  }
+  syncSlider();
+  renderA();
+
+  // ---------- JoinOrder.java: catálogo, cardinalidades e C_out ----------
+  const NAME = ["cidades", "clientes", "pedidos", "itens", "produtos", "categorias"];
+  const SIZE = [1000, 100000, 500000, 1500000, 5000, 50];
+  const FILTER = [29 / 1000.0, 1, 30 / 365.0, 1, 1, 1 / 50.0];
+  const EDGE = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]];
+  const NDV = [1000, 100000, 500000, 5000, 50];
+  function card(s) {
+    let c = 1;
+    for (let r = 0; r < 6; r++) if (s & (1 << r)) { c = c * SIZE[r]; c = c * FILTER[r]; }
+    for (let e = 0; e < EDGE.length; e++) if ((s & (1 << EDGE[e][0])) && (s & (1 << EDGE[e][1]))) c = c / NDV[e];
+    return c;
+  }
+  const adjacent = (a, b) => EDGE.some(([u, v]) => ((a & (1 << u)) && (b & (1 << v))) || ((a & (1 << v)) && (b & (1 << u))));
+  function leftDeep(order) {
+    let s = 1 << order[0], total = 0;
+    for (let k = 1; k < order.length; k++) { if (!adjacent(s, 1 << order[k])) return NaN; s |= 1 << order[k]; total += card(s); }
+    return total;
+  }
+  function connected(s) {
+    let seen = s & -s, grow = seen;
+    while (grow) { let next = 0; for (let r = 0; r < 6; r++) { const b = 1 << r; if ((s & b) && !(seen & b) && adjacent(grow, b)) next |= b; } seen |= next; grow = next; }
+    return seen === s;
+  }
+  const bushy = new Array(64).fill(Infinity);
+  for (let s = 1; s < 64; s++) {
+    if ((s & (s - 1)) === 0) { bushy[s] = 0; continue; }
+    if (!connected(s)) continue;
+    for (let a = (s - 1) & s; a > 0; a = (a - 1) & s) {
+      const b = s & ~a;
+      if (a < b || !connected(a) || !connected(b) || !adjacent(a, b)) continue;
+      bushy[s] = Math.min(bushy[s], bushy[a] + bushy[b] + card(s));
+    }
+  }
+  const OPT = bushy[63]; // ótimo bushy do cenário 5 (C_out 7.839)
+  const perms = [];
+  (function gen(prefix, rest) { if (!rest.length) { perms.push(prefix); return; } rest.forEach((r, i) => gen(prefix.concat(r), rest.slice(0, i).concat(rest.slice(i + 1)))); })([], [0, 1, 2, 3, 4, 5]);
+  let bestO = null, worstO = null;
+  perms.forEach((p) => { const c = leftDeep(p); if (isNaN(c)) return; if (!bestO || c < leftDeep(bestO)) bestO = p; if (!worstO || c > leftDeep(worstO)) worstO = p; });
+  function greedy() {
+    let first = 0;
+    for (let r = 1; r < 6; r++) if (card(1 << r) < card(1 << first)) first = r;
+    const order = [first]; let s = 1 << first;
+    for (let k = 1; k < 6; k++) {
+      let best = -1;
+      for (let r = 0; r < 6; r++) { if ((s & (1 << r)) || !adjacent(s, 1 << r)) continue; if (best < 0 || card(s | (1 << r)) < card(s | (1 << best))) best = r; }
+      order.push(best); s |= 1 << best;
+    }
+    return order;
+  }
+  const WRITTEN = [2, 1, 0, 3, 4, 5];
+  let order = [];
+  const tbtn = NAME.map((n, r) => {
+    const b = document.createElement("button");
+    b.textContent = `${n} (${fmt0(card(1 << r))})`;
+    b.addEventListener("click", () => add(r));
+    $("bTables").appendChild(b);
+    return b;
+  });
+  function bmsg(kind, t) { const el = $("bMsg"); el.className = "msg " + kind; el.textContent = t; }
+  function add(r) {
+    if (order.includes(r)) return;
+    let s = 0; order.forEach((o) => s |= 1 << o);
+    if (order.length && !adjacent(s, 1 << r)) { bmsg("bad", `${NAME[r]} não tem join com o que já está no plano: seria produto cartesiano (${fmt0(card(s))} × ${fmt0(card(1 << r))} linhas). Escolha uma tabela vizinha.`); return; }
+    order.push(r); renderB();
+  }
+  $("bUndo").addEventListener("click", () => { order.pop(); renderB(); });
+  $("bClear").addEventListener("click", () => { order = []; renderB(); });
+  $("bWritten").addEventListener("click", () => { order = WRITTEN.slice(); renderB(); });
+  $("bGreedy").addEventListener("click", () => { order = greedy(); renderB(); });
+  $("bBest").addEventListener("click", () => { order = bestO.slice(); renderB(); });
+  $("bWorst").addEventListener("click", () => { order = worstO.slice(); renderB(); });
+  function renderB() {
+    let s = 0, total = 0, rows = "";
+    order.forEach((r, k) => {
+      s |= 1 << r;
+      if (k > 0) total += card(s);
+      rows += `<tr><td>${k + 1}</td><td>${k === 0 ? "começa por " : "⋈ "}${NAME[r]}</td><td>${fmt0(card(s))}</td><td>${k === 0 ? "—" : fmt0(total)}</td></tr>`;
+    });
+    $("bSteps").querySelector("tbody").innerHTML = rows || `<tr><td colspan="4" class="hint">—</td></tr>`;
+    $("bCount").textContent = `${order.length} de 6`;
+    tbtn.forEach((b, r) => b.setAttribute("aria-pressed", String(order.includes(r))));
+    if (order.length < 2) { $("bCost").textContent = "—"; $("bRatio").textContent = "—"; bmsg("idle", order.length ? "Agora escolha uma tabela vizinha." : "Clique numa tabela para começar."); return; }
+    $("bCost").textContent = fmt0(total);
+    $("bRatio").textContent = (total / OPT).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "×";
+    if (order.length === 6) {
+      const b = leftDeep(bestO);
+      bmsg(total <= b + 1e-6 ? "ok" : "warn", total <= b + 1e-6
+        ? `É o melhor left-deep (${fmt0(b)}). O bushy ótimo, que junta as duas pontas separadas, faz 7.839.`
+        : `Plano completo: C_out ${fmt0(total)}. O melhor left-deep faz ${fmt0(b)} e o bushy ótimo 7.839. O resultado final é sempre ${fmt0(card(63))} linhas: só o caminho muda.`);
+    } else bmsg("idle", `Faltam ${6 - order.length} tabelas.`);
+  }
+  renderB();
+})();
+</script>

@@ -71,14 +71,17 @@ import systemdesign.resilience.circuitbreaker.CircuitBreakerDemo;
 import systemdesign.resilience.multitenancy.MultiTenancyDemo;
 import systemdesign.resilience.progressivedelivery.ProgressiveDeliveryDemo;
 import systemdesign.resilience.retry.RetryDemo;
+import systemdesign.storage.aries.AriesDemo;
 import systemdesign.storage.backup.BackupDemo;
 import systemdesign.storage.bloomfilter.BloomFilterDemo;
 import systemdesign.storage.btree.BTreeDemo;
+import systemdesign.storage.cuckoo.CuckooFilterDemo;
 import systemdesign.storage.erasurecoding.ErasureCodingDemo;
 import systemdesign.storage.invertedindex.InvertedIndexDemo;
 import systemdesign.storage.lsmtree.LsmTreeDemo;
 import systemdesign.storage.mvcc.MvccDemo;
 import systemdesign.storage.objectstorage.ObjectStorageDemo;
+import systemdesign.storage.queryoptimizer.QueryOptimizerDemo;
 import systemdesign.storage.sketches.SketchesDemo;
 import systemdesign.storage.vectorsearch.VectorSearchDemo;
 import systemdesign.traffic.auth.AuthDemo;
@@ -201,7 +204,10 @@ public final class Launcher {
             new Example("84", "chain-replication", "Chain replication (CRAQ)", "partitioning/84-chain-replication.html", ChainReplicationDemo::main),
             new Example("85", "bft", "Tolerância a falhas bizantinas (PBFT)", "partitioning/85-byzantine-fault-tolerance.html", BftDemo::main),
             new Example("86", "snapshot", "Snapshot distribuído (Chandy-Lamport)", "partitioning/86-distributed-snapshot.html", SnapshotDemo::main),
-            new Example("87", "actors", "Virtual actors (estilo Orleans)", "partitioning/87-virtual-actors.html", VirtualActorsDemo::main)
+            new Example("87", "actors", "Virtual actors (estilo Orleans)", "partitioning/87-virtual-actors.html", VirtualActorsDemo::main),
+            new Example("88", "aries", "WAL e recuperação ARIES", "storage/88-wal-aries-recovery.html", AriesDemo::main),
+            new Example("89", "cuckoo", "Cuckoo filter", "storage/89-cuckoo-filter.html", CuckooFilterDemo::main),
+            new Example("90", "query-optimizer", "Otimizador de consultas (custo, joins, estatísticas)", "storage/90-query-optimizer.html", QueryOptimizerDemo::main)
     );
 
     private Launcher() {

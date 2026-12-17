@@ -1,0 +1,1058 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WAL e ARIES</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30, 39, 40, 58, 64, 66, 88).
+   Simulador no topo (roteiro de 17 passos → crash → análise, redo, undo); depois regra WAL e políticas → LSNs → três fases → crash na recuperação → checkpoints → group commit → página rasgada → granularidade do log → arquivamento → comparação → mercado → configurações → produção → entrevista.
+   Sem gráfico de séries: só tabelas e diagramas, com as cores de estado e os tokens da página 66. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"], button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="number"] { font: 500 0.88rem var(--font-mono); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 7em; max-width: 100%; }
+.panel[hidden] { display: none; }
+.panel { display: flex; flex-direction: column; gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Simulador do roteiro ---------- */
+input[type="range"] { width: 15em; max-width: 100%; accent-color: var(--accent); vertical-align: middle; }
+.simgrid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 18px; }
+@media (max-width: 860px) { .simgrid { grid-template-columns: minmax(0, 1fr); } }
+.simgrid h3, .pages h3 { font-size: 0.95rem; margin-bottom: 8px; }
+ol.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; }
+ol.steps li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr); gap: 6px; padding: 3px 8px; border-radius: 6px; }
+ol.steps li .n { font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+ol.steps li.done { background: var(--bg); }
+ol.steps li.todo { color: var(--muted); opacity: 0.55; }
+ol.steps li.crash { border-top: 2px dashed var(--bad); margin-top: 4px; padding-top: 6px; }
+table.logt { min-width: 520px; font-size: 0.8rem; }
+table.logt td, table.logt th { padding: 4px 8px; }
+table.num.logt td:not(:first-child), table.num.logt th:not(:first-child) { text-align: left; }
+table.logt tr.lost td { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 1px; }
+table.logt tr.new td { background: var(--accent-soft); }
+table.logt td.k { font-family: var(--font-mono); font-size: 0.76rem; }
+.pages { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 700px) { .pages { grid-template-columns: minmax(0, 1fr); } }
+table.pg td.bad { color: var(--bad); font-weight: 600; }
+table.pg td.ok { color: var(--ok); }
+pre.trace { max-height: 420px; overflow: auto; }
+.legend-s { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend-s span { display: inline-flex; gap: 6px; align-items: center; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
+    <a href="88-wal-aries-recovery.html" aria-current="page">88 · WAL e ARIES</a>
+    <a href="89-cuckoo-filter.html">89 · Cuckoo filter</a>
+    <a href="90-query-optimizer.html">90 · Otimizador de consultas</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 88 · armazenamento</span>
+  <h1>WAL e recuperação ARIES</h1>
+  <p class="lede">Um banco escreve primeiro num <strong>log</strong> só de acréscimo e depois, quando lhe convém, nas páginas de dados. A regra que segura tudo é curta: <strong>nenhuma página vai ao disco antes do registro de log que a mudou</strong>, e nenhum commit volta antes do registro dele estar no disco. Com isso o banco pode manter páginas sujas na memória o quanto quiser e até gravar mudanças ainda não confirmadas. Depois de um crash, o <strong>ARIES</strong> põe tudo em ordem em três passadas pelo log: <em>análise</em> descobre o que estava acontecendo, <em>redo</em> repete a história inteira e <em>undo</em> desfaz quem não confirmou, deixando rastro para que um segundo crash no meio não estrague nada.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Derrube o banco</h2>
+  <p>Quatro páginas com quatro contas cada (todas começam com 1.000) e cinco transações. T1 e T3 confirmam, T4 aborta sozinha, T2 e T5 ficam abertas. O escritor de fundo grava P0 e P1 no meio do caminho, inclusive com mudanças de T2 ainda não confirmadas (política <em>steal</em>), e nenhum commit espera as páginas (<em>no-force</em>). Escolha onde a máquina cai, desligue o checkpoint ou a regra WAL, ou derrube também a recuperação no meio do undo.</p>
+  <div class="sim">
+    <div class="row">
+      <div><span class="group-label">crash depois do passo</span>
+        <input type="range" id="sK" min="0" max="17" value="17" aria-describedby="sKv"> <b id="sKv">17</b></div>
+      <div><span class="group-label">checkpoint no passo 7</span>
+        <select id="sCk"><option value="1" selected>fuzzy</option><option value="0">nenhum</option></select></div>
+      <div><span class="group-label">regra WAL</span>
+        <select id="sWal"><option value="1" selected>ligada</option><option value="0">desligada</option></select></div>
+      <div><span class="group-label">crash no meio do undo</span>
+        <select id="sCr"><option value="0" selected>não</option><option value="1">após 1 CLR</option><option value="2">após 2 CLRs</option><option value="3">após 3 CLRs</option></select></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">registros perdidos no crash</span><span class="n" id="oLost">—</span></div>
+      <div class="stat"><span class="l">contas erradas no disco</span><span class="n" id="oBefore">—</span></div>
+      <div class="stat"><span class="l">redo: reaplicados / examinados</span><span class="n" id="oRedo">—</span></div>
+      <div class="stat"><span class="l">CLRs escritos no undo</span><span class="n" id="oClr">—</span></div>
+      <div class="stat"><span class="l">contas erradas depois</span><span class="n" id="oAfter">—</span></div>
+    </div>
+    <div class="msg idle" id="sMsg" aria-live="polite"></div>
+    <div class="simgrid">
+      <div><h3>Roteiro</h3><ol class="steps" id="sSteps"></ol></div>
+      <div><h3>Log: o do crash e o que a recuperação escreveu</h3>
+        <div class="legend-s"><span><i class="sw" style="background:var(--bad-soft);border:1px solid var(--bad)"></i>só na memória: some no crash</span><span><i class="sw" style="background:var(--accent-soft)"></i>escrito pela recuperação</span></div>
+        <div class="table-wrap"><table class="num logt" id="sLog">
+          <thead><tr><th>LSN</th><th>tipo</th><th>T</th><th>mudança</th><th>prevLSN</th><th>undoNext</th></tr></thead>
+          <tbody></tbody>
+        </table></div></div>
+    </div>
+    <div class="pages">
+      <div><h3>Disco logo depois do crash</h3>
+        <div class="table-wrap"><table class="num pg" id="sDisk"><thead><tr><th>página</th><th>s0</th><th>s1</th><th>s2</th><th>s3</th><th>pageLSN</th></tr></thead><tbody></tbody></table></div></div>
+      <div><h3>Depois da recuperação</h3>
+        <div class="table-wrap"><table class="num pg" id="sAfter"><thead><tr><th>página</th><th>s0</th><th>s1</th><th>s2</th><th>s3</th><th>pageLSN</th></tr></thead><tbody></tbody></table></div></div>
+    </div>
+    <p class="hint">Em vermelho, as contas que diferem do esperado: 1.000 mais o que T1 e T3 fizeram, se já tinham confirmado no passo do crash. Nada de T2, T4 ou T5.</p>
+    <div><h3 style="font-size:0.95rem;margin-bottom:8px">O que a recuperação fez</h3>
+      <pre class="trace" id="sTrace"></pre></div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">Onde cada coisa vive</h2>
+  <p>O que está na memória some no crash: o buffer pool com as páginas, o rabo do log que ainda não passou por <code>fsync</code> e as duas tabelas de controle. O que sobrevive é o disco de dados, o log até o <strong>flushedLSN</strong> e o registro mestre, que aponta para o último checkpoint completo. A recuperação só conta com o lado direito do desenho.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 400" role="img" aria-labelledby="archT archD">
+        <title id="archT">Memória volátil e disco estável de um banco com WAL</title>
+        <desc id="archD">À esquerda, a memória: buffer pool com páginas e pageLSN, log buffer com o rabo do log, ATT e DPT. À direita, o disco: páginas de dados, log no disco até flushedLSN e o registro mestre. Setas: update anexa ao log buffer; commit faz fsync do log; o escritor grava páginas só depois de o log estar no disco até o pageLSN delas.</desc>
+        <defs>
+          <marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <rect x="10" y="10" width="420" height="380" rx="14" class="sbox-soft"/>
+        <text x="30" y="38" class="t-accent">MEMÓRIA · SOME NO CRASH</text>
+        <rect x="490" y="10" width="400" height="380" rx="14" class="sbox-soft"/>
+        <text x="510" y="38" class="t-accent">DISCO · SOBREVIVE</text>
+
+        <rect x="30" y="56" width="180" height="150" rx="10" class="sbox"/>
+        <text x="44" y="80" class="t-title">buffer pool</text>
+        <text x="44" y="102" class="t-mono">P0 limpo pageLSN=17</text>
+        <text x="44" y="122" class="t-mono">P2 sujo  pageLSN=18</text>
+        <text x="44" y="142" class="t-mono">P3 sujo  pageLSN=19</text>
+        <text x="44" y="166" class="t-small">Db.fetch · Db.update</text>
+        <text x="44" y="184" class="t-small">LRU; steal deixa gravar</text>
+        <text x="44" y="198" class="t-small">página não confirmada</text>
+
+        <rect x="230" y="56" width="180" height="150" rx="10" class="sbox"/>
+        <text x="244" y="80" class="t-title">log buffer</text>
+        <text x="244" y="102" class="t-mono">… 18 UPDATE T2</text>
+        <text x="244" y="122" class="t-mono">19 UPDATE T5</text>
+        <text x="244" y="146" class="t-small">Db.append: LSN cresce</text>
+        <text x="244" y="164" class="t-small">prevLSN encadeia a</text>
+        <text x="244" y="180" class="t-small">mesma transação</text>
+
+        <rect x="30" y="226" width="180" height="140" rx="10" class="sbox"/>
+        <text x="44" y="250" class="t-title">ATT</text>
+        <text x="44" y="270" class="t-small">transação → último LSN</text>
+        <text x="44" y="292" class="t-mono">T2 → 18 · T5 → 19</text>
+        <text x="44" y="318" class="t-small">é a cabeça da corrente</text>
+        <text x="44" y="334" class="t-small">de prevLSN que o undo</text>
+        <text x="44" y="350" class="t-small">percorre</text>
+
+        <rect x="230" y="226" width="180" height="140" rx="10" class="sbox"/>
+        <text x="244" y="250" class="t-title">DPT</text>
+        <text x="244" y="270" class="t-small">página suja → recLSN</text>
+        <text x="244" y="292" class="t-mono">P2 → 6 · P3 → 9</text>
+        <text x="244" y="318" class="t-small">recLSN: primeiro registro</text>
+        <text x="244" y="334" class="t-small">que sujou a página desde</text>
+        <text x="244" y="350" class="t-small">a última escrita</text>
+
+        <rect x="510" y="56" width="360" height="100" rx="10" class="sbox-acc"/>
+        <text x="526" y="80" class="t-title">log no disco (WAL)</text>
+        <text x="526" y="102" class="t-mono">1 … 18   flushedLSN = 18</text>
+        <text x="526" y="124" class="t-small">só cresce; um fsync leva junto todo o rabo pendente</text>
+        <text x="526" y="142" class="t-small">Db.flushTo(lsn)</text>
+
+        <rect x="510" y="176" width="360" height="110" rx="10" class="sbox"/>
+        <text x="526" y="200" class="t-title">páginas de dados</text>
+        <text x="526" y="222" class="t-mono">P0 pageLSN=17 · P1 pageLSN=5</text>
+        <text x="526" y="242" class="t-mono">P2 pageLSN=0  · P3 pageLSN=0</text>
+        <text x="526" y="266" class="t-small">cada página diz até onde do log ela já viu</text>
+
+        <rect x="510" y="306" width="360" height="60" rx="10" class="sbox"/>
+        <text x="526" y="330" class="t-title">registro mestre</text>
+        <text x="526" y="350" class="t-mono">último checkpoint → LSN 7</text>
+
+        <path d="M410 100 L506 100" class="edge-acc" marker-end="url(#ar2)"/>
+        <text x="420" y="92" class="t-small">commit: fsync</text>
+        <path d="M210 150 C 330 210, 420 230, 506 230" class="edge" marker-end="url(#ar1)"/>
+        <text x="300" y="214" class="t-small" style="fill:var(--fg)">escritor de fundo</text>
+        <text x="436" y="252" class="t-warn">só se flushedLSN ≥ pageLSN</text>
+      </svg>
+    </div>
+    <figcaption>Estado do roteiro do simulador no instante do crash (passo 17). A seta do escritor é a regra WAL, em <code>Db.writePage</code>: antes de gravar uma página, o log precisa estar no disco até o pageLSN dela.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">storage/aries/Db.java · writePage</span>
+<pre><span class="c">// Escreve a página no disco. A regra WAL vem antes.</span>
+<span class="k">void</span> writePage(<span class="k">int</span> p, Frame f) {
+<span class="hl">    <span class="k">if</span> (walRule) flushTo(f.pageLsn);</span>
+    disk[p] = f.v.clone();
+    diskLsn[p] = f.pageLsn;
+    f.dirty = <span class="k">false</span>;
+    dpt.remove(p);
+    pageWrites++;
+}</pre></div>
+    <div class="codecol"><span class="file-tag">storage/aries/Db.java · update e commit</span>
+<pre><span class="k">void</span> update(<span class="k">int</span> tx, <span class="k">int</span> p, <span class="k">int</span> s, <span class="k">int</span> delta) {
+    Frame f = fetch(p);
+    Rec r = append(att.getOrDefault(tx, 0L), tx, UPDATE, p, s, delta, ...);
+    att.put(tx, r.lsn());
+    f.v[s] += delta;
+    f.pageLsn = r.lsn();
+    markDirty(p, f, r.lsn());  <span class="c">// recLSN se a página estava limpa</span>
+}
+<span class="k">void</span> commit(<span class="k">int</span> tx) {
+    Rec c = append(att.getOrDefault(tx, 0L), tx, COMMIT, ...);
+<span class="hl">    flushTo(c.lsn());</span>
+    finish(tx, c.lsn());  <span class="c">// com force, grava as páginas aqui</span>
+}</pre></div>
+  </div>
+</section>
+
+<section aria-labelledby="pol-h">
+  <span class="eyebrow">Cenário 1</span>
+  <h2 id="pol-h">Steal × no-steal, force × no-force</h2>
+  <p>Duas perguntas decidem o que a recuperação precisa fazer. Uma página com mudança não confirmada pode ir ao disco (<strong>steal</strong>)? Então o log precisa saber <em>desfazer</em>. O commit pode voltar sem as páginas no disco (<strong>no-force</strong>)? Então o log precisa saber <em>refazer</em>. A demo roda 300 transferências (600 updates, 277 commits, 23 aborts) com 3 abertas por vez, 12 páginas e um buffer de só 4, e derruba a máquina em 40 pontos. Cada recuperação parcial é testada contra um oráculo que só conhece o que foi confirmado.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>política</th><th>escritas de página</th><th>no caminho do commit</th><th>bloqueios no buffer</th><th>commit modelado</th><th>nenhuma</th><th>só undo</th><th>só redo</th><th>redo + undo</th></tr></thead>
+    <tbody>
+      <tr><td>no-steal / force</td><td>600</td><td>600</td><td>61</td><td>11,00 ms</td><td><span class="pill ok">40</span></td><td><span class="pill ok">40</span></td><td><span class="pill ok">40</span></td><td><span class="pill ok">40</span></td></tr>
+      <tr><td>no-steal / no-force</td><td>508</td><td>0</td><td>61</td><td>1,00 ms</td><td><span class="pill bad">6</span></td><td><span class="pill bad">6</span></td><td><span class="pill ok">40</span></td><td><span class="pill ok">40</span></td></tr>
+      <tr><td>steal / force</td><td>616</td><td>412</td><td>0</td><td>7,87 ms</td><td><span class="pill bad">20</span></td><td><span class="pill ok">40</span></td><td><span class="pill bad">20</span></td><td><span class="pill ok">40</span></td></tr>
+      <tr class="us"><td>steal / no-force (ARIES)</td><td>515</td><td>0</td><td>0</td><td>1,00 ms</td><td><span class="pill bad">2</span></td><td><span class="pill bad">6</span></td><td><span class="pill bad">25</span></td><td><span class="pill ok">40</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">As quatro últimas colunas contam, em 40 crashes, quantas vezes cada recuperação deixou o banco igual ao oráculo. Premissas do commit modelado: 1 ms por fsync do log e 5 ms por página forçada. No modelo, o force grava as páginas de uma vez, o que nenhum disco garante; é por isso que no-steal/force "sem recuperação" só existe com truques como shadow paging. O "só redo" refaz apenas as transações confirmadas.</p>
+  <div class="notes">
+    <div class="note"><h3>Force custa no commit</h3><p>Com force, cada commit espera as páginas: 600 escritas síncronas e 11 ms por commit no no-steal; 412 e 7,87 ms no steal. Sem force, o commit é um fsync sequencial de log: 1 ms.</p></div>
+    <div class="note"><h3>No-steal custa memória</h3><p>Com 3 transações segurando 2 páginas cada e só 4 páginas de buffer, o no-steal travou 61 vezes por não ter quem tirar da memória. Em produção isso vira limite de tamanho de transação.</p></div>
+    <div class="note"><h3>Steal / no-force é o mais barato</h3><p>Nenhum bloqueio e commit de 1 ms, mas é o único em que só o redo + undo acerta os 40 crashes. É a escolha do ARIES e da maioria dos bancos relacionais.</p></div>
+    <div class="note"><h3>Sem a regra WAL</h3><p>Com steal / no-force e a regra desligada, o ARIES completo acertou 38 de 40 crashes e deixou 4 contas erradas nos outros dois: a página foi ao disco com uma mudança não confirmada cujo registro sumiu no crash. Não há como desfazer o que o log não conhece.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="lsn-h">
+  <span class="eyebrow">Vocabulário</span>
+  <h2 id="lsn-h">Os LSNs que amarram tudo</h2>
+  <p>Cada registro recebe um <strong>LSN</strong> (log sequence number) que só cresce. Aqui ele é a posição do registro (1, 2, 3…); no Postgres é o deslocamento em bytes no WAL. Os outros números da recuperação são todos LSNs guardados em lugares diferentes.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>nome</th><th>onde fica</th><th>o que diz</th><th>quem usa</th></tr></thead>
+    <tbody>
+      <tr><td><code>pageLSN</code></td><td>cabeçalho de cada página</td><td>o último registro aplicado a esta página</td><td>redo (pular o que já está lá) e regra WAL</td></tr>
+      <tr><td><code>flushedLSN</code></td><td>memória (e implícito no disco)</td><td>até onde o log já passou por fsync</td><td>regra WAL e commit</td></tr>
+      <tr><td><code>prevLSN</code></td><td>cada registro</td><td>o registro anterior da mesma transação</td><td>undo, de trás para a frente</td></tr>
+      <tr><td><code>recLSN</code></td><td>DPT, por página suja</td><td>o primeiro registro que sujou a página desde a última escrita</td><td>onde o redo começa</td></tr>
+      <tr><td><code>lastLSN</code></td><td>ATT, por transação</td><td>o registro mais recente da transação</td><td>ponto de partida do undo</td></tr>
+      <tr><td><code>undoNextLSN</code></td><td>cada CLR</td><td>o próximo registro a desfazer, pulando o já compensado</td><td>undo depois de um crash no meio do undo</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="phases-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="phases-h">As três fases</h2>
+  <p>A recuperação parte do checkpoint mais recente, que traz uma cópia da ATT e da DPT. Cada fase anda pelo log num sentido e num trecho diferentes.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 290" role="img" aria-labelledby="phT phD">
+        <title id="phT">As três fases do ARIES sobre o log</title>
+        <desc id="phD">Uma linha do log da esquerda para a direita com três marcas: menor recLSN, checkpoint e crash. A análise vai do checkpoint ao crash. O redo vai do menor recLSN ao crash. O undo volta do crash até o primeiro registro da perdedora mais antiga.</desc>
+        <defs>
+          <marker id="ph1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ph2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <line x1="40" y1="70" x2="860" y2="70" class="edge"/>
+        <text x="40" y="54" class="t-small">início do log</text>
+        <line x1="180" y1="58" x2="180" y2="82" class="edge-acc"/><text x="140" y="48" class="t-mono">menor recLSN</text>
+        <line x1="420" y1="58" x2="420" y2="82" class="edge-acc"/><text x="380" y="48" class="t-mono">checkpoint</text>
+        <line x1="840" y1="58" x2="840" y2="82" class="edge" style="stroke:var(--bad);stroke-width:2.5"/><text x="818" y="48" class="t-bad">crash</text>
+        <line x1="120" y1="58" x2="120" y2="82" class="edge"/><text x="70" y="102" class="t-mono">1º registro da</text><text x="70" y="116" class="t-mono">perdedora antiga</text>
+
+        <path d="M420 150 L836 150" class="edge-acc" marker-end="url(#ph2)"/>
+        <text x="430" y="140" class="t-title">1 · Análise</text>
+        <text x="560" y="140" class="t-small">reconstrói ATT e DPT · Recovery.analysis</text>
+        <path d="M180 200 L836 200" class="edge" marker-end="url(#ph1)"/>
+        <text x="190" y="190" class="t-title">2 · Redo</text>
+        <text x="290" y="190" class="t-small">repete a história, vencedoras e perdedoras · Recovery.redo</text>
+        <path d="M836 250 L124 250" class="edge" style="stroke:var(--warn)" marker-end="url(#ph1)"/>
+        <text x="190" y="240" class="t-title">3 · Undo</text>
+        <text x="290" y="240" class="t-small">desfaz as perdedoras, do LSN maior ao menor, escrevendo CLRs · Recovery.undo</text>
+      </svg>
+    </div>
+    <figcaption>O redo pode começar antes do checkpoint, e o undo pode ir mais longe ainda: uma transação longa aberta antes do checkpoint precisa ser desfeita inteira.</figcaption>
+  </figure>
+  <p>No roteiro do simulador, com o crash no passo 17: o log está no disco até o LSN 18, e o registro 19 de T5 some. A análise lê do LSN 7 ao 18 (12 registros) e chega a <code>ATT = {T2 → 18}</code> e <code>DPT = {P0 → 10, P1 → 1, P2 → 6, P3 → 9}</code>. O redo começa no LSN 1 e examina 10 registros: pula 1 pela DPT (o LSN 2 em P0, porque o recLSN de P0 é 10) e 4 pelo pageLSN, e reaplica 5. Entre os reaplicados estão o update de T4 e o CLR do abort dela, e também os de T2, que vai ser desfeita logo depois. O undo escreve 4 CLRs (LSN 19 a 22) para T2. As 3 contas que estavam erradas no disco ficam certas, e T5 nunca chega a existir.</p>
+  <div class="split">
+    <div class="codecol"><span class="file-tag">storage/aries/Recovery.java · redo</span>
+<pre><span class="k">for</span> (<span class="k">long</span> lsn = redoStart; lsn &lt;= last; lsn++) {
+    Rec r = db.rec(lsn);
+    <span class="k">if</span> (!r.redoable()) <span class="k">continue</span>;   <span class="c">// UPDATE e CLR</span>
+    Long rec = dpt.get(r.page());
+<span class="hl">    <span class="k">if</span> (rec == <span class="k">null</span> || lsn &lt; rec) <span class="k">continue</span>;</span>
+    Db.Frame f = db.fetch(r.page());
+<span class="hl">    <span class="k">if</span> (f.pageLsn &gt;= lsn) <span class="k">continue</span>;</span>
+    f.v[r.slot()] += r.delta();
+    f.pageLsn = lsn;
+    db.markDirty(r.page(), f, lsn);
+}</pre></div>
+    <div class="codecol"><span class="file-tag">storage/aries/Recovery.java · undo</span>
+<pre><span class="k">while</span> (!toUndo.isEmpty()) {
+    <span class="k">long</span> lsn = toUndo.pollLast();       <span class="c">// o maior primeiro</span>
+    Rec r = db.rec(lsn);
+    <span class="k">long</span> next = <span class="k">switch</span> (r.kind()) {
+        <span class="k">case</span> UPDATE -&gt; {
+            Rec clr = db.compensate(r, att.get(r.tx()));
+            att.put(r.tx(), clr.lsn());
+            <span class="k">yield</span> r.prevLsn();
+        }
+<span class="hl">        <span class="k">case</span> CLR -&gt; r.undoNext();         <span class="c">// nunca desfaz um CLR</span></span>
+        <span class="k">default</span> -&gt; r.prevLsn();
+    };
+    <span class="k">if</span> (next == 0) writeEnd(r.tx()); <span class="k">else</span> toUndo.add(next);
+}</pre></div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Repetir a história</h3><p>O redo reaplica também o que as perdedoras fizeram. Parece desperdício, mas deixa o banco exatamente como estava no crash, e o undo pode então tratar perdedoras como trata um abort comum, com os mesmos CLRs.</p></div>
+    <div class="note"><h3>Por que o pageLSN basta</h3><p>Os registros são fisiológicos ("some 30 em P2.s0"), não idempotentes. O pageLSN da página diz exatamente quais deles ela já contém, então nenhum é aplicado duas vezes.</p></div>
+    <div class="note"><h3>Vencedora sem END</h3><p>Uma transação com COMMIT no log mas sem END é vencedora; a análise só escreve o END que faltou. O que importa para o commit é o COMMIT estar no disco, não as páginas.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="idem-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="idem-h">Crash durante a recuperação</h2>
+  <p>A recuperação também pode cair. Para testar, a demo roda 400 transferências com 6 abertas por vez e derruba a máquina na operação 1.102, quando há 6 perdedoras com 9 updates para desfazer. Em algumas variantes, a recuperação cai de novo depois de k CLRs; antes disso, o escritor de fundo grava log e páginas. Há 16 páginas com 64 contas de 1.000, então o dinheiro total tem de continuar em 64.000.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>como a recuperação roda</th><th>CLRs escritos</th><th>contas erradas</th><th>dinheiro total</th></tr></thead>
+    <tbody>
+      <tr><td>ARIES, sem interrupção</td><td>9</td><td>0</td><td>64.000</td></tr>
+      <tr><td>ARIES, cai após 1 CLR e recupera de novo</td><td>9</td><td>0</td><td>64.000</td></tr>
+      <tr><td>ARIES, cai após 4 CLRs e recupera de novo</td><td>9</td><td>0</td><td>64.000</td></tr>
+      <tr><td>ARIES, cai após 8 CLRs e recupera de novo</td><td>9</td><td>0</td><td>64.000</td></tr>
+      <tr><td>ARIES, recupera, cai, recupera… (3 vezes)</td><td>9</td><td>0</td><td>64.000</td></tr>
+      <tr><td>redo reaplica tudo desde o LSN 1, sem olhar o pageLSN</td><td>9</td><td class="miss" style="color:var(--bad);font-weight:600">63</td><td style="color:var(--bad)">63.987 (−13)</td></tr>
+      <tr><td>undo sem CLR, cai na metade e recupera de novo</td><td>0</td><td style="color:var(--bad);font-weight:600">2</td><td style="color:var(--bad)">63.995 (−5)</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>A soma de CLRs não muda</h3><p>Caia após 1, 4 ou 8 CLRs, ou três vezes seguidas: o total é sempre 9, o número de updates das perdedoras. Na segunda recuperação, o redo reaplica os CLRs já gravados e o undo pula o que eles compensaram, seguindo o <code>undoNext</code>.</p></div>
+    <div class="note"><h3>Sem pageLSN, redo dobra</h3><p>Reaplicar todo o log sobre páginas que já têm parte dele soma duas vezes: 63 das 64 contas erradas. Com registros "some X", o redo só é seguro com o pageLSN dizendo o que a página já tem.</p></div>
+    <div class="note"><h3>Sem CLR, undo dobra</h3><p>Se o undo muda a página sem registrar, um crash no meio deixa páginas já compensadas e um log que não sabe disso. A segunda recuperação desfaz de novo: 2 contas erradas e 5 de dinheiro sumido.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="ck-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="ck-h">Checkpoints: quanto log ler depois do crash</h2>
+  <p>Sem checkpoint, a análise lê o log desde o começo. O checkpoint grava ATT e DPT no log e atualiza o registro mestre. A demo roda 10.000 transferências em 400 páginas, com buffer de 64, 4 abertas por vez e 60% das transferências saindo de 4 páginas quentes. Há um checkpoint a cada 2.000 operações, e o crash vem 777 operações antes do fim.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>variante</th><th>análise lê</th><th>redo examina</th><th>redo reaplica</th><th>páginas lidas</th><th>pausa máx.</th><th>escritas de página</th></tr></thead>
+    <tbody>
+      <tr><td>sem checkpoint, sem escritor</td><td>38.955</td><td>19.478</td><td>4.912</td><td>12.309</td><td>0</td><td>12.248</td></tr>
+      <tr><td>consistente, sem escritor</td><td>1.633</td><td>816</td><td>292</td><td>511</td><td>320 ms</td><td>12.370</td></tr>
+      <tr><td>fuzzy, sem escritor</td><td>1.633</td><td>19.482</td><td>4.918</td><td>568</td><td>0</td><td>12.248</td></tr>
+      <tr><td>fuzzy + escritor (1 página a cada 10 operações)</td><td>1.729</td><td>952</td><td>67</td><td>591</td><td>0</td><td>13.359</td></tr>
+      <tr class="us"><td>fuzzy + escritor (1 página a cada 2 operações)</td><td>1.979</td><td>1.032</td><td>36</td><td>651</td><td>0</td><td>15.050</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">O log tem 38.956 registros e 20.000 updates. Premissa: escrever uma página leva 5 ms; o checkpoint consistente para tudo enquanto grava as até 64 páginas sujas. As análises diferem um pouco porque as operações de escrita mudam a posição do último checkpoint.</p>
+  <div class="notes">
+    <div class="note"><h3>Consistente para o banco</h3><p>Grava todas as páginas sujas antes de registrar o checkpoint. O redo fica curto (816 registros), mas o banco para até 320 ms a cada checkpoint, e o pico cresce com o buffer.</p></div>
+    <div class="note"><h3>Fuzzy sozinho não basta</h3><p>Não para nada, mas o redo começa no menor recLSN da DPT. As 4 páginas quentes nunca saem do buffer, ficam sujas desde o começo, e o redo examina 19.482 registros, mais que sem checkpoint.</p></div>
+    <div class="note"><h3>O escritor puxa o recLSN</h3><p>Gravando sempre a página de recLSN mais antigo, o redo cai para 952 registros com 1 página a cada 10 operações, ao custo de 9% mais escritas (13.359 contra 12.248). É o papel do checkpointer espalhado do Postgres e do flush adaptativo do InnoDB.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="gc-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="gc-h">Group commit: um fsync para vários commits</h2>
+  <p>Todo commit precisa do seu registro no disco, e um fsync leva junto tudo o que está pendente no log buffer. Esperar o disco ficar livre e gravar todos de uma vez multiplica a vazão sem perder durabilidade. Premissas: fsync de 1 ms, commits chegando como processo de Poisson, 20.000 por carga. No modo assíncrono o commit volta antes do fsync, e o escritor de WAL grava a cada 200 ms.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>carga · estratégia</th><th>fsyncs/s</th><th>commits por fsync</th><th>p50</th><th>p99</th><th>vazão</th><th>perdidos num crash</th></tr></thead>
+    <tbody>
+      <tr><td>500/s · um fsync por commit</td><td>499</td><td>1,00</td><td>1,01 ms</td><td>4,52 ms</td><td>499/s</td><td>0</td></tr>
+      <tr><td>500/s · group commit</td><td>450</td><td>1,11</td><td>1,00 ms</td><td>1,98 ms</td><td>499/s</td><td>0</td></tr>
+      <tr><td>500/s · group commit + espera 0,5 ms</td><td>395</td><td>1,26</td><td>1,50 ms</td><td>1,98 ms</td><td>499/s</td><td>0</td></tr>
+      <tr><td>500/s · assíncrono</td><td>5</td><td>99,50</td><td>0</td><td>0</td><td>499/s</td><td style="color:var(--bad)">até 124</td></tr>
+      <tr><td>2.000/s · um fsync por commit</td><td>1.000</td><td>1,00</td><td style="color:var(--bad)">5.032 ms</td><td style="color:var(--bad)">9.895 ms</td><td>1.000/s</td><td>0</td></tr>
+      <tr class="us"><td>2.000/s · group commit</td><td>939</td><td>2,13</td><td>1,47 ms</td><td>1,99 ms</td><td>1.998/s</td><td>0</td></tr>
+      <tr><td>2.000/s · assíncrono</td><td>5</td><td>392,16</td><td>0</td><td>0</td><td>1.998/s</td><td style="color:var(--bad)">até 438</td></tr>
+      <tr><td>10.000/s · um fsync por commit</td><td>1.000</td><td>1,00</td><td style="color:var(--bad)">9.013 ms</td><td style="color:var(--bad)">17.843 ms</td><td>1.000/s</td><td>0</td></tr>
+      <tr class="us"><td>10.000/s · group commit</td><td>1.000</td><td>10,12</td><td>1,50 ms</td><td>1,99 ms</td><td>10.116/s</td><td>0</td></tr>
+      <tr><td>10.000/s · assíncrono</td><td>5</td><td>2.000,00</td><td>0</td><td>0</td><td>10.123/s</td><td style="color:var(--bad)">até 2.050</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>O teto do fsync</h3><p>Um fsync por commit limita o banco a 1/fsync: 1.000 commits/s com 1 ms. A 2.000/s a fila cresce sem parar e o p99 passa de 9 s no fim da carga.</p></div>
+    <div class="note"><h3>Group commit escala sozinho</h3><p>Quanto mais carga, mais commits por fsync: 2,13 a 2.000/s, 10,12 a 10.000/s, com p99 abaixo de 2 ms. Com pouca carga, a espera de 0,5 ms só acrescenta latência (p50 de 1,00 para 1,50 ms).</p></div>
+    <div class="note"><h3>Assíncrono troca durabilidade</h3><p>O commit volta na hora, mas um crash perde até 200 ms de commits confirmados ao cliente: 2.050 a 10.000/s. Serve para dados que podem sumir; o banco continua consistente, só perde o fim.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="torn-h">
+  <span class="eyebrow">Cenário 6</span>
+  <h2 id="torn-h">Página rasgada: full page writes × doublewrite</h2>
+  <p>Uma página de 8 KB vai ao disco em dois setores de 4 KB, e a energia pode acabar entre eles. No exemplo, o setor 1 (s0, s1 e o cabeçalho com pageLSN 21) chega ao disco; o setor 2 (s2, s3) não. O log tem LSN 20 (P7.s1 +40) e LSN 21 (P7.s2 −40).</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>proteção</th><th>o que a recuperação faz</th><th>resultado</th></tr></thead>
+    <tbody>
+      <tr><td>nenhuma, sem checksum</td><td>pageLSN 21 ≥ 21: pula o redo</td><td><span class="pill bad">s2 = 1000, devia ser 960</span> corrupção silenciosa</td></tr>
+      <tr><td>nenhuma, com checksum</td><td>detecta e não tem com que consertar</td><td><span class="pill warn">página perdida</span> restaura do backup</td></tr>
+      <tr><td>full page write (estilo Postgres)</td><td>copia a imagem da página do log e refaz o 21</td><td><span class="pill ok">s2 = 960</span></td></tr>
+      <tr><td>doublewrite buffer (estilo InnoDB)</td><td>copia a cópia íntegra gravada antes na área de doublewrite</td><td><span class="pill ok">s2 = 960</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>O custo, em 20.000 updates sobre 2.000 páginas (30% em 20 quentes). Premissas: registro de 100 B, página de 8 KB, cada página suja é escrita uma vez por intervalo de checkpoint. Com FPW, a primeira mudança de cada página depois de um checkpoint leva a página inteira para o log.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>checkpoint a cada</th><th>WAL sem FPW</th><th>WAL com FPW</th><th>imagens no WAL</th><th>dados</th><th>dados com doublewrite</th></tr></thead>
+    <tbody>
+      <tr><td>500 updates</td><td>2,0 MB</td><td>112,1 MB</td><td>13.437</td><td>110,1 MB</td><td>220,2 MB</td></tr>
+      <tr><td>2.000 updates</td><td>2,0 MB</td><td>85,5 MB</td><td>10.195</td><td>83,5 MB</td><td>167,0 MB</td></tr>
+      <tr><td>10.000 updates</td><td>2,0 MB</td><td>33,8 MB</td><td>3.883</td><td>31,8 MB</td><td>63,6 MB</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>O pageLSN mente na página rasgada</h3><p>O cabeçalho novo chegou e o resto não. Sem checksum, o redo confia no pageLSN e pula justamente o que faltou. Por isso checksum de página e proteção contra rasgo andam juntos.</p></div>
+    <div class="note"><h3>FPW pesa no WAL</h3><p>Com checkpoint a cada 500 updates, o WAL vai de 2,0 para 112,1 MB, mais de 50 vezes. Espaçar o checkpoint para 10.000 updates reduz a 33,8 MB, ao preço de um redo mais longo (cenário 4).</p></div>
+    <div class="note"><h3>Doublewrite pesa nos dados</h3><p>Toda página é escrita duas vezes, a primeira em sequência. O WAL fica pequeno, mas o volume de dados dobra (63,6 MB contra 31,8 MB no intervalo mais longo).</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="style-h">
+  <span class="eyebrow">Cenário 7</span>
+  <h2 id="style-h">Log físico, lógico ou fisiológico</h2>
+  <p>O que exatamente vai em cada registro? A demo insere 10.000 chaves aleatórias numa B+tree com folhas de até 200 chaves (a estrutura está no <a href="30-btree.html">exemplo 30</a>): 64 splits e 6.464 entradas movidas. Premissas: entrada de 40 B, cabeçalho de registro de 24 B, página de 8 KB.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>estilo</th><th>por insert</th><th>por split</th><th>total</th><th>o redo precisa de</th><th>undo</th></tr></thead>
+    <tbody>
+      <tr><td>físico (bytes antes e depois)</td><td>160 B</td><td>9.200 B</td><td>2,19 MB</td><td>nada: copia bytes</td><td>bytes de volta, que não servem se a chave mudou de página</td></tr>
+      <tr><td>lógico ("insere k na tabela")</td><td>64 B</td><td>0 B</td><td>0,64 MB</td><td>a árvore inteira consistente</td><td>apagar a chave, onde ela estiver</td></tr>
+      <tr class="us"><td>fisiológico ("na página P, insere k")</td><td>72 B</td><td>4.176 B</td><td>0,99 MB</td><td>só a página consistente (daí o FPW)</td><td>lógico dentro da página, ou lógico na árvore</td></tr>
+    </tbody>
+  </table></div>
+  <p>O ARIES usa redo fisiológico e permite undo lógico. Depois de um split, a chave inserida por uma perdedora pode ter ido para outra página, e o undo a procura pela árvore em vez de devolver bytes ao lugar errado. O log lógico é o menor, mas só funciona se o estado de partida for consistente como um todo. É o caso do command log de bancos em memória, que reexecutam comandos sobre um snapshot.</p>
+</section>
+
+<section aria-labelledby="arc-h">
+  <span class="eyebrow">Cenário 8</span>
+  <h2 id="arc-h">O WAL além do crash: arquivamento, réplica e PITR</h2>
+  <p>O mesmo log que recupera o crash, copiado para fora, vira backup contínuo e alimenta réplicas. Premissas: segmentos de 16 MB, o arquivador copia cada segmento fechado, a reprodução do WAL roda a 100 MB/s e há um backup base por dia. Backups base, RPO, RTO e testes de restauração estão no <a href="66-backup-disaster-recovery.html">exemplo 66</a>.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>geração de WAL</th><th>archive_timeout</th><th>RPO no pior caso</th><th>arquivado por dia</th><th>PITR: reproduzir um dia</th></tr></thead>
+    <tbody>
+      <tr><td>50 KB/s</td><td>desligado</td><td style="color:var(--bad)">5,3 min</td><td>4,3 GB</td><td>43 s</td></tr>
+      <tr><td>50 KB/s</td><td>60 s</td><td>60 s</td><td style="color:var(--warn)">23,0 GB</td><td>43 s</td></tr>
+      <tr><td>1 MB/s</td><td>desligado ou 60 s</td><td>16 s</td><td>86,4 GB</td><td>14,4 min</td></tr>
+      <tr><td>20 MB/s</td><td>desligado ou 60 s</td><td>1 s</td><td>1.728,0 GB</td><td>4,8 h</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Pouca escrita, RPO grande</h3><p>A 50 KB/s, um segmento leva 5,3 minutos para encher, e o que está nele só existe no servidor. O timeout de 60 s fecha o segmento antes, mas cada arquivo tem 16 MB mesmo quase vazio: 23,0 GB por dia contra 4,3 GB.</p></div>
+    <div class="note"><h3>Muita escrita, PITR longo</h3><p>A 20 MB/s, recuperar até um instante exige reproduzir até 1,7 TB de WAL: 4,8 h na premissa. Backup base mais frequente encurta o PITR, não o RPO.</p></div>
+    <div class="note"><h3>Réplica por streaming</h3><p>Manda o WAL registro a registro, sem esperar o segmento: o RPO passa a ser o atraso da réplica. Com replicação síncrona, o commit espera a réplica confirmar e o RPO vai a zero, ao custo de latência. Quóruns e réplicas estão no <a href="../partitioning/10-quorum-replication.html">exemplo 10</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Como outros sistemas resolvem durabilidade</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>técnica</th><th>o que vai ao disco no commit</th><th>recuperação</th><th>onde aparece</th><th>custo</th></tr></thead>
+    <tbody>
+      <tr class="us"><td>WAL steal / no-force (ARIES)</td><td>só o log, em sequência</td><td>análise + redo + undo, limitada pelo checkpoint</td><td>Postgres, InnoDB, SQL Server, Db2</td><td>complexidade; FPW ou doublewrite contra rasgo</td></tr>
+      <tr><td>shadow paging / copy-on-write</td><td>páginas novas e, por último, a raiz</td><td>quase nenhuma: a raiz antiga ou a nova</td><td>LMDB, sistemas de arquivos como ZFS e Btrfs</td><td>escritas aleatórias, fragmentação, um escritor por vez</td></tr>
+      <tr><td>rollback journal</td><td>cópia das páginas antigas, depois as novas</td><td>copia o journal de volta</td><td>SQLite em <code>journal_mode=DELETE</code></td><td>duas escritas por página, commit lento</td></tr>
+      <tr><td>WAL de LSM</td><td>o log; a memtable vira arquivo imutável depois</td><td>reproduz o log na memtable</td><td>RocksDB, Cassandra (<a href="18-lsm-tree.html">exemplo 18</a>)</td><td>sem undo (não há páginas a desfazer), compactação</td></tr>
+      <tr><td>snapshot + log de comandos (só redo)</td><td>o comando, ou nada (assíncrono)</td><td>carrega o snapshot e reexecuta</td><td>Redis (RDB + AOF), bancos em memória</td><td>tudo precisa caber na memória; reexecução precisa ser determinística</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mercado</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de artigos, livros e documentação pública. Detalhes mudam entre versões; o desenho por trás é o desta página.</p>
+  <div class="cases">
+    <div class="case"><span class="who">IBM · artigo do ARIES (1992)</span><h3>De onde vêm CLR, pageLSN e "repetir a história"</h3>
+      <p><b>Problema:</b> os esquemas da época ou exigiam force, ou não aguentavam crash durante o undo, ou não combinavam bem com locks por registro.</p>
+      <p><b>Escolha:</b> C. Mohan e colegas descreveram WAL com steal/no-force, LSN em cada página, redo de toda a história, undo com CLRs e checkpoints fuzzy. É a base da família Db2 e influenciou SQL Server e muitos outros.</p>
+      <p><b>Trade-off:</b> o algoritmo completo é longo e sutil; a maioria dos bancos implementa uma variante, não o artigo ao pé da letra.</p></div>
+    <div class="case"><span class="who">PostgreSQL</span><h3>Só redo no WAL, undo por versão</h3>
+      <p><b>Problema:</b> desfazer mudanças de transações abortadas sem undo log.</p>
+      <p><b>Escolha:</b> o WAL do Postgres é de redo. Como o MVCC (<a href="21-mvcc-isolation.html">exemplo 21</a>) guarda a versão antiga ao lado da nova, a recuperação refaz tudo e a visibilidade esconde o que não confirmou. Full page writes protegem contra rasgo, e o mesmo WAL alimenta arquivamento, PITR e réplicas por streaming.</p>
+      <p><b>Trade-off:</b> versões mortas ficam nas páginas até o vacuum; o FPW pesa no WAL logo depois de cada checkpoint (cenário 6).</p></div>
+    <div class="case"><span class="who">MySQL · InnoDB</span><h3>Redo log, undo log e doublewrite</h3>
+      <p><b>Problema:</b> durabilidade com pouca escrita aleatória e páginas de 16 KB que podem rasgar.</p>
+      <p><b>Escolha:</b> redo log circular para refazer, undo log separado (que também serve de versão antiga para leituras consistentes), doublewrite buffer contra rasgo e checkpoint fuzzy com flush adaptativo. Com o binlog ligado, um commit em duas fases mantém redo e binlog de acordo, com group commit nos dois.</p>
+      <p><b>Trade-off:</b> redo log pequeno demais força checkpoints agressivos e quedas de vazão; <code>innodb_flush_log_at_trx_commit=2</code> troca durabilidade por velocidade, como o assíncrono do cenário 5.</p></div>
+    <div class="case"><span class="who">SQLite</span><h3>Rollback journal ou WAL</h3>
+      <p><b>Problema:</b> um banco num arquivo, sem servidor, que precisa sobreviver a queda de energia em celular.</p>
+      <p><b>Escolha:</b> no modo padrão, o rollback journal copia as páginas antigas antes de sobrescrever. No modo WAL, as mudanças vão para um arquivo à parte e um checkpoint as copia de volta, o que deixa leitores e um escritor trabalharem ao mesmo tempo.</p>
+      <p><b>Trade-off:</b> no modo WAL todos os processos precisam estar na mesma máquina (memória compartilhada); o arquivo de WAL cresce se um leitor longo impede o checkpoint.</p></div>
+    <div class="case"><span class="who">Amazon Aurora</span><h3>"O log é o banco"</h3>
+      <p><b>Problema:</b> numa nuvem, mandar páginas inteiras pela rede para várias réplicas de armazenamento custa caro.</p>
+      <p><b>Escolha:</b> segundo o artigo de 2017, a instância só envia registros de redo à camada de armazenamento, que os grava em 6 cópias espalhadas por 3 zonas com quórum de escrita de 4 e materializa as páginas sob demanda. A recuperação de crash vira trabalho contínuo da camada de armazenamento.</p>
+      <p><b>Trade-off:</b> um armazenamento proprietário e mais complexo; a ideia só se paga porque a rede, não o disco, era o gargalo.</p></div>
+    <div class="case"><span class="who">Debezium, réplicas lógicas</span><h3>O WAL como fonte de eventos</h3>
+      <p><b>Problema:</b> levar cada mudança do banco para outros sistemas sem escrita dupla na aplicação.</p>
+      <p><b>Escolha:</b> ler o log (decodificação lógica do Postgres, binlog do MySQL) e publicar as mudanças confirmadas como eventos, em ordem de commit. É o padrão de change data capture.</p>
+      <p><b>Trade-off:</b> um slot de replicação parado segura o WAL no disco do primário até ele encher; o consumidor precisa ser monitorado como parte do banco.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o que esta página estuda. Os padrões aparecem só onde são estáveis e bem conhecidos; confira a documentação da versão que você usa.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>fsync</code></td><td>desliga todos os fsyncs; o banco deixa de sobreviver a crash do sistema</td><td>on</td><td>desligar para acelerar carga e esquecer ligado em produção</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>synchronous_commit</code></td><td>se o commit espera o WAL local (e de réplicas síncronas)</td><td>on</td><td>usar <code>off</code> no banco todo em vez de por transação, nas escritas que podem se perder (cenário 5)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>full_page_writes</code></td><td>imagem da página no WAL na primeira mudança depois do checkpoint</td><td>on</td><td>desligar sem um sistema de arquivos ou disco que garanta escrita atômica de página</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>checkpoint_timeout</code> · <code>max_wal_size</code></td><td>espaçamento dos checkpoints, por tempo ou por volume de WAL</td><td>5min · 1GB</td><td>muito curtos: FPW infla o WAL; muito longos: recuperação demorada (cenários 4 e 6)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>checkpoint_completion_target</code></td><td>espalha a escrita do checkpoint ao longo do intervalo</td><td>0.9</td><td>valores baixos concentram as escritas num pico de I/O</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>commit_delay</code> · <code>commit_siblings</code></td><td>espera antes do fsync para juntar mais commits, se houver transações ativas suficientes</td><td>0 · 5</td><td>ligar com pouca carga: só soma latência (cenário 5, espera de 0,5 ms)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>wal_writer_delay</code></td><td>intervalo do escritor de WAL; limita a perda com commit assíncrono</td><td>200ms</td><td>achar que <code>synchronous_commit=off</code> perde só "um pouco": até 3 intervalos, na documentação</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>wal_level</code></td><td>quanto o WAL carrega: o mínimo para crash, réplica física ou decodificação lógica</td><td>replica</td><td><code>minimal</code> impede arquivamento e réplicas</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>archive_mode</code> · <code>archive_timeout</code></td><td>liga o arquivamento e força troca de segmento depois de N segundos</td><td>off · 0</td><td>timeout curto com pouca escrita: muitos segmentos quase vazios (cenário 8)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>data_checksums</code> (initdb)</td><td>checksum por página, detecta corrupção e rasgo</td><td>depende da versão</td><td>sem checksum, uma página rasgada passa despercebida (cenário 6)</td></tr>
+      <tr><td>InnoDB</td><td class="param"><code>innodb_flush_log_at_trx_commit</code></td><td>1: fsync do redo a cada commit; 2: escreve no SO, fsync ~1/s; 0: tudo a ~1/s</td><td>1</td><td>usar 2 em primário com dinheiro: um crash do SO perde até ~1 s de commits</td></tr>
+      <tr><td>InnoDB</td><td class="param"><code>innodb_doublewrite</code></td><td>liga o doublewrite buffer contra páginas rasgadas</td><td>ON</td><td>desligar sem garantia de escrita atômica de 16 KB</td></tr>
+      <tr><td>InnoDB</td><td class="param"><code>innodb_redo_log_capacity</code></td><td>tamanho total do redo log; limita quanto o checkpoint pode atrasar</td><td>100 MB (8.0.30+)</td><td>pequeno demais para a carga: checkpoints forçados e quedas de vazão</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>sync_binlog</code></td><td>fsync do binlog a cada N grupos de commit</td><td>1</td><td>valor alto: réplica e redo podem divergir depois de crash</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>binlog_group_commit_sync_delay</code></td><td>microssegundos de espera para juntar commits no fsync do binlog</td><td>0</td><td>ligar sem medir: troca latência por fsyncs que talvez já fossem poucos</td></tr>
+      <tr><td>SQLite</td><td class="param"><code>PRAGMA journal_mode</code></td><td>rollback journal (DELETE, TRUNCATE, PERSIST) ou WAL</td><td>DELETE</td><td>usar WAL em disco de rede: exige memória compartilhada na mesma máquina</td></tr>
+      <tr><td>SQLite</td><td class="param"><code>PRAGMA synchronous</code></td><td>quantos fsyncs por transação</td><td>FULL</td><td><code>OFF</code> perde dados e pode corromper o arquivo numa queda de energia</td></tr>
+      <tr><td>SQLite</td><td class="param"><code>PRAGMA wal_autocheckpoint</code></td><td>páginas no WAL que disparam o checkpoint automático</td><td>1000</td><td>leitor de longa duração impede o checkpoint e o WAL cresce sem limite</td></tr>
+      <tr><td>Linux · sistema de arquivos</td><td class="param"><code>fsync</code> · <code>O_DIRECT</code> · barreiras</td><td>o que de fato chega à mídia</td><td>—</td><td>disco ou controladora com cache volátil que confirma antes de gravar: todo o WAL vira promessa</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Se a tabela não couber na tela, role para o lado.</p>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Confie no fsync, mas verifique</h3><p>Todo o desenho depende de o fsync dizer a verdade. Cache de escrita sem bateria, discos de consumo e algumas camadas virtuais confirmam antes de gravar. Teste puxando a energia de verdade (ou com ferramentas de injeção de falha) antes de confiar.</p></div>
+    <div class="note"><h3>Falha de fsync é fatal</h3><p>Depois de um fsync com erro, o kernel pode descartar as páginas sujas e o próximo fsync "funciona". Bancos como o Postgres passaram a derrubar o processo e recuperar pelo WAL nesse caso, em vez de tentar de novo.</p></div>
+    <div class="note"><h3>WAL em volume próprio</h3><p>O log é escrita sequencial com fsync constante. Num volume separado, não disputa com leituras aleatórias. E disco de WAL cheio para o banco: monitore o espaço e os slots de replicação que seguram segmentos.</p></div>
+    <div class="note"><h3>Meça o tempo de recuperação</h3><p>O tempo de crash recovery é proporcional ao log depois do menor recLSN (cenário 4). Derrube uma cópia de produção em carga e cronometre; é esse número que entra no RTO do <a href="66-backup-disaster-recovery.html">exemplo 66</a>.</p></div>
+    <div class="note"><h3>Checkpoints pedidos × agendados</h3><p>Checkpoints disparados por volume de WAL, e não por tempo, indicam <code>max_wal_size</code> pequeno para a carga. Cada um traz uma onda de FPW logo depois (cenário 6).</p></div>
+    <div class="note"><h3>Durabilidade por transação</h3><p>Logs de sessão e métricas podem usar commit assíncrono; pagamentos não. Os bancos deixam escolher por transação. Use isso em vez de afrouxar o banco inteiro.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é a regra do write-ahead log?</summary>
+    <p>Duas garantias: antes de uma página ir ao disco, o log precisa estar no disco até o pageLSN dela; e um commit só volta depois que o registro de COMMIT está no disco. A primeira garante que toda mudança que chegou à página pode ser desfeita; a segunda, que toda transação confirmada pode ser refeita. No cenário 1, desligar a primeira fez o ARIES completo errar 2 de 40 crashes.</p>
+    <p class="fu"><b>Follow-up:</b> por que não gravar a página direto no commit? Porque é escrita aleatória, de várias páginas, sem atomicidade entre elas. O log é uma escrita sequencial só: 1 ms contra 7,87 a 11 ms no modelo.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o WAL serve "para replicação". Serve primeiro para atomicidade e durabilidade locais; replicação é um uso a mais do mesmo log.</p></details>
+  <details><summary>Explique steal/no-steal e force/no-force.</summary>
+    <p>Steal: o buffer pode gravar no disco uma página com mudança não confirmada; exige undo. No-force: o commit não espera as páginas; exige redo. Steal/no-force é o mais barato em operação (sem bloqueios de buffer, commit de 1 ms) e o único que precisa das duas coisas: no cenário 1, só redo + undo acertou os 40 crashes.</p>
+    <p class="fu"><b>Follow-up:</b> no-steal/force dispensa recuperação? Só se as páginas de um commit forem gravadas de forma atômica, o que nenhum disco garante; daí o shadow paging.</p>
+    <p class="pit"><b>Erro comum:</b> trocar os nomes: steal fala do que o buffer pode tirar da memória, force do que o commit exige.</p></details>
+  <details><summary>Quais são as três fases do ARIES?</summary>
+    <p>Análise: do último checkpoint ao fim do log, reconstrói a ATT (quem estava aberto) e a DPT (páginas que podiam estar sujas). Redo: a partir do menor recLSN, reaplica tudo cujo LSN é maior que o pageLSN da página, vencedoras e perdedoras. Undo: desfaz as perdedoras do maior LSN para o menor, escrevendo CLRs. No roteiro: 12 registros na análise, 5 reaplicados de 10 examinados e 4 CLRs.</p>
+    <p class="fu"><b>Follow-up:</b> por que o redo começa antes do checkpoint? Porque o checkpoint fuzzy não grava páginas; uma página suja desde antes dele (o recLSN na DPT) ainda pode não ter mudanças antigas.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o redo só refaz as confirmadas. Isso é o esquema só-redo; o ARIES repete toda a história e deixa o undo cuidar das perdedoras.</p></details>
+  <details><summary>Para que serve o pageLSN?</summary>
+    <p>Diz qual foi o último registro aplicado à página. O redo pula todo registro com LSN ≤ pageLSN, e por isso registros não idempotentes ("some 30") podem ser reaplicados com segurança. No cenário 3, um redo que ignora o pageLSN deixou 63 de 64 contas erradas.</p>
+    <p class="fu"><b>Follow-up:</b> e se a página rasgou e o pageLSN do cabeçalho é novo? O redo pula o que faltou; é a corrupção silenciosa do cenário 6, que checksum mais FPW ou doublewrite resolvem.</p>
+    <p class="pit"><b>Erro comum:</b> achar que basta comparar com o flushedLSN; ele diz o que está no log, não o que está em cada página.</p></details>
+  <details><summary>O que é group commit?</summary>
+    <p>Vários commits compartilham um fsync: enquanto um fsync roda, os commits seguintes esperam e vão juntos no próximo. Com fsync de 1 ms, um fsync por commit trava em 1.000 commits/s. Com group commit, 10.000/s passam com 10,12 commits por fsync e p99 de 1,99 ms.</p>
+    <p class="fu"><b>Follow-up:</b> vale esperar de propósito para juntar mais? Só com carga alta; a 500/s, 0,5 ms de espera subiu o p50 de 1,00 para 1,50 ms.</p>
+    <p class="pit"><b>Erro comum:</b> confundir com commit assíncrono, que devolve antes do fsync e perde dados num crash.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>O que é um CLR e por que ele nunca é desfeito?</summary>
+    <p>Um compensation log record registra o desfazer de um update, com <code>undoNext</code> apontando para o próximo registro da transação a desfazer. Se a recuperação cai no meio do undo, a próxima reaplica os CLRs no redo e, no undo, salta direto para o <code>undoNext</code>. Por isso o trabalho de undo é limitado: no cenário 3, caindo após 1, 4 ou 8 CLRs, o total foi sempre 9.</p>
+    <p class="fu"><b>Follow-up:</b> e sem CLR? A segunda recuperação desfaz de novo o que já tinha sido desfeito: 2 contas erradas e 5 de dinheiro sumido.</p>
+    <p class="pit"><b>Erro comum:</b> desfazer o CLR "para voltar ao estado anterior"; isso desfaria o desfazer.</p></details>
+  <details><summary>Checkpoint fuzzy × consistente: qual o custo de cada um?</summary>
+    <p>O consistente grava todas as páginas sujas e para o banco enquanto isso: redo curto (816 registros) e pausas de até 320 ms no cenário 4. O fuzzy só grava ATT e DPT, sem pausa; o redo começa no menor recLSN. Sem escritor de fundo, as páginas quentes seguram esse ponto e o redo examina 19.482 registros, mais que sem checkpoint.</p>
+    <p class="fu"><b>Follow-up:</b> como limitar o redo com fuzzy? Escritor que grava sempre a página de recLSN mais antigo: 952 registros com 9% mais escritas.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o checkpoint fuzzy limita o redo ao intervalo entre checkpoints.</p></details>
+  <details><summary>Por que o redo do ARIES é fisiológico e não lógico?</summary>
+    <p>Redo lógico ("insere k na tabela") precisa da estrutura inteira consistente para reaplicar, e depois de um crash ela não está: um split pode ter ido ao disco pela metade. Fisiológico ("na página P, insere k") só precisa da própria página consistente, o que FPW ou doublewrite garantem. Custa 72 B por insert contra 64 B do lógico e 160 B do físico no cenário 7.</p>
+    <p class="fu"><b>Follow-up:</b> e o undo? Pode ser lógico: a chave inserida pode ter mudado de página num split, e o undo a procura pela árvore.</p>
+    <p class="pit"><b>Erro comum:</b> achar que físico é sempre mais seguro; ele não serve para undo depois que os dados mudaram de lugar.</p></details>
+  <details><summary>O que é uma página rasgada e como os bancos se protegem?</summary>
+    <p>A página de 8 ou 16 KB vai ao disco em setores menores, e a queda pode acontecer entre eles. O Postgres grava a imagem inteira da página no WAL na primeira mudança depois de cada checkpoint (FPW); o InnoDB grava cada página antes numa área de doublewrite. No cenário 6, com checkpoint a cada 500 updates, FPW levou o WAL de 2,0 a 112,1 MB; o doublewrite dobrou os dados de 110,1 para 220,2 MB.</p>
+    <p class="fu"><b>Follow-up:</b> dá para desligar? Só se o armazenamento garantir escrita atômica do tamanho da página, o que alguns sistemas de arquivos copy-on-write e discos oferecem.</p>
+    <p class="pit"><b>Erro comum:</b> desligar FPW ou doublewrite "porque o disco tem bateria"; bateria protege o cache, não a atomicidade da página.</p></details>
+  <details><summary>Como o Postgres recupera sem undo log?</summary>
+    <p>O WAL é só de redo. As versões antigas ficam nas próprias páginas (MVCC, <a href="21-mvcc-isolation.html">exemplo 21</a>), e o status de cada transação (confirmada ou abortada) fica num registro à parte. Depois do redo, as tuplas de transações não confirmadas simplesmente ficam invisíveis, e o vacuum as remove depois.</p>
+    <p class="fu"><b>Follow-up:</b> qual o preço? Tabela inchada até o vacuum, e transações longas seguram versões antigas.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o Postgres "não precisa de undo". Ele precisa desfazer o efeito, mas faz isso pela visibilidade, não escrevendo de volta.</p></details>
+
+  <h3 class="iv-group">Follow-ups de desenho</h3>
+  <details><summary>Seu banco faz 800 commits/s e precisa chegar a 5.000. O que você olha?</summary>
+    <p>Primeiro a latência do fsync do log, que é o teto de um fsync por commit. Depois se o group commit está funcionando (commits por fsync acima de 1 sob carga), WAL em volume próprio e de baixa latência, e se existem escritas que aceitam commit assíncrono por transação. Só por último trocar <code>innodb_flush_log_at_trx_commit</code> ou <code>synchronous_commit</code> no banco inteiro.</p>
+    <p class="fu"><b>Follow-up:</b> e se o gargalo for o checkpoint? Picos de I/O depois de cada um: espaçar e espalhar o checkpoint e aumentar o log, sabendo que a recuperação fica mais longa.</p>
+    <p class="pit"><b>Erro comum:</b> desligar o fsync "só para medir" e tirar conclusões do número.</p></details>
+  <details><summary>Quanto tempo o banco leva para voltar depois de um crash, e como você reduz?</summary>
+    <p>Proporcional ao log do menor recLSN até o fim, mais o undo de transações abertas. Reduz com checkpoints mais frequentes, escritor de fundo que avança o recLSN (cenário 4) e evitando transações enormes, cujo undo é longo. Cada redução custa mais escritas ou mais FPW.</p>
+    <p class="fu"><b>Follow-up:</b> dá para aceitar conexões antes de terminar? Alguns bancos abrem depois do redo e fazem o undo em segundo plano, com as perdedoras ainda travadas.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que uma transação de horas aberta no crash tem de ser desfeita inteira.</p></details>
+  <details><summary>Você precisa replicar o banco para outra região. Como o WAL entra nisso?</summary>
+    <p>A réplica física recebe o WAL por streaming e aplica o redo contínuo, como uma recuperação que nunca termina. Assíncrona, o RPO é o atraso dela; síncrona, o commit espera a réplica e soma o tempo de ida e volta entre regiões. Arquivar os segmentos dá PITR, mas com RPO de até um segmento ou do <code>archive_timeout</code> (cenário 8).</p>
+    <p class="fu"><b>Follow-up:</b> e réplica lógica? Decodifica o WAL em mudanças por linha; permite versões e esquemas diferentes, mas é mais lenta e não replica DDL em todos os bancos.</p>
+    <p class="pit"><b>Erro comum:</b> tratar réplica como backup; um <code>DELETE</code> errado chega a ela em milissegundos (<a href="66-backup-disaster-recovery.html">exemplo 66</a>).</p></details>
+  <details><summary>Como você testaria que a recuperação de um banco novo está certa?</summary>
+    <p>Como a demo: uma carga com oráculo independente (o que foi confirmado), crash em muitos pontos, inclusive no meio da recuperação, e verificação de que o estado bate com o oráculo e que invariantes como o dinheiro total se mantêm. Em hardware real, somar injeção de falhas de energia e de fsync.</p>
+    <p class="fu"><b>Follow-up:</b> o que mais quebra na prática? Crash durante a recuperação, páginas rasgadas e fsync que mente; os três estão nesta página.</p>
+    <p class="pit"><b>Erro comum:</b> testar só "mata o processo e reinicia", que não perde o cache do sistema operacional.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: disco, log e buffer em memória; LSN é a posição do registro; tamanhos de registro modelados (update e CLR de 48 B); sementes fixas nas cargas (88, 388, 4088 e as dos modelos), então a saída é a mesma em toda execução. Custos de disco (1 ms por fsync de log, 5 ms por página, 100 MB/s de reprodução do WAL) são premissas, não medições. O simulador no topo reproduz o cenário 2 em JavaScript com a mesma lógica de <code>Db</code> e <code>Recovery</code>.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/aries/AriesDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=88</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmtN = (x) => Math.round(x).toLocaleString("pt-BR");
+  const sgn = (d) => (d > 0 ? "+" : "−") + Math.abs(d);
+  const pad = (x, n) => String(x).padStart(n, " ");
+  const SLOTS = 4, INIT = 1000;
+
+  // ---------- Db.java (só o necessário para o roteiro: buffer de 8, 4 páginas, steal / no-force) ----------
+  function newDb(walRule) {
+    return { walRule, disk: [0, 1, 2, 3].map(() => Array(SLOTS).fill(INIT)), diskLsn: [0, 0, 0, 0],
+      log: [], flushed: 0, master: 0, pool: new Map(), dpt: new Map(), att: new Map() };
+  }
+  const rec = (db, lsn) => db.log[lsn - 1];
+  function append(db, r) { r.lsn = db.log.length + 1; db.log.push(r); return r; }
+  function flushTo(db, lsn) { if (lsn > db.flushed) db.flushed = db.log.length; }
+  function fetch(db, p) {
+    let f = db.pool.get(p);
+    if (f) return f;
+    f = { v: db.disk[p].slice(), pageLsn: db.diskLsn[p], dirty: false };
+    db.pool.set(p, f);
+    return f;
+  }
+  function markDirty(db, p, f, lsn) { if (!f.dirty) { f.dirty = true; db.dpt.set(p, lsn); } }
+  function writePage(db, p) {
+    const f = db.pool.get(p);
+    if (db.walRule) flushTo(db, f.pageLsn);
+    db.disk[p] = f.v.slice(); db.diskLsn[p] = f.pageLsn; f.dirty = false; db.dpt.delete(p);
+  }
+  function flushAll(db) { for (const [p, f] of db.pool) if (f.dirty) writePage(db, p); }
+  function update(db, tx, p, s, d) {
+    const f = fetch(db, p);
+    const r = append(db, { prev: db.att.get(tx) || 0, tx, kind: "UPDATE", page: p, slot: s, delta: d, undoNext: 0 });
+    db.att.set(tx, r.lsn); f.v[s] += d; f.pageLsn = r.lsn; markDirty(db, p, f, r.lsn);
+  }
+  function finish(db, tx, last) { append(db, { prev: last, tx, kind: "END" }); db.att.delete(tx); }
+  function commit(db, tx) {
+    const c = append(db, { prev: db.att.get(tx) || 0, tx, kind: "COMMIT" });
+    flushTo(db, c.lsn); finish(db, tx, c.lsn);
+  }
+  function compensate(db, r, prev) {
+    const f = fetch(db, r.page);
+    const clr = append(db, { prev, tx: r.tx, kind: "CLR", page: r.page, slot: r.slot, delta: -r.delta, undoNext: r.prev });
+    f.v[r.slot] -= r.delta; f.pageLsn = clr.lsn; markDirty(db, r.page, f, clr.lsn);
+    return clr;
+  }
+  function abort(db, tx) {
+    const a = append(db, { prev: db.att.get(tx) || 0, tx, kind: "ABORT" });
+    db.att.set(tx, a.lsn);
+    let next = a.prev;
+    while (next) {
+      const r = rec(db, next);
+      if (r.kind === "UPDATE") db.att.set(tx, compensate(db, r, db.att.get(tx)).lsn);
+      next = r.prev;
+    }
+    finish(db, tx, db.att.get(tx));
+  }
+  const sorted = (m) => new Map([...m].sort((a, b) => a[0] - b[0]));
+  function checkpoint(db) {
+    const b = append(db, { kind: "CKPT_BEGIN", prev: 0 });
+    const e = append(db, { kind: "CKPT_END", prev: 0, att: sorted(db.att), dpt: sorted(db.dpt) });
+    flushTo(db, e.lsn); db.master = b.lsn;
+  }
+  function crash(db) {
+    const n = newDb(db.walRule);
+    n.disk = db.disk.map((p) => p.slice()); n.diskLsn = db.diskLsn.slice();
+    n.log = db.log.slice(0, db.flushed); n.flushed = db.flushed; n.master = db.master;
+    return n;
+  }
+  function value(db, p, s) { const f = db.pool.get(p); return f ? f.v[s] : db.disk[p][s]; }
+
+  // ---------- AriesDemo.scripted ----------
+  const STEPS = [
+    ["T1 põe 100 em P1.s0", (db) => update(db, 1, 1, 0, +100), {}],
+    ["T1 tira 100 de P0.s0", (db) => update(db, 1, 0, 0, -100), {}],
+    ["T1 confirma", (db) => commit(db, 1), { commit: 1 }],
+    ["escritor grava P0 (já confirmado)", (db) => writePage(db, 0), {}],
+    ["T2 tira 50 de P1.s1", (db) => update(db, 2, 1, 1, -50), {}],
+    ["T3 tira 30 de P2.s0", (db) => update(db, 3, 2, 0, -30), {}],
+    ["checkpoint", (db, ck) => { if (ck) checkpoint(db); }, { ckpt: true }],
+    ["T2 põe 50 em P3.s0", (db) => update(db, 2, 3, 0, +50), {}],
+    ["escritor grava P1 (steal: leva o −50 de T2)", (db) => writePage(db, 1), {}],
+    ["T3 põe 30 em P0.s1", (db) => update(db, 3, 0, 1, +30), {}],
+    ["T3 confirma", (db) => commit(db, 3), { commit: 3 }],
+    ["T4 tira 20 de P2.s1", (db) => update(db, 4, 2, 1, -20), {}],
+    ["T4 aborta (escreve um CLR)", (db) => abort(db, 4), {}],
+    ["T2 tira 10 de P0.s2", (db) => update(db, 2, 0, 2, -10), {}],
+    ["T2 põe 10 em P2.s2", (db) => update(db, 2, 2, 2, +10), {}],
+    ["escritor grava P0 (força o log antes)", (db) => writePage(db, 0), {}],
+    ["T5 tira 5 de P3.s1 (fica só na memória)", (db) => update(db, 5, 3, 1, -5), {}],
+  ];
+  const EFFECT = { 1: [[1, 0, 100], [0, 0, -100]], 3: [[2, 0, -30], [0, 1, 30]] };
+
+  function expected(k) {
+    const s = [0, 1, 2, 3].map(() => Array(SLOTS).fill(INIT));
+    for (let i = 0; i < k; i++) {
+      const c = STEPS[i][2].commit;
+      if (c) for (const [p, sl, d] of EFFECT[c]) s[p][sl] += d;
+    }
+    return s;
+  }
+  function wrong(db, exp) {
+    let n = 0;
+    for (let p = 0; p < 4; p++) for (let s = 0; s < SLOTS; s++) if (value(db, p, s) !== exp[p][s]) n++;
+    return n;
+  }
+
+  // ---------- Recovery.java ----------
+  class Crash {}
+  const fmtMap = (m) => "{" + [...m].map(([k, v]) => k + "=" + v).join(", ") + "}";
+  function recover(db, crashAfter, trace) {
+    const st = { scanned: 0, applied: 0, skipDpt: 0, skipPage: 0, clrs: 0 };
+    const att = new Map(), dpt = new Map(), committed = new Set(), losers = [];
+    let start = 1;
+    if (db.master > 0) {
+      const end = rec(db, db.master + 1);
+      for (const [k, v] of end.att) att.set(k, v);
+      for (const [k, v] of end.dpt) dpt.set(k, v);
+      start = db.master;
+    }
+    const last = db.log.length;
+    let an = 0;
+    for (let lsn = start; lsn <= last; lsn++) {
+      const r = rec(db, lsn); an++;
+      if (r.kind === "UPDATE" || r.kind === "CLR") { att.set(r.tx, lsn); if (!dpt.has(r.page)) dpt.set(r.page, lsn); }
+      else if (r.kind === "COMMIT") { att.set(r.tx, lsn); committed.add(r.tx); }
+      else if (r.kind === "ABORT") att.set(r.tx, lsn);
+      else if (r.kind === "END") { att.delete(r.tx); committed.delete(r.tx); }
+    }
+    for (const tx of [...att.keys()].sort((a, b) => a - b)) {
+      if (committed.has(tx)) { append(db, { prev: att.get(tx), tx, kind: "END" }); att.delete(tx); }
+      else losers.push(tx);
+    }
+    const sAtt = sorted(att), sDpt = sorted(dpt);
+    trace.push("análise: lê do LSN " + start + " ao " + last + " (" + an + " registros)");
+    trace.push("  ATT (perdedoras → último LSN) = " + fmtMap(sAtt));
+    trace.push("  DPT (página → recLSN)          = " + fmtMap(sDpt));
+    // redo
+    if (dpt.size > 0) {
+      const redoStart = Math.min(...dpt.values());
+      trace.push("redo: começa no menor recLSN = " + redoStart);
+      for (let lsn = redoStart; lsn <= last; lsn++) {
+        const r = rec(db, lsn);
+        if (r.kind !== "UPDATE" && r.kind !== "CLR") continue;
+        st.scanned++;
+        const rl = dpt.get(r.page);
+        if (rl === undefined || lsn < rl) {
+          st.skipDpt++;
+          trace.push("  " + pad(lsn, 3) + "  P" + r.page + "  pula: " + (rl === undefined ? "página fora da DPT (já está no disco)" : "LSN < recLSN " + rl));
+          continue;
+        }
+        const f = fetch(db, r.page);
+        if (f.pageLsn >= lsn) {
+          st.skipPage++;
+          trace.push("  " + pad(lsn, 3) + "  P" + r.page + "  pula: pageLSN do disco = " + f.pageLsn + " ≥ " + lsn);
+          continue;
+        }
+        f.v[r.slot] += r.delta; f.pageLsn = Math.max(f.pageLsn, lsn); markDirty(db, r.page, f, lsn); st.applied++;
+        trace.push("  " + pad(lsn, 3) + "  P" + r.page + "  reaplica " + (r.delta > 0 ? "+" : "-") + Math.abs(r.delta) + " em s" + r.slot + " (T" + r.tx + ")");
+      }
+    } else trace.push("redo: DPT vazia, nada a refazer");
+    // undo
+    const toUndo = new Set(losers.map((t) => att.get(t)));
+    while (toUndo.size) {
+      const lsn = Math.max(...toUndo); toUndo.delete(lsn);
+      const r = rec(db, lsn);
+      let next;
+      if (r.kind === "UPDATE") {
+        const clr = compensate(db, r, att.get(r.tx));
+        att.set(r.tx, clr.lsn); st.clrs++;
+        trace.push("  desfaz " + pad(lsn, 3) + " (T" + r.tx + " P" + r.page + ".s" + r.slot + " " + (r.delta > 0 ? "+" : "-") + Math.abs(r.delta) + ") → CLR " + clr.lsn + ", undoNext=" + r.prev);
+        if (st.clrs === crashAfter) { flushTo(db, db.log.length); flushAll(db); throw Object.assign(new Crash(), { st }); }
+        next = r.prev;
+      } else if (r.kind === "CLR") {
+        next = r.undoNext;
+        trace.push("  CLR " + pad(lsn, 3) + " de T" + r.tx + ": já compensado, segue para undoNext=" + next);
+      } else next = r.prev;
+      if (next === 0) { append(db, { prev: att.get(r.tx), tx: r.tx, kind: "END" }); att.delete(r.tx); }
+      else toUndo.add(next);
+    }
+    st.losers = losers;
+    return st;
+  }
+
+  // ---------- Interface ----------
+  const K = $("sK"), CK = $("sCk"), WAL = $("sWal"), CR = $("sCr");
+  function change(r) {
+    if (r.kind === "UPDATE" || r.kind === "CLR") return "P" + r.page + ".s" + r.slot + " " + sgn(r.delta);
+    if (r.kind === "CKPT_END") return "ATT " + fmtMap(r.att) + " DPT " + fmtMap(r.dpt);
+    return "";
+  }
+  function pageRows(db, exp, fromDisk) {
+    let h = "";
+    for (let p = 0; p < 4; p++) {
+      h += `<tr><td>P${p}</td>`;
+      for (let s = 0; s < SLOTS; s++) {
+        const v = fromDisk ? db.disk[p][s] : value(db, p, s);
+        h += `<td class="${v !== exp[p][s] ? "bad" : ""}">${fmtN(v)}</td>`;
+      }
+      const pl = fromDisk ? db.diskLsn[p] : (db.pool.has(p) ? db.pool.get(p).pageLsn : db.diskLsn[p]);
+      h += `<td>${pl}</td></tr>`;
+    }
+    return h;
+  }
+
+  function render() {
+    const k = +K.value, ck = CK.value === "1", walRule = WAL.value === "1", crAfter = +CR.value;
+    $("sKv").textContent = k;
+    $("sSteps").innerHTML = STEPS.map((s, i) => {
+      const label = i === 6 && !ck ? "checkpoint (desligado)" : s[0];
+      const cls = (i < k ? "done" : "todo") + (i === k ? " crash" : "");
+      return `<li class="${cls}"><span class="n">${i + 1}</span><span>${label}</span></li>`;
+    }).join("") + (k === STEPS.length ? `<li class="crash"><span class="n">✗</span><span style="color:var(--bad)">crash</span></li>` : "");
+    // roda e derruba
+    const db = newDb(walRule);
+    for (let i = 0; i < k; i++) STEPS[i][1](db, ck);
+    const lost = db.log.length - db.flushed;
+    const before = db.log.slice();
+    const exp = expected(k);
+    let after = crash(db);
+    $("sDisk").tBodies[0].innerHTML = pageRows(after, exp, true);
+    const wrongBefore = wrong(after, exp);
+    const trace = [];
+    let st, crashed = false, firstClrs = 0, first = null;
+    try {
+      st = recover(after, crAfter, trace);
+    } catch (e) {
+      if (!(e instanceof Crash)) throw e;
+      crashed = true; firstClrs = e.st.clrs; first = e.st;
+      trace.push("✗ a máquina cai de novo, no meio do undo (log e páginas já gravados)");
+      trace.push("");
+      trace.push("segunda recuperação:");
+      after = crash(after);
+      st = recover(after, 0, trace);
+    }
+    // log mostrado: o do instante do crash (o rabo perdido riscado) e, depois, o que a recuperação escreveu.
+    // Os registros novos reusam os LSNs a partir de flushedLSN + 1: os perdidos nunca existiram para o disco.
+    const shown = before.concat(after.log.slice(db.flushed));
+    $("sLog").tBodies[0].innerHTML = shown.map((r, i) => {
+      const cls = i >= before.length ? "new" : (r.lsn > db.flushed ? "lost" : "");
+      return `<tr class="${cls}"><td>${r.lsn}</td><td class="k">${r.kind}</td><td>${r.tx ? "T" + r.tx : ""}</td><td class="k">${change(r)}</td><td>${r.kind.startsWith("CKPT") ? "" : r.prev}</td><td>${r.kind === "CLR" ? r.undoNext : ""}</td></tr>`;
+    }).join("");
+    $("sAfter").tBodies[0].innerHTML = pageRows(after, exp, false);
+    $("sTrace").textContent = trace.join("\n");
+    const wrongAfter = wrong(after, exp);
+    $("oLost").textContent = lost;
+    $("oBefore").textContent = wrongBefore;
+    $("oRedo").textContent = (first ? first.applied + " / " + first.scanned + " → " : "") + st.applied + " / " + st.scanned;
+    $("oClr").textContent = crashed ? (firstClrs + " + " + st.clrs) : st.clrs;
+    $("oAfter").textContent = wrongAfter;
+    const m = $("sMsg");
+    if (wrongAfter === 0) {
+      m.className = "msg ok";
+      m.textContent = (crashed ? `A recuperação caiu depois de ${firstClrs} CLR${firstClrs > 1 ? "s" : ""} e recomeçou: a segunda pulou o que já estava compensado. ` : "")
+        + `Banco igual ao esperado. ${wrongBefore} conta${wrongBefore === 1 ? "" : "s"} errada${wrongBefore === 1 ? "" : "s"} no disco, 0 depois` + (lost ? `; ${lost} registro${lost > 1 ? "s" : ""} do fim do log sumi${lost > 1 ? "ram" : "u"} junto com o que só existia na memória.` : ".");
+    } else {
+      m.className = "msg bad";
+      m.textContent = `${wrongAfter} conta${wrongAfter > 1 ? "s" : ""} errada${wrongAfter > 1 ? "s" : ""} depois da recuperação. Sem a regra WAL, uma página foi ao disco com uma mudança não confirmada cujo registro ainda não estava no log; o crash apagou o registro e não há como desfazer.`;
+    }
+  }
+  [K, CK, WAL, CR].forEach((el) => el.addEventListener("input", render));
+  render();
+  window.ariesSim = { set(k, ck, wal, cr) { K.value = k; CK.value = ck; WAL.value = wal; CR.value = cr; render(); },
+    stats: () => ({ lost: $("oLost").textContent, before: $("oBefore").textContent, redo: $("oRedo").textContent, clr: $("oClr").textContent, after: $("oAfter").textContent, trace: $("sTrace").textContent }) };
+})();
+</script>

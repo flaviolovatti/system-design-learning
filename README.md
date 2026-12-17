@@ -117,6 +117,9 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 85 | Tolerância a falhas bizantinas (PBFT) | `partitioning/bft`                                    | [docs](docs/partitioning/85-byzantine-fault-tolerance.html) |
 | 86 | Snapshot distribuído (Chandy-Lamport) | `partitioning/snapshot`                               | [docs](docs/partitioning/86-distributed-snapshot.html) |
 | 87 | Virtual actors (estilo Orleans) | `partitioning/actors`                                 | [docs](docs/partitioning/87-virtual-actors.html) |
+| 88 | WAL e recuperação ARIES       | `storage/aries`                                       | [docs](docs/storage/88-wal-aries-recovery.html) |
+| 89 | Cuckoo filter                 | `storage/cuckoo`                                      | [docs](docs/storage/89-cuckoo-filter.html) |
+| 90 | Otimizador de consultas (custo, joins, estatísticas) | `storage/queryoptimizer`                              | [docs](docs/storage/90-query-optimizer.html) |
 
 ## Estrutura
 

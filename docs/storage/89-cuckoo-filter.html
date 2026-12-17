@@ -1,0 +1,992 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cuckoo filter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30, 39, 40, 58, 64, 66, 88, 89).
+   Simulador no topo (passo a passo com o roteiro do cenário 1; ocupação até a primeira falha do cenário 2); depois hash → kicks → ocupação → falso positivo × bits (gráfico) → remoção → acessos à memória → crescer → comparação → mercado → configurações → produção → entrevista.
+   Gráfico com duas séries: azul (cuckoo) e laranja (Bloom), as mesmas da página 17, validadas com o validador da dataviz em claro e escuro. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --s-cuckoo: #1F6FB2;
+  --s-bloom: #C46F1A;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    --s-cuckoo: #5AA3E0; --s-bloom: #D2843E;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  --s-cuckoo: #5AA3E0; --s-bloom: #D2843E;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"], button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="number"] { font: 500 0.88rem var(--font-mono); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 7em; max-width: 100%; }
+.panel[hidden] { display: none; }
+.panel { display: flex; flex-direction: column; gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Gráfico ---------- */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.axis-t { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.tip {
+  position: absolute; pointer-events: none; background: var(--fg); color: var(--surface); font-size: 0.8rem;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; transition: opacity .1s; font-variant-numeric: tabular-nums;
+}
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+details .table-wrap { margin-top: 10px; border: none; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- Simulador do filtro ---------- */
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 12em; max-width: 100%; min-width: 0; font-variant-ligatures: none; }
+.buckets { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.bk { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--surface); }
+.bk .ix { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted); }
+.bk .sl { display: flex; flex-wrap: wrap; gap: 4px; }
+.bk .sl span { font-family: var(--font-mono); font-size: 0.8rem; font-variant-ligatures: none; padding: 1px 5px; border-radius: 4px; background: var(--bg); min-width: 2.4em; text-align: center; }
+.bk .sl span.empty { color: var(--muted); }
+.bk .sl span.mv { background: var(--warn-soft); color: var(--fg); }
+.bk .sl span.hit { background: var(--accent-soft); outline: 1.5px solid var(--accent); }
+.bk.c1, .bk.c2 { border-color: var(--accent); border-width: 2px; padding: 5px 7px; }
+.bk.c1 .ix, .bk.c2 .ix { color: var(--accent); font-weight: 600; }
+.legend-s { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend-s span { display: inline-flex; gap: 6px; align-items: center; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; }
+.stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.victim { font-family: var(--font-mono); font-size: 0.82rem; }
+pre.log { max-height: 300px; overflow: auto; }
+.chartbox { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.chart svg .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart svg .dot { stroke: var(--surface); stroke-width: 2; }
+.chart svg .xh { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart svg .lbl { font-family: var(--font-body); font-size: 12px; fill: var(--fg); }
+svg .cell { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .cell-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.8; }
+svg .cell-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.5; }
+svg .t-idx { font-family: var(--font-mono); font-size: 10px; fill: var(--muted); }
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="17-bloom-filter.html">17 · Bloom filter</a>
+    <a href="18-lsm-tree.html">18 · LSM tree</a>
+    <a href="21-mvcc-isolation.html">21 · MVCC e isolamento</a>
+    <a href="23-hyperloglog-count-min.html">23 · HyperLogLog e Count-Min Sketch</a>
+    <a href="30-btree.html">30 · B+tree</a>
+    <a href="39-inverted-index.html">39 · Índice invertido</a>
+    <a href="40-erasure-coding.html">40 · Erasure coding × replicação</a>
+    <a href="58-object-storage.html">58 · Object storage</a>
+    <a href="64-vector-search.html">64 · Busca vetorial (HNSW)</a>
+    <a href="66-backup-disaster-recovery.html">66 · Backup e recuperação de desastres</a>
+    <a href="88-wal-aries-recovery.html">88 · WAL e ARIES</a>
+    <a href="89-cuckoo-filter.html" aria-current="page">89 · Cuckoo filter</a>
+    <a href="90-query-optimizer.html">90 · Otimizador de consultas</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 89 · armazenamento</span>
+  <h1>Cuckoo filter</h1>
+  <p class="lede">Um <a href="17-bloom-filter.html">Bloom filter</a> responde "talvez está" ou "com certeza não está", mas não sabe <strong>remover</strong>: desligar um bit apagaria outras chaves. O cuckoo filter guarda, em vez de bits, um <strong>fingerprint</strong> curto de cada chave numa tabela de buckets. Cada chave tem exatamente <strong>dois buckets possíveis</strong>, e o segundo se calcula a partir do primeiro e do fingerprint, sem a chave. Por isso dá para mover fingerprints de um bucket para o outro na inserção ("kicks", como o filhote de cuco que empurra os ovos do ninho), consultar lendo no máximo dois buckets e remover apagando uma cópia do fingerprint. Em troca, o filtro tem um <strong>limite de ocupação</strong>: perto de 95%, inserir começa a falhar.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <span class="eyebrow">Simulador</span>
+  <h2 id="sim-h">Encha, consulte e remova</h2>
+  <p>A primeira aba é o cenário 1 do <code>CuckooFilterDemo</code>: 8 buckets de 2 slots e fingerprint de 8 bits. Insira os animais do roteiro um a um e veja os kicks, ou digite as suas chaves. O hash e o sorteio das vítimas são os mesmos do Java, bit a bit. A segunda aba enche tabelas de 65.536 slots até a primeira falha, como o cenário 2.</p>
+  <div class="sim">
+    <div class="tabs" role="tablist" aria-label="Modo do simulador">
+      <button role="tab" id="tabA" aria-selected="true" aria-controls="panA">Passo a passo</button>
+      <button role="tab" id="tabB" aria-selected="false" aria-controls="panB">Até onde enche</button>
+    </div>
+
+    <div class="panel" id="panA" role="tabpanel" aria-labelledby="tabA">
+      <div class="row">
+        <label><span class="group-label">buckets (m)</span><select id="aM"><option>8</option><option>16</option><option>32</option><option>64</option></select></label>
+        <label><span class="group-label">slots por bucket (b)</span><select id="aB"><option>1</option><option selected>2</option><option>4</option></select></label>
+        <label><span class="group-label">fingerprint (f bits)</span><select id="aF"><option>4</option><option selected>8</option><option>12</option><option>16</option></select></label>
+        <span><span class="group-label">&nbsp;</span><button id="aReset">Reiniciar</button></span>
+      </div>
+      <div class="row">
+        <button class="solid" id="aNext">Inserir gato</button>
+        <button id="aAll">Roteiro inteiro</button>
+        <button id="aFp">Procurar um falso positivo</button>
+      </div>
+      <div class="row">
+        <label for="aKey" class="hint">sua chave:</label>
+        <input type="text" id="aKey" value="hamster" autocomplete="off" spellcheck="false">
+        <button id="aIns">Inserir</button>
+        <button id="aHas">Consultar</button>
+        <button id="aDel">Remover</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="l">ocupação</span><span class="n" id="aLoad">0 de 16</span></div>
+        <div class="stat"><span class="l">kicks no total</span><span class="n" id="aKicks">0</span></div>
+        <div class="stat"><span class="l">reserva (victim)</span><span class="n victim" id="aVictim">vazia</span></div>
+        <div class="stat"><span class="l">estado</span><span class="n" id="aState">aceita chaves</span></div>
+      </div>
+      <div class="msg idle" id="aMsg" aria-live="polite">Clique em "Inserir gato" para começar o roteiro.</div>
+      <div class="buckets" id="aGrid" aria-label="Tabela de buckets"></div>
+      <div class="legend-s"><span><i class="sw" style="background:var(--accent-soft);outline:1.5px solid var(--accent)"></i>fingerprint da operação</span><span><i class="sw" style="background:var(--warn-soft)"></i>movido por kick</span><span><i class="sw" style="border:2px solid var(--accent)"></i>os dois buckets candidatos</span></div>
+      <div><h3 style="font-size:0.95rem;margin-bottom:8px">Log (mesmo formato da saída do Java)</h3><pre class="log" id="aLog"></pre></div>
+    </div>
+
+    <div class="panel" id="panB" role="tabpanel" aria-labelledby="tabB" hidden>
+      <div class="row">
+        <label><span class="group-label">slots por bucket (b)</span><select id="bB"><option>1</option><option>2</option><option selected>4</option><option>8</option></select></label>
+        <label><span class="group-label">maxKicks</span><select id="bK"><option>0</option><option>10</option><option>50</option><option>100</option><option selected>500</option><option>2000</option></select></label>
+        <span><span class="group-label">&nbsp;</span><button class="solid" id="bRun">Encher 5 tabelas</button></span>
+      </div>
+      <p class="hint">65.536 slots, fingerprint de 16 bits, chaves <code>t0-0, t0-1…</code> até <code>t4-…</code> e sementes 8900 a 8904: as mesmas tabelas do cenário 2. Cada tabela enche até a primeira inserção que estoura maxKicks.</p>
+      <div class="stats">
+        <div class="stat"><span class="l">ocupação na 1ª falha (média)</span><span class="n" id="bLoad">—</span></div>
+        <div class="stat"><span class="l">mínimo–máximo</span><span class="n" id="bRange">—</span></div>
+        <div class="stat"><span class="l">kicks por inserção até lá</span><span class="n" id="bKpi">—</span></div>
+        <div class="stat"><span class="l">chaves por tabela</span><span class="n" id="bN">—</span></div>
+      </div>
+      <div class="msg idle" id="bMsg" aria-live="polite">Escolha b e maxKicks e clique em "Encher 5 tabelas".</div>
+      <div class="table-wrap"><table class="num" id="bBands">
+        <thead><tr><th>faixa de ocupação</th><th>inserções</th><th>kicks por inserção</th><th>pior inserção</th></tr></thead>
+        <tbody><tr><td colspan="4" class="hint">—</td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Estrutura</span>
+  <h2 id="arch-h">Uma chave vira um fingerprint e dois buckets</h2>
+  <p>Um único hash de 64 bits faz tudo. Os bits baixos dão o bucket primário <code>i1</code>, os bits altos dão o fingerprint de <code>f</code> bits. O bucket alternativo é <code>i2 = i1 XOR hash(fp)</code>, com <code>m</code> potência de 2. Como o XOR desfaz a si mesmo, quem está em <code>i2</code> chega a <code>i1</code> pela mesma conta: um fingerprint pode ser expulso e levado para o outro bucket sem que o filtro conheça a chave. É o <em>partial-key cuckoo hashing</em> do artigo original.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 860 326" role="img" aria-labelledby="archT archD">
+        <title id="archT">Do hash da chave aos dois buckets</title>
+        <desc id="archD">A chave burro passa pelo hash de 64 bits. Os 32 bits altos viram o fingerprint 76 e os bits baixos viram o bucket 3. O bucket alternativo 0 sai de 3 XOR hash de 76. A tabela de 8 buckets com 2 slots mostra os buckets 3 e 0 destacados, e a volta alt de 0 dá 3.</desc>
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+        <rect class="sbox" x="20" y="40" width="120" height="50" rx="10"/>
+        <text class="t-title" x="80" y="62" text-anchor="middle">"burro"</text>
+        <text class="t-small" x="80" y="80" text-anchor="middle">a chave</text>
+        <path class="edge" d="M140,65 L196,65" marker-end="url(#ar)"/>
+        <rect class="sbox-soft" x="200" y="34" width="190" height="62" rx="10"/>
+        <text class="t-title" x="295" y="58" text-anchor="middle">hash64</text>
+        <text class="t-small" x="295" y="76" text-anchor="middle">FNV-1a + fmix64 (página 17)</text>
+        <text class="t-accent" x="295" y="112" text-anchor="middle">CuckooHash.hash64</text>
+        <path class="edge" d="M390,52 L470,30" marker-end="url(#ar)"/>
+        <path class="edge" d="M390,78 L470,104" marker-end="url(#ar)"/>
+        <rect class="sbox-acc" x="474" y="10" width="170" height="44" rx="10"/>
+        <text class="t-title" x="559" y="30" text-anchor="middle">fp = 76</text>
+        <text class="t-small" x="559" y="46" text-anchor="middle">bits 32–39 (f = 8)</text>
+        <rect class="sbox-acc" x="474" y="84" width="170" height="44" rx="10"/>
+        <text class="t-title" x="559" y="104" text-anchor="middle">i1 = 3</text>
+        <text class="t-small" x="559" y="120" text-anchor="middle">h &amp; (m − 1)</text>
+        <text class="t-accent" x="660" y="36">fingerprint()</text>
+        <text class="t-accent" x="660" y="110">index1()</text>
+        <rect class="sbox" x="474" y="160" width="370" height="50" rx="10"/>
+        <text class="t-mono" x="659" y="182" text-anchor="middle">i2 = i1 XOR (fmix64(fp) &amp; (m − 1)) = 0</text>
+        <text class="t-small" x="659" y="200" text-anchor="middle">e alt(0, 76) = 3: a volta é a mesma conta</text>
+        <text class="t-accent" x="474" y="226">alt()</text>
+        <path class="edge" d="M559,54 C760,70 760,130 700,158" marker-end="url(#ar)"/>
+        <path class="edge" d="M559,128 L559,156" marker-end="url(#ar)"/>
+        <!-- tabela -->
+        <text class="t-small" x="20" y="246">tabela: 8 buckets × 2 slots, no fim do roteiro do cenário 1 (o 76 de burro foi parar no bucket 0)</text>
+        <g><rect class="sbox-acc" x="20" y="258" width="96" height="44" rx="8"/><rect class="cell" x="28" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="47" y="285" text-anchor="middle">f4</text><rect class="cell-acc" x="70" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="89" y="285" text-anchor="middle">76</text><text class="t-idx" x="68" y="318" text-anchor="middle">bucket 0 = i2</text><rect class="sbox-soft" x="123" y="258" width="96" height="44" rx="8"/><rect class="cell" x="131" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="150" y="285" text-anchor="middle">b5</text><rect class="cell" x="173" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="192" y="285" text-anchor="middle">17</text><text class="t-idx" x="171" y="318" text-anchor="middle">bucket 1</text><rect class="sbox-soft" x="226" y="258" width="96" height="44" rx="8"/><rect class="cell" x="234" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="253" y="285" text-anchor="middle">86</text><rect class="cell" x="276" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="295" y="285" text-anchor="middle">b6</text><text class="t-idx" x="274" y="318" text-anchor="middle">bucket 2</text><rect class="sbox-acc" x="329" y="258" width="96" height="44" rx="8"/><rect class="cell" x="337" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="356" y="285" text-anchor="middle">4d</text><rect class="cell" x="379" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="398" y="285" text-anchor="middle">d1</text><text class="t-idx" x="377" y="318" text-anchor="middle">bucket 3 = i1</text><rect class="sbox-soft" x="432" y="258" width="96" height="44" rx="8"/><rect class="cell" x="440" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="459" y="285" text-anchor="middle">a7</text><rect class="cell" x="482" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="501" y="285" text-anchor="middle">d3</text><text class="t-idx" x="480" y="318" text-anchor="middle">bucket 4</text><rect class="sbox-soft" x="535" y="258" width="96" height="44" rx="8"/><rect class="cell" x="543" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="562" y="285" text-anchor="middle">9a</text><rect class="cell" x="585" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="604" y="285" text-anchor="middle">76</text><text class="t-idx" x="583" y="318" text-anchor="middle">bucket 5</text><rect class="sbox-soft" x="638" y="258" width="96" height="44" rx="8"/><rect class="cell" x="646" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="665" y="285" text-anchor="middle">b1</text><rect class="cell" x="688" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="707" y="285" text-anchor="middle">3a</text><text class="t-idx" x="686" y="318" text-anchor="middle">bucket 6</text><rect class="sbox-soft" x="741" y="258" width="96" height="44" rx="8"/><rect class="cell" x="749" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="768" y="285" text-anchor="middle">db</text><rect class="cell" x="791" y="266" width="38" height="28" rx="5"/><text class="t-mono" x="810" y="285" text-anchor="middle">2a</text><text class="t-idx" x="789" y="318" text-anchor="middle">bucket 7</text></g>
+      </svg>
+    </div>
+    <figcaption>Consulta: calcula <code>fp</code>, <code>i1</code> e <code>i2</code> e procura o fingerprint nos dois buckets. Se não está em nenhum, a chave com certeza não entrou. Se está, pode ser ela ou outra chave com o mesmo fingerprint e o mesmo par de buckets: o falso positivo.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/storage/cuckoo/CuckooHash.java</span>
+<pre><span class="c">// fingerprint: metade alta do hash; 0 = slot vazio</span>
+<span class="k">int</span> fp = (<span class="k">int</span>) ((h &gt;&gt;&gt; 32) &amp; ((1L &lt;&lt; f) - 1));
+<span class="k">return</span> fp == 0 ? 1 : fp;
+
+<span class="c">// bucket primário: bits baixos (m potência de 2)</span>
+<span class="k">return</span> (<span class="k">int</span>) (h &amp; (m - 1));
+
+<span class="c">// bucket alternativo: só bucket atual + fingerprint</span>
+<span class="hl"><span class="k">return</span> i ^ (<span class="k">int</span>) (fmix64(fp) &amp; (m - 1));</span></pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Trecho do cenário 1 do CuckooFilterDemo (m = 8, b = 2, f = 8)</span>
+<pre>chave        fp   i1  i2  resultado
+gato         db   3   7  bucket 3
+cachorro     b1   6   6  bucket 6
+cavalo       3a   6   2  bucket 2
+galinha      d1   3   3  bucket 3
+burro        76   3   0  2 kick(s): d1 3→3  db 3→7
+pombo        f4   0   0  4 kick(s): 17 0→1  b5 1→6  b1 6→6  76 6→5
+peru         a7   4   7  500 kicks sem lugar: entrou, o último
+                         expulso (fa) foi para a reserva
+
+simetria do XOR (burro, fp 76): alt(3) = 0 e alt(0) = 3</pre>
+      <p class="hint">Com só 8 buckets, <code>hash(fp) &amp; 7</code> dá 0 para 1 em cada 8 fingerprints, e aí <code>i1 = i2</code>: cachorro, galinha e pombo só têm um bucket. Em tabelas de milhares de buckets isso quase não acontece.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="kick-h">
+  <span class="eyebrow">Inserção</span>
+  <h2 id="kick-h">Kicks: abrir espaço empurrando os outros</h2>
+  <p>Se um dos dois buckets tem slot livre, o fingerprint entra ali. Se os dois estão cheios, o filtro sorteia um deles e um slot, troca o fingerprint novo pelo que estava lá e leva o expulso para o bucket alternativo <em>dele</em>. Se lá também está cheio, repete. O limite <code>maxKicks</code> encerra uma cadeia que não acha lugar. Quando ela estoura, o último expulso fica numa reserva de um slot só (<em>victim</em>): assim nenhuma chave já inserida vira falso negativo. A partir daí o filtro está cheio e recusa inserções até que uma remoção abra espaço.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 880 204" role="img" aria-labelledby="kickT kickD">
+        <title id="kickT">Cadeia de kicks ao inserir pombo</title>
+        <desc id="kickD">pombo tem fingerprint f4 e um único bucket, o 0, cheio. f4 expulsa 17 do bucket 0; 17 vai para o 1 e expulsa b5; b5 vai para o 6 e expulsa b1; b1 tem os dois buckets iguais a 6, então volta ao 6 e expulsa 76; 76 vai para o 5, que tinha slot livre.</desc>
+        <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+        <g><rect class="sbox" x="10" y="70" width="92" height="56" rx="10"/><text class="t-title" x="56" y="94" text-anchor="middle">pombo</text><text class="t-mono" x="56" y="112" text-anchor="middle">fp f4</text><path class="edge" d="M102,98 L128,98" marker-end="url(#ar2)"/><rect class="sbox-soft" x="132" y="62" width="118" height="72" rx="10"/><text class="t-small" x="191.0" y="54" text-anchor="middle">bucket 0</text><rect class="cell" x="142" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="165" y="103" text-anchor="middle">fa</text><rect class="cell-warn" x="194" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="217" y="103" text-anchor="middle">f4</text><path class="edge" d="M250,98 L278,98" marker-end="url(#ar2)"/><text class="t-mono" x="266.0" y="150" text-anchor="middle">17</text><text class="t-small" x="266.0" y="166" text-anchor="middle">sai</text><rect class="sbox-soft" x="282" y="62" width="118" height="72" rx="10"/><text class="t-small" x="341.0" y="54" text-anchor="middle">bucket 1</text><rect class="cell" x="292" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="315" y="103" text-anchor="middle">4d</text><rect class="cell-warn" x="344" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="367" y="103" text-anchor="middle">17</text><path class="edge" d="M400,98 L428,98" marker-end="url(#ar2)"/><text class="t-mono" x="416.0" y="150" text-anchor="middle">b5</text><text class="t-small" x="416.0" y="166" text-anchor="middle">sai</text><rect class="sbox-soft" x="432" y="62" width="118" height="72" rx="10"/><text class="t-small" x="491.0" y="54" text-anchor="middle">bucket 6</text><rect class="cell-warn" x="442" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="465" y="103" text-anchor="middle">b5</text><rect class="cell" x="494" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="517" y="103" text-anchor="middle">76</text><path class="edge" d="M550,98 L578,98" marker-end="url(#ar2)"/><text class="t-mono" x="566.0" y="150" text-anchor="middle">b1</text><text class="t-small" x="566.0" y="166" text-anchor="middle">sai</text><rect class="sbox-soft" x="582" y="62" width="118" height="72" rx="10"/><text class="t-small" x="641.0" y="54" text-anchor="middle">bucket 6 de novo</text><rect class="cell" x="592" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="615" y="103" text-anchor="middle">b5</text><rect class="cell-warn" x="644" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="667" y="103" text-anchor="middle">b1</text><path class="edge" d="M700,98 L728,98" marker-end="url(#ar2)"/><text class="t-mono" x="716.0" y="150" text-anchor="middle">76</text><text class="t-small" x="716.0" y="166" text-anchor="middle">sai</text><rect class="sbox-soft" x="732" y="62" width="118" height="72" rx="10"/><text class="t-small" x="791.0" y="54" text-anchor="middle">bucket 5</text><rect class="cell" x="742" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="765" y="103" text-anchor="middle">9a</text><rect class="cell-warn" x="794" y="80" width="46" height="36" rx="6"/><text class="t-mono" x="817" y="103" text-anchor="middle">76</text><text class="t-ok" x="791.0" y="156" text-anchor="middle">slot livre: fim</text><text class="t-small" x="430" y="194" text-anchor="middle">4 kicks; o 3º leva b1 (cachorro, i1 = i2 = 6) de volta ao próprio bucket</text></g>
+      </svg>
+    </div>
+    <figcaption>Inserção de pombo no cenário 1, com os 4 kicks do log. O terceiro kick é desperdiçado: b1 (cachorro) tem <code>i1 = i2 = 6</code> e volta para o mesmo bucket cheio. Em amarelo, o fingerprint que cada bucket recebeu.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/storage/cuckoo/CuckooFilter.java</span>
+<pre><span class="k">if</span> (put(i1, fp) || put(i2, fp)) { count++; <span class="k">return</span> Result.OK; }
+<span class="k">int</span> i = rng.below(2) == 0 ? i1 : i2;
+<span class="k">for</span> (<span class="k">int</span> n = 0; n &lt; maxKicks; n++) {
+    <span class="k">int</span> slot = rng.below(b);
+    <span class="k">int</span> old = table[i * b + slot];
+<span class="hl">    table[i * b + slot] = fp;           <span class="c">// expulsa</span></span>
+    fp = old;
+<span class="hl">    i = CuckooHash.alt(i, fp, m);       <span class="c">// leva ao outro bucket dele</span></span>
+    <span class="k">if</span> (put(i, fp)) { count++; <span class="k">return</span> Result.OK; }
+}
+victimUsed = <span class="k">true</span>; victimFp = fp; victimIndex = i;
+count++;
+<span class="k">return</span> Result.STASHED;   <span class="c">// entrou, mas o filtro encheu</span></pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Sorteio, não busca</h3><p>A vítima é sorteada (SplitMix64 com semente fixa, para a demo ser repetível). Uma busca em largura acharia caminhos mais curtos, mas custa memória; o sorteio é o que o artigo e a implementação de referência usam.</p></div>
+      <div class="note"><h3>A reserva evita o falso negativo</h3><p>No cenário 1, peru estourou 500 kicks com a tabela de 16 slots lotada. Peru entrou, e o último expulso (fa, de vaca) foi para a reserva. Consultar vaca ainda dá TALVEZ, porque <code>contains</code> também olha a reserva.</p></div>
+      <div class="note"><h3>Remover devolve a reserva</h3><p>Ao remover peixe, o filtro tentou devolver fa à tabela e conseguiu: 16 de 16 slots, reserva vazia. A próxima inserção (hamster) estourou de novo, e lobo foi recusado. Um filtro lotado assim vive no limite.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="occ-h">
+  <span class="eyebrow">Cenário 2</span>
+  <h2 id="occ-h">Até onde enche</h2>
+  <p>A ocupação máxima depende de quantos slots cada bucket tem. Com um slot por bucket, cada chave tem só dois lugares possíveis e o filtro trava perto da metade. Com quatro, os caminhos de kick quase sempre acham uma vaga.</p>
+  <div class="stack">
+    <div class="table-wrap"><table class="num">
+      <thead><tr><th>b</th><th>ocupação na 1ª falha</th><th>mín–máx</th><th>kicks por inserção</th></tr></thead>
+      <tbody>
+        <tr><td>1 slot</td><td>51,1%</td><td>50,6–51,6%</td><td>0,37</td></tr>
+        <tr><td>2 slots</td><td>87,4%</td><td>87,0–87,8%</td><td>1,80</td></tr>
+        <tr class="us"><td>4 slots</td><td>96,6%</td><td>96,2–96,8%</td><td>1,66</td></tr>
+        <tr><td>8 slots</td><td>99,0%</td><td>98,8–99,2%</td><td>1,07</td></tr>
+      </tbody>
+    </table></div>
+    <div class="table-wrap"><table class="num">
+      <thead><tr><th>maxKicks (b = 4)</th><th>ocupação na 1ª falha</th><th>kicks por inserção</th></tr></thead>
+      <tbody>
+        <tr><td>0 (só os 2 buckets)</td><td>22,4%</td><td>0,00</td></tr>
+        <tr><td>10</td><td>71,8%</td><td>0,05</td></tr>
+        <tr><td>50</td><td>89,4%</td><td>0,32</td></tr>
+        <tr><td>100</td><td>92,9%</td><td>0,55</td></tr>
+        <tr class="us"><td>500</td><td>96,6%</td><td>1,66</td></tr>
+        <tr><td>2000</td><td>97,6%</td><td>3,58</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <p class="hint">65.536 slots, fingerprint de 16 bits, 5 tabelas com chaves e sementes diferentes. A ocupação é a das chaves que entraram antes da primeira inserção que estourou maxKicks.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>faixa de ocupação (b = 4, maxKicks = 500)</th><th>kicks por inserção</th><th>pior inserção</th></tr></thead>
+    <tbody>
+      <tr><td>0–50%</td><td>0,00</td><td>4</td></tr>
+      <tr><td>50–80%</td><td>0,27</td><td>26</td></tr>
+      <tr><td>80–90%</td><td>2,25</td><td>60</td></tr>
+      <tr><td>90–95%</td><td>10,44</td><td>214</td></tr>
+      <tr><td>95% até a falha</td><td>47,24</td><td>499</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Por que b = 4 é o padrão</h3><p>Passar de 2 para 4 slots leva a ocupação de 87,4% para 96,6%. Passar para 8 ganha só mais 2,4 pontos e dobra a chance de colisão por consulta (2b/2<sup>f</sup>). Quatro é o ponto em que cada bit gasto ainda compra ocupação.</p></div>
+    <div class="note"><h3>maxKicks é um seguro, não um ajuste fino</h3><p>Com 10 kicks, b = 4 para em 71,8%; com 500, em 96,6%. Quadruplicar para 2.000 ganha só 1 ponto e dobra o custo médio. A maior parte das inserções nem chega a dar kick.</p></div>
+    <div class="note"><h3>A cauda da inserção</h3><p>Abaixo de 80%, inserir custa menos de 0,3 kick em média. Entre 95% e a falha, 47 kicks em média e um pior caso de 499. Quem dimensiona o filtro para trabalhar até ~90% evita essa cauda.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="fpr-h">
+  <span class="eyebrow">Cenário 3</span>
+  <h2 id="fpr-h">Falso positivo × bits por chave</h2>
+  <p>Uma consulta a uma chave ausente compara o fingerprint dela com até 2b fingerprints guardados. Cada comparação acerta por acaso com chance 1/2<sup>f</sup>, então o falso positivo fica perto de <strong>2b·α/2<sup>f</sup></strong>, onde α é a ocupação. O custo em memória é f/α bits por chave. O Bloom, com k ótimo, gasta 1,44·log2(1/ε). As duas curvas se cruzam: para ε alto o Bloom é mais barato, para ε baixo o cuckoo ganha.</p>
+  <div class="chartbox">
+    <div class="legend" aria-hidden="true"><span><i class="key-line" style="background:var(--s-cuckoo)"></i>cuckoo, b = 4, 95% cheio</span><span><i class="key-line" style="background:var(--s-bloom)"></i>Bloom, mesmos bits e k ótimo</span></div>
+    <div class="chart" id="fprChart">
+      <svg viewBox="0 0 760 330" role="img" aria-labelledby="fprT fprD"><title id="fprT">Falso positivo medido por bits por chave</title><desc id="fprD">Escala logarítmica de falso positivo. O Bloom fica abaixo do cuckoo até 10,5 bits por chave e acima a partir de 12,6 bits por chave. Os valores estão na tabela logo abaixo.</desc></svg>
+      <div class="tip" id="fprTip"></div>
+    </div>
+    <p class="hint">Eixo vertical em escala logarítmica. Passe o mouse ou o dedo sobre o gráfico para ver os valores; a tabela abaixo tem os mesmos números.</p>
+  </div>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>f (bits)</th><th>bits por chave</th><th>cuckoo medido</th><th>teoria 2bα/2<sup>f</sup></th><th>Bloom k</th><th>Bloom medido</th><th>menor</th></tr></thead>
+    <tbody>
+      <tr><td>4</td><td>4,21</td><td>40,8%</td><td>38,8%</td><td>3</td><td>13,2%</td><td>Bloom</td></tr>
+      <tr><td>6</td><td>6,32</td><td>11,5%</td><td>11,3%</td><td>4</td><td>4,87%</td><td>Bloom</td></tr>
+      <tr><td>8</td><td>8,42</td><td>2,94%</td><td>2,93%</td><td>6</td><td>1,76%</td><td>Bloom</td></tr>
+      <tr><td>10</td><td>10,53</td><td>0,746%</td><td>0,740%</td><td>7</td><td>0,635%</td><td>Bloom</td></tr>
+      <tr class="us"><td>12</td><td>12,63</td><td>0,180%</td><td>0,185%</td><td>9</td><td>0,228%</td><td>cuckoo</td></tr>
+      <tr><td>14</td><td>14,74</td><td>0,0468%</td><td>0,0464%</td><td>10</td><td>0,0868%</td><td>cuckoo</td></tr>
+      <tr><td>16</td><td>16,84</td><td>0,0134%</td><td>0,0116%</td><td>12</td><td>0,0278%</td><td>cuckoo</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">65.536 buckets × 4 slots com 249.037 chaves (95%); Bloom com exatamente a mesma memória; 1.000.000 de consultas a chaves ausentes por linha.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>alvo ε</th><th>Bloom 1,44·log2(1/ε)</th><th>cuckoo (f inteiro)</th><th>cuckoo semi-sort (−1 bit)</th><th>menor</th></tr></thead>
+    <tbody>
+      <tr><td>10%</td><td>4,78</td><td>7,37 (f = 7)</td><td>6,32</td><td>Bloom</td></tr>
+      <tr><td>3%</td><td>7,28</td><td>9,47 (f = 9)</td><td>8,42</td><td>Bloom</td></tr>
+      <tr><td>1%</td><td>9,57</td><td>10,53 (f = 10)</td><td>9,47</td><td>cuckoo semi-sort</td></tr>
+      <tr><td>0,3%</td><td>12,07</td><td>12,63 (f = 12)</td><td>11,58</td><td>cuckoo semi-sort</td></tr>
+      <tr><td>0,1%</td><td>14,35</td><td>13,68 (f = 13)</td><td>12,63</td><td>cuckoo (os dois)</td></tr>
+      <tr><td>0,01%</td><td>19,13</td><td>17,89 (f = 17)</td><td>16,84</td><td>cuckoo (os dois)</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Onde a curva vira</h3><p>Com f contínuo, o cuckoo simples passa a gastar menos que o Bloom abaixo de ε ≈ 0,352%. O artigo original fala em "abaixo de 3%" porque usa a versão <em>semi-sort</em>, que ordena os 4 fingerprints do bucket e economiza 1 bit por chave: na conta do cenário, a virada vai para ε ≈ 2,31%.</p></div>
+    <div class="note"><h3>A teoria bate</h3><p>Com f entre 6 e 14 bits, o medido fica a menos de 3% da fórmula. Com f = 4 fica acima: o fingerprint 0 é reservado para slot vazio e vira 1, e com só 16 valores um deles aparecer com o dobro da frequência pesa. Com f = 16 são só 134 acertos em 1 milhão, e o ruído pesa.</p></div>
+    <div class="note"><h3>O fingerprint cresce devagar</h3><p>Cada bit a mais de fingerprint divide o falso positivo por 2, a 1,05 bit por chave (1/0,95). No Bloom, dividir por 2 custa 1,44 bit por chave. É essa diferença de inclinação que faz o cuckoo ganhar quando o alvo é exigente.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="del-h">
+  <span class="eyebrow">Cenário 4</span>
+  <h2 id="del-h">Remoção: o que ela devolve e como estragar o filtro</h2>
+  <p>Remover é procurar o fingerprint nos dois buckets e apagar <strong>uma</strong> cópia. O filtro não sabe se a chave entrou de verdade: ele só compara fingerprints. Enquanto você remove apenas o que inseriu, isso é exato. Fora disso, aparecem dois jeitos de estragar o filtro.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>16.384 buckets × 4, f = 12</th><th>chaves</th><th>ocupação</th><th>falso positivo</th><th>falsos negativos</th></tr></thead>
+    <tbody>
+      <tr><td>depois de inserir 60.000</td><td>60.000</td><td>91,6%</td><td>0,181%</td><td>—</td></tr>
+      <tr class="us"><td>remove as 30.000 primeiras</td><td>30.000</td><td>45,8%</td><td>0,0902%</td><td>0 de 30.000</td></tr>
+      <tr><td>Bloom na mesma memória, sem remover</td><td>60.000</td><td>—</td><td>0,188%</td><td>—</td></tr>
+      <tr><td>Bloom reconstruído só com as 30.000</td><td>30.000</td><td>—</td><td>0,0006%</td><td>—</td></tr>
+      <tr><td>remove 200.000 chaves que nunca entraram</td><td>30.000</td><td>—</td><td>—</td><td><span class="pill bad">158 de 30.000</span></td></tr>
+    </tbody>
+  </table></div>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">src/main/java/systemdesign/storage/cuckoo/CuckooFilter.java</span>
+<pre><span class="k">boolean</span> delete(String key) {
+    ...
+<span class="hl">    <span class="k">if</span> (remove(i1, fp) || remove(i2, fp)) {    <span class="c">// só compara fp</span></span>
+        count--;
+        <span class="k">if</span> (victimUsed) {        <span class="c">// abriu espaço</span>
+            victimUsed = <span class="k">false</span>;
+            count--;
+            insertFp(victimFp, victimIndex);
+        }
+        <span class="k">return true</span>;
+    }
+    <span class="k">return false</span>;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Saída do cenário 4 (trecho)</span>
+<pre>count("repetida") depois de 3 inserções: 3
+chaves inseridas 1 vez com count &gt; 1 por colisão:
+  20 de 30.000
+
+remover 200.000 chaves que nunca entraram:
+  158 remoções "deram certo"
+  falsos negativos nas 30.000 que estão: 158
+
+filtro novo, "popular" sem parar:
+  8 cópias entram (2b = 8), a 9ª estoura 500 kicks
+  ocupação 0,0137% e insert "outra" → FULL
+<span class="hl">com "insere só se contains der NÃO": count = 1</span></pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>O que a remoção devolve</h3><p>Tirar metade das chaves derrubou a ocupação para 45,8% e o falso positivo pela metade (0,181% para 0,0902%), sem nenhum falso negativo. O Bloom na mesma memória não remove: fica com as 60.000 e 0,188%. Um Bloom com contadores de 4 bits removeria, mas gastaria 52,48 bits por chave contra 13,11 do cuckoo.</p></div>
+    <div class="note"><h3>Reconstruir ainda é melhor, se der</h3><p>Um Bloom refeito só com as 30.000 chaves, usando os mesmos bits, cai para 0,0006%: com o dobro de bits por chave, o Bloom melhora exponencialmente, e o cuckoo só linearmente. A remoção ganha quando você não tem as chaves para reconstruir ou não pode parar para isso.</p></div>
+    <div class="note"><h3>Remover o que não entrou apaga outra chave</h3><p>Das 200.000 remoções de chaves ausentes, 158 acharam um fingerprint igual no mesmo par de buckets e o apagaram. Cada uma virou um falso negativo: o filtro passou a dizer NÃO para 158 chaves que estão no conjunto. É a única forma de um cuckoo filter dar falso negativo.</p></div>
+    <div class="note"><h3>Repetir a mesma chave trava o filtro</h3><p>Cada cópia ocupa um slot dos mesmos dois buckets. Cabem 2b = 8; a 9ª estoura os kicks e o filtro inteiro, com 0,0137% de ocupação, passa a recusar qualquer chave. Inserir só quando <code>contains</code> der NÃO resolve, e é o que o <code>CF.ADDNX</code> do RedisBloom faz.</p></div>
+    <div class="note"><h3>Contagem aproximada</h3><p><code>count</code> soma as cópias do fingerprint nos dois buckets: deu 3 para uma chave inserida 3 vezes. Erra para cima quando outra chave colide (20 de 30.000 chaves com uma inserção tiveram count maior que 1) e para em 2b. Serve para "vi mais de uma vez?", não para contar de verdade. Para frequências, o Count-Min Sketch do <a href="23-hyperloglog-count-min.html">exemplo 23</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="mem-h">
+  <span class="eyebrow">Cenário 5</span>
+  <h2 id="mem-h">Quantas vezes a consulta vai à memória</h2>
+  <p>Num filtro que não cabe no cache do processador, cada linha de cache lida (64 bytes) é um acesso aleatório à RAM, de dezenas a centenas de nanossegundos. O Bloom padrão espalha os k bits pelo array inteiro. O cuckoo lê dois buckets. O Bloom em blocos põe os k bits de cada chave numa linha só.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>estrutura (12,63 bits por chave)</th><th>falso positivo</th><th>linhas lidas, chave presente</th><th>linhas lidas, chave ausente</th></tr></thead>
+    <tbody>
+      <tr class="us"><td>cuckoo b = 4, f = 12</td><td>0,180%</td><td>1,51 (1,42 buckets)</td><td>2,12 (2,00 buckets)</td></tr>
+      <tr><td>Bloom k = 9</td><td>0,228%</td><td>9,00</td><td>2,03</td></tr>
+      <tr><td>Bloom em blocos de 512 bits</td><td>0,494%</td><td>1,00</td><td>1,00</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">249.037 chaves, a mesma memória nas três; buckets de 48 bits empacotados em sequência, por isso um bucket às vezes atravessa duas linhas. 200.000 consultas a chaves presentes e 1.000.000 a ausentes.</p>
+  <div class="notes">
+    <div class="note"><h3>Chave presente: 1,51 × 9</h3><p>Uma chave que está no filtro faz o Bloom ler todas as k linhas. No cuckoo, 58% das chaves presentes resolvem no primeiro bucket, porque a inserção prefere <code>i1</code> e só os kicks as levam para <code>i2</code>.</p></div>
+    <div class="note"><h3>Chave ausente: empate</h3><p>O Bloom para no primeiro bit zero, e com metade dos bits ligados isso acontece em média na 2ª posição: 2,03 linhas. O cuckoo sempre lê os dois buckets. Se o filtro serve para barrar chaves ausentes, os dois custam quase o mesmo.</p></div>
+    <div class="note"><h3>Bloom em blocos troca bits por acessos</h3><p>Uma linha por consulta, sempre, mas o falso positivo mais que dobra (0,494% contra 0,228%), porque as chaves de um bloco competem pelos mesmos 512 bits. É o desenho que o RocksDB usa para seus filtros por arquivo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="grow-h">
+  <span class="eyebrow">Cenário 6</span>
+  <h2 id="grow-h">Crescer sem ter as chaves</h2>
+  <p>Uma tabela hash comum dobra de tamanho e redistribui as chaves. O cuckoo filter não tem as chaves, só fingerprints, e o bucket de cada um depende de <code>m</code>: dobrar a tabela exigiria saber bits do hash que foram jogados fora. As saídas são abrir filtros novos em cascata ou reconstruir a partir da fonte.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>começa com 4.096 slots, chegam 100.000 chaves</th><th>filtros</th><th>bits por chave</th><th>falso positivo</th><th>buckets lidos (ausente)</th><th>inserções feitas</th></tr></thead>
+    <tbody>
+      <tr><td>sabendo o total (32.768 buckets, 76%)</td><td>1</td><td>15,73</td><td>0,147%</td><td>2</td><td>100.000</td></tr>
+      <tr><td>cascata, dobra e mantém f = 12</td><td>5</td><td>15,24</td><td><span class="pill bad">0,874%</span></td><td>10</td><td>100.000</td></tr>
+      <tr><td>cascata, dobra e +1 bit (f = 12…16)</td><td>5</td><td>19,25</td><td>0,362%</td><td>10</td><td>100.000</td></tr>
+      <tr class="us"><td>reconstrói a partir da fonte (5 vezes)</td><td>1</td><td>15,73</td><td>0,147%</td><td>2</td><td>222.862</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notes">
+    <div class="note"><h3>Cascata soma falsos positivos</h3><p>Uma consulta a chave ausente passa por todos os filtros, e cada um tem sua chance de errar: com 5 filtros de f = 12, o falso positivo vai a 0,874%, quase 6 vezes o de um filtro único, e a consulta lê 10 buckets em vez de 2.</p></div>
+    <div class="note"><h3>Apertar f a cada nível ajuda pouco</h3><p>Dar um bit a mais para cada filtro novo derruba o erro para 0,362%, mas os primeiros filtros, os menores e mais cheios, continuam com f = 12 e dominam a soma. A memória sobe para 19,25 bits por chave.</p></div>
+    <div class="note"><h3>Reconstruir custa inserções, não qualidade</h3><p>Se as chaves estão num banco, refazer o filtro com o dobro de buckets a cada estouro dá o mesmo resultado de quem sabia o total, ao custo de 2,2 inserções por chave. A cascata é para quando a fonte não existe mais ou não pode ser relida.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Cenário 7</span>
+  <h2 id="cmp-h">Onde o cuckoo fica entre os filtros</h2>
+  <p>Bits por chave para cada alvo de falso positivo, pelas fórmulas da literatura (premissas no rodapé da tabela). Os filtros estáticos gastam menos, mas exigem o conjunto inteiro na construção e não aceitam inserções depois.</p>
+  <div class="table-wrap"><table class="num">
+    <thead><tr><th>filtro</th><th>ε = 1%</th><th>ε = 0,1%</th><th>ε = 0,01%</th><th>insere depois de pronto</th><th>remove</th><th>acessos por consulta</th></tr></thead>
+    <tbody>
+      <tr><td>limite teórico, log2(1/ε)</td><td>6,64</td><td>9,97</td><td>13,29</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td>Bloom (<a href="17-bloom-filter.html">exemplo 17</a>)</td><td>9,57</td><td>14,35</td><td>19,13</td><td>sim</td><td>não</td><td>k aleatórios</td></tr>
+      <tr><td>Bloom com contadores de 4 bits</td><td>38,27</td><td>57,40</td><td>76,54</td><td>sim</td><td>sim</td><td>k aleatórios</td></tr>
+      <tr class="us"><td>cuckoo, b = 4 a 95%</td><td>10,53</td><td>13,68</td><td>17,89</td><td>sim, até encher</td><td>sim</td><td>até 2</td></tr>
+      <tr><td>cuckoo semi-sort</td><td>9,47</td><td>12,63</td><td>16,84</td><td>sim, até encher</td><td>sim</td><td>até 2</td></tr>
+      <tr><td>quotient filter</td><td>13,33</td><td>17,33</td><td>22,67</td><td>sim, até encher</td><td>sim</td><td>1 região contígua</td></tr>
+      <tr><td>XOR filter</td><td>8,61</td><td>12,30</td><td>17,22</td><td>não (estático)</td><td>não</td><td>3</td></tr>
+      <tr><td>binary fuse</td><td>7,88</td><td>11,25</td><td>15,75</td><td>não (estático)</td><td>não</td><td>3</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Premissas: Bloom 1,44·log2(1/ε); contadores de 4 bits por posição; cuckoo com f = ⌈log2(8/ε)⌉ a 95%; quotient filter com ⌈log2(1/ε)⌉ + 3 bits por slot a 75%; XOR 1,23·⌈log2(1/ε)⌉; binary fuse 1,125·⌈log2(1/ε)⌉. São ordens de grandeza para comparar desenhos, não medições.</p>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Descrições conservadoras, do que é público e estável. Os detalhes mudam entre versões; confira a documentação da que você usa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Fan, Andersen, Kaminsky, Mitzenmacher · CoNEXT 2014</span><h3>"Practically better than Bloom"</h3>
+      <p>O artigo que propôs o filtro: <b>partial-key cuckoo hashing</b>, buckets de 4 slots, ocupação perto de 95% e a variante <b>semi-sort</b>, que economiza 1 bit por chave ordenando os fingerprints do bucket. É dele a afirmação de que o cuckoo gasta menos que o Bloom quando o alvo de falso positivo fica abaixo de uns 3% (cenário 3).</p></div>
+    <div class="case"><span class="who">Implementação de referência dos autores (C++)</span><h3>Bits por item como parâmetro</h3>
+      <p>O tamanho do fingerprint é um parâmetro de compilação, o número de kicks é limitado a <b>500</b> e há uma tabela empacotada com semi-sort como opção. Também guarda o último expulso numa reserva quando a cadeia de kicks estoura, o mesmo truque do <code>victim</code> desta demo.</p></div>
+    <div class="case"><span class="who">Redis Stack · RedisBloom</span><h3>Cuckoo filter como comando</h3>
+      <p><code>CF.RESERVE</code> cria o filtro com capacidade, tamanho de bucket, limite de iterações e fator de expansão; <code>CF.ADD</code>, <code>CF.ADDNX</code>, <code>CF.DEL</code> e <code>CF.COUNT</code> fazem o resto. Quando enche, abre um <b>sub-filtro</b>: é a cascata do cenário 6, com o mesmo custo de consulta e de erro. A documentação avisa que remover um item que nunca entrou pode causar falso negativo.</p></div>
+    <div class="case"><span class="who">MemC3 · NSDI 2013 (mesmo grupo)</span><h3>A ideia antes do filtro</h3>
+      <p>Um memcached com <b>cuckoo hashing otimista</b> no lugar do hash encadeado. Cada bucket guarda <b>tags</b> curtas, além do ponteiro para o item, para descartar a maioria das comparações sem ler a chave. O cuckoo filter é essa tabela sem os ponteiros: só as tags.</p></div>
+    <div class="case"><span class="who">RocksDB</span><h3>Por que um LSM prefere filtro estático</h3>
+      <p>Cada arquivo SST é imutável, então o filtro dele nunca precisa de inserção nem remoção depois de pronto. O RocksDB usa <b>Bloom em blocos</b>, uma linha de cache por chave (cenário 5), e oferece o <b>Ribbon filter</b>, estático e mais econômico em bits, que custa mais CPU para construir. Cuckoo resolveria um problema que o SST não tem; o LSM em si está no <a href="18-lsm-tree.html">exemplo 18</a>.</p></div>
+    <div class="case"><span class="who">Padrão comum · dedup com janela</span><h3>"Já vi este evento?" com expiração</h3>
+      <p>Guardar IDs de eventos das últimas horas e removê-los quando expiram é o caso clássico para um filtro com remoção. Na prática, muitas equipes preferem <b>rotacionar filtros</b> por janela de tempo (um por hora, descarta o mais velho) e evitam a remoção, justamente pelo risco de remover o que não entrou (cenário 4). Dedup exato fica no <a href="../messaging/14-exactly-once.html">exemplo 14</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o que esta página estuda. Os padrões aparecem só onde são estáveis e bem conhecidos; confira a documentação da versão que você usa.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>RedisBloom</td><td class="param"><code>CF.RESERVE key capacity</code></td><td>capacidade estimada; define o número de buckets do primeiro filtro</td><td>obrigatório</td><td>subdimensionar e depender da expansão: cada sub-filtro soma consultas e falso positivo (cenário 6)</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>BUCKETSIZE</code></td><td>slots por bucket (o b desta página)</td><td>2</td><td>aumentar b enche mais (cenário 2), mas cada consulta compara mais fingerprints: o falso positivo cresce com 2b</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>MAXITERATIONS</code></td><td>limite de kicks antes de declarar o filtro cheio</td><td>20</td><td>valor baixo para de encher cedo: com 10 kicks e b = 4, a primeira falha veio em 71,8%</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>EXPANSION</code></td><td>quanto maior é cada sub-filtro novo em relação ao anterior</td><td>1</td><td>expansão pequena gera muitos sub-filtros pequenos, e a consulta passa por todos</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>CF.ADDNX</code> × <code>CF.ADD</code></td><td>inserir só se ainda não estiver × inserir sempre</td><td>—</td><td>usar <code>CF.ADD</code> com chaves repetidas: 2b cópias e o filtro trava (cenário 4)</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>CF.DEL</code></td><td>remove uma cópia do fingerprint</td><td>—</td><td>remover o que nunca entrou: 158 falsos negativos em 200.000 tentativas no cenário 4</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>CF.COUNT</code></td><td>contagem aproximada das cópias</td><td>—</td><td>tratar como contador exato: erra para cima com colisões e para em 2b</td></tr>
+      <tr><td>RedisBloom</td><td class="param"><code>BF.RESERVE key error_rate capacity</code></td><td>Bloom com alvo de erro e capacidade, para comparar</td><td>expansão 2</td><td>escolher Bloom e depois precisar remover: não dá sem reconstruir</td></tr>
+      <tr><td>Referência C++</td><td class="param">bits por item (template)</td><td>tamanho do fingerprint, o f desta página</td><td>—</td><td>escolher f sem olhar b: o erro é ≈ 2b·α/2<sup>f</sup>, e não 1/2<sup>f</sup></td></tr>
+      <tr><td>Referência C++</td><td class="param">limite de kicks</td><td>cadeia máxima antes da reserva</td><td>500</td><td>esperar que subir o limite resolva um filtro subdimensionado: de 500 para 2.000 ganhou 1 ponto (cenário 2)</td></tr>
+      <tr><td>Referência C++</td><td class="param">tabela semi-sort</td><td>−1 bit por chave com b = 4, ordenando os fingerprints do bucket</td><td>desligada</td><td>esquecer o custo de CPU para codificar e decodificar o bucket a cada acesso</td></tr>
+      <tr><td>Guava</td><td class="param"><code>BloomFilter.create(funnel, n, fpp)</code></td><td>Bloom em memória na JVM; sem remoção</td><td><code>fpp</code> 0.03</td><td>passar de <code>n</code> inserções: o erro sobe sem aviso</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>NewBloomFilterPolicy(bits_per_key)</code> · <code>NewRibbonFilterPolicy</code></td><td>filtro por SST: Bloom em blocos ou Ribbon</td><td>sem filtro</td><td>abrir um banco grande sem filtro: cada busca por chave ausente lê disco em cada nível</td></tr>
+      <tr><td>seu código</td><td class="param"><code>m</code> potência de 2</td><td>o XOR do bucket alternativo só fica dentro da tabela com máscara</td><td>—</td><td>arredondar m para baixo e operar acima de 95%, ou para cima e desperdiçar quase metade</td></tr>
+      <tr><td>seu código</td><td class="param">hash e semente</td><td>definem fingerprint e buckets; precisam ir junto com o filtro salvo</td><td>—</td><td>trocar de hash numa versão nova e carregar um filtro antigo: tudo vira NÃO</td></tr>
+    </tbody>
+  </table></div>
+  <p class="hint">Em telas estreitas, role a tabela para o lado.</p>
+</section>
+
+<section aria-labelledby="pr-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="pr-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Dimensione para ~90%, não 95%</h3><p>A primeira falha veio entre 96,2% e 96,8% nas 5 tabelas, mas entre 95% e a falha a inserção custou 47 kicks em média e 499 no pior caso. Folga de 5 a 10 pontos mantém a cauda da inserção curta.</p></div>
+    <div class="note"><h3>Monitore ocupação e reserva</h3><p>Exponha a ocupação e um contador de inserções que estouraram kicks. Uma reserva ocupada quer dizer que o filtro parou de aceitar chaves; isso precisa virar alerta, não uma exceção engolida.</p></div>
+    <div class="note"><h3>Só remova o que entrou</h3><p>Remoção correta exige uma fonte de verdade: o banco, o log de eventos. Se a remoção vem de uma entrada não confiável, um "remover" errado apaga a chave de outra pessoa, e o filtro passa a dizer NÃO para quem está.</p></div>
+    <div class="note"><h3>Chaves vindas de fora pedem hash com segredo</h3><p>Com o hash público, quem controla as chaves consegue gerar muitas com o mesmo par de buckets e travar o filtro com poucas inserções. Se as chaves vêm de usuários, use um hash com chave secreta (como SipHash) e não exponha a semente.</p></div>
+    <div class="note"><h3>Salvar e carregar é barato</h3><p>O filtro é um array de fingerprints mais os parâmetros (m, b, f, hash, semente). Dá para serializar e carregar sem refazer nada. Sem os parâmetros, o array não serve para nada.</p></div>
+    <div class="note"><h3>Filtro é otimização, não verdade</h3><p>O caminho sem filtro precisa continuar correto: o filtro só evita trabalho. Se ele se perde ou é reconstruído, o sistema deve ficar mais lento, nunca errado. É a mesma regra do <a href="17-bloom-filter.html">exemplo 17</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que um cuckoo filter faz que um Bloom filter não faz?</summary>
+    <p>Remove chaves, apagando uma cópia do fingerprint. Também lê no máximo dois buckets por consulta e, com alvo de falso positivo baixo, gasta menos memória. No cenário 4, tirar metade das chaves dividiu o falso positivo por 2 sem nenhum falso negativo; o Bloom na mesma memória ficou preso nas 60.000.</p>
+    <p class="fu"><b>Follow-up:</b> e o Bloom com contadores? Remove também, mas com contadores de 4 bits gasta 4 vezes a memória: 52,48 bits por chave contra 13,11 no mesmo erro.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o cuckoo "é melhor que o Bloom" sem condição. Com alvo de 3% ou mais, o Bloom gasta menos bits (cenário 3).</p></details>
+  <details><summary>Como se calcula o segundo bucket, e por que XOR?</summary>
+    <p><code>i2 = i1 XOR hash(fp)</code>, com m potência de 2. Como o XOR é a própria inversa, <code>alt(i2) = i1</code>: um fingerprint expulso pode ir para o outro bucket sem que o filtro conheça a chave original, que ele não guarda.</p>
+    <p class="fu"><b>Follow-up:</b> por que <code>hash(fp)</code> e não o próprio fp? Com fingerprints pequenos, <code>i1 XOR fp</code> deixaria o segundo bucket sempre perto do primeiro, e kicks ficariam presos numa vizinhança.</p>
+    <p class="pit"><b>Erro comum:</b> usar <code>mod m</code> com m qualquer e XOR: o resultado pode cair fora da tabela, ou a volta não dar no bucket original.</p></details>
+  <details><summary>Por que a inserção pode falhar, e o que acontece então?</summary>
+    <p>Quando os dois buckets estão cheios e a cadeia de kicks passa de maxKicks sem achar vaga. Com b = 4 e 500 kicks, isso aconteceu perto de 96,6% de ocupação. A demo guarda o último expulso numa reserva, para não perder nenhuma chave, e passa a recusar inserções.</p>
+    <p class="fu"><b>Follow-up:</b> e se jogasse fora o último expulso? Uma chave confirmada viraria falso negativo, o que quebra a promessa do filtro.</p>
+    <p class="pit"><b>Erro comum:</b> achar que a falha só vem com o filtro cheio. Com chaves repetidas, ela veio com 0,0137% de ocupação (cenário 4).</p></details>
+  <details><summary>De que depende a taxa de falso positivo?</summary>
+    <p>Do tamanho do fingerprint f, do número de slots por bucket b e da ocupação α: cerca de 2b·α/2<sup>f</sup>. Com b = 4, α = 95% e f = 12, a fórmula dá 0,185% e o medido foi 0,180%. Remover chaves reduz α e, junto, o erro.</p>
+    <p class="fu"><b>Follow-up:</b> quantos bits por chave isso custa? f/α: 12,63 bits por chave para f = 12.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que o erro é 1/2<sup>f</sup>. Cada consulta compara com até 2b fingerprints, então é 8 vezes isso com b = 4.</p></details>
+  <details><summary>Um cuckoo filter pode dar falso negativo?</summary>
+    <p>Não, enquanto só se remove o que foi inserido e a reserva é consultada. Remover uma chave que nunca entrou pode apagar o fingerprint igual de outra chave: 158 remoções erradas viraram 158 falsos negativos no cenário 4.</p>
+    <p class="fu"><b>Follow-up:</b> como se proteger? Remover só a partir de uma fonte de verdade, ou trocar remoção por rotação de filtros.</p>
+    <p class="pit"><b>Erro comum:</b> dizer "nunca, como no Bloom". A remoção é justamente o que abre essa porta.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que buckets de 4 slots são o padrão?</summary>
+    <p>Com 1 slot a primeira falha vem em 51,1%; com 2, em 87,4%; com 4, em 96,6%; com 8, em 99,0%. De 4 para 8 o ganho é de 2,4 pontos, e o erro dobra no mesmo f, porque cada consulta compara com 16 fingerprints em vez de 8. Para manter o erro, seria 1 bit a mais por fingerprint, mais do que os 2,4 pontos pagam.</p>
+    <p class="fu"><b>Follow-up:</b> e o RedisBloom, que usa 2 por padrão? Troca ocupação por erro menor e consultas mais baratas; com 2 slots o filtro trava perto de 87%.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar b para "caber mais" sem compensar f.</p></details>
+  <details><summary>Quando o Bloom gasta menos memória que o cuckoo?</summary>
+    <p>Quando o alvo de falso positivo é alto. Pela conta do cenário 3, o cuckoo simples só fica mais barato abaixo de ε ≈ 0,352%; com semi-sort, abaixo de ε ≈ 2,31%. Na medição com a mesma memória, o Bloom ganhou até 10,5 bits por chave e o cuckoo a partir de 12,6.</p>
+    <p class="fu"><b>Follow-up:</b> por que a virada? Cada bit de fingerprint divide o erro por 2 a 1,05 bit por chave; no Bloom, dividir por 2 custa 1,44 bit. O cuckoo paga uma taxa fixa (o log2 de 2b) e depois ganha na inclinação.</p>
+    <p class="pit"><b>Erro comum:</b> repetir "abaixo de 3%" sem dizer que é com semi-sort.</p></details>
+  <details><summary>Por que não dá para simplesmente dobrar a tabela quando enche?</summary>
+    <p>Porque o filtro não guarda as chaves, e o bucket de cada fingerprint num filtro com 2m buckets depende de um bit do hash que foi descartado. Sobram filtros em cascata ou reconstruir a partir da fonte. No cenário 6, a cascata com 5 filtros teve 0,874% de erro e 10 buckets lidos por consulta; reconstruir deu 0,147% e 2 buckets, com 2,2 inserções por chave.</p>
+    <p class="fu"><b>Follow-up:</b> e guardar bits extras do hash? É possível em algumas variantes, mas cada bit guardado é memória a mais por chave, e o fingerprint efetivo encolhe a cada dobra.</p>
+    <p class="pit"><b>Erro comum:</b> projetar o filtro como se fosse um <code>HashMap</code> que cresce sozinho.</p></details>
+  <details><summary>O que acontece se a mesma chave for inserida muitas vezes?</summary>
+    <p>Cada cópia ocupa um slot dos mesmos dois buckets. Cabem 2b = 8; a 9ª estoura os kicks e o filtro inteiro fica cheio, com 0,0137% de ocupação. Por isso a inserção costuma ser "só se ainda não estiver" (<code>CF.ADDNX</code>).</p>
+    <p class="fu"><b>Follow-up:</b> e se eu precisar contar? <code>count</code> chega até 2b e erra para cima com colisões; contagem de verdade é com Count-Min Sketch.</p>
+    <p class="pit"><b>Erro comum:</b> usar o cuckoo filter como multiconjunto sem limite.</p></details>
+  <details><summary>Por que a consulta do cuckoo é mais amigável ao cache?</summary>
+    <p>Ele lê dois buckets de 48 bits; o Bloom padrão lê k posições espalhadas. Para uma chave presente, 1,51 linha de cache contra 9,00 (k = 9). Para chave ausente quase empatam (2,12 contra 2,03), porque o Bloom para no primeiro zero.</p>
+    <p class="fu"><b>Follow-up:</b> e o Bloom em blocos? Uma linha sempre, ao preço de mais que dobrar o erro: 0,494% contra 0,228% na mesma memória.</p>
+    <p class="pit"><b>Erro comum:</b> comparar só bits por chave e esquecer que o gargalo pode ser latência de memória.</p></details>
+
+  <h3 class="iv-group">Follow-ups de desenho</h3>
+  <details><summary>Desenhe um "já vi este evento?" para IDs das últimas 24 horas.</summary>
+    <p>Um filtro com remoção permite inserir ao chegar e remover ao expirar, mas a remoção precisa vir de uma lista confiável do que entrou em cada hora. Mais simples: 24 filtros, um por hora, consultando todos e descartando o mais velho; não há remoção, ao custo de 24 consultas e da soma dos erros.</p>
+    <p class="fu"><b>Follow-up:</b> e o falso positivo? Um evento novo pode ser descartado como repetido. Se isso não é aceitável, o filtro só serve para pular a checagem exata quando der NÃO.</p>
+    <p class="pit"><b>Erro comum:</b> remover pelo ID que chegou de novo, sem saber se foi aquele que entrou.</p></details>
+  <details><summary>O número de chaves vai crescer, mas você não sabe quanto. Como dimensiona?</summary>
+    <p>Se as chaves estão numa fonte relida com facilidade, comece pequeno e reconstrua com o dobro de buckets quando passar de ~90%: o resultado final é igual ao de quem sabia o total. Se não, cascata com f crescendo a cada nível, sabendo que o erro e o custo de consulta somam (cenário 6).</p>
+    <p class="fu"><b>Follow-up:</b> onde fica o filtro durante a reconstrução? Monte o novo ao lado e troque o ponteiro quando ficar pronto; o antigo atende enquanto isso.</p>
+    <p class="pit"><b>Erro comum:</b> deixar a expansão automática resolver e só descobrir os 5 sub-filtros quando a latência sobe.</p></details>
+  <details><summary>Num LSM, por arquivo, você usaria cuckoo, Bloom ou XOR?</summary>
+    <p>O SST é imutável: o filtro é construído uma vez com todas as chaves e nunca muda. Isso favorece filtros estáticos (Bloom em blocos, Ribbon, XOR), que gastam menos bits e não pagam pelo que o cuckoo oferece: inserção e remoção depois de pronto.</p>
+    <p class="fu"><b>Follow-up:</b> e o memtable? Ele muda, mas mora em memória e já é uma estrutura de busca: um filtro ali raramente compensa.</p>
+    <p class="pit"><b>Erro comum:</b> escolher o cuckoo por "suportar remoção" num lugar em que nada é removido.</p></details>
+  <details><summary>Como compartilhar um filtro entre vários serviços?</summary>
+    <p>Ou centraliza (um Redis com RedisBloom, uma ida pela rede por consulta), ou distribui cópias somente leitura geradas de uma fonte (o filtro serializado é só um array e seus parâmetros). Com escrita em vários lugares, particione por chave para que cada chave tenha um dono, como no <a href="../partitioning/04-consistent-hashing.html">exemplo 04</a>.</p>
+    <p class="fu"><b>Follow-up:</b> dá para juntar dois cuckoo filters? Não de forma simples: os mesmos buckets podem transbordar. Bloom com o mesmo tamanho e hash junta com OR.</p>
+    <p class="pit"><b>Erro comum:</b> mandar cópias com hash ou semente diferentes entre versões do serviço.</p></details>
+  <details><summary>Um atacante consegue piorar o seu filtro?</summary>
+    <p>Com hash público, sim: gerando chaves com o mesmo par de buckets, enche esses buckets e força estouros de kicks com poucas inserções, como as chaves repetidas do cenário 4. Com remoção exposta, pode até apagar fingerprints de outros. Use hash com chave secreta e não deixe entradas externas removerem.</p>
+    <p class="fu"><b>Follow-up:</b> e o Bloom? Também sofre, de outro jeito: chaves escolhidas para ligar muitos bits sobem o falso positivo de todo mundo.</p>
+    <p class="pit"><b>Erro comum:</b> tratar FNV, Murmur ou xxHash como proteção. Eles servem para espalhar, não para resistir a quem escolhe as chaves.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tabelas em memória; hash FNV-1a de 64 bits com mistura final (o mesmo da página 17); escolha das vítimas por SplitMix64 com sementes fixas (89 e 8900 a 8904); chaves sintéticas (<code>k-0…</code>, <code>t0-0…</code>, consultas <code>q-0…</code>); 1.000.000 de consultas a chaves ausentes para cada falso positivo medido. Linha de cache de 64 bytes no cenário 5. O cenário 7 usa fórmulas da literatura, não medições. A saída é a mesma em toda execução. O simulador reproduz em JavaScript o cenário 1 e o cenário 2 com a mesma lógica de <code>CuckooHash</code> e <code>CuckooFilter</code>.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/storage/cuckoo/CuckooFilterDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=89</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  // ---------- núcleo: CuckooHash.java + CuckooFilter.java, bit a bit ----------
+  const MASK = (1n << 64n) - 1n;
+  const enc = new TextEncoder();
+  const fnv = (b, seed) => { let h = seed; for (const x of b) { h ^= BigInt(x); h = (h * 0x100000001b3n) & MASK; } return h; };
+  const fmix = (h) => { h ^= h >> 33n; h = (h * 0xff51afd7ed558ccdn) & MASK; h ^= h >> 33n; h = (h * 0xc4ceb9fe1a85ec53n) & MASK; h ^= h >> 33n; return h; };
+  const hash64 = (key) => fmix(fnv(enc.encode(key), 0xcbf29ce484222325n));
+  const altCache = new Map();
+  function altHash(fp) { let v = altCache.get(fp); if (v === undefined) { v = fmix(BigInt(fp)); altCache.set(fp, v); } return v; }
+  function makeRng(seed) {
+    let s = BigInt.asUintN(64, BigInt(seed));
+    return { below(n) {
+      s = (s + 0x9e3779b97f4a7c15n) & MASK; let z = s;
+      z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & MASK;
+      z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & MASK;
+      z = z ^ (z >> 31n);
+      return Number(z % BigInt(n));
+    } };
+  }
+  function newFilter(m, b, f, maxKicks, seed) {
+    const F = { m, b, f, maxKicks, t: new Int32Array(m * b), rng: makeRng(seed), count: 0, kicks: 0, victim: null, trace: null };
+    const mm = BigInt(m - 1), fm = (1n << BigInt(f)) - 1n;
+    F.alt = (i, fp) => i ^ Number(altHash(fp) & mm);
+    F.key = (k) => { const h = hash64(k); let fp = Number((h >> 32n) & fm); if (fp === 0) fp = 1; const i1 = Number(h & mm); return { fp, i1, i2: F.alt(i1, fp) }; };
+    const put = (i, fp) => { for (let s = 0; s < b; s++) if (F.t[i * b + s] === 0) { F.t[i * b + s] = fp; return true; } return false; };
+    const has = (i, fp) => { for (let s = 0; s < b; s++) if (F.t[i * b + s] === fp) return true; return false; };
+    function insertFp(fp, i1) {
+      if (F.victim) return "FULL";
+      const i2 = F.alt(i1, fp);
+      if (put(i1, fp) || put(i2, fp)) { F.count++; return "OK"; }
+      let i = F.rng.below(2) === 0 ? i1 : i2;
+      for (let n = 0; n < maxKicks; n++) {
+        const slot = F.rng.below(b), old = F.t[i * b + slot];
+        F.t[i * b + slot] = fp; F.kicks++;
+        const to = F.alt(i, old);
+        if (F.trace) F.trace.push({ fp: old, from: i, to, slot });
+        fp = old; i = to;
+        if (put(i, fp)) { F.count++; return "OK"; }
+      }
+      F.victim = { fp, i }; F.count++;
+      return "STASHED";
+    }
+    F.insert = (k) => { const x = F.key(k); return insertFp(x.fp, x.i1); };
+    F.where = (fp, i1, i2) => has(i1, fp) ? i1 : (has(i2, fp) ? i2 : -1);
+    F.contains = (k) => { const x = F.key(k); let reads = 1; if (has(x.i1, x.fp)) return { in: true, reads };
+      if (x.i2 !== x.i1) { reads++; if (has(x.i2, x.fp)) return { in: true, reads }; }
+      const v = F.victim; return { in: !!v && v.fp === x.fp && (v.i === x.i1 || v.i === x.i2), reads }; };
+    const rm = (i, fp) => { for (let s = 0; s < b; s++) if (F.t[i * b + s] === fp) { F.t[i * b + s] = 0; return true; } return false; };
+    F.del = (k) => { const x = F.key(k), v = F.victim;
+      if (v && v.fp === x.fp && (v.i === x.i1 || v.i === x.i2)) { F.victim = null; F.count--; return "removed"; }
+      if (rm(x.i1, x.fp) || rm(x.i2, x.fp)) { F.count--; if (F.victim) { const w = F.victim; F.victim = null; F.count--; insertFp(w.fp, w.i); return "removed+victim"; } return "removed"; }
+      return "missing"; };
+    return F;
+  }
+
+  const $ = (id) => document.getElementById(id);
+  const hex = (v) => v.toString(16).padStart(2, "0");
+  const fmt = (x, d) => x.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+  // arredonda meio para cima, como String.format do Java
+  const fix = (x, d) => { const p = Math.pow(10, d); return fmt(Math.floor(x * p + 0.5 + 1e-9) / p, d); };
+
+  // ---------- abas ----------
+  const tabs = [["tabA", "panA"], ["tabB", "panB"]];
+  tabs.forEach(([t, p]) => $(t).addEventListener("click", () => {
+    tabs.forEach(([t2, p2]) => { $(t2).setAttribute("aria-selected", String(t2 === t)); $(p2).hidden = t2 !== t; });
+  }));
+
+  // ---------- aba A: passo a passo (cenário 1) ----------
+  const ROTEIRO = ["gato", "cachorro", "peixe", "coelho", "papagaio", "cavalo", "vaca", "ovelha", "pato", "galinha", "porco", "cabra", "tartaruga", "burro", "pombo", "ganso", "peru"];
+  const ABSENT = ["hamster", "lobo", "raposa", "urso", "tigre", "leão", "zebra", "girafa", "macaco", "camelo", "foca", "baleia", "golfinho", "coruja", "águia", "pinguim", "sapo", "cobra", "lagarto", "formiga", "abelha", "borboleta", "esquilo", "castor", "lontra", "texugo", "alce", "búfalo", "rinoceronte", "hipopótamo"];
+  let F, next, inserted, hl, logLines;
+
+  function reset() {
+    F = newFilter(+$("aM").value, +$("aB").value, +$("aF").value, 500, 89);
+    next = 0; inserted = []; hl = null; logLines = ["chave        fp   i1  i2  resultado"];
+    msg("idle", "Filtro vazio. Clique em \"Inserir " + ROTEIRO[0] + "\" para começar o roteiro.");
+    render();
+  }
+  function msg(kind, text) { const el = $("aMsg"); el.className = "msg " + kind; el.textContent = text; }
+  const pad = (s, n) => (s + " ".repeat(n)).slice(0, Math.max(n, s.length));
+  const fpw = () => Math.ceil(F.f / 4);
+  const hx = (v) => v.toString(16).padStart(Math.max(2, fpw()), "0");
+
+  function doInsert(key) {
+    F.trace = [];
+    const x = F.key(key), r = F.insert(key), tr = F.trace; F.trace = null;
+    let where;
+    if (r === "FULL") { where = "recusada: filtro cheio (reserva ocupada)"; msg("bad", `${key} recusada: a reserva já está ocupada, o filtro não aceita mais chaves até uma remoção.`); }
+    else if (r === "STASHED") { where = `${tr.length} kicks sem lugar: entrou, o último expulso (${hx(F.victim.fp)}) foi para a reserva`; msg("warn", `${key} estourou ${tr.length} kicks. Entrou, mas o último expulso (${hx(F.victim.fp)}) ficou na reserva: o filtro está cheio.`); inserted.push(key); }
+    else if (tr.length === 0) { const w = F.where(x.fp, x.i1, x.i2); where = "bucket " + w; msg("ok", `${key}: fp ${hx(x.fp)}, buckets ${x.i1} e ${x.i2}. Entrou direto no bucket ${w}.`); inserted.push(key); }
+    else { where = `${tr.length} kick(s): ` + tr.map((m) => `${hx(m.fp)} ${m.from}→${m.to}`).join("  ");
+      msg("ok", `${key}: buckets ${x.i1} e ${x.i2} cheios. ${tr.length} kick(s): ` + tr.map((m) => `${hx(m.fp)} sai do ${m.from} e vai para o ${m.to}`).join("; ") + "."); inserted.push(key); }
+    logLines.push(`${pad(key, 12)} ${hx(x.fp)}  ${String(x.i1).padStart(2)}  ${String(x.i2).padStart(2)}  ${where}`);
+    hl = { i1: x.i1, i2: x.i2, fp: x.fp, moved: tr.map((m) => ({ b: m.to, fp: m.fp })).concat([{ b: tr.length ? tr[0].from : -1, fp: x.fp }]) };
+    render();
+  }
+  function doContains(key) {
+    const x = F.key(key), r = F.contains(key), real = inserted.includes(key);
+    const verdict = !r.in ? "NÃO está (certeza)" : (real ? "TALVEZ → está mesmo" : "TALVEZ → FALSO POSITIVO");
+    logLines.push(`  ${pad(key, 10)} fp ${hx(x.fp)} buckets ${x.i1}/${x.i2} → ${verdict} (${r.reads} bucket(s) lido(s))`);
+    msg(!r.in ? "idle" : (real ? "ok" : "warn"), `${key}: ${verdict}. Leu ${r.reads} bucket(s).` + (r.in && !real ? ` Outra chave tem fp ${hx(x.fp)} no mesmo par de buckets.` : ""));
+    hl = { i1: x.i1, i2: x.i2, fp: x.fp, moved: [] }; render();
+    return r.in && !real;
+  }
+  function doDelete(key) {
+    const x = F.key(key), had = !!F.victim, r = F.del(key), real = inserted.includes(key);
+    if (r === "missing") { msg("idle", `${key}: fingerprint ${hx(x.fp)} não está nos buckets ${x.i1}/${x.i2}. Nada removido.`); logLines.push(`  delete ${key} → não achado`); }
+    else {
+      if (real) inserted.splice(inserted.indexOf(key), 1);
+      const back = had && !F.victim ? `; a reserva voltou para a tabela (${F.count} de ${F.m * F.b} slots, sem reserva)` : "";
+      logLines.push(`  delete ${key} → removido${back}`);
+      msg(real ? "ok" : "bad", real ? `${key} removido${back}.` : `${key} nunca entrou, mas um fingerprint igual (${hx(x.fp)}) no mesmo par de buckets foi apagado: a chave dona dele virou falso negativo.`);
+    }
+    hl = { i1: x.i1, i2: x.i2, fp: -1, moved: [] }; render();
+  }
+  function render() {
+    const slots = F.m * F.b, inTable = F.count - (F.victim ? 1 : 0);
+    $("aLoad").textContent = `${inTable} de ${slots}` + (F.victim ? " + 1" : "");
+    $("aKicks").textContent = String(F.kicks);
+    $("aVictim").textContent = F.victim ? `${hx(F.victim.fp)} (bucket ${F.victim.i})` : "vazia";
+    $("aState").textContent = F.victim ? "cheio" : "aceita chaves";
+    let g = "";
+    for (let i = 0; i < F.m; i++) {
+      const c = hl && (i === hl.i1 || i === hl.i2) ? (i === hl.i1 ? " c1" : " c2") : "";
+      let sl = "";
+      for (let s = 0; s < F.b; s++) {
+        const v = F.t[i * F.b + s];
+        let cls = v === 0 ? "empty" : "";
+        if (v && hl && hl.fp === v && (i === hl.i1 || i === hl.i2)) cls = "hit";
+        else if (v && hl && hl.moved.some((m) => m.b === i && m.fp === v)) cls = "mv";
+        sl += `<span class="${cls}">${v === 0 ? "--" : hx(v)}</span>`;
+      }
+      const tag = hl && i === hl.i1 ? (hl.i1 === hl.i2 ? " · i1 = i2" : " · i1") : (hl && i === hl.i2 ? " · i2" : "");
+      g += `<div class="bk${c}"><span class="ix">bucket ${i}${tag}</span><div class="sl">${sl}</div></div>`;
+    }
+    $("aGrid").innerHTML = g;
+    $("aLog").textContent = logLines.join("\n");
+    $("aLog").scrollTop = $("aLog").scrollHeight;
+    $("aNext").textContent = next < ROTEIRO.length ? "Inserir " + ROTEIRO[next] : "Roteiro concluído";
+    $("aNext").disabled = next >= ROTEIRO.length;
+  }
+  $("aNext").addEventListener("click", () => { if (next < ROTEIRO.length) doInsert(ROTEIRO[next++]); });
+  $("aAll").addEventListener("click", () => { while (next < ROTEIRO.length) { doInsert(ROTEIRO[next++]); if (F.victim) break; } });
+  $("aFp").addEventListener("click", () => {
+    for (let n = 0; n < 5000; n++) {
+      const q = n < ABSENT.length ? ABSENT[n] : "bicho-" + (n - ABSENT.length + 1);
+      if (inserted.includes(q)) continue;
+      const x = F.key(q), r = F.contains(q);
+      if (r.in) { doContains(q); logLines.push(`  ${n + 1} ausentes testados até achar um.`); $("aLog").textContent = logLines.join("\n"); return; }
+    }
+    msg("idle", "Nenhum falso positivo em 5.000 chaves ausentes. Encha mais o filtro ou use menos bits de fingerprint.");
+  });
+  const keyVal = () => $("aKey").value.trim();
+  $("aIns").addEventListener("click", () => { if (keyVal()) doInsert(keyVal()); });
+  $("aHas").addEventListener("click", () => { if (keyVal()) doContains(keyVal()); });
+  $("aDel").addEventListener("click", () => { if (keyVal()) doDelete(keyVal()); });
+  ["aM", "aB", "aF"].forEach((id) => $(id).addEventListener("change", reset));
+  $("aReset").addEventListener("click", reset);
+  reset();
+
+  // ---------- aba B: até onde enche (cenário 2) ----------
+  function runB() {
+    const b = +$("bB").value, mk = +$("bK").value, slots = 65536, trials = 5;
+    const edges = [0, 0.5, 0.8, 0.9, 0.95, 1.01], names = ["0–50%", "50–80%", "80–90%", "90–95%", "95% até a falha"];
+    const kb = [0, 0, 0, 0, 0], ib = [0, 0, 0, 0, 0], mb = [0, 0, 0, 0, 0];
+    let sum = 0, mn = 1, mx = 0, kick = 0, keys = 0;
+    for (let t = 0; t < trials; t++) {
+      const C = newFilter(slots / b, b, 16, mk, 8900 + t);
+      for (let i = 0; ; i++) {
+        const load = C.count / slots; let band = 0; while (load >= edges[band + 1]) band++;
+        const k0 = C.kicks, r = C.insert("t" + t + "-" + i);
+        if (r !== "OK") { const l = (C.count - 1) / slots; sum += l; mn = Math.min(mn, l); mx = Math.max(mx, l); kick += C.kicks / (i + 1); keys += C.count - 1; break; }
+        kb[band] += C.kicks - k0; ib[band]++; mb[band] = Math.max(mb[band], C.kicks - k0);
+      }
+    }
+    $("bLoad").textContent = fix(sum / trials * 100, 1) + "%";
+    $("bRange").textContent = fix(mn * 100, 1) + "–" + fix(mx * 100, 1) + "%";
+    $("bKpi").textContent = fix(kick / trials, 2);
+    $("bN").textContent = Math.round(keys / trials).toLocaleString("pt-BR");
+    let rows = "";
+    names.forEach((nm, i) => { if (ib[i]) rows += `<tr><td>${nm}</td><td>${ib[i].toLocaleString("pt-BR")}</td><td>${fix(kb[i] / ib[i], 2)}</td><td>${mb[i]}</td></tr>`; });
+    $("bBands").tBodies[0].innerHTML = rows;
+    const m = $("bMsg");
+    m.className = "msg " + (sum / trials > 0.9 ? "ok" : (sum / trials > 0.7 ? "warn" : "bad"));
+    m.textContent = `Com b = ${b} e maxKicks = ${mk}, a primeira falha veio em média com ${fix(sum / trials * 100, 1)}% dos slots ocupados.` +
+      (mk === 0 ? " Sem kicks, cada chave só tem os dois buckets: a primeira colisão dupla já para tudo." : "");
+  }
+  $("bRun").addEventListener("click", () => { $("bMsg").className = "msg idle"; $("bMsg").textContent = "Enchendo…"; setTimeout(runB, 20); });
+
+  // ---------- gráfico: falso positivo × bits por chave (cenário 3) ----------
+  const D = [[4, 4.21, 40.8, 13.2], [6, 6.32, 11.5, 4.87], [8, 8.42, 2.94, 1.76], [10, 10.53, 0.746, 0.635], [12, 12.63, 0.180, 0.228], [14, 14.74, 0.0468, 0.0868], [16, 16.84, 0.0134, 0.0278]];
+  (function chart() {
+    const svg = $("fprChart").querySelector("svg"), tip = $("fprTip");
+    const W = 760, H = 330, L = 64, R = 120, T = 16, B = 44;
+    const x = (v) => L + (v - 4) / (17 - 4) * (W - L - R);
+    const y = (p) => T + (Math.log10(100) - Math.log10(p)) / (Math.log10(100) - Math.log10(0.01)) * (H - T - B);
+    let s = "";
+    [100, 10, 1, 0.1, 0.01].forEach((p) => { s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(p)}" y2="${y(p)}"/><text class="axis-t" x="${L - 8}" y="${y(p) + 4}" text-anchor="end">${p.toLocaleString("pt-BR")}%</text>`; });
+    [4, 6, 8, 10, 12, 14, 16].forEach((v) => { s += `<text class="axis-t" x="${x(v)}" y="${H - B + 18}" text-anchor="middle">${v}</text>`; });
+    s += `<text class="axis-t" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">bits por chave</text>`;
+    s += `<text class="axis-t" x="${L}" y="${T - 4}">falso positivo (log)</text>`;
+    const line = (col, c) => D.map((d, i) => (i ? "L" : "M") + x(d[1]).toFixed(1) + "," + y(d[c]).toFixed(1)).join(" ");
+    s += `<path class="ln" d="${line("b", 3)}" style="stroke:var(--s-bloom)"/><path class="ln" d="${line("c", 2)}" style="stroke:var(--s-cuckoo)"/>`;
+    D.forEach((d) => { s += `<circle class="dot" cx="${x(d[1])}" cy="${y(d[3])}" r="4.5" style="fill:var(--s-bloom)"/><circle class="dot" cx="${x(d[1])}" cy="${y(d[2])}" r="4.5" style="fill:var(--s-cuckoo)"/>`; });
+    const last = D[D.length - 1];
+    s += `<text class="lbl" x="${x(last[1]) + 10}" y="${y(last[2]) + 4}">cuckoo</text><text class="lbl" x="${x(last[1]) + 10}" y="${y(last[3]) + 4}">Bloom</text>`;
+    s += `<line class="xh" id="fprXh" x1="0" x2="0" y1="${T}" y2="${H - B}" style="opacity:0"/>`;
+    s += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="fprHit"/>`;
+    svg.insertAdjacentHTML("beforeend", s);
+    const hit = $("fprHit"), xh = $("fprXh");
+    const pct = (v) => v.toLocaleString("pt-BR", { maximumSignificantDigits: 3 }) + "%";
+    function show(ev) {
+      const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
+      let best = D[0]; D.forEach((d) => { if (Math.abs(x(d[1]) - px) < Math.abs(x(best[1]) - px)) best = d; });
+      xh.setAttribute("x1", x(best[1])); xh.setAttribute("x2", x(best[1])); xh.style.opacity = 1;
+      tip.innerHTML = `f = ${best[0]} · ${best[1].toLocaleString("pt-BR")} bits/chave<br><i style="background:var(--s-cuckoo)"></i>cuckoo ${pct(best[2])}<br><i style="background:var(--s-bloom)"></i>Bloom ${pct(best[3])}`;
+      const tx = x(best[1]) * r.width / W;
+      tip.style.left = Math.min(Math.max(0, tx + 12), r.width - 190) + "px"; tip.style.top = "20px"; tip.style.opacity = 1;
+    }
+    hit.addEventListener("pointermove", show); hit.addEventListener("pointerdown", show);
+    hit.addEventListener("pointerleave", () => { tip.style.opacity = 0; xh.style.opacity = 0; });
+  })();
+
+  window.cuckooSim = {
+    insertAll() { $("aAll").click(); return { log: $("aLog").textContent, grid: [...F.t].map(hex).join(" "), victim: F.victim }; },
+    runB(b, k) { $("bB").value = String(b); $("bK").value = String(k); runB(); return { load: $("bLoad").textContent, range: $("bRange").textContent, kpi: $("bKpi").textContent, bands: $("bBands").tBodies[0].innerText }; },
+    log: () => $("aLog").textContent,
+    click: (id) => $(id).click(),
+  };
+})();
+</script>
+</html>
