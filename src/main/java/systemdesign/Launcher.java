@@ -86,7 +86,9 @@ import systemdesign.storage.objectstorage.ObjectStorageDemo;
 import systemdesign.storage.queryoptimizer.QueryOptimizerDemo;
 import systemdesign.storage.sketches.SketchesDemo;
 import systemdesign.storage.vectorsearch.VectorSearchDemo;
+import systemdesign.traffic.apigateway.ApiGatewayDemo;
 import systemdesign.traffic.auth.AuthDemo;
+import systemdesign.traffic.authorization.AuthorizationDemo;
 import systemdesign.traffic.cdn.CdnDemo;
 import systemdesign.traffic.connectionpool.ConnectionPoolDemo;
 import systemdesign.traffic.discovery.DiscoveryDemo;
@@ -211,7 +213,9 @@ public final class Launcher {
             new Example("89", "cuckoo", "Cuckoo filter", "storage/89-cuckoo-filter.html", CuckooFilterDemo::main),
             new Example("90", "query-optimizer", "Otimizador de consultas (custo, joins, estatísticas)", "storage/90-query-optimizer.html", QueryOptimizerDemo::main),
             new Example("91", "pregel", "Processamento de grafos / PageRank (Pregel)", "dataprocessing/91-graph-processing.html", PregelDemo::main),
-            new Example("92", "chaos", "Chaos engineering", "resilience/92-chaos-engineering.html", ChaosDemo::main)
+            new Example("92", "chaos", "Chaos engineering", "resilience/92-chaos-engineering.html", ChaosDemo::main),
+            new Example("93", "api-gateway", "API gateway e BFF", "traffic/93-api-gateway.html", ApiGatewayDemo::main),
+            new Example("94", "authorization", "Autorização: RBAC × ABAC × ReBAC (Zanzibar)", "traffic/94-authorization-zanzibar.html", AuthorizationDemo::main)
     );
 
     private Launcher() {

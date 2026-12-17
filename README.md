@@ -122,6 +122,8 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 | 90 | Otimizador de consultas (custo, joins, estatísticas) | `storage/queryoptimizer`                              | [docs](docs/storage/90-query-optimizer.html) |
 | 91 | Processamento de grafos / PageRank (Pregel) | `dataprocessing/pregel`                               | [docs](docs/dataprocessing/91-graph-processing.html) |
 | 92 | Chaos engineering             | `resilience/chaos`                                    | [docs](docs/resilience/92-chaos-engineering.html) |
+| 93 | API gateway e BFF             | `traffic/apigateway`                                  | [docs](docs/traffic/93-api-gateway.html) |
+| 94 | Autorização: RBAC × ABAC × ReBAC (Zanzibar) | `traffic/authorization`                               | [docs](docs/traffic/94-authorization-zanzibar.html) |
 
 ## Estrutura
 

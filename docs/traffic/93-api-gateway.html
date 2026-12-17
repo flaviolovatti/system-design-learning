@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>API Gateway e BFF</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: família visual da série, acento índigo do tema tráfego (exemplos 05, 45, 46, 53, 67, 69).
+   Simulador de agregação no topo; depois o que o gateway faz (arquitetura) → roteamento (simulador 2) → cadeia de filtros → agregação → BFF × GraphQL → retry → gateway compartilhado → borda × interno × mesh → comparação → código → mercado → configurações → produção → entrevista → rodando o exemplo. */
+:root {
+  --bg: #F2F3F8; --surface: #FFFFFF; --fg: #171C2E; --muted: #5B6178; --line: #D6D9E6;
+  --accent: #4B55C8; --accent-soft: #E2E4F8; --ok: #1B8656; --ok-soft: #DDF1E6;
+  --bad: #C13838; --bad-soft: #F8E0E0; --warn: #A86A00; --warn-soft: #F8EBCF; --code-bg: #E9EBF3;
+  --n1: #C0640F; --c-a: #4B55C8; --c-slow: #C0640F;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E111C; --surface: #161A29; --fg: #E3E6F0; --muted: #969CB4; --line: #2A3045;
+    --accent: #8F98FF; --accent-soft: #1F2348; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #111421; --n1: #F0974D; --c-a: #7680EE; --c-slow: #D47C34;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E111C; --surface: #161A29; --fg: #E3E6F0; --muted: #969CB4; --line: #2A3045;
+  --accent: #8F98FF; --accent-soft: #1F2348; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #111421; --n1: #F0974D; --c-a: #7680EE; --c-slow: #D47C34;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 80px; }
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--fg); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; }
+.control { flex: 1 1 200px; min-width: 0; }
+.sim > .control { flex: none; }
+.control label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.control output { font-family: var(--font-mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat.bad .n { color: var(--bad); }
+.conns { display: flex; flex-wrap: wrap; gap: 3px; }
+.conns i { width: 12px; height: 12px; border-radius: 3px; background: var(--bg); border: 1px solid var(--line); }
+.conns i.busy { background: var(--accent); border-color: var(--accent); }
+.conns i.slow { background: var(--bad); border-color: var(--bad); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.waterfall { display: flex; flex-direction: column; gap: 3px; font-family: var(--font-mono); font-size: 0.7rem; }
+.wrow { display: grid; grid-template-columns: 2.6em minmax(0, 1fr) 4.4em; gap: 8px; align-items: center; }
+.wbar { height: 10px; background: var(--bg); border-radius: 3px; position: relative; overflow: hidden; }
+.wbar i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--c-a); border-radius: 3px; }
+.wbar i.slow { background: var(--c-slow); }
+.wrow .t { text-align: right; color: var(--muted); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .box-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .box-bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 1.5; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 2; }
+svg .fill-acc { fill: var(--c-a); } svg .fill-slow { fill: var(--c-slow); } svg .fill-line { fill: var(--line); } svg .fill-bad { fill: var(--bad); }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre { margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0; font-variant-ligatures: none; }
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; min-width: 10em; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+.mix { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); }
+.mix i { display: block; height: 100%; }
+.mix .m-ok { background: var(--ok); } .mix .m-warn { background: var(--warn); } .mix .m-bad { background: var(--bad); }
+.wbar b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); }
+.wbar i.cut { background: repeating-linear-gradient(45deg, var(--warn) 0 4px, transparent 4px 7px); }
+.wbar i.fail { background: var(--bad); }
+.wrow.w5 { grid-template-columns: 7.5em minmax(0, 1fr) 4.4em; }
+.rgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 640px) { .rgrid { grid-template-columns: minmax(0, 1fr); } }
+.rbox { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rbox .l { font-size: 0.75rem; color: var(--muted); }
+.rbox .n { font-family: var(--font-mono); font-size: 0.95rem; font-weight: 600; overflow-wrap: anywhere; }
+.rbox.bad { border-color: var(--bad); background: var(--bad-soft); }
+.rbox.ok { border-color: var(--ok); background: var(--ok-soft); }
+input[type="text"] { font: 0.9rem var(--font-mono); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); width: 100%; max-width: 100%; min-width: 0; font-variant-ligatures: none; }
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 0.88rem; }
+table.routes td { font-family: var(--font-mono); font-size: 0.78rem; }
+table.routes tr.m td { background: var(--bg); }
+table.routes tr.w1 td:first-child, table.routes tr.w2 td:first-child { font-weight: 600; }
+table.routes .tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-size: 0.68rem; }
+table.routes .tag.a { background: var(--bad-soft); color: var(--bad); }
+table.routes .tag.b { background: var(--ok-soft); color: var(--ok); }
+pre.out { background: var(--surface); border: 1px solid var(--line); font-size: 0.72rem; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">Todos os exemplos</a>
+    <a href="05-load-balancer.html">05 · Load balancer</a>
+    <a href="45-cdn-edge-cache.html">45 · CDN e cache na borda</a>
+    <a href="46-service-discovery.html">46 · Service discovery e balanceamento global</a>
+    <a href="53-tail-latency.html">53 · Latência de cauda</a>
+    <a href="67-session-vs-jwt.html">67 · Sessão × JWT</a>
+    <a href="69-connection-pooling.html">69 · Connection pooling</a>
+    <a href="93-api-gateway.html" aria-current="page">93 · API gateway</a>
+    <a href="94-authorization-zanzibar.html">94 · Autorização e Zanzibar</a>
+  </nav>
+  <span class="eyebrow">System design · exemplo 93 · tráfego</span>
+  <h1>API gateway e BFF</h1>
+  <p class="lede">O <strong>API gateway</strong> é a porta de entrada das APIs: escolhe para qual serviço vai cada requisição e faz, num só lugar, o que todo serviço precisaria repetir (autenticação, limites, timeouts, CORS, request id). Também pode juntar várias chamadas numa resposta só. O <strong>BFF</strong> (backend for frontend) é um gateway feito para um tipo de cliente, como o app do celular, que devolve só o que aquela tela usa. O risco dos dois é o mesmo: virar o ponto por onde tudo passa e onde todo mundo coloca lógica.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma página de produto montada pelo gateway</h2>
+  <p>O gateway chama 5 serviços para montar a página: catálogo e, com o SKU dele, estoque; preço; avaliações e recomendações. Os três primeiros são essenciais; os dois últimos, opcionais. Escolha como o gateway espera por eles. O simulador roda 20.000 páginas com o mesmo modelo e a mesma semente da demo em Java (premissas: medianas de 18, 12, 10, 35 e 55 ms, variação log-normal e caudas lentas raras), então com as recomendações em 5% os números batem com o cenário 3.</p>
+  <div class="sim">
+    <div class="seg" role="group" aria-label="Estratégia">
+      <button type="button" data-st="SEQ" aria-pressed="false">sequencial</button>
+      <button type="button" data-st="ALL" aria-pressed="false">paralelo, espera todos</button>
+      <button type="button" data-st="BUD" aria-pressed="true">paralelo com orçamento</button>
+    </div>
+    <div class="controls">
+      <div class="control"><label for="bud">orçamento da página <output id="budOut">120 ms</output></label><input type="range" id="bud" min="40" max="600" step="10" value="120"></div>
+      <div class="control"><label for="tail">recomendações lentas (× 12) <output id="tailOut">5%</output></label><input type="range" id="tail" min="0" max="15" step="1" value="5"></div>
+    </div>
+    <div class="msg ok" id="fanMsg" aria-live="polite"></div>
+    <div class="stats">
+      <div class="stat"><span class="l">p50</span><span class="n" id="fP50">—</span></div>
+      <div class="stat" id="stF99"><span class="l">p99</span><span class="n" id="fP99">—</span></div>
+      <div class="stat"><span class="l">p99,9</span><span class="n" id="fP999">—</span></div>
+      <div class="stat"><span class="l">completa</span><span class="n" id="fOk">—</span></div>
+      <div class="stat"><span class="l">parcial (sem opcional)</span><span class="n" id="fPart">—</span></div>
+      <div class="stat" id="stFErr"><span class="l">erro (essencial estourou)</span><span class="n" id="fErr">—</span></div>
+    </div>
+    <div>
+      <div class="mix" id="mix" aria-hidden="true"><i class="m-ok"></i><i class="m-warn"></i><i class="m-bad"></i></div>
+      <div class="legend" style="margin-top:6px"><span><i style="background:var(--ok)"></i>completa</span><span><i style="background:var(--warn)"></i>parcial</span><span><i style="background:var(--bad)"></i>erro</span></div>
+    </div>
+    <div>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <span class="hint" id="pageLbl">página 1 de 20.000</span>
+        <span class="seg"><button type="button" id="nextPage">outra página</button><button type="button" id="slowPage">uma página lenta</button></span>
+      </div>
+      <div class="waterfall" id="wf" aria-label="Linha do tempo das chamadas de uma página"></div>
+      <div class="legend" style="margin-top:6px"><span><i style="background:var(--c-a)"></i>essencial</span><span><i style="background:var(--c-slow)"></i>opcional</span><span><i style="background:repeating-linear-gradient(45deg,var(--warn) 0 4px,transparent 4px 7px)"></i>cortado pelo orçamento</span><span><i style="background:var(--fg);width:3px"></i>orçamento</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) "paralelo, espera todos": o p50 cai de 141 para 62 ms, mas o p99 continua perto de 1 s. (2) orçamento de 120 ms: p99 de 122 ms, com 8,8% das páginas sem algum opcional. (3) orçamento de 40 ms: o essencial começa a estourar e as páginas viram erro. (4) recomendações lentas em 0% e depois em 15%.</p>
+</section>
+
+<section aria-labelledby="what-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="what-h">O que o gateway faz, e em que ordem</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 940 360" role="img" aria-label="Clientes web e app passam pela borda (CDN, WAF, TLS), depois pelo API gateway, que aplica em ordem request id, CORS, autenticação, rate limit e transformação do corpo, escolhe a rota e pode agregar. Atrás dele ficam os BFFs e os serviços, que conversam entre si por sidecars de um service mesh.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="box" x="16" y="60" width="96" height="40" rx="8"/><text class="t-title" x="64" y="85" text-anchor="middle">navegador</text>
+<rect class="box" x="16" y="120" width="96" height="40" rx="8"/><text class="t-title" x="64" y="145" text-anchor="middle">app</text>
+<rect class="box" x="16" y="180" width="96" height="40" rx="8"/><text class="t-title" x="64" y="205" text-anchor="middle">parceiro</text>
+<path class="edge" d="M112 80 L150 130" marker-end="url(#a1)"/><path class="edge" d="M112 140 L150 140" marker-end="url(#a1)"/><path class="edge" d="M112 200 L150 150" marker-end="url(#a1)"/>
+<rect class="box-soft" x="152" y="100" width="100" height="80" rx="8"/><text class="t-title" x="202" y="128" text-anchor="middle">borda</text><text class="t-small" x="202" y="148" text-anchor="middle">CDN · WAF</text><text class="t-small" x="202" y="164" text-anchor="middle">TLS · DDoS</text>
+<path class="edge-acc" d="M252 140 L282 140" marker-end="url(#a2)"/>
+<rect class="box-accent" x="284" y="30" width="370" height="230" rx="10"/>
+<text class="t-accent" x="300" y="52">API GATEWAY · FilterChain → Router → FanOut</text>
+<rect class="box" x="300" y="66" width="104" height="30" rx="5"/><text class="t-mono" x="352" y="86" text-anchor="middle">request id</text>
+<rect class="box" x="412" y="66" width="70" height="30" rx="5"/><text class="t-mono" x="447" y="86" text-anchor="middle">CORS</text>
+<rect class="box" x="490" y="66" width="70" height="30" rx="5"/><text class="t-mono" x="525" y="86" text-anchor="middle">authn</text>
+<rect class="box" x="568" y="66" width="74" height="30" rx="5"/><text class="t-mono" x="605" y="86" text-anchor="middle">limite</text>
+<text class="t-small" x="300" y="116">cada filtro pode responder e parar a cadeia: 204, 401, 429</text>
+<rect class="box" x="300" y="128" width="160" height="30" rx="5"/><text class="t-mono" x="380" y="148" text-anchor="middle">corpo: validar/mudar</text>
+<rect class="box" x="468" y="128" width="174" height="30" rx="5"/><text class="t-mono" x="555" y="148" text-anchor="middle">rota: host·path·header</text>
+<rect class="box" x="300" y="172" width="342" height="30" rx="5"/><text class="t-mono" x="471" y="192" text-anchor="middle">timeout · retry idempotente · agregação</text>
+<text class="t-small" x="300" y="226">sem estado: N réplicas atrás do balanceador da borda;</text>
+<text class="t-small" x="300" y="244">configuração versionada, não lógica de negócio</text>
+<path class="edge" d="M654 100 L700 70" marker-end="url(#a1)"/><path class="edge" d="M654 140 L700 140" marker-end="url(#a1)"/><path class="edge" d="M654 190 L700 210" marker-end="url(#a1)"/>
+<rect class="box-soft" x="702" y="44" width="110" height="46" rx="8"/><text class="t-title" x="757" y="64" text-anchor="middle">BFF web</text><text class="t-small" x="757" y="82" text-anchor="middle">agrega para a web</text>
+<rect class="box-soft" x="702" y="116" width="110" height="46" rx="8"/><text class="t-title" x="757" y="136" text-anchor="middle">BFF app</text><text class="t-small" x="757" y="154" text-anchor="middle">corta campos</text>
+<rect class="box" x="702" y="190" width="110" height="40" rx="8"/><text class="t-title" x="757" y="215" text-anchor="middle">pedidos</text>
+<rect class="box" x="826" y="44" width="98" height="40" rx="8"/><text class="t-title" x="875" y="69" text-anchor="middle">catálogo</text>
+<rect class="box" x="826" y="120" width="98" height="40" rx="8"/><text class="t-title" x="875" y="145" text-anchor="middle">preço</text>
+<rect class="box" x="826" y="190" width="98" height="40" rx="8"/><text class="t-title" x="875" y="215" text-anchor="middle">estoque</text>
+<path class="edge" d="M812 67 L824 64" marker-end="url(#a1)"/><path class="edge" d="M812 139 L824 140" marker-end="url(#a1)"/>
+<line x1="284" y1="290" x2="924" y2="290" stroke="var(--line)" stroke-dasharray="4 4"/>
+<text class="t-accent" x="300" y="312">LESTE-OESTE · SERVICE MESH</text>
+<text class="t-small" x="300" y="332">serviço ↔ sidecar ↔ sidecar ↔ serviço: mTLS, retry, métricas por chamada, sem passar pelo gateway (cenário 7)</text>
+<text class="t-small" x="300" y="350">o gateway cuida do tráfego norte-sul (de fora para dentro)</text>
+</svg>
+    </div>
+    <figcaption>As responsabilidades transversais ficam no gateway porque são iguais para todas as rotas. As classes da demo seguem o mesmo caminho: <code>FilterChain</code> (cenário 2), <code>Router</code> (cenário 1), <code>FanOut</code> (cenário 3) e <code>SharedGateway</code> (cenário 6). Os algoritmos de rate limiting estão nos exemplos <a href="../ratelimiting/01-rate-limiter-token-bucket.html">01</a> e <a href="../ratelimiting/79-distributed-rate-limiting.html">79</a>; o token, no <a href="67-session-vs-jwt.html">67</a>.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="route-h">
+  <span class="eyebrow">Saída real do ApiGatewayDemo · Cenário 1</span>
+  <h2 id="route-h">Roteamento: a primeira rota que casa × a mais específica</h2>
+  <p>A tabela de rotas casa host, prefixo de path e cabeçalhos. Se o gateway usa a primeira rota declarada que casa, a ordem do arquivo vira regra de negócio: uma rota genérica declarada cedo engole as específicas. A precedência da Gateway API do Kubernetes resolve: host exato antes de curinga, depois o prefixo mais longo, depois mais cabeçalhos exigidos. Mude a requisição abaixo; o roteador é o mesmo do <code>Router.java</code>.</p>
+  <div class="sim">
+    <div class="controls">
+      <div class="control"><label for="rHost">host</label><select id="rHost"><option>api.loja.com</option><option>parceiros.loja.com</option></select></div>
+      <div class="control"><label for="rPath">path</label><input type="text" id="rPath" value="/pedidos/42" spellcheck="false" autocomplete="off"></div>
+      <div class="control"><label for="rUser">id do usuário (canário de /carrinho)</label><input type="text" id="rUser" value="u-1" spellcheck="false" autocomplete="off"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="rHdr"> enviar <code>X-Api-Version: 2</code></label>
+    <div class="seg" role="group" aria-label="Exemplos de requisição">
+      <button type="button" data-rq="api.loja.com|/pedidos/42|1">versão 2</button>
+      <button type="button" data-rq="api.loja.com|/pedidos/relatorios/mensal|0">relatórios</button>
+      <button type="button" data-rq="parceiros.loja.com|/produtos/9|0">host de parceiros</button>
+      <button type="button" data-rq="api.loja.com|/v2/produtos/9|0">/v2 com rewrite</button>
+      <button type="button" data-rq="api.loja.com|/produtosx|0">/produtosx</button>
+      <button type="button" data-rq="api.loja.com|/carrinho|0">/carrinho</button>
+    </div>
+    <div class="rgrid">
+      <div class="rbox" id="rA"><span class="l">primeira que casa (ordem de declaração)</span><span class="n" id="rAOut">—</span></div>
+      <div class="rbox" id="rB"><span class="l">mais específica (host → prefixo → cabeçalhos)</span><span class="n" id="rBOut">—</span></div>
+    </div>
+    <div class="table-wrap"><table class="routes">
+      <thead><tr><th>rota</th><th>host</th><th>prefixo</th><th>cabeçalho</th><th>upstream</th></tr></thead>
+      <tbody id="rTable"></tbody>
+    </table></div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>requisição</th><th>primeira que casa</th><th>mais específica</th></tr></thead>
+      <tbody>
+        <tr><td><code>api.loja.com/pedidos/42</code></td><td><code>pedidos-v1</code></td><td><code>pedidos-v1</code></td></tr>
+        <tr><td><code>api.loja.com/pedidos/42</code> + <code>X-Api-Version: 2</code></td><td><span class="pill bad">pedidos-v1</span></td><td><span class="pill ok">pedidos-v2</span></td></tr>
+        <tr><td><code>api.loja.com/pedidos/relatorios/mensal</code></td><td><span class="pill bad">pedidos-v1</span></td><td><span class="pill ok">relatorios</span></td></tr>
+        <tr><td><code>parceiros.loja.com/produtos/9</code></td><td><span class="pill bad">catalogo-v1</span></td><td><span class="pill ok">parceiros-api</span></td></tr>
+        <tr><td><code>api.loja.com/v2/produtos/9</code></td><td><code>catalogo-v2 /produtos/9</code></td><td><code>catalogo-v2 /produtos/9</code></td></tr>
+        <tr><td><code>api.loja.com/produtosx</code></td><td>404</td><td>404</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>3 de 6 no upstream errado</h3><p>Com a primeira que casa, <code>/pedidos</code>, declarada primeiro, engole a versão 2 e os relatórios, e o host de parceiros cai no catálogo. Ninguém percebe até alguém reordenar o arquivo.</p></div>
+    <div class="note"><h3>Prefixo por segmento</h3><p><code>/produtosx</code> não casa <code>/produtos</code>. Prefixo de texto puro manda rotas novas para o serviço errado sem erro nenhum.</p></div>
+    <div class="note"><h3>Versão no path ou no cabeçalho</h3><p><code>/v2/produtos</code> é explícito e fácil de cachear; o gateway remove o <code>/v2</code> antes de repassar. <code>X-Api-Version</code> deixa a URL estável, mas exige que caches variem pelo cabeçalho.</p></div>
+    <div class="note"><h3>Canário por usuário</h3><p>5% por hash FNV-1a do id: de 10.000 usuários, 508 (5,08%) caem no canário, e nenhum troca de lado entre duas chamadas. Sortear por requisição faria a mesma pessoa alternar entre versões.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="chain-h">
+  <span class="eyebrow">Saída real do ApiGatewayDemo · Cenário 2</span>
+  <h2 id="chain-h">Cadeia de filtros: a ordem decide o custo e o que quebra</h2>
+  <p>Cada plugin custa CPU e pode encerrar a requisição. Premissas de CPU por filtro: access log 30 µs, request id 5 µs, CORS 10 µs, authn com JWT local 150 µs, rate limit 20 µs, validação e transformação do corpo 400 µs. Tráfego de 100.000 requisições (semente 93): 72.060 válidas, 20.013 com token inválido, 2.930 preflights CORS e 4.997 acima do limite.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 210" role="img" aria-label="Ordem A: log, request id, corpo, authn, limite, CORS. O preflight sem token leva 401 no authn e o corpo é processado antes de rejeitar tokens inválidos. Ordem B: request id, CORS, authn, limite, corpo e log na volta. O preflight é respondido pelo CORS e tokens inválidos param no authn antes do corpo.">
+<defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="16" y="22">ORDEM A · 60,76 s DE CPU</text>
+<rect class="box-soft" x="16" y="34" width="90" height="30" rx="5"/><text class="t-mono" x="61" y="54" text-anchor="middle">log</text>
+<rect class="box-soft" x="116" y="34" width="90" height="30" rx="5"/><text class="t-mono" x="161" y="54" text-anchor="middle">id</text>
+<rect class="box-bad" x="216" y="34" width="120" height="30" rx="5"/><text class="t-mono" x="276" y="54" text-anchor="middle">corpo 400 µs</text>
+<rect class="box" x="346" y="34" width="100" height="30" rx="5"/><text class="t-mono" x="396" y="54" text-anchor="middle">authn</text>
+<rect class="box" x="456" y="34" width="90" height="30" rx="5"/><text class="t-mono" x="501" y="54" text-anchor="middle">limite</text>
+<rect class="box" x="556" y="34" width="90" height="30" rx="5"/><text class="t-mono" x="601" y="54" text-anchor="middle">CORS</text>
+<path class="edge" d="M396 64 L396 84" marker-end="url(#a3)"/><text class="t-bad" x="404" y="98">401 para 20.013 tokens inválidos e para 2.930 preflights</text>
+<text class="t-small" x="16" y="98">quem é rejeitado já pagou 585 µs</text>
+<line x1="16" y1="114" x2="904" y2="114" stroke="var(--line)"/>
+<text class="t-accent" x="16" y="138">ORDEM B · 49,43 s DE CPU</text>
+<rect class="box-soft" x="16" y="150" width="90" height="30" rx="5"/><text class="t-mono" x="61" y="170" text-anchor="middle">id</text>
+<rect class="box-accent" x="116" y="150" width="90" height="30" rx="5"/><text class="t-mono" x="161" y="170" text-anchor="middle">CORS</text>
+<rect class="box-accent" x="216" y="150" width="100" height="30" rx="5"/><text class="t-mono" x="266" y="170" text-anchor="middle">authn</text>
+<rect class="box" x="326" y="150" width="90" height="30" rx="5"/><text class="t-mono" x="371" y="170" text-anchor="middle">limite</text>
+<rect class="box" x="426" y="150" width="120" height="30" rx="5"/><text class="t-mono" x="486" y="170" text-anchor="middle">corpo 400 µs</text>
+<rect class="box-soft" x="556" y="150" width="90" height="30" rx="5"/><text class="t-mono" x="601" y="170" text-anchor="middle">log (volta)</text>
+<text class="t-ok" x="660" y="160">204 no CORS para o preflight</text>
+<text class="t-ok" x="660" y="178">401 no authn: rejeitada custa 195 µs</text>
+<text class="t-small" x="16" y="202">a requisição válida custa 615 µs nas duas ordens: a diferença é o que é rejeitado cedo</text>
+</svg>
+    </div>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>ordem dos filtros</th><th>CPU total</th><th>média por req.</th><th>válida</th><th>token inválido</th><th>preflight</th></tr></thead>
+      <tbody>
+        <tr><td>A: log, id, corpo, authn, limite, CORS</td><td>60,76 s</td><td>607,6 µs</td><td>615 µs</td><td>585 µs</td><td><span class="pill bad">401</span></td></tr>
+        <tr class="us"><td>B: id, CORS, authn, limite, corpo, log</td><td>49,43 s</td><td>494,3 µs</td><td>615 µs</td><td>195 µs</td><td><span class="pill ok">204</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A ordem A gasta 23% a mais de CPU e quebra o CORS: o navegador manda o preflight (<code>OPTIONS</code>) sem credenciais, o authn responde 401 e a chamada real nunca sai. Barato e que rejeita muito vai primeiro; caro vai depois de saber que a requisição vale a pena.</p>
+  <h3>Autenticação delegada: validar no gateway ou perguntar ao provedor</h3>
+  <p>Com JWT, o gateway valida assinatura e expiração sozinho (150 µs, sem rede). Com token opaco, ele pergunta ao provedor de identidade (introspecção, premissa de +2 ms por chamada). Para 5.000 usuários e 100.000 requisições em 10 minutos:</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>estratégia</th><th>chamadas ao provedor</th><th>latência extra média</th><th>token revogado aceito por até</th></tr></thead>
+      <tbody>
+        <tr><td>introspecção a cada requisição</td><td>100.000</td><td>2,000 ms</td><td>0 s</td></tr>
+        <tr><td>cache por token de 30 s</td><td>50.705</td><td>1,014 ms</td><td>30 s</td></tr>
+        <tr class="us"><td>cache por token de 60 s</td><td>34.494</td><td>0,690 ms</td><td>60 s</td></tr>
+        <tr><td>cache por token de 300 s</td><td>9.999</td><td>0,200 ms</td><td>300 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O TTL do cache é a janela de revogação, o mesmo trade-off do JWT com <code>exp</code> curto do <a href="67-session-vs-jwt.html">exemplo 67</a>. Depois de autenticar, o gateway repassa a identidade (por exemplo, um cabeçalho <code>X-User-Id</code> ou um token interno assinado) e remove qualquer cabeçalho igual que tenha vindo de fora.</p>
+</section>
+
+<section aria-labelledby="fan-h">
+  <span class="eyebrow">Saída real do ApiGatewayDemo · Cenário 3</span>
+  <h2 id="fan-h">Agregação: esperar todos herda a cauda do mais lento</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 240" role="img" aria-label="Linha do tempo de uma página com orçamento de 120 ms, nas medianas: catálogo e estoque em sequência, preço em paralelo, avaliações e recomendações em paralelo. Uma recomendação lenta passa do orçamento e é cortada; a página sai parcial.">
+<text class="t-accent" x="16" y="22">UMA PÁGINA COM ORÇAMENTO DE 120 ms</text>
+<line x1="130" y1="36" x2="130" y2="196" stroke="var(--line)"/>
+<line x1="610" y1="30" x2="610" y2="206" stroke="currentColor" stroke-width="2"/><text class="t-mono" x="614" y="42">120 ms</text>
+<text class="t-mono" x="16" y="60">catálogo</text><rect class="fill-acc" x="130" y="48" width="72" height="16" rx="3"/>
+<text class="t-mono" x="16" y="88">estoque</text><rect class="fill-acc" x="202" y="76" width="48" height="16" rx="3"/><text class="t-small" x="256" y="89">espera o SKU do catálogo</text>
+<text class="t-mono" x="16" y="116">preço</text><rect class="fill-acc" x="130" y="104" width="40" height="16" rx="3"/>
+<text class="t-mono" x="16" y="144">avaliações</text><rect class="fill-slow" x="130" y="132" width="140" height="16" rx="3"/>
+<text class="t-mono" x="16" y="172">recomend.</text><rect class="fill-slow" x="130" y="160" width="480" height="16" rx="3"/><rect x="610" y="160" width="290" height="16" rx="3" fill="none" stroke="var(--warn)" stroke-dasharray="4 3"/><text class="t-small" x="620" y="173">uma das 5% lentas: 55 × 12 = 660 ms</text>
+<text class="t-small" x="130" y="222">medianas em escala: essencial pronto em 30 ms; a página espera os opcionais até o orçamento e sai sem recomendações</text>
+</svg>
+    </div>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>20.000 páginas</th><th>p50</th><th>p99</th><th>p99,9</th><th>completa</th><th>parcial</th><th>erro</th></tr></thead>
+      <tbody>
+        <tr><td>sequencial</td><td>140,8 ms</td><td><span class="pill bad">964,8 ms</span></td><td>1.419,4 ms</td><td>100,00%</td><td>0,00%</td><td>0,00%</td></tr>
+        <tr><td>paralelo, espera todos</td><td>61,6 ms</td><td><span class="pill bad">874,9 ms</span></td><td>1.292,8 ms</td><td>100,00%</td><td>0,00%</td><td>0,00%</td></tr>
+        <tr><td>paralelo, orçamento de 80 ms</td><td>61,6 ms</td><td>82,0 ms</td><td>82,0 ms</td><td>77,06%</td><td>21,01%</td><td><span class="pill bad">1,94%</span></td></tr>
+        <tr class="us"><td>paralelo, orçamento de 120 ms</td><td>61,6 ms</td><td>122,0 ms</td><td>122,0 ms</td><td>89,97%</td><td>8,80%</td><td>1,24%</td></tr>
+        <tr><td>paralelo, orçamento de 200 ms</td><td>61,6 ms</td><td>202,0 ms</td><td>202,0 ms</td><td>92,15%</td><td>7,59%</td><td>0,27%</td></tr>
+        <tr><td>paralelo, orçamento de 400 ms</td><td>61,6 ms</td><td>402,0 ms</td><td>402,0 ms</td><td>94,54%</td><td>5,47%</td><td>0,00%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Paralelo corta o p50, não o p99</h3><p>De 140,8 para 61,6 ms no p50, mas o p99 só cai de 964,8 para 874,9 ms: com 5 chamadas, a chance de pelo menos uma cair na cauda é alta. É a amplificação de cauda do <a href="53-tail-latency.html">exemplo 53</a>, agora dentro de uma página.</p></div>
+    <div class="note"><h3>Essencial × opcional</h3><p>Decidir o que pode faltar é decisão de produto. Sem avaliações a página ainda vende; sem preço, não. O orçamento corta os opcionais e transforma latência em página parcial.</p></div>
+    <div class="note"><h3>Orçamento curto demais</h3><p>Com 80 ms, 1,94% das páginas viram erro porque o próprio essencial passou do limite. Entre 120 e 200 ms, quase todo erro some e o p99 fica preso no orçamento.</p></div>
+    <div class="note"><h3>Repasse o prazo</h3><p>O gateway deve mandar o tempo que resta para os serviços (um cabeçalho de deadline, como faz o gRPC), para que eles parem de trabalhar numa resposta que ninguém vai esperar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="bff-h">
+  <span class="eyebrow">Saída real do ApiGatewayDemo · Cenário 4</span>
+  <h2 id="bff-h">BFF: cada cliente com a resposta do seu tamanho</h2>
+  <p>A tela inicial do app precisa de perfil, pedidos recentes, recomendações, carrinho e notificações (uma onda em paralelo) e dos detalhes dos 3 pedidos mais recentes (uma segunda onda, que depende da primeira). Premissas: 20 ms por serviço, RTT de 1 ms dentro do datacenter, 126 KB no formato completo dos serviços, 21,5 KB do que a tela do celular de fato mostra.</p>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 940 250" role="img" aria-label="Três arranjos. No primeiro, o celular faz duas ondas de chamadas pela rede móvel até os serviços. No segundo, um gateway genérico agrega e devolve o formato completo. No terceiro, um BFF do app agrega dentro do datacenter e devolve só os campos da tela.">
+<defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="16" y="22">CLIENTE CHAMA TUDO</text>
+<rect class="box" x="16" y="40" width="80" height="36" rx="8"/><text class="t-title" x="56" y="63" text-anchor="middle">app</text>
+<path class="edge" d="M96 52 L196 52" marker-end="url(#a4)"/><path class="edge" d="M96 64 L196 64" marker-end="url(#a4)"/>
+<text class="t-bad" x="100" y="94">2 ondas × 120 ms</text><text class="t-small" x="100" y="112">8 requisições · 126 KB</text>
+<rect class="box-soft" x="198" y="36" width="90" height="44" rx="8"/><text class="t-small" x="243" y="62" text-anchor="middle">5 + 3 serviços</text>
+<text class="t-bad" x="16" y="140">784 ms no 4G</text>
+<text class="t-accent" x="320" y="22">GATEWAY GENÉRICO /home</text>
+<rect class="box" x="320" y="40" width="80" height="36" rx="8"/><text class="t-title" x="360" y="63" text-anchor="middle">app</text>
+<path class="edge" d="M400 58 L460 58" marker-end="url(#a4)"/>
+<rect class="box-soft" x="462" y="36" width="96" height="44" rx="8"/><text class="t-small" x="510" y="56" text-anchor="middle">agrega para</text><text class="t-small" x="510" y="71" text-anchor="middle">todos iguais</text>
+<text class="t-small" x="404" y="98">1 ida e volta · 126 KB</text>
+<text class="t-bad" x="320" y="140">666 ms: a banda paga o payload</text>
+<text class="t-accent" x="640" y="22">BFF DO APP</text>
+<rect class="box" x="640" y="40" width="80" height="36" rx="8"/><text class="t-title" x="680" y="63" text-anchor="middle">app</text>
+<path class="edge-acc" d="M720 58 L780 58" marker-end="url(#a5)"/>
+<rect class="box-accent" x="782" y="36" width="140" height="44" rx="8"/><text class="t-small" x="852" y="56" text-anchor="middle">2 ondas a 1 ms</text><text class="t-small" x="852" y="71" text-anchor="middle">corta campos</text>
+<text class="t-small" x="724" y="98">1 ida e volta · 21,5 KB</text>
+<text class="t-ok" x="640" y="140">248 ms no 4G</text>
+<line x1="16" y1="168" x2="924" y2="168" stroke="var(--line)"/>
+<text class="t-small" x="16" y="194">tempo = idas e voltas pela rede do cliente × RTT + serviços + bytes ÷ banda.</text>
+<text class="t-small" x="16" y="214">No 4G (RTT 120 ms, 250 KB/s), cada ida e volta custa 120 ms e cada 100 KB, 400 ms. Dentro do datacenter, a mesma ida e volta custa 1 ms.</text>
+<text class="t-small" x="16" y="234">O BFF leva as idas e voltas para onde elas são baratas.</text>
+</svg>
+    </div>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>celular 4G</th><th>idas</th><th>KB</th><th>tempo</th></tr></thead>
+        <tbody>
+          <tr><td>cliente chama cada serviço</td><td>2</td><td>126,0</td><td><span class="pill bad">784 ms</span></td></tr>
+          <tr><td>endpoint /home genérico</td><td>1</td><td>126,0</td><td>666 ms</td></tr>
+          <tr class="us"><td>BFF do celular</td><td>1</td><td>21,5</td><td><span class="pill ok">248 ms</span></td></tr>
+          <tr><td>GraphQL federado</td><td>1</td><td>23,0</td><td>256 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>navegador em fibra</th><th>idas</th><th>KB</th><th>tempo</th></tr></thead>
+        <tbody>
+          <tr><td>cliente chama cada serviço</td><td>2</td><td>126,0</td><td>140 ms</td></tr>
+          <tr><td>endpoint /home genérico</td><td>1</td><td>126,0</td><td>112 ms</td></tr>
+          <tr class="us"><td>BFF web (usa o formato completo)</td><td>1</td><td>126,0</td><td>112 ms</td></tr>
+          <tr><td>GraphQL federado</td><td>1</td><td>127,5</td><td>115 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>No celular, RTT e banda mandam</h3><p>Tirar uma ida e volta economiza 120 ms (784 → 666 ms) e cortar o payload, mais ~420 ms (666 → 248 ms). O servidor gasta os mesmos 40 ms de serviços em todos os casos.</p></div>
+    <div class="note"><h3>Na fibra, quase empata</h3><p>Entre 112 e 140 ms. Um BFF web separado só se paga quando a web precisa de algo realmente diferente, não por simetria com o app.</p></div>
+    <div class="note"><h3>GraphQL federado</h3><p>O cliente pede os campos, o roteador planeja e chama os subgrafos: 23 KB e 256 ms, perto do BFF sem um backend por cliente. O preço: cache HTTP por URL deixa de funcionar, e é preciso limitar custo e profundidade das queries.</p></div>
+    <div class="note"><h3>Quem é dono do BFF</h3><p>A ideia original é que o time do cliente (app, web) mantenha o seu BFF. Um BFF compartilhado por vários clientes volta a ser o gateway genérico, com mais um salto.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="retry-h">
+  <span class="eyebrow">Saída real do ApiGatewayDemo · Cenário 5</span>
+  <h2 id="retry-h">Retry no gateway: só o que pode ser repetido</h2>
+  <p>Premissas por tentativa: 2% das requisições não conectam (o serviço não executou nada) e 3% são executadas, mas a resposta se perde (timeout do gateway depois do commit). No máximo uma nova tentativa, 10.000 <code>GET /pedidos/{id}</code> e 10.000 <code>POST /pagamentos</code>.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>política</th><th>GET ok</th><th>POST ok</th><th>tentativas</th><th>cobranças duplas</th></tr></thead>
+      <tbody>
+        <tr><td>sem retry</td><td>95,24%</td><td>94,66%</td><td>20.000</td><td>0</td></tr>
+        <tr><td>retry em toda falha</td><td>99,71%</td><td>99,76%</td><td>20.997</td><td><span class="pill bad">300</span></td></tr>
+        <tr><td>retry só em GET/PUT/DELETE; POST só se não conectou</td><td>99,71%</td><td>96,82%</td><td>20.695</td><td>0</td></tr>
+        <tr class="us"><td>retry em toda falha + <code>Idempotency-Key</code> no POST</td><td>99,71%</td><td>99,76%</td><td>20.997</td><td><span class="pill ok">0</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Timeout não quer dizer "não aconteceu"</h3><p>O gateway que repete um POST depois de um timeout cobra duas vezes: 300 cobranças duplas em 10.000. Ele não tem como saber se o serviço executou.</p></div>
+    <div class="note"><h3>Falha de conexão é segura</h3><p>Se a conexão nem abriu, nada executou, então repetir é seguro para qualquer método. É por isso que o POST sobe de 94,66% para 96,82% sem nenhuma duplicata.</p></div>
+    <div class="note"><h3>Chave de idempotência</h3><p>Com <code>Idempotency-Key</code>, o serviço guarda o resultado da primeira execução e devolve o mesmo na repetição (<a href="../messaging/14-exactly-once.html">exemplo 14</a>). Aí dá para repetir tudo: 99,76% e zero duplicatas.</p></div>
+    <div class="note"><h3>Retry em uma camada só</h3><p>Cliente, gateway, mesh e biblioteca repetindo cada um multiplicam as tentativas num serviço que já está mal. Backoff, orçamento de retry e circuit breaker estão nos exemplos <a href="../resilience/08-retry-backoff.html">08</a> e <a href="../resilience/06-circuit-breaker.html">06</a>.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="shared-h">
+  <span class="eyebrow">Saída real do ApiGatewayDemo · Cenário 6</span>
+  <h2 id="shared-h">Gateway compartilhado: uma rota lenta derruba as outras</h2>
+  <p>Premissas: o gateway aguenta 400 requisições em voo (workers, conexões de saída). <code>/produtos</code> recebe 2.000 req/s de 20 ms, <code>/pedidos</code> 500 req/s de 50 ms e <code>/relatorios</code> 50 req/s de 200 ms: pela Lei de Little, 40 + 25 + 10 = 75 em voo. Aos 10 s o serviço de relatórios passa a responder em 10 s. Conta-se de 10 a 60 s.</p>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>configuração</th><th>/produtos ok</th><th>/pedidos ok</th><th>/relatorios ok</th><th>pico em voo</th></tr></thead>
+      <tbody>
+        <tr><td>timeout de 30 s, sem limite por rota</td><td><span class="pill bad">91,35%</span></td><td><span class="pill bad">82,71%</span></td><td>68,80%</td><td>400</td></tr>
+        <tr><td>timeout de 1 s em /relatorios</td><td>100,00%</td><td>100,00%</td><td>0,00%</td><td>115</td></tr>
+        <tr class="us"><td>timeout de 30 s + no máximo 40 em voo em /relatorios</td><td>100,00%</td><td>100,00%</td><td>8,00%</td><td>105</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Little contra o gateway</h3><p>50 req/s × 10 s = 500 em voo só de relatórios, mais que as 400 vagas. As vagas vão sendo tomadas pela rota lenta e <code>/produtos</code> e <code>/pedidos</code>, que não têm nada com isso, recebem 503.</p></div>
+    <div class="note"><h3>Timeout por rota</h3><p>Com 1 s, os relatórios falham todos (504), mas ocupam no máximo 50 vagas e o resto do gateway nem percebe. O timeout padrão longo é o que transforma um serviço lento num gateway lento.</p></div>
+    <div class="note"><h3>Limite por rota</h3><p>No máximo 40 em voo para <code>/relatorios</code> é um bulkhead (<a href="../resilience/07-bulkhead.html">exemplo 07</a>): a rota doente atende 8% e as outras, 100%. No Envoy, isso são os limites de circuit breaker por cluster.</p></div>
+    <div class="note"><h3>O "god gateway"</h3><p>O mesmo raciocínio vale para código: regra de desconto, orquestração de pedido ou chamada a banco dentro do gateway fazem um bug de um time derrubar todas as rotas, e todo deploy do gateway vira um deploy de todo mundo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="mesh-h">
+  <span class="eyebrow">Saída real do ApiGatewayDemo · Cenário 7</span>
+  <h2 id="mesh-h">Borda, gateway e mesh: quem cuida de qual tráfego</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 940 230" role="img" aria-label="À esquerda, o gateway central também recebe as chamadas internas: A chama C passando pelo gateway e C chama D passando pelo gateway, quatro vezes o tráfego. À direita, cada pod tem um sidecar e A fala com C e C com D diretamente, sidecar para sidecar.">
+<defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="16" y="22">HAIRPIN · TUDO PELO GATEWAY</text>
+<rect class="box-bad" x="150" y="40" width="160" height="40" rx="8"/><text class="t-title" x="230" y="65" text-anchor="middle">gateway central</text>
+<rect class="box" x="30" y="140" width="70" height="36" rx="8"/><text class="t-title" x="65" y="163" text-anchor="middle">A</text>
+<rect class="box" x="130" y="140" width="70" height="36" rx="8"/><text class="t-title" x="165" y="163" text-anchor="middle">B</text>
+<rect class="box" x="230" y="140" width="70" height="36" rx="8"/><text class="t-title" x="265" y="163" text-anchor="middle">C</text>
+<rect class="box" x="330" y="140" width="70" height="36" rx="8"/><text class="t-title" x="365" y="163" text-anchor="middle">D</text>
+<path class="edge" d="M65 140 L180 82" marker-end="url(#a6)"/><path class="edge" d="M200 82 L165 138" marker-end="url(#a6)"/>
+<path class="edge" d="M240 82 L262 138" marker-end="url(#a6)"/><path class="edge" d="M282 140 L280 82" marker-end="url(#a6)"/><path class="edge" d="M300 80 L360 138" marker-end="url(#a6)"/>
+<text class="t-bad" x="16" y="208">+3,00 ms no caminho crítico · 20.000 req/s no gateway</text>
+<line x1="470" y1="20" x2="470" y2="220" stroke="var(--line)"/>
+<text class="t-accent" x="490" y="22">SIDECAR · SERVICE MESH</text>
+<g>
+<rect class="box" x="500" y="100" width="70" height="36" rx="8"/><text class="t-title" x="535" y="123" text-anchor="middle">A</text><rect class="box-accent" x="506" y="140" width="58" height="18" rx="4"/><text class="t-mono" x="535" y="153" text-anchor="middle">proxy</text>
+<rect class="box" x="610" y="50" width="70" height="36" rx="8"/><text class="t-title" x="645" y="73" text-anchor="middle">B</text><rect class="box-accent" x="616" y="90" width="58" height="18" rx="4"/><text class="t-mono" x="645" y="103" text-anchor="middle">proxy</text>
+<rect class="box" x="640" y="140" width="70" height="36" rx="8"/><text class="t-title" x="675" y="163" text-anchor="middle">C</text><rect class="box-accent" x="646" y="180" width="58" height="18" rx="4"/><text class="t-mono" x="675" y="193" text-anchor="middle">proxy</text>
+<rect class="box" x="790" y="140" width="70" height="36" rx="8"/><text class="t-title" x="825" y="163" text-anchor="middle">D</text><rect class="box-accent" x="796" y="180" width="58" height="18" rx="4"/><text class="t-mono" x="825" y="193" text-anchor="middle">proxy</text>
+<path class="edge-acc" d="M564 145 L614 102" marker-end="url(#a7)"/><path class="edge-acc" d="M564 152 L644 186" marker-end="url(#a7)"/><path class="edge-acc" d="M704 189 L794 189" marker-end="url(#a7)"/>
+</g>
+<text class="t-ok" x="490" y="220">+1,25 ms · gateway só com 5.000 req/s externas</text>
+</svg>
+    </div>
+    <figcaption>Premissas: RTT interno 0,5 ms, gateway processa em 1 ms, cada sidecar 0,25 ms por passagem, 200 pods, 5.000 req/s externas; gateway atende 2.500 req/s por vCPU; sidecar = 0,05 vCPU e 60 MB por pod. A chama B e C em paralelo; C chama D: 2 chamadas internas no caminho crítico.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>tráfego interno via</th><th>extra no crítico</th><th>req/s no gateway</th><th>vCPU de proxy</th><th>memória de proxy</th></tr></thead>
+      <tbody>
+        <tr><td>biblioteca no cliente (LB + retry)</td><td>0,00 ms</td><td>5.000</td><td>2,0</td><td>—</td></tr>
+        <tr><td>gateway central também no interno</td><td><span class="pill bad">3,00 ms</span></td><td><span class="pill bad">20.000</span></td><td>8,0</td><td>—</td></tr>
+        <tr class="us"><td>sidecar em cada pod (mesh)</td><td>1,25 ms</td><td>5.000</td><td>12,0</td><td>12,0 GB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>O hairpin multiplica por 4 o tráfego do gateway e faz dele ponto único de falha também do tráfego interno. O mesh tira o gateway do caminho leste-oeste (mTLS, retry, métricas por chamada) ao custo de um proxy por pod, que aqui sai mais caro em CPU que o gateway inteiro. A biblioteca no cliente é a mais barata, mas precisa existir e ser atualizada em cada linguagem. Divisão usual: <strong>borda</strong> (WAF, TLS, DDoS, cache do <a href="45-cdn-edge-cache.html">exemplo 45</a>) → <strong>gateway de API</strong> (rotas públicas, authn, limites, agregação) → <strong>mesh ou biblioteca</strong> para o leste-oeste, com a lista de instâncias do <a href="46-service-discovery.html">service discovery</a>.</p>
+</section>
+
+<section aria-labelledby="cmp-h">
+  <span class="eyebrow">Comparação</span>
+  <h2 id="cmp-h">Gateway único, BFF, GraphQL federado e mesh</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>arranjo</th><th>bom para</th><th>custo</th><th>quando evitar</th></tr></thead>
+      <tbody>
+        <tr><td>gateway único (proxy + filtros)</td><td>roteamento, authn, limites, TLS e observabilidade iguais para todas as rotas</td><td>um componente crítico a mais; configuração compartilhada entre times</td><td>quando começa a receber lógica de negócio e agregações de cada tela</td></tr>
+        <tr><td>gateway com agregação</td><td>poucas telas que juntam muitos serviços para clientes parecidos</td><td>o gateway passa a conhecer o modelo de dados de todos</td><td>quando cada cliente quer um formato diferente</td></tr>
+        <tr class="us"><td>BFF por cliente</td><td>apps móveis em redes ruins; times de cliente com autonomia</td><td>um backend por cliente, com código parecido repetido</td><td>quando web e app pedem praticamente a mesma coisa</td></tr>
+        <tr><td>GraphQL federado</td><td>muitos clientes e telas, cada um pedindo campos diferentes de vários domínios</td><td>planner, cache por URL perdido, limites de custo, schema compartilhado para governar</td><td>APIs públicas simples e fortemente cacheáveis</td></tr>
+        <tr><td>service mesh (sidecar)</td><td>tráfego leste-oeste: mTLS, retry, timeouts e métricas sem mudar o código</td><td>um proxy por pod, mais latência por salto e mais uma camada para operar</td><td>poucos serviços numa só linguagem, com uma boa biblioteca</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="code-h">
+  <span class="eyebrow">O modelo</span>
+  <h2 id="code-h">Como a demo decide</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Router.java · precedência da rota mais específica</span>
+<pre><span class="k">static int</span> compare(Route a, Route b) {
+    <span class="k">int</span> ha = a.host.equals(<span class="c">"*"</span>) ? 0 : 1;
+    <span class="k">int</span> hb = b.host.equals(<span class="c">"*"</span>) ? 0 : 1;
+    <span class="hl"><span class="k">if</span> (ha != hb) <span class="k">return</span> ha - hb;</span>
+    <span class="k">if</span> (a.prefix.length() != b.prefix.length())
+        <span class="k">return</span> a.prefix.length() - b.prefix.length();
+    <span class="k">return</span> a.headers.size() - b.headers.size();
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">FanOut.java · orçamento da página</span>
+<pre><span class="k">double</span> essential = Math.max(d[0] + d[1], d[2]);
+<span class="k">double</span> optional = Math.max(d[3], d[4]);
+<span class="hl"><span class="k">if</span> (essential &gt; budgetMs) { t = budgetMs; failed++; }</span>
+<span class="k">else if</span> (optional &gt; budgetMs) { t = budgetMs; degraded++; }
+<span class="k">else</span> { t = Math.max(essential, optional); complete++; }</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">FilterChain.java · curto-circuito com fase de resposta</span>
+<pre><span class="k">for</span> (Filter f : chain) {
+    <span class="k">if</span> (stopped &amp;&amp; !f.responsePhase) <span class="k">continue</span>;
+    us += f.costUs;
+    <span class="hl"><span class="k">if</span> (!stopped &amp;&amp; f.stops.containsKey(k)) stopped = <span class="k">true</span>;</span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">RetryPolicy.java · quando repetir</span>
+<pre><span class="k">boolean</span> retry = <span class="k">switch</span> (p) {
+    <span class="k">case</span> NONE -&gt; <span class="k">false</span>;
+    <span class="k">case</span> ALL, IDEMPOTENCY_KEY -&gt; <span class="k">true</span>;
+    <span class="hl"><span class="k">case</span> IDEMPOTENT_ONLY -&gt; !post || refused;</span>
+};</pre>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários da demo. Os detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Netflix · Zuul</span><h3>O gateway da borda como cadeia de filtros</h3>
+      <p><b>Problema:</b> centenas de serviços atrás de uma API pública usada por muitos tipos de dispositivo.</p>
+      <p><b>Escolha:</b> o Zuul organiza tudo em filtros de entrada, de rota e de saída, que podem encerrar a requisição. O Zuul 2 trocou o modelo bloqueante por um assíncrono sobre Netty, para não prender uma thread por requisição em voo.</p>
+      <p><b>Trade-off:</b> é o cenário 6: no modelo bloqueante, um backend lento ocupa threads do gateway inteiro. O assíncrono aguenta mais requisições em voo, mas é mais difícil de depurar e de escrever filtros.</p></div>
+    <div class="case"><span class="who">SoundCloud · origem do BFF</span><h3>Um backend por experiência de cliente</h3>
+      <p><b>Problema:</b> uma API única servindo web e apps fazia o app móvel montar telas com várias chamadas e receber campos que não usava.</p>
+      <p><b>Escolha:</b> o padrão backend for frontend, descrito a partir da experiência da SoundCloud e popularizado por Sam Newman: cada cliente ganha um backend próprio, mantido pelo time do cliente.</p>
+      <p><b>Trade-off:</b> cenário 4: no 4G, de 784 ms para 248 ms. O custo é código de agregação repetido em vários BFFs e mais serviços para operar.</p></div>
+    <div class="case"><span class="who">Netflix · GraphQL federado</span><h3>Um grafo, muitos donos</h3>
+      <p><b>Problema:</b> uma API agregadora central virou gargalo: todo time precisava mudar o mesmo serviço para expor dados novos.</p>
+      <p><b>Escolha:</b> GraphQL federado: cada domínio publica seu subgrafo e um gateway compõe o schema e planeja as consultas.</p>
+      <p><b>Trade-off:</b> cliente pede só os campos (23 KB no cenário 4), sem um BFF por cliente; em troca, governança do schema, limites de custo das queries e cache HTTP por URL que deixa de funcionar.</p></div>
+    <div class="case"><span class="who">Amazon API Gateway</span><h3>Limites gerenciados que viram arquitetura</h3>
+      <p><b>Problema:</b> expor funções e serviços sem operar o proxy.</p>
+      <p><b>Escolha:</b> um gateway gerenciado com authn, throttling e transformação; por muito tempo, o timeout de integração das APIs REST ficou preso em 29 s, e o payload é limitado a 10 MB.</p>
+      <p><b>Trade-off:</b> o limite força o padrão assíncrono (aceita, devolve 202 e um id para consultar) em operações longas, em vez de segurar a conexão. É a lição do cenário 6 imposta pelo fornecedor.</p></div>
+    <div class="case"><span class="who">Kong · NGINX</span><h3>Plugins com ordem fixa</h3>
+      <p><b>Problema:</b> times empilham plugins (authn, CORS, limites, transformações) e esperam que a ordem do arquivo valha.</p>
+      <p><b>Escolha:</b> no Kong, cada plugin tem uma prioridade e roda nessa ordem, não na ordem em que foi configurado. No NGINX, a escolha da <code>location</code> segue regras próprias (exata, prefixo marcado, regex na ordem, prefixo mais longo).</p>
+      <p><b>Trade-off:</b> previsível, mas é preciso conhecer a ordem para não repetir o cenário 2 (preflight levando 401) ou o cenário 1 (rota genérica engolindo a específica).</p></div>
+    <div class="case"><span class="who">Envoy · Istio</span><h3>O mesmo proxy na borda e em cada pod</h3>
+      <p><b>Problema:</b> mTLS, retries e métricas iguais em serviços escritos em várias linguagens.</p>
+      <p><b>Escolha:</b> o Envoy como gateway de borda e como sidecar do Istio. O modo ambient do Istio troca o sidecar por pod por um proxy L4 por nó e proxies L7 só onde precisa, para reduzir o custo.</p>
+      <p><b>Trade-off:</b> cenário 7: o sidecar custou 12 vCPU e 12 GB para 200 pods, mais que o gateway inteiro. O ambient reduz esse custo em troca de um modelo novo para operar.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Algoritmos e parâmetros de rate limiting estão nos exemplos <a href="../ratelimiting/01-rate-limiter-token-bucket.html">01</a> e <a href="../ratelimiting/79-distributed-rate-limiting.html">79</a>; backoff e circuit breaker, nos <a href="../resilience/08-retry-backoff.html">08</a> e <a href="../resilience/06-circuit-breaker.html">06</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Kubernetes Gateway API</td><td class="param"><code>HTTPRoute.rules[].matches</code></td><td>casa path, cabeçalhos, método e query; entre várias que casam, há uma precedência definida (host exato, path mais longo, depois os demais critérios)</td><td>—</td><td>achar que a ordem no YAML decide; é a precedência do cenário 1</td></tr>
+      <tr><td>Kubernetes Gateway API</td><td class="param"><code>backendRefs[].weight</code></td><td>divide o tráfego entre versões por peso</td><td>1</td><td>usar peso para canário de interface: a divisão é por requisição, e a mesma pessoa alterna entre versões; use um match por cabeçalho ou cookie</td></tr>
+      <tr><td>Spring Cloud Gateway</td><td class="param"><code>routes[].order</code> · <code>predicates</code></td><td>rotas avaliadas por ordem; a primeira cujos predicados (<code>Path</code>, <code>Host</code>, <code>Header</code>) casam vence</td><td><code>order</code> 0</td><td>é a "primeira que casa" do cenário 1: rota genérica precisa de <code>order</code> maior que as específicas</td></tr>
+      <tr><td>Spring Cloud Gateway</td><td class="param">filtro <code>Retry</code></td><td>repete a chamada ao upstream conforme status, método e exceção</td><td>3 tentativas, só <code>GET</code>, série 5XX</td><td>incluir <code>POST</code> para "melhorar a disponibilidade" e criar as cobranças duplas do cenário 5</td></tr>
+      <tr><td>NGINX</td><td class="param"><code>location</code></td><td>precedência: <code>=</code> exata, depois prefixo mais longo marcado com <code>^~</code>, depois regex na ordem do arquivo, depois prefixo mais longo</td><td>—</td><td>uma regex declarada cedo ganha de um prefixo mais longo e mais específico</td></tr>
+      <tr><td>NGINX</td><td class="param"><code>proxy_read_timeout</code> · <code>proxy_connect_timeout</code></td><td>espera máxima entre leituras do upstream · para conectar</td><td>60 s · 60 s</td><td>deixar 60 s numa rota de 200 ms: um upstream lento segura conexões do gateway (cenário 6)</td></tr>
+      <tr><td>NGINX</td><td class="param"><code>proxy_next_upstream</code></td><td>em quais falhas tentar o próximo servidor</td><td><code>error timeout</code>; métodos não idempotentes não são repetidos sem <code>non_idempotent</code></td><td>ligar <code>non_idempotent</code> sem chave de idempotência no serviço</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>route.timeout</code></td><td>prazo total da requisição na rota, incluindo retries</td><td>15 s</td><td>esquecer que vale para streaming e long polling também, ou deixar 15 s numa rota de 50 ms</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>retry_policy.retry_on</code> · <code>num_retries</code> · <code>per_try_timeout</code></td><td>em quais falhas repetir (<code>connect-failure</code>, <code>reset</code>, <code>5xx</code>…) · quantas vezes · prazo por tentativa</td><td><code>num_retries</code> 1 quando há política</td><td><code>retry_on: 5xx</code> em rota de POST; ou sem <code>per_try_timeout</code>, a primeira tentativa lenta gasta o prazo todo</td></tr>
+      <tr><td>Envoy</td><td class="param"><code>circuit_breakers</code> <code>max_requests</code> · <code>max_pending_requests</code> · <code>max_connections</code></td><td>teto de requisições em voo, na fila e de conexões por cluster de upstream</td><td>1.024 cada</td><td>manter o padrão em todos os clusters: um upstream lento ainda consome até 1.024 requisições em voo (o limite de 40 do cenário 6)</td></tr>
+      <tr><td>Kong</td><td class="param"><code>PRIORITY</code> do plugin</td><td>ordem de execução dos plugins numa fase</td><td>fixa por plugin</td><td>esperar que a ordem em que os plugins foram adicionados valha (cenário 2)</td></tr>
+      <tr><td>Amazon API Gateway</td><td class="param">timeout de integração · payload</td><td>espera máxima pelo backend · tamanho máximo da requisição</td><td>29 s · 10 MB</td><td>pôr uma exportação de 2 minutos atrás do gateway em vez de aceitar e processar de forma assíncrona</td></tr>
+      <tr><td>Amazon API Gateway</td><td class="param">throttling da conta por região</td><td>teto de requisições por segundo e de rajada somando todas as APIs</td><td>10.000 req/s · rajada de 5.000</td><td>uma API barulhenta consome a cota das outras da mesma conta</td></tr>
+      <tr><td>CORS (navegador)</td><td class="param"><code>Access-Control-Max-Age</code></td><td>por quanto tempo o navegador guarda a resposta do preflight</td><td>5 s sem o cabeçalho; o Chrome limita a 2 h</td><td>não enviar e pagar um preflight a cada poucos segundos; ou o authn responder ao <code>OPTIONS</code> (cenário 2)</td></tr>
+      <tr><td>HTTP</td><td class="param"><code>Idempotency-Key</code></td><td>chave que o cliente gera para o serviço reconhecer repetições</td><td>— (a Stripe guarda as chaves por pelo menos 24 h)</td><td>gerar a chave no gateway a cada tentativa: cada retry vira uma operação nova</td></tr>
+      <tr><td>GraphQL (roteadores federados)</td><td class="param">limites de profundidade e custo da query</td><td>recusam queries que pedem demais antes de planejar</td><td>depende da implementação; muitas vêm sem limite</td><td>expor o grafo publicamente sem limite: uma query aninhada vira milhares de chamadas aos subgrafos</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Sem estado, várias réplicas, várias zonas</h3><p>O gateway não guarda sessão: qualquer réplica atende qualquer requisição, atrás do balanceador da borda (<a href="05-load-balancer.html">exemplo 05</a>). Estado de limites fica num store compartilhado ou é aproximado por réplica.</p></div>
+    <div class="note"><h3>Configuração é código</h3><p>Rotas e plugins versionados, revisados e com deploy gradual. Uma rota nova errada derruba tanto quanto um deploy de código; teste a precedência das rotas como no cenário 1.</p></div>
+    <div class="note"><h3>Timeout e limite por rota</h3><p>O padrão do proxy (15 s no Envoy, 60 s no NGINX) quase nunca é o certo. Cada rota com prazo do tamanho do seu p99 e teto de requisições em voo, como no cenário 6.</p></div>
+    <div class="note"><h3>Request id e trace na entrada</h3><p>O gateway cria ou aceita o id da requisição e o contexto de trace e repassa adiante; é o primeiro span do <a href="../observability/56-distributed-tracing.html">exemplo 56</a>. Métricas por rota e por upstream (<a href="../observability/55-metrics-timeseries.html">exemplo 55</a>) mostram qual rota está doente.</p></div>
+    <div class="note"><h3>Não confie em cabeçalhos de fora</h3><p>O gateway remove cabeçalhos de identidade vindos do cliente antes de pôr os seus. E os serviços ainda verificam a identidade (token interno assinado ou mTLS do mesh): o gateway não é a única barreira.</p></div>
+    <div class="note"><h3>Fique fino</h3><p>Se um pedido de mudança no gateway vem de uma regra de negócio de um time, ela pertence ao serviço ou ao BFF desse time. O gateway muda para todos ao mesmo tempo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um API gateway e o que ele não deve fazer?</summary>
+    <p>É o ponto de entrada das APIs: roteia por host, path e cabeçalho e concentra o que é igual para todas as rotas (TLS, authn, limites, CORS, timeouts, request id, métricas). Não deve conter regra de negócio nem orquestração de domínio: no cenário 6, uma rota lenta já derruba 8,65% de <code>/produtos</code>; com código de negócio, um bug de um time faz o mesmo.</p>
+    <p class="fu"><b>Follow-up:</b> "E agregação, é regra de negócio?" Agregar para uma tela é aceitável, mas costuma ficar melhor num BFF do time do cliente que no gateway compartilhado.</p>
+    <p class="pit"><b>Erro comum:</b> desenhar o gateway como uma caixa que "resolve tudo", inclusive validações de domínio e cálculos.</p></details>
+  <details><summary>Qual a diferença entre load balancer, reverse proxy e API gateway?</summary>
+    <p>O load balancer distribui conexões ou requisições entre instâncias iguais (<a href="05-load-balancer.html">exemplo 05</a>). O reverse proxy fica na frente de servidores e cuida de TLS, cache e repasse. O API gateway é um reverse proxy L7 que entende a API: escolhe serviços diferentes por rota e aplica políticas por rota e por cliente.</p>
+    <p class="fu"><b>Follow-up:</b> "Na prática são produtos diferentes?" Muitas vezes é o mesmo software (NGINX, Envoy) configurado com papéis diferentes.</p>
+    <p class="pit"><b>Erro comum:</b> colocar um balanceador L4 e chamar de gateway; ele não vê path nem cabeçalhos.</p></details>
+  <details><summary>Como o gateway escolhe a rota quando várias casam?</summary>
+    <p>Por precedência, não pela ordem do arquivo: host exato antes de curinga, prefixo mais longo, mais cabeçalhos exigidos. No cenário 1, a primeira que casa manda 3 de 6 requisições para o upstream errado; a mais específica acerta todas. E o prefixo casa por segmento: <code>/produtosx</code> não é <code>/produtos</code>.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a ferramenta usa a primeira que casa?" Ordene das mais específicas para as genéricas e teste a tabela com requisições de exemplo no CI.</p>
+    <p class="pit"><b>Erro comum:</b> uma rota <code>/</code> ou <code>/api</code> declarada no topo, que engole tudo que vier depois.</p></details>
+  <details><summary>O que é um BFF e quando vale a pena?</summary>
+    <p>Um backend por tipo de cliente, que agrega e corta a resposta para aquela experiência. Vale quando os clientes são muito diferentes, como um app em rede móvel: no cenário 4, de 784 ms para 248 ms no 4G. Na fibra, as opções ficam entre 112 e 140 ms, e um BFF web separado pouco ajuda.</p>
+    <p class="fu"><b>Follow-up:</b> "Quem mantém o BFF?" O time do cliente; se um time central mantém um BFF para todos, ele volta a ser o gateway genérico.</p>
+    <p class="pit"><b>Erro comum:</b> criar BFFs que repetem a mesma lógica de negócio, em vez de só compor e formatar.</p></details>
+  <details><summary>Por que a ordem dos filtros importa?</summary>
+    <p>Porque cada filtro custa e pode encerrar a requisição. No cenário 2, transformar o corpo antes de autenticar gasta 23% a mais de CPU (60,76 s contra 49,43 s), porque requisições com token inválido pagam 585 µs em vez de 195 µs. E pôr o authn antes do CORS faz o preflight levar 401.</p>
+    <p class="fu"><b>Follow-up:</b> "E o rate limit, antes ou depois do authn?" Um limite por IP pode vir antes, para proteger o próprio authn; um limite por usuário precisa da identidade, então vem depois.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que o preflight do CORS chega sem credenciais.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como montar uma resposta agregada sem herdar a cauda do serviço mais lento?</summary>
+    <p>Chamar em paralelo, separar essenciais de opcionais e dar um orçamento à página. No cenário 3, paralelo sem orçamento tem p99 de 874,9 ms; com 120 ms, o p99 é 122 ms, com 8,80% das páginas sem algum opcional e 1,24% de erro. O prazo restante vai junto para os serviços.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o orçamento for curto demais?" Com 80 ms, o erro sobe para 1,94%: o essencial também estoura. O orçamento sai do p99 do caminho essencial, não de um número redondo.</p>
+    <p class="pit"><b>Erro comum:</b> paralelizar e achar que o p99 cai na mesma proporção que o p50.</p></details>
+  <details><summary>Quando o gateway pode repetir uma requisição?</summary>
+    <p>Quando é seguro: métodos idempotentes (<code>GET</code>, <code>PUT</code>, <code>DELETE</code>), falhas em que a requisição nem chegou (conexão recusada) ou quando há chave de idempotência. No cenário 5, repetir tudo dá 300 cobranças duplas em 10.000 POSTs; repetir só o seguro, zero, com o POST em 96,82%; com <code>Idempotency-Key</code>, 99,76% e zero duplicatas.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o cliente também repete?" As tentativas se multiplicam por camada. Repita em um lugar só, com orçamento de retry (<a href="../resilience/08-retry-backoff.html">exemplo 08</a>).</p>
+    <p class="pit"><b>Erro comum:</b> tratar timeout como "não executou".</p></details>
+  <details><summary>Se o gateway autentica, os serviços precisam verificar algo?</summary>
+    <p>Sim. O gateway valida o token de fora e repassa a identidade num formato interno (cabeçalho mais mTLS do mesh, ou um token interno assinado). O serviço confere que a chamada veio de dentro e aplica a autorização do seu domínio. Defesa em profundidade: um serviço exposto por engano não fica aberto.</p>
+    <p class="fu"><b>Follow-up:</b> "Validar o JWT no gateway ou perguntar ao provedor?" Local é sem rede (150 µs); a introspecção custa 2 ms e precisa de cache, e o TTL do cache vira janela de revogação (cenário 2, <a href="67-session-vs-jwt.html">exemplo 67</a>).</p>
+    <p class="pit"><b>Erro comum:</b> aceitar um <code>X-User-Id</code> vindo do cliente porque "o gateway já cuidou".</p></details>
+  <details><summary>BFF ou GraphQL federado?</summary>
+    <p>Os dois resolvem excesso de idas e voltas e de bytes (248 e 256 ms no 4G, cenário 4). O BFF é código simples por cliente e cacheável por URL. O GraphQL dá a cada tela os campos que quiser sem um backend novo, mas exige governança do schema, limites de custo das queries e outra estratégia de cache.</p>
+    <p class="fu"><b>Follow-up:</b> "Dá para combinar?" Sim: um BFF pode consultar o grafo federado, ou o próprio roteador GraphQL faz o papel de BFF para vários clientes.</p>
+    <p class="pit"><b>Erro comum:</b> escolher GraphQL para uma API pública simples que se beneficiaria de cache de CDN por URL.</p></details>
+  <details><summary>Como o gateway deixa de ser um ponto único de falha?</summary>
+    <p>Sem estado e com várias réplicas em várias zonas, atrás de um balanceador; configuração versionada com deploy gradual; timeout e limite por rota para que uma rota não consuma o gateway inteiro (cenário 6); e, em escala, gateways por domínio ou por célula, para que uma falha atinja só uma parte dos clientes.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o gateway inteiro cair?" Os clientes ficam sem a API; por isso a borda e o gateway são os componentes com maior redundância e o deploy mais cuidadoso.</p>
+    <p class="pit"><b>Erro comum:</b> pensar só em réplicas e esquecer que todas elas recebem a mesma configuração ruim ao mesmo tempo.</p></details>
+  <details><summary>Como versionar uma API e fazer canário pelo gateway?</summary>
+    <p>Versão no path (<code>/v2/...</code>, explícita e cacheável) ou em cabeçalho (URL estável, mas caches precisam variar por ele). Para canário, divida por hash do usuário: no cenário 1, 5% dá 508 de 10.000 usuários e nenhum troca de lado entre chamadas. Dividir por peso por requisição faz a mesma pessoa alternar entre versões.</p>
+    <p class="fu"><b>Follow-up:</b> "Como saber quando desligar a v1?" Métricas por rota e por cliente mostram quem ainda chama a v1; avise, defina prazo e só então remova a rota.</p>
+    <p class="pit"><b>Erro comum:</b> canário sorteado por requisição numa mudança de interface, com o usuário vendo telas diferentes a cada clique.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>"O serviço de relatórios ficou lento e a loja inteira caiu. Por quê?"</summary>
+    <p>Porque o gateway é um recurso compartilhado. 50 req/s × 10 s = 500 requisições em voo, mais que as 400 vagas: no cenário 6, <code>/pedidos</code> cai para 82,71% e <code>/produtos</code> para 91,35%. Timeout de 1 s na rota ou limite de 40 em voo devolvem 100% às outras.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que não só aumentar as vagas?" Com o serviço preso em 10 s, qualquer teto finito enche; aumentar só adia e consome mais memória e conexões.</p>
+    <p class="pit"><b>Erro comum:</b> procurar o problema em <code>/produtos</code>, que é quem aparece nos alertas.</p></details>
+  <details><summary>"Usamos o gateway central também para as chamadas entre serviços."</summary>
+    <p>É o hairpin: no cenário 7, o gateway passa de 5.000 para 20.000 req/s, o caminho crítico ganha 3 ms e o gateway vira ponto único de falha também do tráfego interno. Para leste-oeste, mesh ou biblioteca de cliente com service discovery.</p>
+    <p class="fu"><b>Follow-up:</b> "E o custo do mesh?" No cenário, 12 vCPU e 12 GB de sidecars para 200 pods. Modos sem sidecar (proxy por nó) ou uma boa biblioteca reduzem esse custo.</p>
+    <p class="pit"><b>Erro comum:</b> achar que "centralizar" simplifica, sem contar o tráfego e o raio de impacto.</p></details>
+  <details><summary>"Um time quer pôr a regra de desconto no gateway, porque todas as chamadas passam por lá."</summary>
+    <p>Não. A regra pertence ao serviço de preço ou ao BFF do cliente. No gateway, ela acopla o deploy de todos os times, coloca uma dependência de domínio no caminho de todas as rotas e transforma um bug de desconto numa falha geral.</p>
+    <p class="fu"><b>Follow-up:</b> "E se for algo de todas as rotas, como um cabeçalho de país?" Aí é transversal e cabe no gateway: enriquecer a requisição sem decidir regra de negócio.</p>
+    <p class="pit"><b>Erro comum:</b> usar "todo mundo passa por lá" como critério para pôr lógica no gateway.</p></details>
+  <details><summary>"O app está lento, mas o servidor responde em 40 ms. Onde está o tempo?"</summary>
+    <p>Na rede do cliente: idas e voltas e bytes. No cenário 4, os mesmos 40 ms de serviços viram 784 ms no 4G com duas ondas e 126 KB. Um BFF que agrega no datacenter e corta o payload leva para 248 ms. Meça no cliente, não só no servidor.</p>
+    <p class="fu"><b>Follow-up:</b> "Compressão não resolve?" Ajuda nos bytes, mas não remove as idas e voltas, e cortar campos não usados ganha das duas formas.</p>
+    <p class="pit"><b>Erro comum:</b> otimizar o p99 do servidor quando quase todo o tempo está no RTT do celular.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: tempo simulado, sementes fixas, sem rede nem serviços de verdade. Custos de CPU por filtro declarados no cenário 2; +2 ms por introspecção; medianas, variação log-normal (σ = 0,35) e caudas lentas declaradas no cenário 3; 20 ms por serviço, RTT de 120 ms e 250 KB/s no 4G e de 30 ms e 3.125 KB/s na fibra no cenário 4; 2% de conexões recusadas e 3% de respostas perdidas no cenário 5; 400 vagas e chegadas regulares no cenário 6; custos de gateway e sidecar declarados no cenário 7. A saída da demo é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/systemdesign/traffic/apigateway/ApiGatewayDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=93</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const nf = (x, d = 0) => x.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // ---------- Porte de FanOut.java (mesmo gerador e mesma semente) ----------
+  function mulberry(seed) {
+    let a = seed | 0;
+    const next = () => { a = (a + 0x6D2B79F5) | 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const gauss = () => { const u1 = 1 - next(), u2 = next(); return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2); };
+    return { next, gauss };
+  }
+  const MEDIAN = [18, 12, 10, 35, 55], TAIL_X = [8, 8, 8, 10, 12], NAMES = ['catálogo', 'estoque', 'preço', 'avaliações', 'recomend.'];
+  const PAGES = 20000, SEED = 93, GW = 2;
+  // amostras por página, geradas uma vez por valor de cauda das recomendações
+  let cacheKey = null, samples = null;
+  function gen(tailRec) {
+    if (cacheKey === tailRec) return samples;
+    const TAIL_P = [0.01, 0.01, 0.005, 0.03, tailRec];
+    const r = mulberry(SEED), out = new Float64Array(PAGES * 5);
+    for (let i = 0; i < PAGES; i++) for (let k = 0; k < 5; k++) {
+      let v = MEDIAN[k] * Math.exp(0.35 * r.gauss());
+      if (r.next() < TAIL_P[k]) v *= TAIL_X[k];
+      out[i * 5 + k] = v;
+    }
+    cacheKey = tailRec; samples = out; return out;
+  }
+  function page(d, i, st, B) {
+    const c = d[i * 5], s = d[i * 5 + 1], p = d[i * 5 + 2], av = d[i * 5 + 3], rc = d[i * 5 + 4];
+    const ess = Math.max(c + s, p), opt = Math.max(av, rc);
+    if (st === 'SEQ') return { t: c + s + p + av + rc + GW, kind: 0 };
+    if (st === 'ALL') return { t: Math.max(ess, opt) + GW, kind: 0 };
+    if (ess > B) return { t: B + GW, kind: 2 };
+    if (opt > B) return { t: B + GW, kind: 1 };
+    return { t: Math.max(ess, opt) + GW, kind: 0 };
+  }
+  function runFan(st, B, tailRec) {
+    const d = gen(tailRec), lat = new Float64Array(PAGES), cnt = [0, 0, 0];
+    for (let i = 0; i < PAGES; i++) { const r = page(d, i, st, B); lat[i] = r.t; cnt[r.kind]++; }
+    lat.sort();
+    const q = x => lat[Math.min(PAGES - 1, Math.ceil(x * PAGES) - 1)];
+    return { p50: q(0.5), p99: q(0.99), p999: q(0.999), cnt };
+  }
+  window.gatewaySim = { runFan };
+
+  let st = 'BUD', pageIdx = 0;
+  const ms = x => nf(x, 1) + ' ms';
+  function drawFan() {
+    const B = +$('bud').value, tail = +$('tail').value / 100;
+    $('budOut').textContent = B + ' ms'; $('tailOut').textContent = (tail * 100).toFixed(0) + '%';
+    $('bud').disabled = st !== 'BUD';
+    const r = runFan(st, B, tail);
+    $('fP50').textContent = ms(r.p50); $('fP99').textContent = ms(r.p99); $('fP999').textContent = ms(r.p999);
+    const pc = x => nf(Math.round(x * 10000 / PAGES) / 100, 2) + '%';  // arredonda meio para cima, como o printf do Java
+    $('fOk').textContent = pc(r.cnt[0]); $('fPart').textContent = pc(r.cnt[1]); $('fErr').textContent = pc(r.cnt[2]);
+    $('stF99').classList.toggle('bad', r.p99 > 500);
+    $('stFErr').classList.toggle('bad', r.cnt[2] / PAGES > 0.01);
+    const bars = $('mix').children;
+    r.cnt.forEach((c, k) => { bars[k].style.width = (100 * c / PAGES) + '%'; });
+    const m = $('fanMsg');
+    if (st === 'SEQ') { m.className = 'msg bad'; m.textContent = 'Sequencial soma as 5 latências: p50 de ' + ms(r.p50) + '. Nada impede chamar em paralelo o que não depende de nada.'; }
+    else if (st === 'ALL') { m.className = r.p99 > 300 ? 'msg bad' : 'msg ok'; m.textContent = 'Paralelo corta o p50 para ' + ms(r.p50) + ', mas esperar todos herda a cauda do mais lento: p99 de ' + ms(r.p99) + '.'; }
+    else if (r.cnt[2] / PAGES > 0.015) { m.className = 'msg bad'; m.textContent = 'Orçamento curto demais: ' + pc(r.cnt[2]) + ' das páginas viram erro porque o próprio essencial passou de ' + B + ' ms.'; }
+    else { m.className = r.cnt[1] / PAGES > 0.1 ? 'msg warn' : 'msg ok'; m.textContent = 'O p99 fica preso no orçamento (' + ms(r.p99) + '); ' + pc(r.cnt[1]) + ' das páginas saem sem algum opcional em vez de lentas.'; }
+    drawPage();
+  }
+  function drawPage() {
+    const B = +$('bud').value, tail = +$('tail').value / 100, d = gen(tail), i = pageIdx;
+    const v = [0, 1, 2, 3, 4].map(k => d[i * 5 + k]);
+    const start = [0, v[0], 0, 0, 0];
+    const r = page(d, i, st, B);
+    const seqStart = [0, v[0], v[0] + v[1], v[0] + v[1] + v[2], v[0] + v[1] + v[2] + v[3]];
+    const S = st === 'SEQ' ? seqStart : start, E = S.map((s, k) => s + v[k]);
+    const span = Math.max(st === 'BUD' ? B * 1.15 : 0, ...E) || 1;
+    const lim = st === 'BUD' ? B : Infinity;
+    let html = '';
+    for (let k = 0; k < 5; k++) {
+      const opt = k >= 3, a = S[k], b = E[k];
+      const shown = Math.min(b, lim), cut = b > lim;
+      const cls = opt ? 'slow' : '';
+      let bar = '<i class="' + cls + '" style="left:' + (100 * a / span) + '%;width:' + Math.max(0.4, 100 * (shown - a) / span) + '%"></i>';
+      if (cut) bar += '<i class="' + (opt ? 'cut' : 'fail') + '" style="left:' + (100 * lim / span) + '%;width:' + (100 * (Math.min(b, span) - lim) / span) + '%"></i>';
+      if (st === 'BUD') bar += '<b style="left:' + (100 * B / span) + '%"></b>';
+      html += '<div class="wrow w5"><span>' + NAMES[k] + '</span><span class="wbar">' + bar + '</span><span class="t">' + nf(v[k], 1) + '</span></div>';
+    }
+    $('wf').innerHTML = html;
+    $('pageLbl').textContent = 'página ' + nf(i + 1) + ' de ' + nf(PAGES) + ': ' + ms(r.t) + ' · ' + ['completa', 'parcial', 'erro'][r.kind];
+  }
+  document.querySelectorAll('[data-st]').forEach(b => b.addEventListener('click', () => {
+    st = b.dataset.st; document.querySelectorAll('[data-st]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFan();
+  }));
+  $('bud').addEventListener('input', drawFan); $('tail').addEventListener('input', drawFan);
+  $('nextPage').addEventListener('click', () => { pageIdx = (pageIdx + 1) % PAGES; drawPage(); });
+  $('slowPage').addEventListener('click', () => {
+    const d = gen(+$('tail').value / 100);
+    for (let j = 1; j <= PAGES; j++) { const i = (pageIdx + j) % PAGES; if (Math.max(d[i * 5 + 3], d[i * 5 + 4]) > 200 || d[i * 5] + d[i * 5 + 1] > 100) { pageIdx = i; break; } }
+    drawPage();
+  });
+
+  // ---------- Porte de Router.java ----------
+  const ROUTES = [
+    { name: 'pedidos', host: 'api.loja.com', prefix: '/pedidos', headers: {}, upstream: 'pedidos-v1' },
+    { name: 'pedidos-v2', host: 'api.loja.com', prefix: '/pedidos', headers: { 'X-Api-Version': '2' }, upstream: 'pedidos-v2' },
+    { name: 'relatorios', host: 'api.loja.com', prefix: '/pedidos/relatorios', headers: {}, upstream: 'relatorios' },
+    { name: 'catalogo-v2', host: '*', prefix: '/v2/produtos', headers: {}, upstream: 'catalogo-v2', strip: '/v2' },
+    { name: 'catalogo', host: '*', prefix: '/produtos', headers: {}, upstream: 'catalogo-v1' },
+    { name: 'parceiros', host: 'parceiros.loja.com', prefix: '/', headers: {}, upstream: 'parceiros-api' },
+    { name: 'carrinho', host: '*', prefix: '/carrinho', headers: {}, upstream: 'carrinho', canary: 'carrinho-canary', pct: 5 },
+  ];
+  function matches(rt, q) {
+    if (rt.host !== '*' && rt.host !== q.host) return false;
+    if (!q.path.startsWith(rt.prefix)) return false;
+    if (q.path.length > rt.prefix.length && !rt.prefix.endsWith('/') && q.path[rt.prefix.length] !== '/') return false;
+    for (const [k, v] of Object.entries(rt.headers)) if (q.headers[k] !== v) return false;
+    return true;
+  }
+  function compare(a, b) {
+    const ha = a.host === '*' ? 0 : 1, hb = b.host === '*' ? 0 : 1;
+    if (ha !== hb) return ha - hb;
+    if (a.prefix.length !== b.prefix.length) return a.prefix.length - b.prefix.length;
+    return Object.keys(a.headers).length - Object.keys(b.headers).length;
+  }
+  function bucket(id) { let h = 0x811C9DC5 | 0; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0) % 100; }
+  function decide(rt, q) {
+    if (!rt) return null;
+    let up = rt.upstream; if (rt.canary && bucket(q.user) < rt.pct) up = rt.canary;
+    let p = rt.strip ? q.path.substring(rt.strip.length) : q.path; if (!p) p = '/';
+    return { rt, up, path: p };
+  }
+  const first = q => decide(ROUTES.find(rt => matches(rt, q)), q);
+  const best = q => { let b = null; for (const rt of ROUTES) if (matches(rt, q) && (!b || compare(rt, b) > 0)) b = rt; return decide(b, q); };
+  window.gatewayRouter = { first, best, bucket };
+  function drawRoute() {
+    const q = { host: $('rHost').value, path: $('rPath').value.trim() || '/', headers: $('rHdr').checked ? { 'X-Api-Version': '2' } : {}, user: $('rUser').value.trim() || 'u-1' };
+    const a = first(q), b = best(q);
+    const show = d => d ? d.up + ' ' + d.path : '404 (nenhuma rota)';
+    $('rAOut').textContent = show(a); $('rBOut').textContent = show(b);
+    const same = show(a) === show(b);
+    $('rA').className = 'rbox ' + (same ? '' : 'bad'); $('rB').className = 'rbox ' + (same ? '' : 'ok');
+    $('rTable').innerHTML = ROUTES.map(rt => {
+      const m = matches(rt, q), w1 = a && a.rt === rt, w2 = b && b.rt === rt;
+      const tags = (w1 && !same ? '<span class="tag a">primeira</span>' : '') + (w2 ? '<span class="tag b">' + (same ? 'as duas' : 'específica') + '</span>' : '');
+      const hd = Object.entries(rt.headers).map(([k, v]) => k + ': ' + v).join('') || '—';
+      const up = rt.upstream + (rt.strip ? ' (remove ' + rt.strip + ')' : '') + (rt.canary ? ' (' + rt.pct + '% → ' + rt.canary + ')' : '');
+      return '<tr class="' + (m ? 'm ' : '') + (w1 ? 'w1 ' : '') + (w2 ? 'w2' : '') + '"><td>' + esc(rt.name) + tags + '</td><td>' + esc(rt.host) + '</td><td>' + esc(rt.prefix) + '</td><td>' + esc(hd) + '</td><td>' + esc(up) + '</td></tr>';
+    }).join('');
+  }
+  ['rHost', 'rPath', 'rUser', 'rHdr'].forEach(id => $(id).addEventListener('input', drawRoute));
+  $('rHdr').addEventListener('change', drawRoute);
+  document.querySelectorAll('[data-rq]').forEach(b => b.addEventListener('click', () => {
+    const [h, p, x] = b.dataset.rq.split('|'); $('rHost').value = h; $('rPath').value = p; $('rHdr').checked = x === '1'; drawRoute();
+  }));
+
+  drawFan(); drawRoute();
+})();
+</script>
