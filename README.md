@@ -137,16 +137,16 @@ Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
 src/main/java/systemdesign/
 ├── Launcher.java        ponto de entrada único: registra todos os exemplos
 ├── common/              helpers compartilhados pelas demos (Console)
-├── ratelimiting/        01–03  (+ common/ com Clock, FakeClock, RateLimiter, ApiGateway)
-├── partitioning/        04, 10–12, 19, 24, 26–29, 47–48, 54  particionamento e replicação
-├── traffic/             05, 45–46, 53
-├── resilience/          06–08, 32, 57
-├── caching/             09
-├── messaging/           13–16, 20, 22, 31
-├── storage/             17–18, 21, 23, 30, 39–40, 58
-├── dataprocessing/      37–38, 43–44  stream, CDC, lote e colunar
-├── observability/       55–56  métricas e tracing
-└── casestudies/         25, 33–36, 41–42, 49–52, 59–60  estudos de caso de ponta a ponta
+├── ratelimiting/        01–03, 79  (+ common/ com Clock, FakeClock, RateLimiter, ApiGateway)
+├── partitioning/        04, 10–12, 19, 24, 26–29, 47–48, 54, 62, 71, 84–87  particionamento e replicação
+├── traffic/             05, 45–46, 53, 67, 69, 93–94
+├── resilience/          06–08, 32, 57, 63, 70, 92
+├── caching/             09, 76–78
+├── messaging/           13–16, 20, 22, 31, 80–83
+├── storage/             17–18, 21, 23, 30, 39–40, 58, 64, 66, 88–90
+├── dataprocessing/      37–38, 43–44, 65, 91  stream, CDC, lote, colunar, lakehouse e grafos
+├── observability/       55–56, 72, 95  métricas, tracing, logs e SLOs
+└── casestudies/         25, 33–36, 41–42, 49–52, 59–61, 68, 73–75, 96–100  estudos de caso de ponta a ponta
 docs/
 ├── index.html           índice do caderno
 └── <categoria>/         uma pasta por grupo, mesmos nomes de src/main/java/systemdesign
