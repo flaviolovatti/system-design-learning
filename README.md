@@ -7,6 +7,16 @@ Padrões de system design implementados em Java puro, sem dependências. Cada ex
 
 Abra [`docs/index.html`](docs/index.html) no navegador para ver o caderno completo.
 
+## Onde cada tema mora
+
+Este caderno é um de três, e cada um tem o seu recorte:
+
+- [**design-pattern-learning**](https://github.com/flaviolovatti/design-pattern-learning): padrões dentro de um processo, isto é, como organizar classes e objetos (GoF, padrões de aplicação do Fowler, princípios, idiomas, concorrência local, cliente de API e UI).
+- [**software-architecture-learning**](https://github.com/flaviolovatti/software-architecture-learning): decisões e estrutura de um sistema e dos times (estilos, DDD, migração, testes e registros de decisão).
+- [**system-design-learning**](https://github.com/flaviolovatti/system-design-learning): o que acontece entre várias máquinas e em escala (dados, consistência, tráfego e estudos de caso).
+
+Quando um tema aparece em mais de um caderno, ele tem uma casa, onde recebe o tratamento completo. Nos outros fica uma seção curta, com link para a casa.
+
 ## Como rodar
 
 Requer JDK 21 ou mais recente. Não é preciso instalar o Maven: o wrapper (`./mvnw`) baixa a versão certa na primeira execução.
@@ -25,6 +35,18 @@ java -jar target/system-design-learning-1.0-SNAPSHOT.jar saga
 ```
 
 Na IDE, abra a pasta como projeto Maven e rode o `main` de qualquer `XxxDemo`.
+
+## Conferindo as páginas
+
+As páginas são HTML estático, e os trechos de código e as saídas que elas mostram são cópias. Um script confere que elas continuam em dia com o código e entre si (Launcher, navegação de cada grupo, índice, README e links):
+
+```bash
+python3 scripts/check_docs.py          # conferências estáticas
+scripts/run_all.sh                     # roda todas as demos e falha se alguma der erro
+scripts/run_all.sh 2 4                 # só a parte 2 de 4, como no CI
+```
+
+O GitHub Actions roda as duas conferências a cada push (`.github/workflows/check.yml`), com as demos divididas em quatro jobs paralelos.
 
 ## Exemplos
 
@@ -161,3 +183,4 @@ As categorias seguem as seções de `docs/index.html`.
 2. Registre uma linha em `Launcher.EXAMPLES`.
 3. Crie `docs/<categoria>/NN-nome.html` (links para outras páginas com `../<categoria>/`, índice em `../index.html`) e adicione o card em `docs/index.html`.
 4. Adicione a linha na tabela acima.
+5. Rode `python3 scripts/check_docs.py` antes do commit.
