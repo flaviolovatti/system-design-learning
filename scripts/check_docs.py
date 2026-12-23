@@ -5,6 +5,8 @@ Uso, a partir da raiz do repositório:
 
     python3 scripts/check_docs.py          # conferências estáticas
     python3 scripts/check_docs.py --run    # também compila e compara as saídas das demos
+    python3 scripts/check_docs.py --siblings   # também confere os links para os outros dois cadernos,
+                                               # se eles estiverem clonados ao lado deste
 
 Erros fazem o script terminar com código 1. Avisos só são listados.
 O mesmo arquivo serve aos três cadernos (design-pattern-learning, software-architecture-learning
@@ -208,6 +210,36 @@ def check_links():
                 err(rel(page), 'link quebrado: ' + url)
 
 
+PAGES = 'https://flaviolovatti.github.io/'
+REPOS = ('design-pattern-learning', 'software-architecture-learning', 'system-design-learning')
+
+
+def find_sibling(name):
+    home = os.path.expanduser('~')
+    for base in (os.path.dirname(ROOT), os.path.dirname(os.path.dirname(ROOT)), home):
+        for cand in (os.path.join(base, name), os.path.join(base, name, name)):
+            if os.path.isfile(os.path.join(cand, 'docs', 'index.html')):
+                return cand
+    return None
+
+
+def check_sibling_links():
+    pages = glob.glob(os.path.join(DOCS, '*.html')) + glob.glob(os.path.join(DOCS, '*', '*.html'))
+    found = {}
+    for page in sorted(pages):
+        for m in re.finditer(r'href="%s([\w-]+)/([^"#?]*)' % re.escape(PAGES), read(page)):
+            repo, path = m.group(1), m.group(2) or 'index.html'
+            if repo not in REPOS:
+                err(rel(page), 'link para um caderno desconhecido: ' + repo)
+                continue
+            if repo not in found:
+                found[repo] = find_sibling(repo)
+                if not found[repo]:
+                    warn('--siblings', '%s não encontrado ao lado deste repositório; links para ele não conferidos' % repo)
+            if found[repo] and not os.path.isfile(os.path.join(found[repo], 'docs', path)):
+                err(rel(page), 'link quebrado para %s: %s' % (repo, path))
+
+
 def check_neighbors(examples):
     by_num = dict((e['num'], e) for e in examples)
     stop = {'para', 'com', 'como', 'uma', 'dos', 'das', 'and', 'the', 'por', 'sem', 'entre'}
@@ -394,6 +426,8 @@ def main():
     check_readme(examples)
     check_regions(examples)
     check_neighbors(examples)
+    if '--siblings' in sys.argv[1:]:
+        check_sibling_links()
     if run:
         check_outputs(cfg, package, examples)
     for w in warnings:

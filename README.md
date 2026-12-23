@@ -42,6 +42,7 @@ As páginas são HTML estático, e os trechos de código e as saídas que elas m
 
 ```bash
 python3 scripts/check_docs.py          # conferências estáticas
+python3 scripts/check_docs.py --siblings   # também os links para os outros dois cadernos, clonados ao lado
 scripts/run_all.sh                     # roda todas as demos e falha se alguma der erro
 scripts/run_all.sh 2 4                 # só a parte 2 de 4, como no CI
 ```
