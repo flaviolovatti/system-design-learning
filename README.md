@@ -1,5 +1,7 @@
 # Caderno de System Design
 
+Este é um de três cadernos de estudo. A [Trilha dos três cadernos](https://flaviolovatti.github.io/) diz por onde começar e onde um continua o outro.
+
 Padrões de system design implementados em Java puro, sem dependências. Cada exemplo tem:
 
 - uma **demo executável** (`XxxDemo.java`) que roda cenários e imprime o que acontece passo a passo;

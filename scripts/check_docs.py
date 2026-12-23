@@ -5,8 +5,8 @@ Uso, a partir da raiz do repositório:
 
     python3 scripts/check_docs.py          # conferências estáticas
     python3 scripts/check_docs.py --run    # também compila e compara as saídas das demos
-    python3 scripts/check_docs.py --siblings   # também confere os links para os outros dois cadernos,
-                                               # se eles estiverem clonados ao lado deste
+    python3 scripts/check_docs.py --siblings   # também confere os links para os outros dois cadernos e para a
+                                               # trilha (flaviolovatti.github.io), se estiverem clonados ao lado deste
 
 Uma referência a um exemplo de outro caderno escrita só em texto, sem link, é erro.
 Erros fazem o script terminar com código 1. Avisos só são listados.
@@ -213,6 +213,7 @@ def check_links():
 
 PAGES = 'https://flaviolovatti.github.io/'
 REPOS = ('design-pattern-learning', 'software-architecture-learning', 'system-design-learning')
+TRAIL = 'flaviolovatti.github.io'
 
 
 def find_sibling(name):
@@ -239,6 +240,19 @@ def check_sibling_links():
                     warn('--siblings', '%s não encontrado ao lado deste repositório; links para ele não conferidos' % repo)
             if found[repo] and not os.path.isfile(os.path.join(found[repo], 'docs', path)):
                 err(rel(page), 'link quebrado para %s: %s' % (repo, path))
+        # a trilha dos três cadernos mora na raiz do site, num repositório próprio (sem docs/)
+        for m in re.finditer(r'href="%s([^"#?]*)"' % re.escape(PAGES), read(page)):
+            path = m.group(1) or 'index.html'
+            if '/' in path:
+                continue
+            if 'trail' not in found:
+                found['trail'] = next((c for c in (os.path.join(b, TRAIL) for b in (os.path.dirname(ROOT),
+                                       os.path.dirname(os.path.dirname(ROOT)), os.path.expanduser('~')))
+                                       if os.path.isfile(os.path.join(c, 'index.html'))), None)
+                if not found['trail']:
+                    warn('--siblings', '%s não encontrado ao lado deste repositório; links para a trilha não conferidos' % TRAIL)
+            if found['trail'] and not os.path.isfile(os.path.join(found['trail'], path)):
+                err(rel(page), 'link quebrado para a trilha: ' + path)
 
 
 # Como cada caderno se refere aos outros quando escreve o nome por extenso.
