@@ -8,7 +8,7 @@ Uso, a partir da raiz do repositório:
     python3 scripts/check_docs.py --siblings   # também confere os links para os outros dois cadernos,
                                                # se eles estiverem clonados ao lado deste
 
-Sempre avisa referências a exemplos dos outros cadernos escritas só em texto, sem link.
+Uma referência a um exemplo de outro caderno escrita só em texto, sem link, é erro.
 Erros fazem o script terminar com código 1. Avisos só são listados.
 O mesmo arquivo serve aos três cadernos (design-pattern-learning, software-architecture-learning
 e system-design-learning): a configuração é escolhida pelo pacote do Launcher.
@@ -261,7 +261,7 @@ def check_text_references(package):
         t = re.sub(r'<(script|style|pre|nav|a)\b.*?</\1>', ' ', read(page), flags=re.S)
         found = [re.sub(r'\s+', ' ', m.group(0)) for m in pat.finditer(text_of(t))]
         if found:
-            warn(rel(page), '%d referência(s) a outro caderno só em texto, sem link, ex.: "%s"' % (len(found), found[0]))
+            err(rel(page), '%d referência(s) a outro caderno só em texto, sem link, ex.: "%s"' % (len(found), found[0]))
 
 
 def check_neighbors(examples):
