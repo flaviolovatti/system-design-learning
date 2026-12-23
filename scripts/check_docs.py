@@ -8,6 +8,7 @@ Uso, a partir da raiz do repositório:
     python3 scripts/check_docs.py --siblings   # também confere os links para os outros dois cadernos,
                                                # se eles estiverem clonados ao lado deste
 
+Sempre avisa referências a exemplos dos outros cadernos escritas só em texto, sem link.
 Erros fazem o script terminar com código 1. Avisos só são listados.
 O mesmo arquivo serve aos três cadernos (design-pattern-learning, software-architecture-learning
 e system-design-learning): a configuração é escolhida pelo pacote do Launcher.
@@ -240,6 +241,29 @@ def check_sibling_links():
                 err(rel(page), 'link quebrado para %s: %s' % (repo, path))
 
 
+# Como cada caderno se refere aos outros quando escreve o nome por extenso.
+OTHER_NAMES = {
+    'design-pattern-learning': r'design-pattern-learning|caderno de (?:design )?patterns',
+    'software-architecture-learning': r'software-architecture-learning|caderno de arquitetura',
+    'system-design-learning': r'system-design-learning|(?:caderno de )?system design',
+}
+SELF_REPO = {'designpatterns': 'design-pattern-learning', 'softwarearchitecture': 'software-architecture-learning',
+             'systemdesign': 'system-design-learning'}
+
+
+def check_text_references(package):
+    """Referência a um exemplo de outro caderno escrita só em texto ("exemplo 14 do system design"), sem link."""
+    names = '|'.join(v for k, v in OTHER_NAMES.items() if k != SELF_REPO[package])
+    num = r'\d{2,3}(?:\s*(?:,|e)\s*\d{2,3})*'
+    pat = re.compile(r'\b%s\s+d[oa]s?\s+(?:%s)\b|\((?:%s),\s*(?:exemplo\s+)?\d{2,3}\)' % (num, names, names), re.I)
+    pages = glob.glob(os.path.join(DOCS, '*.html')) + glob.glob(os.path.join(DOCS, '*', '*.html'))
+    for page in sorted(pages):
+        t = re.sub(r'<(script|style|pre|nav|a)\b.*?</\1>', ' ', read(page), flags=re.S)
+        found = [re.sub(r'\s+', ' ', m.group(0)) for m in pat.finditer(text_of(t))]
+        if found:
+            warn(rel(page), '%d referência(s) a outro caderno só em texto, sem link, ex.: "%s"' % (len(found), found[0]))
+
+
 def check_neighbors(examples):
     by_num = dict((e['num'], e) for e in examples)
     stop = {'para', 'com', 'como', 'uma', 'dos', 'das', 'and', 'the', 'por', 'sem', 'entre'}
@@ -426,6 +450,7 @@ def main():
     check_readme(examples)
     check_regions(examples)
     check_neighbors(examples)
+    check_text_references(package)
     if '--siblings' in sys.argv[1:]:
         check_sibling_links()
     if run:
