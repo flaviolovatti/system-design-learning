@@ -10,8 +10,8 @@ Uso, a partir da raiz do repositório:
 
 Uma referência a um exemplo de outro caderno escrita só em texto, sem link, é erro.
 Erros fazem o script terminar com código 1. Avisos só são listados.
-O mesmo arquivo serve aos quatro cadernos (design-pattern-learning, software-architecture-learning
-, system-design-learning e api-design-learning): a configuração é escolhida pelo pacote do Launcher.
+O mesmo arquivo serve aos quatro cadernos (design-pattern-learning, software-architecture-learning,
+system-design-learning e api-design-learning): a configuração é escolhida pelo pacote do Launcher.
 """
 import glob
 import html
