@@ -5,13 +5,13 @@ Uso, a partir da raiz do repositório:
 
     python3 scripts/check_docs.py          # conferências estáticas
     python3 scripts/check_docs.py --run    # também compila e compara as saídas das demos
-    python3 scripts/check_docs.py --siblings   # também confere os links para os outros dois cadernos e para a
+    python3 scripts/check_docs.py --siblings   # também confere os links para os outros três cadernos e para a
                                                # trilha (flaviolovatti.github.io), se estiverem clonados ao lado deste
 
 Uma referência a um exemplo de outro caderno escrita só em texto, sem link, é erro.
 Erros fazem o script terminar com código 1. Avisos só são listados.
-O mesmo arquivo serve aos três cadernos (design-pattern-learning, software-architecture-learning
-e system-design-learning): a configuração é escolhida pelo pacote do Launcher.
+O mesmo arquivo serve aos quatro cadernos (design-pattern-learning, software-architecture-learning
+, system-design-learning e api-design-learning): a configuração é escolhida pelo pacote do Launcher.
 """
 import glob
 import html
@@ -29,6 +29,7 @@ if '--root' in sys.argv:
 DOCS = os.path.join(ROOT, 'docs')
 SRC = os.path.join(ROOT, 'src', 'main', 'java')
 
+# Quatro cadernos: design-pattern-learning, software-architecture-learning, system-design-learning e api-design-learning.
 # nav:      "all" = cada página lista todos os exemplos, na ordem do Launcher; "dir" = só os do próprio grupo.
 # index:    "filter" = itens <li data-g> com botões de filtro e contagens; "cards" = cartões por seção.
 # caderno:  as páginas usam docs/assets/caderno.css.
@@ -37,6 +38,7 @@ CONFIG = {
     'designpatterns': dict(nav='all', index='filter', caderno=True, volatile={'02', '03', '09', '12', '16'}),
     'softwarearchitecture': dict(nav='all', index='cards', caderno=True, volatile=set()),
     'systemdesign': dict(nav='dir', index='filter', caderno=False, volatile={'31'}),
+    'apidesign': dict(nav='all', index='cards', caderno=True, volatile=set()),
 }
 
 errors, warnings = [], []
@@ -212,7 +214,7 @@ def check_links():
 
 
 PAGES = 'https://flaviolovatti.github.io/'
-REPOS = ('design-pattern-learning', 'software-architecture-learning', 'system-design-learning')
+REPOS = ('design-pattern-learning', 'software-architecture-learning', 'system-design-learning', 'api-design-learning')
 TRAIL = 'flaviolovatti.github.io'
 
 
@@ -240,7 +242,7 @@ def check_sibling_links():
                     warn('--siblings', '%s não encontrado ao lado deste repositório; links para ele não conferidos' % repo)
             if found[repo] and not os.path.isfile(os.path.join(found[repo], 'docs', path)):
                 err(rel(page), 'link quebrado para %s: %s' % (repo, path))
-        # a trilha dos três cadernos mora na raiz do site, num repositório próprio (sem docs/)
+        # a trilha dos cadernos mora na raiz do site, num repositório próprio (sem docs/)
         for m in re.finditer(r'href="%s([^"#?]*)"' % re.escape(PAGES), read(page)):
             path = m.group(1) or 'index.html'
             if '/' in path:
@@ -260,9 +262,10 @@ OTHER_NAMES = {
     'design-pattern-learning': r'design-pattern-learning|caderno de (?:design )?patterns',
     'software-architecture-learning': r'software-architecture-learning|caderno de arquitetura',
     'system-design-learning': r'system-design-learning|(?:caderno de )?system design',
+    'api-design-learning': r'api-design-learning|caderno de (?:design de )?api',
 }
 SELF_REPO = {'designpatterns': 'design-pattern-learning', 'softwarearchitecture': 'software-architecture-learning',
-             'systemdesign': 'system-design-learning'}
+             'systemdesign': 'system-design-learning', 'apidesign': 'api-design-learning'}
 
 
 def check_text_references(package):

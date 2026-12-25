@@ -1,6 +1,6 @@
 # Caderno de System Design
 
-Este é um de três cadernos de estudo. A [Trilha dos três cadernos](https://flaviolovatti.github.io/) diz por onde começar e onde um continua o outro.
+Este é um de quatro cadernos de estudo. A [Trilha dos cadernos](https://flaviolovatti.github.io/) diz por onde começar e onde um continua o outro.
 
 Padrões de system design implementados em Java puro, sem dependências. Cada exemplo tem:
 
@@ -11,11 +11,12 @@ Abra [`docs/index.html`](docs/index.html) no navegador para ver o caderno comple
 
 ## Onde cada tema mora
 
-Este caderno é um de três, e cada um tem o seu recorte:
+Este caderno é um de quatro, e cada um tem o seu recorte:
 
 - [**design-pattern-learning**](https://github.com/flaviolovatti/design-pattern-learning): padrões dentro de um processo, isto é, como organizar classes e objetos (GoF, padrões de aplicação do Fowler, princípios, idiomas, concorrência local, cliente de API e UI).
 - [**software-architecture-learning**](https://github.com/flaviolovatti/software-architecture-learning): decisões e estrutura de um sistema e dos times (estilos, DDD, migração, testes e registros de decisão).
 - [**system-design-learning**](https://github.com/flaviolovatti/system-design-learning): o que acontece entre várias máquinas e em escala (dados, consistência, tráfego e estudos de caso).
+- [**api-design-learning**](https://github.com/flaviolovatti/api-design-learning): o contrato de uma API visto de fora (recursos, formatos, semântica HTTP, gRPC e GraphQL, erros e evolução).
 
 Quando um tema aparece em mais de um caderno, ele tem uma casa, onde recebe o tratamento completo. Nos outros fica uma seção curta, com link para a casa.
 
@@ -44,7 +45,7 @@ As páginas são HTML estático, e os trechos de código e as saídas que elas m
 
 ```bash
 python3 scripts/check_docs.py          # conferências estáticas
-python3 scripts/check_docs.py --siblings   # também os links para os outros dois cadernos, clonados ao lado
+python3 scripts/check_docs.py --siblings   # também os links para os outros três cadernos, clonados ao lado
 scripts/run_all.sh                     # roda todas as demos e falha se alguma der erro
 scripts/run_all.sh 2 4                 # só a parte 2 de 4, como no CI
 ```
