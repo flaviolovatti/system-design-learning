@@ -5,10 +5,11 @@ Uso, a partir da raiz do repositório:
 
     python3 scripts/check_docs.py          # conferências estáticas
     python3 scripts/check_docs.py --run    # também compila e compara as saídas das demos
-    python3 scripts/check_docs.py --siblings   # também confere os links para os outros três cadernos e para a
+    python3 scripts/check_docs.py --siblings   # também confere os links para os outros quatro cadernos e para a
                                                # trilha (flaviolovatti.github.io), se estiverem clonados ao lado deste
 
 Uma referência a um exemplo de outro caderno escrita só em texto, sem link, é erro.
+Com --siblings, o link para um exemplo de outro caderno deve dizer "Título do Launcher (repo, NN)"; senão, é aviso.
 Erros fazem o script terminar com código 1. Avisos só são listados.
 O mesmo arquivo serve aos cinco cadernos (design-pattern-learning, software-architecture-learning,
 system-design-learning, api-design-learning e security-learning): a configuração é escolhida pelo pacote do Launcher.
@@ -81,6 +82,14 @@ def fold(s):
 
 # ---------------------------------------------------------------- Launcher
 
+ENTRY = re.compile(r'new Example\(\s*"([^"]+)",\s*"([^"]+)",\s*"((?:[^"\\]|\\.)*)",\s*"([^"]+)",\s*(\w+)::main\s*\)')
+
+
+def parse_examples(launcher_text):
+    return [dict(num=m.group(1), id=m.group(2), title=re.sub(r'\\(.)', r'\1', m.group(3)), doc=m.group(4), demo=m.group(5))
+            for m in ENTRY.finditer(launcher_text)]
+
+
 def load_launcher():
     paths = glob.glob(os.path.join(SRC, '*', 'Launcher.java'))
     if len(paths) != 1:
@@ -90,9 +99,7 @@ def load_launcher():
     package = re.search(r'^package ([\w.]+);', t, re.M).group(1)
     if package not in CONFIG:
         sys.exit('pacote sem configuração: ' + package)
-    entry = re.compile(r'new Example\(\s*"([^"]+)",\s*"([^"]+)",\s*"((?:[^"\\]|\\.)*)",\s*"([^"]+)",\s*(\w+)::main\s*\)')
-    examples = [dict(num=m.group(1), id=m.group(2), title=m.group(3), doc=m.group(4), demo=m.group(5))
-                for m in entry.finditer(t)]
+    examples = parse_examples(t)
     if len(examples) != t.count('new Example('):
         err(rel(path), 'há entradas "new Example(" que o checador não conseguiu ler')
     imports = dict((m.group(2), m.group(1)) for m in re.finditer(r'^import ([\w.]+)\.(\w+);', t, re.M))
@@ -243,6 +250,7 @@ def check_sibling_links():
                     warn('--siblings', '%s não encontrado ao lado deste repositório; links para ele não conferidos' % repo)
             if found[repo] and not os.path.isfile(os.path.join(found[repo], 'docs', path)):
                 err(rel(page), 'link quebrado para %s: %s' % (repo, path))
+        check_sibling_labels(page, found)
         # a trilha dos cadernos mora na raiz do site, num repositório próprio (sem docs/)
         for m in re.finditer(r'href="%s([^"#?]*)"' % re.escape(PAGES), read(page)):
             path = m.group(1) or 'index.html'
@@ -256,6 +264,32 @@ def check_sibling_links():
                     warn('--siblings', '%s não encontrado ao lado deste repositório; links para a trilha não conferidos' % TRAIL)
             if found['trail'] and not os.path.isfile(os.path.join(found['trail'], path)):
                 err(rel(page), 'link quebrado para a trilha: ' + path)
+
+
+SIBLING_TITLES = {}
+
+
+def sibling_titles(repo, base):
+    """doc -> (número, título) a partir do Launcher do caderno vizinho."""
+    if repo not in SIBLING_TITLES:
+        paths = glob.glob(os.path.join(base, 'src', 'main', 'java', '*', 'Launcher.java'))
+        SIBLING_TITLES[repo] = dict((e['doc'], (e['num'], e['title'])) for e in parse_examples(read(paths[0]))) if len(paths) == 1 else {}
+    return SIBLING_TITLES[repo]
+
+
+def check_sibling_labels(page, found):
+    """O link para um exemplo de outro caderno diz "Título do Launcher (repo, NN)"."""
+    for m in re.finditer(r'<a href="%s([\w-]+)/([^"#?]+)[^"]*"[^>]*>(.*?)</a>' % re.escape(PAGES), read(page), re.S):
+        repo, path = m.group(1), m.group(2)
+        if not found.get(repo) or os.path.realpath(found[repo]) == os.path.realpath(ROOT):
+            continue
+        entry = sibling_titles(repo, found[repo]).get(path)
+        if not entry:
+            continue
+        label = re.sub(r'\s+', ' ', text_of(m.group(3))).strip()
+        want = '%s (%s, %s)' % (entry[1], repo, entry[0])
+        if label != want:
+            warn(rel(page), 'rótulo do link para %s/%s: "%s"; o padrão é "%s"' % (repo, path, label, want))
 
 
 # Como cada caderno se refere aos outros quando escreve o nome por extenso.
