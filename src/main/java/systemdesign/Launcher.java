@@ -155,7 +155,7 @@ public final class Launcher {
             new Example("25", "url-shortener", "Encurtador de URL", "casestudies/25-url-shortener.html", UrlShortenerDemo::main),
             new Example("26", "crdt", "CRDTs", "partitioning/26-crdts.html", CrdtDemo::main),
             new Example("27", "replication", "Replicação líder-seguidor", "partitioning/27-leader-follower-replication.html", ReplicationDemo::main),
-            new Example("28", "clocks", "Relógios lógicos (Lamport e HLC)", "partitioning/28-logical-clocks.html", ClocksDemo::main),
+            new Example("28", "clocks", "Relógios lógicos: Lamport, vector e HLC", "partitioning/28-logical-clocks.html", ClocksDemo::main),
             new Example("29", "sharding", "Sharding e resharding", "partitioning/29-sharding.html", ShardingDemo::main),
             new Example("30", "btree", "B+tree", "storage/30-btree.html", BTreeDemo::main),
             new Example("31", "timing-wheel", "Timing wheel", "messaging/31-timing-wheel.html", TimingWheelDemo::main),

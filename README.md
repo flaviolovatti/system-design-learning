@@ -84,7 +84,7 @@ O GitHub Actions roda as duas conferências a cada push (`.github/workflows/chec
 | 25 | Encurtador de URL             | `casestudies/urlshortener`                            | [docs](docs/casestudies/25-url-shortener.html) |
 | 26 | CRDTs                         | `partitioning/crdt`                                   | [docs](docs/partitioning/26-crdts.html) |
 | 27 | Replicação líder-seguidor     | `partitioning/replication`                            | [docs](docs/partitioning/27-leader-follower-replication.html) |
-| 28 | Relógios lógicos (Lamport e HLC) | `partitioning/clocks`                                 | [docs](docs/partitioning/28-logical-clocks.html) |
+| 28 | Relógios lógicos: Lamport, vector e HLC | `partitioning/clocks`                                 | [docs](docs/partitioning/28-logical-clocks.html) |
 | 29 | Sharding e resharding         | `partitioning/sharding`                               | [docs](docs/partitioning/29-sharding.html) |
 | 30 | B+tree                        | `storage/btree`                                       | [docs](docs/storage/30-btree.html) |
 | 31 | Timing wheel                  | `messaging/timingwheel`                               | [docs](docs/messaging/31-timing-wheel.html) |
