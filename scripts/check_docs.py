@@ -10,8 +10,8 @@ Uso, a partir da raiz do repositório:
 
 Uma referência a um exemplo de outro caderno escrita só em texto, sem link, é erro.
 Erros fazem o script terminar com código 1. Avisos só são listados.
-O mesmo arquivo serve aos quatro cadernos (design-pattern-learning, software-architecture-learning,
-system-design-learning e api-design-learning): a configuração é escolhida pelo pacote do Launcher.
+O mesmo arquivo serve aos cinco cadernos (design-pattern-learning, software-architecture-learning,
+system-design-learning, api-design-learning e security-learning): a configuração é escolhida pelo pacote do Launcher.
 """
 import glob
 import html
@@ -29,12 +29,13 @@ if '--root' in sys.argv:
 DOCS = os.path.join(ROOT, 'docs')
 SRC = os.path.join(ROOT, 'src', 'main', 'java')
 
-# Quatro cadernos: design-pattern-learning, software-architecture-learning, system-design-learning e api-design-learning.
+# Cinco cadernos: design-pattern-learning, software-architecture-learning, system-design-learning, api-design-learning e security-learning.
 # nav:      "all" = cada página lista todos os exemplos, na ordem do Launcher; "dir" = só os do próprio grupo.
 # index:    "filter" = itens <li data-g> com botões de filtro e contagens; "cards" = cartões por seção.
 # caderno:  as páginas usam docs/assets/caderno.css.
 # volatile: demos cuja saída muda a cada execução (medem tempo ou memória de verdade).
 CONFIG = {
+    'security': dict(nav='all', index='cards', caderno=True, volatile=set()),
     'designpatterns': dict(nav='all', index='filter', caderno=True, volatile={'02', '03', '09', '12', '16'}),
     'softwarearchitecture': dict(nav='all', index='cards', caderno=True, volatile=set()),
     'systemdesign': dict(nav='dir', index='filter', caderno=False, volatile={'31'}),
@@ -214,7 +215,7 @@ def check_links():
 
 
 PAGES = 'https://flaviolovatti.github.io/'
-REPOS = ('design-pattern-learning', 'software-architecture-learning', 'system-design-learning', 'api-design-learning')
+REPOS = ('design-pattern-learning', 'software-architecture-learning', 'system-design-learning', 'api-design-learning', 'security-learning')
 TRAIL = 'flaviolovatti.github.io'
 
 
@@ -259,13 +260,14 @@ def check_sibling_links():
 
 # Como cada caderno se refere aos outros quando escreve o nome por extenso.
 OTHER_NAMES = {
+    'security-learning': r'security-learning|caderno de seguran(?:ça|ca)',
     'design-pattern-learning': r'design-pattern-learning|caderno de (?:design )?patterns',
     'software-architecture-learning': r'software-architecture-learning|caderno de arquitetura',
     'system-design-learning': r'system-design-learning|(?:caderno de )?system design',
     'api-design-learning': r'api-design-learning|caderno de (?:design de )?api',
 }
 SELF_REPO = {'designpatterns': 'design-pattern-learning', 'softwarearchitecture': 'software-architecture-learning',
-             'systemdesign': 'system-design-learning', 'apidesign': 'api-design-learning'}
+             'systemdesign': 'system-design-learning', 'apidesign': 'api-design-learning', 'security': 'security-learning'}
 
 
 def check_text_references(package):
