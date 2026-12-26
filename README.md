@@ -118,7 +118,7 @@ O GitHub Actions (`.github/workflows/check.yml`) roda, a cada push, as conferên
 | 58 | Object storage (estilo S3) | Armazenamento | Objetos guardados como metadados e chunks imutáveis | `storage/objectstorage` | [página](docs/storage/58-object-storage.html) |
 | 59 | Sincronização de arquivos | Estudos de caso | Arquivos sincronizados entre dispositivos, no estilo Dropbox | `casestudies/filesync` | [página](docs/casestudies/59-file-sync.html) |
 | 60 | Motor de ordens de bolsa | Estudos de caso | Um livro de ordens com prioridade preço-tempo e sequenciador | `casestudies/exchange` | [página](docs/casestudies/60-order-matching-engine.html) |
-| 61 | Key-value store estilo Dynamo | Estudos de caso | As peças do caderno juntas num key-value store no estilo Dynamo | `casestudies/kvstore` | [página](docs/casestudies/61-dynamo-kv-store.html) |
+| 61 | Key-value store distribuído (estilo Dynamo) | Estudos de caso | As peças do caderno juntas num key-value store no estilo Dynamo | `casestudies/kvstore` | [página](docs/casestudies/61-dynamo-kv-store.html) |
 | 62 | Multi-região ativo-ativo | Particionamento e replicação | Escritas aceitas em várias regiões ao mesmo tempo | `partitioning/multiregion` | [página](docs/partitioning/62-multi-region.html) |
 | 63 | Multi-tenancy e isolamento | Resiliência | Tenants que dividem a plataforma sem o vizinho barulhento | `resilience/multitenancy` | [página](docs/resilience/63-multi-tenancy.html) |
 | 64 | Busca vetorial (HNSW) | Armazenamento | Vizinhos mais próximos em alta dimensão, com HNSW | `storage/vectorsearch` | [página](docs/storage/64-vector-search.html) |
@@ -144,11 +144,11 @@ O GitHub Actions (`.github/workflows/check.yml`) roda, a cada push, as conferên
 | 84 | Chain replication (CRAQ) | Particionamento e replicação | Réplicas em cadeia, com leitura no tail ou local no CRAQ | `partitioning/chainreplication` | [página](docs/partitioning/84-chain-replication.html) |
 | 85 | Tolerância a falhas bizantinas (PBFT) | Particionamento e replicação | Consenso com nós que mentem | `partitioning/bft` | [página](docs/partitioning/85-byzantine-fault-tolerance.html) |
 | 86 | Snapshot distribuído (Chandy-Lamport) | Particionamento e replicação | Um total consistente de contas em movimento, com Chandy-Lamport | `partitioning/snapshot` | [página](docs/partitioning/86-distributed-snapshot.html) |
-| 87 | Virtual actors (estilo Orleans) | Particionamento e replicação | Atores ativados sob demanda, no estilo Orleans | `partitioning/actors` | [página](docs/partitioning/87-virtual-actors.html) |
+| 87 | Atores virtuais (estilo Orleans) | Particionamento e replicação | Atores ativados sob demanda, no estilo Orleans | `partitioning/actors` | [página](docs/partitioning/87-virtual-actors.html) |
 | 88 | WAL e recuperação ARIES | Armazenamento | Um banco que se recupera de 40 crashes pelo WAL | `storage/aries` | [página](docs/storage/88-wal-aries-recovery.html) |
 | 89 | Cuckoo filter | Armazenamento | Um filtro de pertinência que aceita remoção | `storage/cuckoo` | [página](docs/storage/89-cuckoo-filter.html) |
 | 90 | Otimizador de consultas (custo, joins, estatísticas) | Armazenamento | Uma consulta SQL transformada em plano pelo custo estimado | `storage/queryoptimizer` | [página](docs/storage/90-query-optimizer.html) |
-| 91 | Processamento de grafos / PageRank (Pregel) | Processamento de dados | PageRank e componentes conexos num motor BSP | `dataprocessing/pregel` | [página](docs/dataprocessing/91-graph-processing.html) |
+| 91 | Processamento de grafos: Pregel e PageRank | Processamento de dados | PageRank e componentes conexos num motor BSP | `dataprocessing/pregel` | [página](docs/dataprocessing/91-graph-processing.html) |
 | 92 | Chaos engineering | Resiliência | Experimentos de caos com guarda que aborta sozinha | `resilience/chaos` | [página](docs/resilience/92-chaos-engineering.html) |
 | 93 | API gateway e BFF | Tráfego | A porta de entrada das APIs, com BFF e agregação | `traffic/apigateway` | [página](docs/traffic/93-api-gateway.html) |
 | 94 | Autorização: RBAC × ABAC × ReBAC (Zanzibar) | Tráfego | Permissões por papel, atributo e relação, no estilo Zanzibar | `traffic/authorization` | [página](docs/traffic/94-authorization-zanzibar.html) |
